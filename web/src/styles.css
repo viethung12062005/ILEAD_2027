@@ -552,3 +552,13 @@ details p {
 .btn-outline { justify-self: start; border: 1.5px solid var(--color-ocean); border-radius: 999px; padding: 8px 28px; font-weight: 700; cursor: pointer; }
 .link-btn { font-weight: 700; text-decoration: underline; cursor: pointer; }
 .form-nav .btn-primary { cursor: pointer; }
+
+/* Painted skylines sit on the bottom edge of their scene */
+.scene:has(> .skyline) { padding-bottom: calc(32vw + 40px); }
+.scene:has(> .pagoda) { padding-bottom: calc(24vw + 80px); }
+@media (max-width: 700px) {
+  .art.skyline { left: -45% !important; width: 190% !important; }
+  .scene:has(> .skyline) { padding-bottom: 80vw; }
+  .scene-water .art, .scene-market .art.skyline { opacity: 1; }
+}
+img[src$='stars.webp'] { opacity: 0.6; }

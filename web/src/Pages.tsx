@@ -113,8 +113,9 @@ export function Venue() {
         art={
           <>
             <Art name="clouds" style={{ right: '3%', top: '14%', width: '36vw' }} speed={-0.1} />
-            <Art name="karst-a" style={{ right: '8%', bottom: '-3%', width: '17vw' }} speed={0.06} />
-            <Art name="karst-b" style={{ right: '26%', bottom: '-6%', width: '10vw' }} speed={0.1} />
+            <Art name="pagoda" className="skyline pagoda" style={{ left: '17%', bottom: 0, width: '66%' }} />
+            <Art name="karst-a" style={{ left: '-3%', bottom: '-2%', width: '15vw' }} />
+            <Art name="karst-b" style={{ right: '-1%', bottom: '-2%', width: '11vw' }} />
           </>
         }
       >
@@ -201,7 +202,7 @@ export function Vietnam() {
           <Photo name="nb" alt="A temple on the river bank below limestone cliffs in Ninh Binh" tilt={2.5} caption="Ninh Binh" />
         </div>
       </section>
-      <Scene tone="dusk">
+      <Scene tone="dusk" art={<Art name="old-town" className="skyline" style={{ left: 0, bottom: 0, width: '100%' }} />}>
         <div className="split reverse">
           <div className="reveal">
             <h2>Hanoi, where most journeys land</h2>
@@ -228,7 +229,15 @@ export function Vietnam() {
           <Photo name="hl2" alt="Limestone islands in Ha Long Bay" tilt={-2} caption="Ha Long Bay" />
         </div>
       </Scene>
-      <Scene tone="night" art={<Art name="sun" className="moon" style={{ right: '10%', top: '12%', width: '10vw' }} speed={0.12} />}>
+      <Scene
+        tone="night"
+        art={
+          <>
+            <Art name="stars" style={{ left: 0, top: 0, width: '100%' }} speed={0.04} />
+            <Art name="moon" style={{ right: '3%', top: '3%', width: 'clamp(140px, 22vw, 320px)' }} speed={0.1} />
+          </>
+        }
+      >
         <div className="center reveal">
           <p className="eyebrow">Registration closes in</p>
           <Countdown />
@@ -249,7 +258,7 @@ export function Store() {
         tone="market"
         eyebrow="Store"
         title="The night market"
-        art={<Art name="boat" className="bob" style={{ right: '8%', bottom: '6%', width: '22vw' }} />}
+        art={<Art name="market" className="skyline" style={{ left: 0, bottom: 0, width: '100%' }} />}
       >
         <p>ILEAD 2027 merchandise is on its way. Items, photos and prices below are samples until the store opens.</p>
       </Head>
@@ -275,7 +284,12 @@ export function Fees() {
         tone="night"
         eyebrow="Join us"
         title="Fees and registration"
-        art={<Art name="sun" className="moon" style={{ right: '12%', top: '20%', width: '14vw' }} speed={-0.1} />}
+        art={
+          <>
+            <Art name="stars" style={{ left: 0, top: 0, width: '100%' }} />
+            <Art name="moon" style={{ right: '5%', top: '14%', width: 'clamp(160px, 28vw, 420px)' }} speed={-0.1} />
+          </>
+        }
       >
         <p>Know what you will pay, when, and what happens if your plans change, before you commit to anything.</p>
       </Head>

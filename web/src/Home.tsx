@@ -63,8 +63,9 @@ export function Home() {
         tone="lake"
         art={
           <>
-            <Art name="karst-a" style={{ left: '-4%', bottom: '-3%', width: '19vw' }} speed={0.05} />
-            <Art name="karst-b" style={{ left: '12%', bottom: '-6%', width: '11vw' }} speed={0.1} />
+            <Art name="pagoda" className="skyline pagoda" style={{ left: '17%', bottom: 0, width: '66%' }} />
+            <Art name="karst-a" style={{ left: '-3%', bottom: '-2%', width: '15vw' }} />
+            <Art name="karst-b" style={{ right: '-1%', bottom: '-2%', width: '11vw' }} />
             <Art name="clouds" style={{ right: '4%', top: '2%', width: '32vw' }} speed={0.12} />
           </>
         }
@@ -86,7 +87,7 @@ export function Home() {
         tone="dusk"
         art={
           <>
-            <Art name="terrace-right" style={{ right: '-3%', bottom: '-8%', width: '24vw' }} speed={0.07} />
+            <Art name="old-town" className="skyline" style={{ left: 0, bottom: 0, width: '100%' }} />
             <Art name="ribbon-b" className="drift" style={{ right: '4%', top: '9%', width: '28vw' }} speed={0.1} />
           </>
         }
@@ -104,7 +105,7 @@ export function Home() {
         </div>
       </Scene>
 
-      <Scene tone="market" art={<Art name="boat" className="bob" style={{ right: '10%', bottom: '10%', width: '18vw' }} />}>
+      <Scene tone="market" art={<Art name="market" className="skyline" style={{ left: 0, bottom: 0, width: '100%' }} />}>
         <div className="narrow reveal">
           <p className="eyebrow">Store</p>
           <h2>Carry a piece of the road home</h2>
@@ -119,7 +120,8 @@ export function Home() {
         tone="night"
         art={
           <>
-            <Art name="sun" className="moon" style={{ left: '8%', top: '12%', width: '11vw' }} speed={0.15} />
+            <Art name="stars" style={{ left: 0, top: 0, width: '100%' }} speed={0.04} />
+            <Art name="moon" style={{ left: '2%', top: '4%', width: 'clamp(150px, 24vw, 360px)' }} speed={0.1} />
             <Art name="ribbon-c" className="drift slow" style={{ right: '-4%', bottom: '4%', width: '30vw' }} speed={0.08} />
           </>
         }
