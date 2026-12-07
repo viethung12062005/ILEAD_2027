@@ -1,0 +1,47 @@
+# ILEAD 2027 registration on the website
+
+Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07). All "IGNITE 2026" wording becomes "ILEAD 2027". Registration moves fully onto the website, so the form needs custom UI features (listed at the end).
+
+## Decisions from the user (2026-12-07)
+- Slide `hero2_desktop` was deleted by the user. Do not recreate it.
+- IDG fee is USD 230 with discounts; apply discounts through a voucher code at payment. This supersedes the "$200-$220" range in the Fee Policy doc. Discount slots in the policy: 15% (6 slots), 25% (3 slots); confirm they still apply.
+- Daily programme: not available yet. Design the Programme page UI/UX now, but do NOT deploy it (placeholder or hidden route until content exists).
+- Merch shop: will exist. Design it, do not deploy yet.
+
+## Form structure (6 steps)
+0. Notice page. Header: "AIESEC in Vietnam | ILEAD 2027 | <package> Registration Form". Intro text adapted: ILEAD 2027 is the annual national conference, 27 - 31 January 2027 (5 days, 4 nights); deadline per round (23h59 GMT+7). Early Bird note (original: only 9 early birds, one slot per LC): confirm the ILEAD rule.
+1. Registration Form Notice: must acknowledge the form is filled in English (checkbox, required).
+2. Consent Notice (required): data stored for AIESEC internal use; photos and videos may be used for ILEAD and future AIESEC events.
+3. I. Personal Information (all required unless noted):
+   - Full name (example: Phan Trung Hieu); Date of birth (date picker); Gender (Male, Female, Other + free text; used for room allocation); Phone number; National ID number.
+   - National ID card photos, front and back: upload up to 5 files, max 10 MB each, naming rule "[full name] - [LC/OE] - Front/Back".
+   - T-shirt size XS, S, M, L, XL, 2XL, 3XL, with the size chart image (weight, height, length, chest, sleeve). The chart is in Vietnamese ("BANG SIZE AO"); re-draw for the site.
+   - Email (AIESEC email if you have one; Newbie or Alumni give a personal email); Facebook profile link (delegate group lives on Facebook).
+   - LC/OE dropdown: Hanoi, FHN, NEU, Danang, HCMC, FHCMC, HCME, HCMS, Cantho.
+   - Function dropdown: YE, iGV, EwA, ER, F&L, iGTa, iGTe, oGTa, oGV, TM, LC/OE President.
+   - Role dropdown: MC Team, LC/OE President, LC/OE Vice President, Team Leader, Team Member, EST/AST, Alumni, Newbie (less than 3 months).
+   - Expected role next term (original "Winter 26.27", with a note for graduating members to pick "Outgoing member"): same list plus Outgoing member. CONFIRM the term wording for ILEAD (Jan 2027).
+   - Package (radio): original Early Bird or OCIP Discount (OCIP only for OCIP team). ILEAD list: Early Bird, Round 1, Group 3, Round 2, Extra Round, OCIP, Full or Half, IDG. Package decides price and region (North vs other regions from LC).
+4. II. Registration (long text, required): why attend; how ILEAD contributes to your success in the next 6 months or future plan; expectations of the ILEAD agenda (sessions, mood, flow, activities); expectations of tribe activities (a tribe is a team of delegates from different local entities; confirm ILEAD keeps tribes).
+5. III. Organizing preference: expectations of ILEAD organizing (venue, transport, process, agenda, OC service); food preference (allergies, dislikes; required); medical conditions (type "N/A" if none; required); room arrangement (stay with my LE members, with other LE members, no preference); emergency contact in the order [name] - [phone] - [relationship]; expectations of Night Activities (required); suggestions for Night Activities (optional).
+6. IV. Closing: "Do you have anything to say to the OC Team?" (optional, long text) with a friendly mascot or illustration; submit; thank-you page with the payment instructions.
+
+## Product features the website must build itself
+- Multi-step wizard with progress, back/next, per-step validation, autosave of drafts, review step before submit.
+- Dropdowns (LC/OE, function, role, expected role) with option lists managed in config, not hard-coded; dependent logic (OCIP-only package, region from LC).
+- File upload with storage: ID photos (JPG/PNG/PDF, max 10 MB, up to 5 files), payment-proof upload, preview, rename by rule, private storage with restricted access (sensitive personal data; retention policy).
+- Voucher code field with server-side validation (percent or fixed, slot limits, expiry, one use per person), live price summary for IDG (USD 230, optional VND, +USD 15 bank fee if paying in USD).
+- Round logic: which round is open, deadline countdown, closed state, late-fee warning.
+- Payment: bank info and transfer-content generator ("ILEAD 2027 <package> [Full Name] [LC] [Function]" or "[Nation]" for IDG), proof upload, status (pending, paid, late), confirmation email (serves as proof of submission).
+- Admin side: review and approve registrations, export, voucher management, email templates.
+- Duplicate detection (same email or ID number), spam protection, language note (form in English), privacy consent stored with timestamp.
+
+## Confirmed 2026-12-07 (later)
+- Early Bird and OCIP are NOT separate package pickers with their own slot rules: they are vouchers. The user enters a voucher code; when the slots for that voucher (Early Bird, OCIP) are used up, the code stops working. UI/UX must handle states: valid, applied (price updates), exhausted ("slots are full"), expired, invalid, already used, plus the fallback to the regular round price.
+- Expected-role term: "Summer 26.27".
+- Tribe concept stays.
+
+## Open questions
+- Exact package list and prices per round for Delegate VN vs IDG discount slots.
+- Whether the mascot art is allowed (use ILEAD-style illustration instead).
+- Contacts on the Fee Policy include personal phone numbers; do not publish without OC approval.
