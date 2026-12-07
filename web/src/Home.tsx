@@ -1,3 +1,5 @@
+import { Backdrop, Panorama, Rail, VIETNAM } from './scenery'
+import { Days, WhyAndWho } from './story'
 import { Art, Photo, Scene, asset } from './ui'
 
 export function Home() {
@@ -59,29 +61,26 @@ export function Home() {
         </div>
       </Scene>
 
+      <WhyAndWho />
+
       <Scene
         tone="lake"
         art={
           <>
+            <Backdrop name="lake-dawn" />
             <Art name="pagoda" className="skyline pagoda" style={{ left: '17%', bottom: 0, width: '66%' }} />
-            <Art name="karst-a" style={{ left: '-3%', bottom: '-2%', width: '15vw' }} />
-            <Art name="karst-b" style={{ right: '-1%', bottom: '-2%', width: '11vw' }} />
-            <Art name="clouds" style={{ right: '4%', top: '2%', width: '32vw' }} speed={0.12} />
           </>
         }
       >
-        <div className="split">
-          <div className="reveal">
-            <p className="eyebrow">Venue</p>
-            <h2>Where the mist meets the lake</h2>
-            <p>Khach Xa, Tam Chuc, Ha Nam. About 60 km from Hanoi, among limestone peaks that rise out of still water.</p>
-            <a className="link" href="#/venue">
-              See the venue
-            </a>
-          </div>
-          <Photo name="s1a" alt="Tam Chuc lake and islets under low clouds, seen from above" tilt={2} className="large" />
-        </div>
+        <Panorama name="s1b" alt="A wooden boat crossing Tam Chuc lake at dusk, limestone peaks behind" title="Where the mist meets the lake">
+          <p>Khach Xa, Tam Chuc, Ha Nam. About 60 km from Hanoi, among limestone peaks that rise out of still water.</p>
+          <a className="link" href="#/venue">
+            See the venue
+          </a>
+        </Panorama>
       </Scene>
+
+      <Days />
 
       <Scene
         tone="dusk"
@@ -103,6 +102,7 @@ export function Home() {
           </div>
           <Photo name="hk" alt="Turtle Tower on Hoan Kiem Lake in Hanoi" tilt={-2.5} className="large" />
         </div>
+        <Rail title="Places along the road" places={VIETNAM} />
       </Scene>
 
       <Scene tone="market" art={<Art name="market" className="skyline" style={{ left: 0, bottom: 0, width: '100%' }} />}>

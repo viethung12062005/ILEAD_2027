@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { Backdrop, Panorama,Rail, TAM_CHUC, VIETNAM } from './scenery'
 import { Art, Photo, Scene } from './ui'
 
 function Head({ tone, eyebrow, title, children, art }: { tone: string; eyebrow: string; title: string; children: ReactNode; art?: ReactNode }) {
@@ -112,35 +113,24 @@ export function Venue() {
         title="Tam Chuc"
         art={
           <>
-            <Art name="clouds" style={{ right: '3%', top: '14%', width: '36vw' }} speed={-0.1} />
-            <Art name="pagoda" className="skyline pagoda" style={{ left: '17%', bottom: 0, width: '66%' }} />
-            <Art name="karst-a" style={{ left: '-3%', bottom: '-2%', width: '15vw' }} />
-            <Art name="karst-b" style={{ right: '-1%', bottom: '-2%', width: '11vw' }} />
+            <Backdrop name="lake-dawn" />
+            <Art name="ribbon-c" className="drift" style={{ right: '-3%', top: '18%', width: '30vw' }} speed={-0.15} />
+            <Art name="boat" className="bob" style={{ right: '12%', bottom: '12%', width: '12vw' }} />
           </>
         }
       >
         <p>Khach Xa, Tam Chuc, Ha Nam. About 60 km from Hanoi, with a lake and limestone mountains all around and a slower pace than the city.</p>
         <p>A place to spend the day learning together, take in a new view on the way to the next activity, and still have time to sit down and catch up.</p>
       </Head>
-      <Scene tone="water">
-        <div className="split">
-          <div className="reveal">
-            <h2>Water, peaks and mist</h2>
-            <p>Five days away from our usual routines, between the lake and the mountains.</p>
-          </div>
-          <Photo name="tc1" alt="Aerial view of the Tam Chuc pagoda complex and lake" tilt={2} />
-        </div>
+      <Scene tone="water" art={<Backdrop name="axis-dawn" />}>
+        <Panorama name="tc2" alt="The Tam Chuc temple halls seen from above, green mountains behind" title="Water, peaks and mist">
+          <p>Five days away from our usual routines, between the lake and the mountains.</p>
+        </Panorama>
       </Scene>
-      <Scene tone="dusk">
-        <div className="split reverse">
-          <div className="reveal">
-            <h2>When the lights come on</h2>
-            <p>Golden roofs against a deep blue sky.</p>
-          </div>
-          <Photo name="tc3" alt="Tam Chuc temple lit in gold at dusk" tilt={-2} />
-        </div>
+      <Scene tone="dusk" art={<Backdrop name="boat-dusk" />}>
+        <Rail title="Around Tam Chuc" places={TAM_CHUC} />
       </Scene>
-      <Scene tone="night">
+      <Scene tone="night" art={<Backdrop name="temple-night" />}>
         <h2>Staying with us</h2>
         <Cards
           items={[
@@ -221,13 +211,10 @@ export function Vietnam() {
         </div>
       </Scene>
       <Scene tone="water">
-        <div className="split reverse">
-          <div className="reveal">
-            <h2>Stay a little longer</h2>
-            <p>Limestone islands in Ha Long Bay are a favourite stop for delegates travelling on after the conference.</p>
-          </div>
-          <Photo name="hl2" alt="Limestone islands in Ha Long Bay" tilt={-2} caption="Ha Long Bay" />
-        </div>
+        <Panorama name="sp" alt="Rice terraces below the mountains of Sa Pa" title="Stay a little longer">
+          <p>Mountains, bays and old towns are all within reach for delegates travelling on after the conference.</p>
+        </Panorama>
+        <Rail title="Where to next" places={VIETNAM} />
       </Scene>
       <Scene
         tone="night"
