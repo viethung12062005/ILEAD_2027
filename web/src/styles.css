@@ -530,3 +530,25 @@ details p {
 .scene-lake .art[style*='karst'] { width: 13vw !important; bottom: -5% !important; }
 .scene-lake .art[style*='karst'] + .art[style*='karst'] { width: 8vw !important; left: 9% !important; }
 .footer { padding-top: 140px; }
+
+/* Page specifics */
+.gap { margin-top: 80px; }
+.faded { opacity: 0.4; }
+.vn-head {
+  --heading: var(--color-ivory);
+  min-height: 880px;
+  padding-bottom: 240px;
+  background: linear-gradient(#123f65, #1686a3 38%, #9cc3bd 62%, #f8e8d2 77%, #2d7d95 78%, #f4cfa0);
+}
+.vn-head p { text-shadow: 0 1px 10px rgb(8 31 51 / 0.75); }
+.vn-head figcaption { text-shadow: none; }
+.countdown { display: flex; justify-content: center; gap: clamp(16px, 4vw, 48px); margin-bottom: 16px; }
+.countdown p { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.14em; }
+.countdown strong { display: block; font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(40px, 6vw, 80px); color: var(--color-gold); }
+.register { max-width: 720px; margin-inline: auto; padding-top: 24px; }
+.register h1 { font-size: clamp(48px, 6vw, 80px); margin-bottom: 8px; }
+.notice { font-weight: 700; margin-bottom: 20px; }
+.form .check { width: 18px; min-height: 0; height: 18px; vertical-align: middle; margin-right: 6px; }
+.btn-outline { justify-self: start; border: 1.5px solid var(--color-ocean); border-radius: 999px; padding: 8px 28px; font-weight: 700; cursor: pointer; }
+.link-btn { font-weight: 700; text-decoration: underline; cursor: pointer; }
+.form-nav .btn-primary { cursor: pointer; }
