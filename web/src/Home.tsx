@@ -51,8 +51,8 @@ export function Home() {
           <p className="eyebrow">About ILEAD</p>
           <h2>Begin on different paths, move towards a shared future.</h2>
           <p>
-            Five days to reconnect with AIESECers from every local committee, meet people from across the country and beyond, and
-            share the experiences that brought us here. No matter where our journeys began, there is still so much we can build
+            Five days for 200+ delegates to reconnect with AIESECers from every local committee, meet people from across the country
+            and beyond, and share the experiences that brought us here. No matter where our journeys began, there is still so much we can build
             together.
           </p>
           <a className="link" href="#/about">
