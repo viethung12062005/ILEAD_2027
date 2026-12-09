@@ -123,7 +123,6 @@ export function Footer() {
   return (
     <footer className="scene scene-sea footer">
       <Art name="mist" style={{ left: '-4%', top: '2%', width: '36vw' }} speed={0.04} />
-      <Art name="boat" className="bob" style={{ right: '9%', top: '12%', width: 'clamp(90px, 11vw, 170px)' }} />
       <div className="wrap">
         <p className="display footer-mark">Ilead 2027</p>
         <p>27 – 31 January 2027 · TAM CHUC, HA NAM, VIETNAM</p>

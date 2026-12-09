@@ -115,7 +115,6 @@ export function Venue() {
           <>
             <Backdrop name="lake-dawn" />
             <Art name="ribbon-c" className="drift" style={{ right: '-3%', top: '18%', width: '30vw' }} speed={-0.15} />
-            <Art name="boat" className="bob" style={{ right: '12%', bottom: '12%', width: '12vw' }} />
           </>
         }
       >
@@ -179,8 +178,6 @@ export function Vietnam() {
         <Art name="clouds" style={{ left: '38%', top: '12%', width: '28vw' }} speed={-0.08} />
         <Art name="karst-a" style={{ left: '-2%', bottom: '4%', width: '12vw' }} speed={0.04} />
         <Art name="karst-b" style={{ right: '-1%', bottom: '14%', width: '10vw' }} speed={0.07} />
-        <Art name="boat" className="bob" style={{ left: '36%', bottom: '5%', width: '11vw' }} />
-        <Art name="boat" className="bob slow" style={{ left: '52%', bottom: '2%', width: '9vw' }} />
         <Art name="terrace-left" style={{ left: '-5%', bottom: '-7%', width: '30vw' }} flip />
         <Art name="ribbon-a" className="drift" style={{ right: '-3%', top: '10%', width: '32vw' }} speed={-0.15} />
         <div className="wrap split">

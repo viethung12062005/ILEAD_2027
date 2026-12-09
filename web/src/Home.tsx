@@ -14,8 +14,8 @@ export function Home() {
         <Art name="mist" style={{ right: '-8%', top: '44%', width: '34vw' }} speed={-0.06} flip />
         <Art name="karst-a" style={{ left: '-2%', top: '48%', width: '13vw' }} speed={-0.12} />
         <Art name="karst-b" style={{ right: '8%', top: '62%', width: '9vw' }} speed={-0.16} />
-        <Art name="boat" className="bob far" style={{ left: '12%', top: '59%', width: '10vw' }} />
-        <Art name="boat" className="bob slow far" style={{ right: '1%', top: '52%', width: '12vw' }} flip />
+        <Art name="boat" className="bob far" style={{ left: '24%', bottom: '64px', width: '9vw' }} />
+        <Art name="boat" className="bob slow far" style={{ right: '22%', bottom: '58px', width: '11vw' }} flip />
         <Art name="terrace-left" style={{ left: '-5%', bottom: '-6%', width: '36vw' }} speed={0.08} flip />
         <Art name="terrace-left" style={{ right: '-5%', bottom: '-8%', width: '34vw' }} speed={0.08} />
         <Art name="ribbon-c" className="drift ribbon-top" style={{ right: '-3%', top: '13%', width: 'clamp(150px, 27vw, 460px)' }} speed={-0.3} />
