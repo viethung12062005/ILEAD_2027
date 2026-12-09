@@ -1,9 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    paths: [web/**, .github/workflows/ci.yml]
 
 permissions:
   contents: read
