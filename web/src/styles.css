@@ -6,7 +6,7 @@
   --color-ivory: #f8e8d2;
   --color-gold: #f2b544;
   --color-coral: #ef8294;
-  --color-amber: #c98a3b;
+  --color-amber: #e0788f;
   --color-night: #081f33;
 }
 
@@ -141,12 +141,12 @@ body::after {
   --heading: #ffe9a8;
 }
 .scene-lake {
-  background: linear-gradient(#7fa9b5, #cfe0d8 22%, #f8e8d2 75%, #f4cfa0);
+  background: linear-gradient(#7fa9b5, #cfe0d8 22%, #f8e8d2 75%, #f8d3d6);
   color: var(--color-ocean);
   --heading: var(--color-ocean);
 }
 .scene-dusk {
-  background: linear-gradient(#f4cfa0, #c98a3b 24%, #8a4a3a 68%, #2a2848);
+  background: linear-gradient(#f8d3d6, #e0788f 24%, #8a3f66 68%, #2a2848);
   --heading: #ffe9a8;
 }
 .scene-market {
@@ -537,7 +537,7 @@ details p {
   --heading: var(--color-ivory);
   min-height: 880px;
   padding-bottom: 240px;
-  background: linear-gradient(#104a7a, #1f9bc7 38%, #9cc3bd 62%, #f8e8d2 77%, #2d7d95 78%, #f4cfa0);
+  background: linear-gradient(#104a7a, #1f9bc7 38%, #9cc3bd 62%, #f8e8d2 77%, #2d7d95 78%, #f8d3d6);
 }
 .vn-head p { text-shadow: 0 1px 10px rgb(8 31 51 / 0.75); }
 .vn-head figcaption { text-shadow: none; }
