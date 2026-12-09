@@ -916,12 +916,3 @@ main:not(:has(.hero)) > :first-child > .scene:first-child { padding-top: calc(86
 .facts, .who { color: var(--peach); }
 
 .hero-copy h1 img { object-fit: contain; }
-
-/* Backgrounds: the deck's own gradients, kept inside the palette */
-.scene-water { background: url('/art/bg-blue.webp') center / 100% 100% no-repeat, #1f9bc7; }
-.scene-letter { background: radial-gradient(60% 70% at 78% 45%, rgb(242 181 68 / 0.26), transparent 70%), radial-gradient(50% 50% at 10% 90%, rgb(239 130 148 / 0.2), transparent 70%), url('/art/bg-blue.webp') center / 100% 100% no-repeat, #1f9bc7; }
-.scene-lake { background: linear-gradient(#a9d6e6, #f8e8d2 40%, #f8e8d2 78%, #fbd9c4); }
-.scene-dusk { background: linear-gradient(#fbd9c4 0%, #8fcde3 24%, #1f9bc7 55%, #104a7a 100%); }
-.scene-market { background: radial-gradient(60% 45% at 78% 62%, rgb(242 181 68 / 0.3), transparent 70%), linear-gradient(#104a7a, #0d3a63 55%, #0a2f52); }
-.scene-night { background: linear-gradient(#0a2f52, #07243d 50%, #0a2f52); }
-.scene-sea { background: linear-gradient(#0a2f52, #104a7a 60%, #07243d); }

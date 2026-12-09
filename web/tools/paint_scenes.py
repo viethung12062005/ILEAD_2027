@@ -8,8 +8,8 @@ import random
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 S = 2  # supersampling
-IVORY, PEACH, CORAL, GOLD, AMBER = "#f8e8d2", "#f6b8b4", "#ef8294", "#f2b544", "#d99a3a"
-TEAL, OCEAN, NIGHT, BRICK, OLIVE = "#1f9bc7", "#104a7a", "#0a2f52", "#c9607a", "#4a8fa8"
+IVORY, PEACH, CORAL, GOLD, AMBER = "#f8e8d2", "#f2b999", "#e8754f", "#f2b544", "#c98a3b"
+TEAL, OCEAN, NIGHT, BRICK, OLIVE = "#1686a3", "#123f65", "#0b2640", "#9c4a38", "#8a7a45"
 
 
 def rgb(c):
