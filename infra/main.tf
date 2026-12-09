@@ -208,6 +208,7 @@ resource "google_cloud_run_v2_service_iam_member" "public" {
 
 # ---------- Budget alert ----------
 resource "google_billing_budget" "this" {
+  provider        = google.quota
   count           = var.budget_usd > 0 ? 1 : 0
   billing_account = var.billing_account
   display_name    = "ilead-monthly"
@@ -225,6 +226,7 @@ resource "google_billing_budget" "this" {
 
 # ---------- Cloudflare: R2 bucket (private) and Pages project ----------
 resource "cloudflare_r2_bucket" "uploads" {
+  count      = var.create_r2_bucket ? 1 : 0
   account_id = var.cloudflare_account_id
   name       = var.r2_bucket_name
   location   = "apac"

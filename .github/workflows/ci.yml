@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    paths: [web/**, backend/**, .github/workflows/ci.yml]
+    paths: [web/**, backend/**, infra/**, .github/workflows/**]
 
 permissions:
   contents: read
@@ -55,3 +55,19 @@ jobs:
         working-directory: backend
       - run: npm test
         working-directory: backend
+
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - run: terraform fmt -check -recursive
+        working-directory: infra
+      - run: terraform init -backend=false -input=false
+        working-directory: infra
+      - run: terraform validate
+        working-directory: infra
+      - run: bash -n deploy.sh
+        working-directory: infra

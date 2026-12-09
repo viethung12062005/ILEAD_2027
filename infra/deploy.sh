@@ -6,6 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
 
+if [ -f secrets.env ]; then . ./secrets.env; fi
 : "${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN}" "${SUPABASE_ACCESS_TOKEN:?set SUPABASE_ACCESS_TOKEN}"
 command -v jq >/dev/null || { echo "install jq first"; exit 1; }
 
@@ -27,8 +28,10 @@ printf 'secrets_from_script = { DATABASE_URL = "%s" }\n' "$DB_URL" > db.auto.tfv
 # Phase 1: project, APIs, registry, secrets, bucket (no backend service yet).
 terraform apply -target=google_artifact_registry_repository.backend -target=google_secret_manager_secret_version.s \
   -target=google_secret_manager_secret_iam_member.runtime -target=cloudflare_r2_bucket.uploads -target=cloudflare_pages_project.web
-REPO="$(terraform output -raw image_repository)"
-PROJECT="$(terraform output -raw image_repository | cut -d/ -f2)"
+# Targeted applies do not refresh outputs, so read the values straight from the configuration.
+PROJECT="$(echo 'var.project_id' | terraform console | tr -d '"')"
+REGION="$(echo 'var.region' | terraform console | tr -d '"')"
+REPO="$REGION-docker.pkg.dev/$PROJECT/ilead/backend"
 TAG="$(git -C "$ROOT" rev-parse --short HEAD)-$(date +%s)"
 IMAGE="$REPO:$TAG"
 

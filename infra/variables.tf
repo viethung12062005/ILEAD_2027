@@ -90,3 +90,9 @@ variable "secrets_from_script" {
   default     = {}
   description = "Filled by deploy.sh (DATABASE_URL). Do not set by hand."
 }
+
+variable "create_r2_bucket" {
+  type        = bool
+  default     = true
+  description = "Set false to reuse an existing R2 bucket named r2_bucket_name."
+}

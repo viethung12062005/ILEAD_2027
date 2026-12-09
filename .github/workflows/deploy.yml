@@ -1,54 +1,134 @@
 name: Deploy
 
-# One button: Actions tab, Deploy, Run workflow. The click is the approval; nothing deploys on its own.
+# One button: Actions > Deploy > Run workflow on main. The click is the approval.
+# Each part is deployed only when its files changed since the last deploy (tags deployed-backend and deployed-web).
 on:
   workflow_dispatch:
     inputs:
-      target:
-        description: What to deploy
-        type: choice
-        default: both
-        options: [both, backend, web]
+      force:
+        description: Deploy even when there are no changes
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-concurrency: deploy
+concurrency:
+  group: deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ilead
+          POSTGRES_PASSWORD: ilead
+          POSTGRES_DB: ilead_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U ilead -d ilead_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
     env:
       PROJECT: ${{ secrets.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION }}
+      PAGES_PROJECT: ${{ vars.PAGES_PROJECT }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: google-github-actions/auth@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect changes
+        id: changes
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          changed() { # $1 tag, rest: paths
+            local tag="$1"; shift
+            [ "$FORCE" = "true" ] && return 0
+            git show-ref --verify --quiet "refs/tags/$tag" || return 0
+            git diff --quiet "refs/tags/$tag" HEAD -- "$@" && return 1
+            return 0
+          }
+          changed deployed-backend backend .github/workflows/deploy.yml && echo "backend=true" >> "$GITHUB_OUTPUT" || echo "backend=false" >> "$GITHUB_OUTPUT"
+          changed deployed-web web .github/workflows/deploy.yml && echo "web=true" >> "$GITHUB_OUTPUT" || echo "web=false" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # ---- backend: test, build image in Cloud Build, roll out on Cloud Run ----
+      - name: Test backend
+        if: steps.changes.outputs.backend == 'true'
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://ilead:ilead@localhost:5433/ilead_test
+        run: |
+          npm ci
+          npm test
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: steps.changes.outputs.backend == 'true' || steps.changes.outputs.web == 'true'
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
-      - uses: google-github-actions/setup-gcloud@v2
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: steps.changes.outputs.backend == 'true' || steps.changes.outputs.web == 'true'
 
       - name: Build and deploy backend
-        if: inputs.target != 'web'
+        if: steps.changes.outputs.backend == 'true'
         run: |
           IMAGE="$REGION-docker.pkg.dev/$PROJECT/ilead/backend:${GITHUB_SHA::8}"
           gcloud builds submit backend --project "$PROJECT" --tag "$IMAGE"
           gcloud run deploy ilead-backend --project "$PROJECT" --region "$REGION" --image "$IMAGE"
 
-      - uses: actions/setup-node@v4
-        if: inputs.target != 'backend'
-        with:
-          node-version: 24
+      - name: Mark backend deployed
+        if: steps.changes.outputs.backend == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git show-ref --verify --quiet refs/tags/deployed-backend; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/deployed-backend" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/deployed-backend -f sha="$GITHUB_SHA"
+          fi
 
-      - name: Build and deploy web
-        if: inputs.target != 'backend'
+      # ---- web: build with the live API address, upload to Cloudflare Pages ----
+      - name: Build web
+        if: steps.changes.outputs.web == 'true'
+        working-directory: web
+        run: |
+          API="$(gcloud run services describe ilead-backend --project "$PROJECT" --region "$REGION" --format 'value(status.url)')"
+          test -n "$API"
+          npm ci
+          VITE_API_URL="$API" npm run build
+      - name: Deploy web to Cloudflare Pages
+        if: steps.changes.outputs.web == 'true'
         working-directory: web
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.172.1 pages deploy dist --project-name="$PAGES_PROJECT" --branch=main
+      - name: Mark web deployed
+        if: steps.changes.outputs.web == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          API="$(gcloud run services describe ilead-backend --project "$PROJECT" --region "$REGION" --format 'value(status.url)')"
-          npm ci
-          VITE_API_URL="$API" npm run build
-          npx --yes wrangler pages deploy dist --project-name "${{ vars.PAGES_PROJECT }}" --branch main
+          if git show-ref --verify --quiet refs/tags/deployed-web; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/deployed-web" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/deployed-web -f sha="$GITHUB_SHA"
+          fi
+
+      - name: Summary
+        run: |
+          echo "backend deployed: ${{ steps.changes.outputs.backend }}, web deployed: ${{ steps.changes.outputs.web }}" >> "$GITHUB_STEP_SUMMARY"

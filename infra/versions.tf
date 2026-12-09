@@ -9,6 +9,13 @@ terraform {
 }
 
 provider "google" {
+  project = var.project_id
+  region  = var.region
+}
+
+# Budgets need a quota project, which only exists after the project is created.
+provider "google" {
+  alias                 = "quota"
   project               = var.project_id
   region                = var.region
   user_project_override = true
