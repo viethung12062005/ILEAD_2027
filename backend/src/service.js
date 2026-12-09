@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { SITE, productById, dealById, packageById } from "./catalog.js";
 import { ts, ms, ORDER_COLS } from "./db.js";
+import { createAdjustments } from "./adjustments.js";
 import { buildTransferContent, normalizeContent, contentMatches } from "./transfer.js";
 import {
   createPayosCheckout,
@@ -1049,6 +1050,7 @@ export function createService({
     await expireStale();
     if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
     const rows = (await db.query(`${SELECT_ORDER} WHERE ${ADMIN_STAGES[stage]} AND payment_method='bank' ORDER BY created_at ASC`)).rows;
+    const counts = await adjustments.adjustmentCounts(rows.map((o) => o.code));
     return Promise.all(rows.map(async (o) => {
       const reg = o.kind === "registration" ? await one(db, "SELECT data_json FROM registrations WHERE order_code=$1", [o.code]) : null;
       const data = reg ? JSON.parse(reg.data_json) : {};
@@ -1056,7 +1058,8 @@ export function createService({
         code: o.code, status: stageOf(o), stage: stageOf(o), proofSubmitted: Boolean(o.has_proof), name: o.name, email: o.email, nation: data.nation || "",
         packageId: o.package_id || null, voucherCode: o.voucher_code || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
-        hostSubmittedAt: o.host_submitted_at || null, confirmedBy: o.confirmed_by || null, note: o.note
+        hostSubmittedAt: o.host_submitted_at || null, cancelledAt: o.cancelled_at || null,
+        adjustments: counts.get(o.code) || { total: 0, active: 0, cancellations: 0 }, confirmedBy: o.confirmed_by || null, note: o.note
       };
     }));
   }
@@ -1105,5 +1108,7 @@ export function createService({
     return Object.fromEntries((await db.query("SELECT deal_id, total - sold AS slots_left FROM deal_slots")).rows.map((r) => [r.deal_id, r.slots_left]));
   }
 
-  return { createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted };
+  const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
+
+  return { ...adjustments, createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted };
 }

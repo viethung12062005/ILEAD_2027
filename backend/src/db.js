@@ -21,7 +21,7 @@ export const ORDER_COLS = [
   `${ms("created_at")} AS created_at`, `${ms("expires_at")} AS expires_at`, `${ms("paid_at")} AS paid_at`,
   "payment_method", "provider", "provider_ref", "provider_currency", "provider_amount", "checkin_token", "poll_token_hash",
   "package_id", "voucher_code", "half_choice", "transfer_content", "match_keys",
-  `${ms("host_submitted_at")} AS host_submitted_at`, "confirmed_by",
+  `${ms("host_submitted_at")} AS host_submitted_at`, "confirmed_by", `${ms("cancelled_at")} AS cancelled_at`, "cancelled_by", `${ms("slots_released_at")} AS slots_released_at`,
   "EXISTS (SELECT 1 FROM order_files f WHERE f.order_code = orders.code AND f.kind = 'payment_proof') AS has_proof"
 ].join(", ");
 

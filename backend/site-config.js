@@ -58,6 +58,18 @@ window.SITE = {
     bankHoldDays: 7
   },
 
+  /* Suggestions for the OC admin page (late fines and cancellations are recorded BY HAND, nothing is charged or refunded automatically).
+     Values come from the fee policy above (IDG fine: idg.lateFineVnd). The OC can override every amount. Times are Vietnam time. */
+  adjustments: {
+    lateFine: { vn: { baseVnd: 500000, merchVnd: 100000 } },
+    cancellation: {
+      /* Tiers: free until the end of the day after the round's last registration day (round.to + 1 day, computed per order);
+         then keepPercent of the paid amount is kept as a fee; after the cutoff 100 percent is kept. The IDG cutoff has no time of day in the policy: end of that day. */
+      keepPercent: 50,
+      cutoff: { vn: "2027-01-20T22:00:00+07:00", idg: "2027-01-03T23:59:59+07:00" }
+    }
+  },
+
   /* Registration calendar (Vietnam delegates). Dates are inclusive, Vietnam time (fee policy, slide 1).
      Which packages each round offers is set per package below (packageDefs[].rounds); the "packages" list of every round
      is generated at the bottom of this file. */

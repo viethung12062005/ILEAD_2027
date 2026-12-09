@@ -222,6 +222,31 @@ export function createApp(opts = {}) {
       requireAdmin(req);
       return { ok: true, order: await svc.markHostSubmitted(m[1]) };
     }],
+    ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/adjustments$/, { limiter: limitAdmin }, async ({ req, m }) => {
+      requireAdmin(req);
+      return { ok: true, ...(await svc.listAdjustmentsForOrder(m[1])) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/adjustments$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, m, body }) => {
+      requireAdmin(req);
+      return { ok: true, ...(await svc.recordAdjustment(m[1], body)) };
+    }],
+    ["GET", /^\/api\/admin\/adjustments$/, { limiter: limitAdmin }, async ({ req, url }) => {
+      requireAdmin(req);
+      const g = (k) => url.searchParams.get(k) || undefined;
+      return { ok: true, adjustments: await svc.listAllAdjustments({ kind: g("kind"), status: g("status"), notified: g("notified") }) };
+    }],
+    ["PATCH", /^\/api\/admin\/adjustments\/([A-Za-z0-9_]+)$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      requireAdmin(req);
+      return { ok: true, adjustment: await svc.updateAdjustment(m[1], body) };
+    }],
+    ["POST", /^\/api\/admin\/adjustments\/([A-Za-z0-9_]+)\/void$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      requireAdmin(req);
+      return { ok: true, adjustment: await svc.voidAdjustment(m[1], body) };
+    }],
+    ["POST", /^\/api\/admin\/adjustments\/([A-Za-z0-9_]+)\/notified$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      requireAdmin(req);
+      return { ok: true, adjustment: await svc.markAdjustmentNotified(m[1], body) };
+    }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files$/, { limiter: limitAdmin }, async ({ req, m }) => {
       requireAdmin(req);
       return { ok: true, files: await uploads.listForAdmin(m[1]) };
