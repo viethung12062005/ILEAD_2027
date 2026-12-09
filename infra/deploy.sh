@@ -6,7 +6,24 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
 
+: "${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN}" "${SUPABASE_ACCESS_TOKEN:?set SUPABASE_ACCESS_TOKEN}"
+command -v jq >/dev/null || { echo "install jq first"; exit 1; }
+
 terraform init -input=false
+# Phase 0: the database. Supabase organisation is read from the API when not set in tfvars.
+if ! grep -q '^supabase_org_id' terraform.tfvars 2>/dev/null; then
+  ORG="$(curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" https://api.supabase.com/v1/organizations | jq -r '.[0].slug // .[0].id')"
+  echo "supabase_org_id = \"$ORG\"" > org.auto.tfvars
+fi
+terraform apply -target=supabase_project.db -target=random_password.db
+REF="$(terraform output -raw supabase_ref)"
+DBPW="$(terraform output -raw db_password)"
+# Cloud Run cannot reach the direct database host (IPv6 only), so use the pooler connection string from the API.
+POOL="$(curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "https://api.supabase.com/v1/projects/$REF/config/database/pooler" \
+  | jq -r '[.[] | select(.pool_mode=="session")][0].connection_string // .[0].connection_string')"
+DB_URL="$(echo "$POOL" | sed -E "s#:\[?YOUR-PASSWORD\]?@#:$DBPW@#")"
+case "$DB_URL" in postgres*://*) ;; *) echo "could not build DATABASE_URL from the Supabase API"; exit 1 ;; esac
+printf 'secrets_from_script = { DATABASE_URL = "%s" }\n' "$DB_URL" > db.auto.tfvars
 # Phase 1: project, APIs, registry, secrets, bucket (no backend service yet).
 terraform apply -target=google_artifact_registry_repository.backend -target=google_secret_manager_secret_version.s \
   -target=google_secret_manager_secret_iam_member.runtime -target=cloudflare_r2_bucket.uploads -target=cloudflare_pages_project.web

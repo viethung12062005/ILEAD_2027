@@ -6,7 +6,6 @@ mail_from             = "ILEAD 2027 <no-reply@yourdomain>"
 # custom_origins      = ["https://ileadvietnam.com"]
 
 secrets = {
-  DATABASE_URL         = "postgres://USER:PASSWORD@HOST:5432/postgres"
   BANK_ACCOUNT_NO      = ""
   BANK_ACCOUNT_NAME    = ""
   R2_ACCESS_KEY_ID     = ""

@@ -31,3 +31,12 @@ output "deployer_key" {
 output "region" {
   value = var.region
 }
+
+output "supabase_ref" {
+  value = supabase_project.db.id
+}
+
+output "db_password" {
+  value     = random_password.db.result
+  sensitive = true
+}

@@ -7,8 +7,8 @@ Stack: Cloudflare Pages (web), Google Cloud Run (backend), Supabase Postgres, Cl
 1. Google Cloud billing account id: `gcloud billing accounts list`.
 2. Cloudflare: account id (dashboard sidebar) and an API token with Account > Cloudflare Pages: Edit and Account > Workers R2 Storage: Edit.
    Also an R2 access key pair (R2 > Manage API tokens > Object Read and Write).
-3. Supabase: create a project (Singapore) and copy the connection string (Project settings > Database > Connection string, URI).
-4. Resend: API key, and a verified sending domain (needed before e-mail works).
+3. Supabase: create an account and a personal access token (Account > Access Tokens). The database itself is created by the script.
+4. Resend: create an account and an API key (the first key can only be made in the dashboard). Sending from your own domain needs a DNS record at the domain registrar; until then e-mails cannot go out.
 
 ## One time: infrastructure and first deploy
 
@@ -17,10 +17,11 @@ cp infra/terraform.tfvars.example infra/terraform.tfvars   # fill it in
 gcloud auth login && gcloud auth application-default login
 gh auth login
 export CLOUDFLARE_API_TOKEN=...      # the token from step 2
+export SUPABASE_ACCESS_TOKEN=...     # the token from step 3   (jq must be installed)
 ./infra/deploy.sh
 ```
 
-It creates the Google project, registry, secrets, service account, budget alert, R2 bucket and Pages project, builds and deploys the
+It creates the Supabase database (free plan, Singapore), the Google project, registry, secrets, service account, budget alert, R2 bucket and Pages project, builds and deploys the
 backend and the web, and stores what the button needs in the GitHub repository secrets. Read the Terraform plan and type `yes`.
 The admin token is generated: `cd infra && terraform output -raw admin_token`.
 

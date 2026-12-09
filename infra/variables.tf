@@ -72,3 +72,21 @@ variable "secrets" {
     ADMIN_TOKEN and WEBHOOK_SECRET are generated when you do not set them.
   EOT
 }
+
+variable "supabase_org_id" {
+  type        = string
+  default     = ""
+  description = "Supabase organization slug. deploy.sh fills it in from the API when empty."
+}
+
+variable "supabase_region" {
+  type    = string
+  default = "ap-southeast-1"
+}
+
+variable "secrets_from_script" {
+  type        = map(string)
+  sensitive   = true
+  default     = {}
+  description = "Filled by deploy.sh (DATABASE_URL). Do not set by hand."
+}

@@ -17,7 +17,7 @@ locals {
     ADMIN_TOKEN    = random_password.admin.result
     WEBHOOK_SECRET = random_password.webhook.result
   }
-  all_secrets = merge(local.generated, { for k, v in var.secrets : k => v if v != "" })
+  all_secrets = merge(local.generated, { for k, v in merge(var.secrets, var.secrets_from_script) : k => v if v != "" })
   secret_keys = nonsensitive(toset(keys(local.all_secrets)))
 }
 
@@ -29,6 +29,19 @@ resource "random_password" "admin" {
 resource "random_password" "webhook" {
   length  = 40
   special = false
+}
+
+# ---------- Supabase Postgres (free plan) ----------
+resource "random_password" "db" {
+  length  = 32
+  special = false
+}
+
+resource "supabase_project" "db" {
+  organization_id   = var.supabase_org_id
+  name              = "ilead-2027"
+  database_password = random_password.db.result
+  region            = var.supabase_region
 }
 
 # ---------- Google Cloud project ----------
