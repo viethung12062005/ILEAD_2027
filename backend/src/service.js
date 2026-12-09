@@ -31,6 +31,8 @@ const REG_FIELDS = [
   "form", "ack_english", "gender_other", "id_number", "function", "expected_role", "agenda_expectation", "tribe_expectation",
   "organizing_expectation", "medical", "room_arrangement", "emergency_contact", "night_expectation", "night_suggestion"
 ];
+/* Answers that describe one person; each extra member of a group carries them (same rules as the lead). */
+const MEMBER_FIELDS = REG_FIELDS.filter((k) => !["package", "voucher_code", "group_code", "form", "half", "vat_invoice", "vat_information", "message"].includes(k));
 
 /* Full registration form (form: "v2", sent by the website): required fields, option lists from SITE.registrationForm.
    The older minimal payload (no "form") is still accepted, so integrations and tests that predate the form keep working. */
@@ -38,7 +40,7 @@ const FORM = SITE.registrationForm || {};
 const expectedRoleList = () => [...(FORM.roles || []), ...(FORM.expectedRoleExtra || [])];
 const normId = (v) => String(v || "").replace(/[\s.-]/g, "").toLowerCase();
 const isSouthEntity = (e) => (FORM.southEntities || []).some((x) => x.toLowerCase() === String(e || "").trim().toLowerCase());
-function validateRegistrationForm(d, pkg, customer) {
+function formErrors(d, pkg, customer) {
   const f = {};
   const req = (k, label) => { if (!String(d[k] ?? "").trim()) f[k] = `${label} is required.`; };
   const oneOf = (k, list, label) => { if (!d[k]) f[k] = `${label} is required.`; else if (!list.includes(d[k])) f[k] = `Choose a valid ${label.toLowerCase()}.`; };
@@ -68,8 +70,16 @@ function validateRegistrationForm(d, pkg, customer) {
   if (pkg.delegateType !== "idg" && (pkg.region === "north" || pkg.region === "south") && d.entity && (pkg.region === "south") !== isSouthEntity(d.entity) && d.entity !== "International entity") {
     f.package = "This package does not match the region of your LC. Choose the package for your region.";
   }
+  return f;
+}
+function validateRegistrationForm(d, pkg, customer, extra = {}) {
+  const f = { ...formErrors(d, pkg, customer), ...extra };
   if (Object.keys(f).length) throw new HttpError(400, "Please correct the highlighted fields.", "validation_failed", f);
 }
+
+/* Group of 3 (one order, one payment): the person who registers is member 1; "members" holds the other two. */
+export const GROUP_SIZE = 3;
+const newGroupCode = () => "GRP" + Array.from(crypto.randomBytes(6), (b) => ALPHABET[b % ALPHABET.length]).join("");
 
 function sanitizeRegistration(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("Invalid registration payload.");
@@ -82,6 +92,17 @@ function sanitizeRegistration(raw) {
   /* Group of 3: the member names, as a list or as one string separated by new lines, commas or semicolons. */
   const gm = Array.isArray(raw.group_members) ? raw.group_members : (typeof raw.group_members === "string" ? raw.group_members.split(/[\n,;]+/) : null);
   if (gm) clean.group_members = gm.filter((x) => typeof x === "string").map((x) => x.replace(/\s+/g, " ").trim().slice(0, 120)).filter(Boolean).slice(0, 10);
+  /* Group of 3 (form v2): the two other members, full details each. Anything but a list of objects is kept as an empty list. */
+  if (Array.isArray(raw.members)) {
+    clean.members = raw.members.slice(0, 5).map((m) => {
+      const o = {};
+      if (m && typeof m === "object") for (const k of MEMBER_FIELDS) {
+        if (m[k] === undefined || m[k] === null) continue;
+        if (typeof m[k] === "boolean") o[k] = m[k]; else if (typeof m[k] === "string" || typeof m[k] === "number") o[k] = String(m[k]).trim().slice(0, 2000);
+      }
+      return o;
+    });
+  }
   return clean;
 }
 
@@ -450,18 +471,23 @@ export function createService({
     if (used >= 3) throw new HttpError(409, "This group already has 3 members.", "group_full");
   }
 
-  async function priceRegistration(data) {
+  /* group = true: a Group of 3 order (form v2). One order for three people: the amount is three times the per-person price
+     (voucher rules apply per person, see README), and the group code is made by the server. */
+  async function priceRegistration(data, { group = false } = {}) {
     const pkg = packageById(data?.package);
     if (!pkg) throw bad("Choose a valid package.");
     assertPackageOpen(pkg);
+    const groupOrder = group && pkg.groupSize === GROUP_SIZE;
     if (pkg.standalone) {
       for (const k of ["tshirt_size", "half", "group_code", "group_members"]) delete data[k];
     }
     if (pkg.halfChoice) {
       if (!SITE.halves.some((h) => h.id === data.half)) throw new HttpError(400, "Choose the first half or the second half.", "half_required");
     } else delete data.half;
-    if (pkg.groupSize) await checkGroup(data);
+    if (groupOrder) { delete data.group_code; delete data.group_members; }
+    else if (pkg.groupSize) await checkGroup(data);
     else { delete data.group_code; delete data.group_members; }
+    if (!groupOrder) delete data.members;
 
     let amount = priceMinorOf(pkg), voucher = null; // minor units
     const code = normVoucher(data.voucher_code);
@@ -472,10 +498,42 @@ export function createService({
       amount = r.priceMinor; voucher = r;
       data.voucher_code = r.code;
     } else delete data.voucher_code;
-    const line = { id: pkg.id, name: pkg.name, price: toMajor(amount, pkg), currency: pkgCurrency(pkg), qty: 1 };
+    const perPerson = amount, qty = groupOrder ? GROUP_SIZE : 1;
+    const line = { id: pkg.id, name: pkg.name, price: toMajor(perPerson, pkg), currency: pkgCurrency(pkg), qty };
     if (voucher) { line.voucher = voucher.code; line.basePrice = toMajor(priceMinorOf(pkg), pkg); }
     if (data.half) line.half = data.half;
-    return { amount, lines: [line], pkg, voucher };
+    return { amount: perPerson * qty, perPerson, lines: [line], pkg, voucher, groupOrder };
+  }
+
+  /* Vouchers never stack: an order carries at most one code. A second, different code (top-level voucherCode next to
+     registration.voucher_code, or several codes in one field) is refused, never summed. Shared by createOrder and quote. */
+  function mergeVoucherInput(body, cleanReg) {
+    const given = [body.voucherCode, cleanReg.voucher_code].filter((x) => x != null && String(x).trim() !== "").map((x) => String(x));
+    if (given.some((x) => /[,;+&/\s]/.test(x.trim())) || new Set(given.map(normVoucher)).size > 1) {
+      throw new HttpError(400, "Only one voucher can be used per order.", "voucher_single");
+    }
+    if (body.voucherCode && !cleanReg.voucher_code) cleanReg.voucher_code = String(body.voucherCode).slice(0, 40);
+  }
+
+  /* Public price quote: the same pricing code as createOrder (priceRegistration), without creating anything or taking a slot.
+     Send the registration the way an order would carry it: { registration: { package, form: "v2", voucher_code, entity, half }, voucherCode }.
+     A Group of 3 is priced as a group only with form "v2" (exactly like the order). */
+  async function quote(body) {
+    const reg = sanitizeRegistration(body?.registration);
+    const p0 = packageById(reg.package);
+    if (!p0) throw bad("Choose a valid package.");
+    const group = reg.form === "v2" && p0.groupSize === GROUP_SIZE;
+    delete reg.form;
+    mergeVoucherInput(body || {}, reg);
+    const r = await priceRegistration(reg, { group });
+    const pkg = r.pkg, base = priceMinorOf(pkg), people = r.groupOrder ? GROUP_SIZE : 1;
+    const v = r.voucher;
+    return {
+      package: pkg.id, name: pkg.name, currency: pkgCurrency(pkg), minorUnit: pkgMinor(pkg), people, group: r.groupOrder,
+      basePerPerson: toMajor(base, pkg), perPerson: toMajor(r.perPerson, pkg), discountPerPerson: toMajor(base - r.perPerson, pkg),
+      amount: toMajor(r.amount, pkg), amountMinor: r.amount, voucher: v ? { code: v.code, label: v.voucher.label || v.code, type: v.type } : null,
+      lines: r.lines
+    };
   }
 
   /* ---------- orders ---------- */
@@ -581,6 +639,16 @@ export function createService({
     return `Pay in VND by transfer:\n${rows}\nTransfer content: ${p.transferContent}`;
   }
 
+  /* The registering person's e-mail and ID number against the members (2 and 3) of other live group orders. */
+  async function assertNotAnotherGroupsMember(q, live, email, idKey) {
+    if (await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND lower(om.email)=$1 LIMIT 1`, [email])) {
+      throw new HttpError(409, "A registration with this e-mail already exists.", "duplicate_email");
+    }
+    if (await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [idKey])) {
+      throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
+    }
+  }
+
   async function createOrder(body) {
     const kind = body?.kind;
     const paymentMethod = String(body?.paymentMethod || "vietqr").toLowerCase();
@@ -598,25 +666,41 @@ export function createService({
     const cleanReg = kind === "registration" ? sanitizeRegistration(body.registration) : null;
     const fullForm = Boolean(cleanReg && cleanReg.form === "v2");
     if (cleanReg) delete cleanReg.form;
+    const p0 = fullForm ? packageById(cleanReg.package) : null;
+    const groupOrder = Boolean(fullForm && p0 && p0.groupSize === GROUP_SIZE);
     if (fullForm) {
-      const p0 = packageById(cleanReg.package);
-      if (p0) validateRegistrationForm(cleanReg, p0, { name, phone: c.phone });
+      let extra = {};
+      if (groupOrder) {
+        const members = cleanReg.members || [];
+        if (members.length !== GROUP_SIZE - 1) {
+          throw new HttpError(400, "A Group of 3 needs the details of all 3 members.", "group_invalid", { members: "Add the other 2 members." });
+        }
+        /* The person who registers confirms consent and the English form for the whole group. */
+        members.forEach((m, i) => {
+          m.consent = cleanReg.consent === true; m.ack_english = cleanReg.ack_english === true; m.package = cleanReg.package;
+          if (!EMAIL_RE.test(normEmail(m.email))) extra[`members.${i + 1}.email`] = "Enter a valid e-mail.";
+          for (const [k, msg] of Object.entries(formErrors(m, p0, { name: m.full_name, phone: m.phone }))) {
+            if (k !== "consent" && k !== "ack_english") extra[`members.${i + 1}.${k}`] = msg;
+          }
+          delete m.package; m.email = normEmail(m.email);
+        });
+        /* The three members must differ, by e-mail and by ID number (same normalisation as the order-wide check). */
+        const keyOf = [email, ...members.map((m) => m.email)], idOf = [cleanReg.id_number, ...members.map((m) => m.id_number)].map(normId);
+        for (let i = 1; i < GROUP_SIZE; i++) {
+          if (keyOf.indexOf(keyOf[i]) !== i && keyOf[i]) extra[`members.${i}.email`] = "Each member needs a different e-mail.";
+          if (idOf[i] && idOf.indexOf(idOf[i]) !== i) extra[`members.${i}.id_number`] = "Each member needs a different ID number.";
+        }
+      }
+      if (p0) validateRegistrationForm(cleanReg, p0, { name, phone: c.phone }, extra);
       cleanReg.form = "v2";
       cleanReg.consent_at = new Date(now()).toISOString();
       cleanReg.full_name = name;
       cleanReg.email = email;
       if (c.phone) cleanReg.phone = String(c.phone).trim().slice(0, 30);
     }
-    /* Vouchers never stack: an order carries at most one code. A second, different code (top-level voucherCode next to
-       registration.voucher_code, or several codes in one field) is refused, never summed. */
-    if (cleanReg) {
-      const given = [body.voucherCode, cleanReg.voucher_code].filter((x) => x != null && String(x).trim() !== "").map((x) => String(x));
-      if (given.some((x) => /[,;+&/\s]/.test(x.trim())) || new Set(given.map(normVoucher)).size > 1) {
-        throw new HttpError(400, "Only one voucher can be used per order.", "voucher_single");
-      }
-      if (body.voucherCode && !cleanReg.voucher_code) cleanReg.voucher_code = String(body.voucherCode).slice(0, 40);
-    }
-    const { amount, lines, pkg, voucher } = kind === "merch" ? priceMerch(body.items) : await priceRegistration(cleanReg);
+    if (cleanReg) mergeVoucherInput(body, cleanReg);
+    const { amount, lines, pkg, voucher } = kind === "merch" ? priceMerch(body.items) : await priceRegistration(cleanReg, { group: groupOrder });
+    if (groupOrder) cleanReg.group_code = newGroupCode();
     const transfer = pkg
       ? buildTransferContent({ pkg, voucherCode: voucher?.code, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation })
       : null;
@@ -685,7 +769,9 @@ export function createService({
         /* Duplicate registrations (same e-mail or same national ID number, ignoring case, spaces, dots and dashes) among live orders.
            Locks are taken in sorted order; the messages never repeat the data. */
         const idKey = normId(cleanReg.id_number);
-        for (const k of [`ilead:reg-email:${email}`, `ilead:reg-id:${idKey}`].sort()) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [k]);
+        const lockKeys = [`ilead:reg-email:${email}`, `ilead:reg-id:${idKey}`];
+        if (groupOrder) for (const m of cleanReg.members) lockKeys.push(`ilead:reg-email:${m.email}`, `ilead:reg-id:${normId(m.id_number)}`);
+        for (const k of [...new Set(lockKeys)].sort()) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [k]);
         const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW')";
         if (await one(q, `SELECT 1 FROM orders o WHERE ${live} AND lower(o.email)=$1 LIMIT 1`, [email])) {
           throw new HttpError(409, "A registration with this e-mail already exists.", "duplicate_email");
@@ -694,6 +780,28 @@ export function createService({
              AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [idKey])) {
           throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
         }
+      }
+      if (groupOrder) {
+        /* Same checks for members 2 and 3, against lead orders and other groups' members. Locks sorted, taken before any read. */
+        const mem = cleanReg.members.map((m, i) => ({ pos: i + 2, email: m.email, idKey: normId(m.id_number) }));
+        const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW')";
+        for (const m of mem) {
+          const fe = `members.${m.pos - 1}.email`, fi = `members.${m.pos - 1}.id_number`;
+          if (await one(q, `SELECT 1 FROM orders o WHERE ${live} AND lower(o.email)=$1 LIMIT 1`, [m.email])
+            || await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND lower(om.email)=$1 LIMIT 1`, [m.email])) {
+            throw new HttpError(409, `Member ${m.pos - 1}: a registration with this e-mail already exists.`, "duplicate_email", { [fe]: "A registration with this e-mail already exists." });
+          }
+          if (await one(q, `SELECT 1 FROM registrations r JOIN orders o ON o.code=r.order_code WHERE ${live}
+               AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [m.idKey])
+            || await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [m.idKey])) {
+            throw new HttpError(409, `Member ${m.pos - 1}: a registration with this ID number already exists.`, "duplicate_id_number", { [fi]: "A registration with this ID number already exists." });
+          }
+        }
+        /* The lead's e-mail / ID against earlier groups' members too. */
+        await assertNotAnotherGroupsMember(q, live, email, normId(cleanReg.id_number));
+      } else if (fullForm && !pkg.standalone) {
+        const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW')";
+        await assertNotAnotherGroupsMember(q, live, email, normId(cleanReg.id_number));
       }
       if (hasDeal || voucher) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:order-email:${email}`]);
       if (transfer) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:transfer-content"]);
@@ -746,6 +854,11 @@ export function createService({
       );
       if (reg) {
         await q.query(`INSERT INTO registrations (order_code,email,data_json,created_at) VALUES ($1,$2,$3,${ts(4)})`, [code, email, JSON.stringify(cleanReg), t]);
+        if (groupOrder) {
+          for (const [i, m] of cleanReg.members.entries()) {
+            await q.query("INSERT INTO order_members (order_code, position, email, id_key) VALUES ($1,$2,$3,$4)", [code, i + 2, m.email, normId(m.id_number)]);
+          }
+        }
       }
       return one(q, `${SELECT_ORDER} WHERE code=$1`, [code]);
     });
@@ -818,6 +931,7 @@ export function createService({
       })),
       halves: SITE.halves.map((h) => ({ id: h.id, name: h.name, dates: h.dates })),
       hold: { idgDays: Number(SITE.idg.bankHoldDays) || 7, domesticDays: Number(SITE.idg.bankHoldDays) || 7 },
+      group: { size: GROUP_SIZE, memberFileKinds: { 2: ["id_front_2", "id_back_2"], 3: ["id_front_3", "id_back_3"] } },
       uploads: { idPhoto: { kinds: ["id_front", "id_back"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
         paymentProof: { maxBytes: 5 * 1024 * 1024, types: ["image/jpeg", "image/png", "image/webp", "application/pdf"] } },
       ...roundsStatus()
@@ -863,18 +977,27 @@ export function createService({
     const where = stage === "all" ? "TRUE" : ADMIN_STAGES[stage];
     const rows = (await db.query(`${SELECT_ORDER} WHERE kind='registration' AND ${where} ORDER BY created_at ASC`)).rows;
     const cols = ["order_code", "stage", "created_at", "paid_at", "host_submitted_at", "package", "voucher", "amount_vnd", "name", "email", "phone", "entity", "nation",
-      "function", "role", "expected_role", "gender", "tshirt_size", "half", "food_preference", "room_arrangement", "facebook", "consent_at"];
+      "function", "role", "expected_role", "gender", "tshirt_size", "half", "food_preference", "room_arrangement", "facebook", "consent_at", "group_code", "member_no"];
     const fullCols = ["date_of_birth", "id_number", "emergency_contact", "medical"];
     const out = [(full ? [...cols, ...fullCols] : cols).join(",")];
+    const iso = (v) => (v == null || v === "" ? "" : new Date(Number(v)).toISOString());
+    const genderOf = (d) => (d.gender === "Other" && d.gender_other ? `Other: ${d.gender_other}` : d.gender);
     for (const o of rows) {
       const d = (await registrationData(o.code)) || {};
-      const gender = d.gender === "Other" && d.gender_other ? `Other: ${d.gender_other}` : d.gender;
-      const iso = (v) => (v == null || v === "" ? "" : new Date(Number(v)).toISOString());
+      const grp = Array.isArray(d.members) && d.members.length > 0;
       const cells = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), iso(o.host_submitted_at), o.package_id, o.voucher_code, o.amount, o.name, o.email, o.phone || d.phone,
-        d.entity, d.nation, d.function || d.role, d.function ? d.role : "", d.expected_role, gender, d.tshirt_size, o.half_choice, d.food_preference, d.room_arrangement,
-        d.social_link, d.consent_at];
+        d.entity, d.nation, d.function || d.role, d.function ? d.role : "", d.expected_role, genderOf(d), d.tshirt_size, o.half_choice, d.food_preference, d.room_arrangement,
+        d.social_link, d.consent_at, d.group_code, grp ? 1 : ""];
       if (full) cells.push(d.date_of_birth, d.id_number, d.emergency_contact, d.medical);
       out.push(cells.map((x) => csvCell(x instanceof Date ? x.toISOString() : x)).join(","));
+      /* A group is one order and one amount: the other members follow as extra rows, with no amount of their own. */
+      if (grp) d.members.forEach((m, i) => {
+        const mc = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), iso(o.host_submitted_at), o.package_id, "", "", m.full_name, m.email, m.phone,
+          m.entity, m.nation, m.function || m.role, m.function ? m.role : "", m.expected_role, genderOf(m), m.tshirt_size, "", m.food_preference, m.room_arrangement,
+          m.social_link, d.consent_at, d.group_code, i + 2];
+        if (full) mc.push(m.date_of_birth, m.id_number, m.emergency_contact, m.medical);
+        out.push(mc.map(csvCell).join(","));
+      });
     }
     return out.join("\r\n") + "\r\n";
   }
@@ -1256,5 +1379,5 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv };
+  return { ...adjustments, createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, quote };
 }

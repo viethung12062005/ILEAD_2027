@@ -180,6 +180,7 @@ export function createApp(opts = {}) {
     ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots(), voucherSlots: await svc.voucherSlots() })],
     ["GET", /^\/api\/rounds$/, { limiter: limitLookup }, async () => ({ ok: true, ...svc.roundsStatus() })],
     ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup }, async () => ({ ok: true, ...svc.registrationConfig() })],
+    ["POST", /^\/api\/quote$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...(await svc.quote(body)) })],
     ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...(await svc.validateVoucher(body)) })],
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, m }) => ({
       ok: true,
@@ -268,7 +269,7 @@ export function createApp(opts = {}) {
       return { ok: true, files: await uploads.listForAdmin(m[1]) };
     }],
     /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the order is yours. kind = id_front | id_back | id_photo | payment_proof. */
-    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/files\/([a-z_]+)$/, { rawBody: MAX_UPLOAD_BYTES, limiter: limitUpload }, async ({ req, m, raw }) => ({
+    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/files\/([a-z0-9_]+)$/, { rawBody: MAX_UPLOAD_BYTES, limiter: limitUpload }, async ({ req, m, raw }) => ({
       ok: true,
       file: await uploads.attach(m[1], req.headers["x-order-token"], m[2], raw, req.headers["content-type"])
     })],

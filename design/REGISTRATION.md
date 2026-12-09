@@ -13,17 +13,17 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 1. Registration Form Notice: must acknowledge the form is filled in English (checkbox, required).
 2. Consent Notice (required): data stored for AIESEC internal use; photos and videos may be used for ILEAD and future AIESEC events.
 3. I. Personal Information (all required unless noted):
-   - Full name (example: Phan Trung Hieu); Date of birth (date picker); Gender (Male, Female, Other + free text; used for room allocation); Phone number; National ID number.
+   - Full name (example: Phan Trung Hieu); Date of birth (date picker); Gender (Male, Female, Other + free text; used for room allocation); Phone number; National ID number (IDG: passport number).
    - National ID card photos, front and back: upload up to 5 files, max 10 MB each, naming rule "[full name] - [LC/OE] - Front/Back".
    - T-shirt size XS, S, M, L, XL, 2XL, 3XL, with the size chart image (weight, height, length, chest, sleeve). The chart is in Vietnamese ("BANG SIZE AO"); re-draw for the site.
    - Email (AIESEC email if you have one; Newbie or Alumni give a personal email); Facebook profile link (delegate group lives on Facebook).
    - LC/OE dropdown: Hanoi, FHN, NEU, Danang, HCMC, FHCMC, HCME, HCMS, Cantho.
    - Function dropdown: YE, iGV, EwA, ER, F&L, iGTa, iGTe, oGTa, oGV, TM, LC/OE President.
    - Role dropdown: MC Team, LC/OE President, LC/OE Vice President, Team Leader, Team Member, EST/AST, Alumni, Newbie (less than 3 months).
-   - Expected role next term (original "Winter 26.27", with a note for graduating members to pick "Outgoing member"): same list plus Outgoing member. CONFIRM the term wording for ILEAD (Jan 2027).
+   - Expected role next term (original "Winter 26.27", with a note for graduating members to pick "Outgoing member"): same list plus Outgoing member. The website uses "Summer 26.27" (confirmed, `expectedTerm` in the config).
    - Package (radio): original Early Bird or OCIP Discount (OCIP only for OCIP team). ILEAD list: Early Bird, Round 1, Group 3, Round 2, Extra Round, OCIP, Full or Half, IDG. Package decides price and region (North vs other regions from LC).
 4. II. Registration (long text, required): why attend; how ILEAD contributes to your success in the next 6 months or future plan; expectations of the ILEAD agenda (sessions, mood, flow, activities); expectations of tribe activities (a tribe is a team of delegates from different local entities; confirm ILEAD keeps tribes).
-5. III. Organizing preference: expectations of ILEAD organizing (venue, transport, process, agenda, OC service); food preference (allergies, dislikes; required); medical conditions (type "N/A" if none; required); room arrangement (stay with my LE members, with other LE members, no preference); emergency contact in the order [name] - [phone] - [relationship]; expectations of Night Activities (required); suggestions for Night Activities (optional).
+5. III. Organizing preference: expectations of ILEAD organizing (venue, transport, process, agenda, OC service; OPTIONAL, decided in the website build: the field is on the Answers step and may stay empty); food preference (allergies, dislikes; required); medical conditions (type "N/A" if none; required); room arrangement (stay with my LE members, with other LE members, no preference); emergency contact in the order [name] - [phone] - [relationship]; expectations of Night Activities (required); suggestions for Night Activities (optional).
 6. IV. Closing: "Do you have anything to say to the OC Team?" (optional, long text) with a friendly mascot or illustration; submit; thank-you page with the payment instructions.
 
 ## Product features the website must build itself
@@ -39,6 +39,7 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 ## Confirmed 2026-12-07 (later)
 - Early Bird and OCIP are NOT separate package pickers with their own slot rules: they are vouchers. The user enters a voucher code; when the slots for that voucher (Early Bird, OCIP) are used up, the code stops working. UI/UX must handle states: valid, applied (price updates), exhausted ("slots are full"), expired, invalid, already used, plus the fallback to the regular round price.
 - Expected-role term: "Summer 26.27".
+- Group of 3 on the website: Vietnam only, one wizard, one order, one payment. The registering person fills in the questions for all three members (member switcher on steps 1 to 3, each with ID photos), each needs their own e-mail and ID number, the server generates the group code, and a voucher applies to each person (per-person discount, order amount = per person x 3).
 - Tribe concept stays.
 
 ## Open questions

@@ -22,12 +22,15 @@ export const KINDS = {
   id_front: ["image/jpeg", "image/png", "application/pdf"],
   id_back: ["image/jpeg", "image/png", "application/pdf"]
 };
+/* Group of 3: the ID card photos of members 2 and 3 (member 1 uses id_front / id_back). */
+for (const n of [2, 3]) for (const side of ["front", "back"]) KINDS[`id_${side}_${n}`] = KINDS.id_front;
 export const LIMITS = {
   id_photo: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
   payment_proof: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
   id_front: { maxBytes: 10 * 1024 * 1024, maxFiles: 5 },
   id_back: { maxBytes: 10 * 1024 * 1024, maxFiles: 5 }
 };
+for (const n of [2, 3]) for (const side of ["front", "back"]) LIMITS[`id_${side}_${n}`] = LIMITS.id_front;
 
 export function detectType(buf) {
   return SIGNATURES.find((s) => s.test(buf)) || null;
@@ -74,13 +77,17 @@ export function createUploads({ db, storage, svc, now }) {
     const rows = (await db.query("SELECT id, kind, object_key, content_type, size_bytes FROM order_files WHERE order_code=$1 ORDER BY created_at, id", [c])).rows;
     const reg = (await db.query("SELECT o.name, r.data_json FROM orders o LEFT JOIN registrations r ON r.order_code=o.code WHERE o.code=$1", [c])).rows[0];
     const data = reg?.data_json ? JSON.parse(reg.data_json) : {};
-    const who = [data.full_name || reg?.name, data.entity || data.nation].filter(Boolean).join(" - ");
+    const leadWho = [data.full_name || reg?.name, data.entity || data.nation].filter(Boolean).join(" - ");
+    const members = Array.isArray(data.members) ? data.members : [];
     const seen = {};
     return Promise.all(rows.map(async (r) => {
       /* Download name by the rule "[full name] - [LC/OE] - Front/Back" (a counter when a side has several files). Built from stored data, never from the upload. */
       let downloadName = null;
-      if (r.kind === "id_front" || r.kind === "id_back") {
-        const side = r.kind === "id_front" ? "Front" : "Back";
+      const km = /^id_(front|back)(?:_([23]))?$/.exec(r.kind);
+      if (km) {
+        const side = km[1] === "front" ? "Front" : "Back";
+        const person = km[2] ? members[Number(km[2]) - 2] : null;
+        const who = km[2] ? [person?.full_name || `Member ${km[2]}`, person?.entity || person?.nation].filter(Boolean).join(" - ") : leadWho;
         const i = (seen[r.kind] = (seen[r.kind] || 0) + 1);
         const ext = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" }[r.content_type] || "bin";
         downloadName = `${[who, side].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim()}${i > 1 ? ` (${i})` : ""}.${ext}`;
