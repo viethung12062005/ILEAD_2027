@@ -1,0 +1,836 @@
+import crypto from "node:crypto";
+import { SITE, productById, dealById, packageById } from "./catalog.js";
+import { tx } from "./db.js";
+import { buildTransferContent, normalizeContent, contentMatches } from "./transfer.js";
+import {
+  createPayosCheckout,
+  createStripeCheckout,
+  staticVietQrPayment,
+  vndToUsdCents
+} from "./payments.js";
+
+export class HttpError extends Error {
+  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
+}
+const bad = (m) => new HttpError(400, m, "bad_request");
+
+const ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // no 0/O/1/I: safe to read out and type
+export const CODE_RE = /ILD[23456789A-HJ-NP-Z]{8}/g;
+const newCode = () => "ILD" + Array.from(crypto.randomBytes(8), (b) => ALPHABET[b % ALPHABET.length]).join("");
+const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const normEmail = (e) => String(e || "").trim().toLowerCase();
+
+const REG_FIELDS = [
+  "consent", "full_name", "date_of_birth", "gender", "phone", "email", "social_link",
+  "entity", "role", "tshirt_size", "package", "why_attend", "contribution",
+  "food_preference", "arrival", "departure", "vat_invoice", "vat_information", "message",
+  "half", "voucher_code", "group_code", "nation"
+];
+
+function sanitizeRegistration(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("Invalid registration payload.");
+  const clean = {};
+  for (const k of REG_FIELDS) {
+    if (raw[k] === undefined || raw[k] === null) continue;
+    if (typeof raw[k] === "boolean") clean[k] = raw[k];
+    else if (typeof raw[k] === "string" || typeof raw[k] === "number") clean[k] = String(raw[k]).trim().slice(0, 2000);
+  }
+  /* Group of 3: the member names, as a list or as one string separated by new lines, commas or semicolons. */
+  const gm = Array.isArray(raw.group_members) ? raw.group_members : (typeof raw.group_members === "string" ? raw.group_members.split(/[\n,;]+/) : null);
+  if (gm) clean.group_members = gm.filter((x) => typeof x === "string").map((x) => x.replace(/\s+/g, " ").trim().slice(0, 120)).filter(Boolean).slice(0, 10);
+  return clean;
+}
+
+export function isProdEnv(env = {}) {
+  return env.NODE_ENV !== "development" && env.NODE_ENV !== "test";
+}
+
+export function createService({
+  db,
+  mailer,
+  secret,
+  env = {},
+  fetchImpl = fetch,
+  now = () => Date.now(),
+  siteUrl = "http://localhost:5170",
+  orderTtlMin = 30,
+  roundsNow = null
+}) {
+  /* Round windows and voucher validity use the server clock only. Non-production overrides (tests): opts.roundsNow,
+     env.ROUNDS_NOW_OVERRIDE or SITE.roundsNowOverride (ISO date-time). */
+  const ruleNow = () => {
+    if (typeof roundsNow === "function") return roundsNow();
+    if (!isProdEnv(env)) {
+      const o = Date.parse(env.ROUNDS_NOW_OVERRIDE || SITE.roundsNowOverride || "");
+      if (Number.isFinite(o)) return o;
+    }
+    return now();
+  };
+  const prod = isProdEnv(env);
+
+  function vietqrProvider() {
+    const forced = String(env.PAYMENT_PROVIDER || "").toLowerCase();
+    if (["payos", "sepay", "mock"].includes(forced)) return forced;
+    if (env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY) return "payos";
+    if (env.SEPAY_API_KEY) return "sepay";
+    return "mock";
+  }
+
+  /* ---------- pricing: always computed on the server ---------- */
+  function priceMerch(items) {
+    if (!Array.isArray(items) || !items.length || items.length > 30) throw bad("Cart is empty or too large.");
+    let amount = 0, deals = 0; const lines = [];
+    for (const it of items) {
+      if (!it || typeof it !== "object") throw bad("Invalid cart item.");
+      const qty = Number(it.qty);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 20) throw bad("Invalid quantity.");
+      const deal = dealById(it.id);
+      if (deal) {
+        if (qty !== 1 || ++deals > 1) throw bad("Only one promotion deal per order.");
+        const t = now();
+        if (t < Date.parse(SITE.promo.startsAt) || t >= Date.parse(SITE.promo.endsAt)) throw new HttpError(409, "The promotion is not running.", "promo_closed");
+        lines.push({ id: deal.id, deal: true, name: deal.name, price: deal.price, qty });
+        amount += deal.price;
+        continue;
+      }
+      const p = productById(it.id);
+      if (!p) throw bad(`Unknown product "${String(it.id).slice(0, 40)}".`);
+      if (p.type === "sizes" && !SITE.sizes.includes(it.size)) throw bad(`Choose a valid size for ${p.name}.`);
+      lines.push({ id: p.id, name: p.name, size: p.type === "sizes" ? it.size : undefined, price: p.price, qty });
+      amount += p.price * qty;
+    }
+    return { amount, lines };
+  }
+  /* ---------- rounds ---------- */
+  function nextOpening(pkg, t) {
+    const future = SITE.rounds.filter((r) => pkg.rounds.includes(r.id) && SITE.dayStart(r.from) > t).sort((a, b) => SITE.dayStart(a.from) - SITE.dayStart(b.from))[0];
+    return future ? ` It opens in ${future.name} (${future.label}).` : " Sales of this package are over.";
+  }
+  function assertPackageOpen(pkg) {
+    if (!SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
+    const t = ruleNow();
+    if (!SITE.packageOnSale(pkg, t)) {
+      throw new HttpError(409, `${pkg.name} is not open for registration today.${nextOpening(pkg, t)}`, "round_closed");
+    }
+  }
+  function roundsStatus() {
+    const t = ruleNow(), open = SITE.registrationOpen ? SITE.openRoundIds(t) : [];
+    return {
+      serverTime: new Date(now()).toISOString(), rulesTime: new Date(t).toISOString(), registrationOpen: !!SITE.registrationOpen,
+      rounds: SITE.rounds.map((r) => ({ id: r.id, name: r.name, from: r.from, to: r.to, label: r.label, open: open.includes(r.id), packages: r.packages })),
+      idgMethods: { bank: !!(SITE.idg.methods || {}).bank, card: false },
+      openPackages: SITE.packages.filter((p) => SITE.registrationOpen && SITE.packageOnSale(p, t)).map((p) => p.id)
+    };
+  }
+
+  /* ---------- currency helpers ----------
+     Orders are stored in minor units of the package currency: VND (minorUnit 1) or USD cents (minorUnit 100, IDG).
+     The API shows price / amount fields in major units (USD 172.5) and always adds the currency; chargeAmount and webhook
+     amounts are minor units (cents) like the payment gateways. IDG is USD-native: no VND rate is ever applied to it. */
+  const pkgCurrency = (pkg) => (pkg && pkg.currency) || "VND";
+  const pkgMinor = (pkg) => (pkg && pkg.minorUnit) || 1;
+  const priceMinorOf = (pkg) => (pkg.priceMinor != null ? pkg.priceMinor : pkg.price);
+  const toMajor = (minor, pkg) => Math.round(minor) / pkgMinor(pkg);
+  const isIdgPkg = (pkg) => !!pkg && pkg.delegateType === "idg";
+  const fmtMoney = (minor, pkg) => pkgCurrency(pkg) === "USD" ? `USD ${toMajor(minor, pkg).toFixed(2)}` : `${minor} VND`;
+
+  /* ---------- vouchers ---------- */
+  const normVoucher = (c) => String(c || "").replace(/\s+/g, "").toUpperCase().slice(0, 40);
+  const voucherNo = (reason, message) => ({ valid: false, reason, message });
+
+  function resolvePackage(id, region) {
+    const def = SITE.packageDefs.find((d) => d.id === id);
+    if (def && region) return packageById(String(region).toLowerCase() === "south" && def.prices.south != null ? id + "-south" : id) || null;
+    return packageById(id) || null;
+  }
+
+  /* Pure check + price. Quota is read here for the answer; createOrder takes the slot atomically. */
+  function evaluateVoucher(rawCode, pkg, delegateType) {
+    const code = normVoucher(rawCode);
+    if (!code) return voucherNo("voucher_missing", "Enter a voucher code.");
+    const v = (SITE.vouchers || []).find((x) => normVoucher(x.code) === code);
+    if (!v) return voucherNo("voucher_unknown", "This voucher code does not exist.");
+    if (!(v.appliesTo || []).includes(pkg.base)) return voucherNo("voucher_not_applicable", `This voucher does not apply to ${pkg.name}.`);
+    const dt = delegateType || pkg.delegateType;
+    if (dt !== pkg.delegateType || (v.delegateTypes && !v.delegateTypes.includes(dt))) {
+      return voucherNo("voucher_wrong_delegate", "This voucher is not valid for this type of delegate.");
+    }
+    if (v.regions && (pkg.region === "north" || pkg.region === "south") && !v.regions.includes(pkg.region)) {
+      return voucherNo("voucher_wrong_region", "This voucher is not valid in your region.");
+    }
+    const t = ruleNow();
+    if (v.validFrom && t < SITE.dayStart(v.validFrom)) return voucherNo("voucher_not_started", `This voucher is valid from ${v.validFrom}.`);
+    if (v.validUntil && t > SITE.dayEnd(v.validUntil)) return voucherNo("voucher_expired", "This voucher has expired.");
+    const row = db.prepare("SELECT quota, used FROM vouchers WHERE code=?").get(normVoucher(v.code));
+    const quota = row ? row.quota : (v.quota ?? null);
+    const used = row ? row.used : 0;
+    if (quota != null && used >= quota) return voucherNo("voucher_exhausted", "All slots of this voucher have been used.");
+    const baseMinor = priceMinorOf(pkg);
+    let price = baseMinor; // minor units of the package currency; a percent discount is rounded to the cent (USD) or the dong (VND)
+    if (v.type === "percent") price = Math.round(baseMinor * (100 - Number(v.percent)) / 100);
+    else if (v.type === "price") price = (v.price?.[pkg.region] ?? v.price?.all ?? baseMinor);
+    else if (v.type !== "unlock") return voucherNo("voucher_misconfigured", "This voucher is not configured correctly.");
+    if (!Number.isSafeInteger(price) || price <= 0) return voucherNo("voucher_misconfigured", "This voucher is not configured correctly.");
+    return {
+      valid: true, voucher: v, code: normVoucher(v.code), type: v.type, percent: v.type === "percent" ? Number(v.percent) : undefined,
+      priceMinor: price, basePriceMinor: baseMinor, discountMinor: baseMinor - price,
+      basePrice: toMajor(baseMinor, pkg), price: toMajor(price, pkg), discount: toMajor(baseMinor - price, pkg),
+      currency: pkgCurrency(pkg), slotsLeft: quota == null ? null : quota - used
+    };
+  }
+
+  function validateVoucher(body) {
+    const pkg = resolvePackage(String(body?.package || ""), body?.region);
+    if (!pkg) throw bad("Choose a valid package.");
+    const r = evaluateVoucher(body?.code, pkg, body?.delegateType ? String(body.delegateType).toLowerCase() : undefined);
+    if (!r.valid) return { valid: false, reason: r.reason, message: r.message, package: pkg.id };
+    return {
+      valid: true, code: r.code, label: r.voucher.label || r.code, type: r.type, percent: r.percent, package: pkg.id,
+      currency: r.currency, minorUnit: pkgMinor(pkg), basePrice: r.basePrice, price: r.price, discount: r.discount,
+      basePriceMinor: r.basePriceMinor, priceMinor: r.priceMinor, discountMinor: r.discountMinor, slotsLeft: r.slotsLeft
+    };
+  }
+
+  function voucherSlots() {
+    const out = {};
+    for (const r of db.prepare("SELECT code, quota, used FROM vouchers").all()) out[r.code] = r.quota == null ? null : Math.max(r.quota - r.used, 0);
+    return out;
+  }
+
+  function checkGroup(cleanReg) {
+    const members = cleanReg.group_members || [];
+    const code = String(cleanReg.group_code || "").toUpperCase().replace(/\s+/g, "");
+    if (members.length) {
+      const distinct = new Set(members.map((m) => normalizeContent(m)));
+      if (members.length !== 3 || distinct.size !== 3) throw new HttpError(400, "A Group of 3 needs exactly 3 different member names.", "group_invalid");
+      return;
+    }
+    if (!code) throw new HttpError(400, "A Group of 3 needs a group code or the names of the 3 members.", "group_required");
+    if (!/^[A-Z0-9]{4,20}$/.test(code)) throw new HttpError(400, "The group code must be 4 to 20 letters or digits.", "group_invalid");
+    cleanReg.group_code = code;
+    const used = db.prepare(
+      `SELECT COUNT(*) AS n FROM registrations r JOIN orders o ON o.code=r.order_code
+       WHERE o.status != 'EXPIRED' AND o.package_id LIKE 'group3%' AND json_extract(r.data_json,'$.group_code')=?`
+    ).get(code).n;
+    if (used >= 3) throw new HttpError(409, "This group already has 3 members.", "group_full");
+  }
+
+  function priceRegistration(data) {
+    const pkg = packageById(data?.package);
+    if (!pkg) throw bad("Choose a valid package.");
+    assertPackageOpen(pkg);
+    if (pkg.standalone) {
+      for (const k of ["tshirt_size", "half", "group_code", "group_members"]) delete data[k];
+    }
+    if (pkg.halfChoice) {
+      if (!SITE.halves.some((h) => h.id === data.half)) throw new HttpError(400, "Choose the first half or the second half.", "half_required");
+    } else delete data.half;
+    if (pkg.groupSize) checkGroup(data);
+    else { delete data.group_code; delete data.group_members; }
+
+    let amount = priceMinorOf(pkg), voucher = null; // minor units
+    const code = normVoucher(data.voucher_code);
+    if (pkg.needsVoucher && !code) throw new HttpError(400, `${pkg.name} needs a voucher code.`, "voucher_required");
+    if (code) {
+      const r = evaluateVoucher(code, pkg);
+      if (!r.valid) throw new HttpError(409, r.message, r.reason);
+      amount = r.priceMinor; voucher = r;
+      data.voucher_code = r.code;
+    } else delete data.voucher_code;
+    const line = { id: pkg.id, name: pkg.name, price: toMajor(amount, pkg), currency: pkgCurrency(pkg), qty: 1 };
+    if (voucher) { line.voucher = voucher.code; line.basePrice = toMajor(priceMinorOf(pkg), pkg); }
+    if (data.half) line.half = data.half;
+    return { amount, lines: [line], pkg, voucher };
+  }
+
+  /* ---------- orders ---------- */
+  function releaseOrder(code) {
+    tx(db, () => {
+      const o = db.prepare("SELECT code, status, items_json, voucher_code FROM orders WHERE code=?").get(code);
+      if (!o || o.status !== "PENDING") return;
+      db.prepare("UPDATE orders SET status='EXPIRED', note='Payment gateway initialization failed.' WHERE code=?").run(code);
+      releaseHolds(o);
+    });
+  }
+
+  /* Give back the promo slot and the voucher slot held by an order. Call inside a transaction. */
+  function releaseHolds(o) {
+    for (const l of JSON.parse(o.items_json)) {
+      if (l.deal) db.prepare("UPDATE deal_slots SET sold = MAX(sold-1,0) WHERE deal_id=?").run(l.id);
+    }
+    if (o.voucher_code) db.prepare("UPDATE vouchers SET used = MAX(used-1,0) WHERE code=?").run(o.voucher_code);
+  }
+
+  function expireStale() {
+    const t = now();
+    tx(db, () => {
+      const stale = db.prepare("SELECT code, items_json, voucher_code FROM orders WHERE status='PENDING' AND expires_at < ?").all(t);
+      for (const o of stale) {
+        db.prepare("UPDATE orders SET status='EXPIRED' WHERE code=?").run(o.code);
+        releaseHolds(o);
+      }
+    });
+  }
+
+  const stageOf = (o) => (o.status === "PENDING" && o.payment_method === "bank" ? "awaiting_confirmation" : String(o.status).toLowerCase());
+  const orderPkg = (o) => (o.package_id ? packageById(o.package_id) : null);
+  const publicOrder = (o, { includeCheckIn = false } = {}) => ({
+    code: o.code,
+    kind: o.kind,
+    name: o.name,
+    email: o.email,
+    items: JSON.parse(o.items_json),
+    amount: toMajor(o.amount, orderPkg(o)),
+    amountMinor: o.amount,
+    orderCurrency: pkgCurrency(orderPkg(o)),
+    packageId: o.package_id || null,
+    voucherCode: o.voucher_code || null,
+    half: o.half_choice || null,
+    transferContent: (o.payment_method === "card" || o.provider === "payos") ? null : (o.transfer_content || o.code),
+    paymentMethod: o.payment_method || "vietqr",
+    provider: o.provider || "mock",
+    currency: o.provider_currency || "vnd",
+    chargeAmount: o.provider_amount ?? o.amount,
+    status: o.status,
+    awaitingConfirmation: o.status === "PENDING" && o.payment_method === "bank",
+    stage: stageOf(o),
+    note: o.note,
+    createdAt: o.created_at,
+    paidAt: o.paid_at,
+    expiresAt: o.expires_at,
+    checkIn: (includeCheckIn && o.kind === "registration" && o.status === "PAID" && o.checkin_token)
+      ? { code: o.code, qrPayload: `ILEAD27:${o.code}:${o.checkin_token}` }
+      : null
+  });
+
+  /* IDG transfer block (USD, to a personal VISA account). The exchange fee is information, not part of the price.
+     Empty account values (not yet filled in config) switch detailsByEmail on: the order is still created. */
+  function idgBankPayment(order) {
+    const a = SITE.idg.account || {}, fee = Number(SITE.idg.exchangeFeeUsd) || 0;
+    const detailsByEmail = !a.accountNo && !a.cardNumber;
+    return {
+      provider: order.provider, method: "bank", currency: "usd", chargeAmount: order.provider_amount, amount: order.amount / 100,
+      beneficiary: a.beneficiary || "", accountName: a.beneficiary || "", bank: a.bank || "", swift: a.swift || "",
+      accountNo: a.accountNo || "", cardNumber: a.cardNumber || "", cardHolder: a.cardHolder || "", reference: a.reference || "",
+      detailsByEmail,
+      message: detailsByEmail ? "Payment details will be sent by e-mail." : "",
+      transferContent: order.transfer_content || order.code, orderCode: order.code, qrCode: null, qrUrl: null, checkoutUrl: null,
+      exchangeFeeUsd: fee, totalWithExchangeFeeUsd: order.amount / 100 + fee,
+      feeNote: "Bank-wire fees are paid by the sender. The exchange fee is shown for information.",
+      holdDays: Number(SITE.idg.bankHoldDays) || 7, expiresAt: order.expires_at
+    };
+  }
+  function bankMailLine(p) {
+    const fee = `Exchange fee USD ${p.exchangeFeeUsd} is for information; bank-wire fees are paid by the sender.`;
+    if (p.detailsByEmail) return `Payment details will be sent by e-mail. Transfer content: ${p.transferContent}\n${fee}`;
+    const rows = [["Beneficiary", p.beneficiary], ["Bank", p.bank], ["SWIFT", p.swift], ["Account", p.accountNo], ["VISA card", p.cardNumber], ["Card holder", p.cardHolder], ["Reference", p.reference]]
+      .filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n");
+    return `Pay in USD by transfer:\n${rows}\nTransfer content: ${p.transferContent}\n${fee}`;
+  }
+
+  async function createOrder(body) {
+    const kind = body?.kind;
+    const paymentMethod = String(body?.paymentMethod || "vietqr").toLowerCase();
+    if (!["vietqr", "card", "bank"].includes(paymentMethod)) throw bad("Invalid payment method.");
+    const c = body?.customer || {};
+    const email = normEmail(c.email), name = String(c.name || "").trim().slice(0, 120);
+    if (!EMAIL_RE.test(email)) throw bad("A valid e-mail is required.");
+    if (!name) throw bad("Name is required.");
+    if (!["merch", "registration"].includes(kind)) throw bad("Unknown order kind.");
+    if (kind === "registration" && !SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
+
+    expireStale();
+    const cleanReg = kind === "registration" ? sanitizeRegistration(body.registration) : null;
+    if (cleanReg && body.voucherCode && !cleanReg.voucher_code) cleanReg.voucher_code = String(body.voucherCode).slice(0, 40);
+    const { amount, lines, pkg, voucher } = kind === "merch" ? priceMerch(body.items) : priceRegistration(cleanReg);
+    const transfer = pkg
+      ? buildTransferContent({ pkg, voucherCode: voucher?.code, name, lc: cleanReg.entity, fn: cleanReg.role, nation: cleanReg.nation })
+      : null;
+
+    let provider, providerCurrency, providerAmount, initProviderRef = null;
+    const hasPayos = Boolean(env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY);
+    const hasSepay = Boolean(env.SEPAY_API_KEY);
+    const hasStripe = Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
+
+    const idg = isIdgPkg(pkg);
+    if (!idg && paymentMethod === "bank") throw new HttpError(409, "Bank transfer in USD is only for international delegates.", "bank_idg_only");
+    const idgMethods = SITE.idg.methods || {};
+    if (idg) {
+      /* IDG is USD-native: no VND conversion. IDG pays by transfer to a personal VISA account ("bank"): the order waits for a
+         manual confirmation. The Stripe card path stays in the code but is off unless SITE.idg.methods.card is switched on. */
+      if (paymentMethod === "bank") {
+        if (!idgMethods.bank) throw new HttpError(409, "Bank transfer is not available.", "idg_bank_off");
+        provider = "manual";
+      } else if (paymentMethod === "vietqr") {
+        provider = vietqrProvider();
+        if (prod || provider !== "mock") throw new HttpError(409, "International delegates pay by transfer in USD (paymentMethod \"bank\").", "idg_bank_only");
+      } else {
+        if (!idgMethods.card) throw new HttpError(409, "International delegates pay by transfer in USD (paymentMethod \"bank\").", "idg_bank_only");
+        if (prod && !hasStripe) throw new HttpError(503, "International card payment is not configured.", "card_unconfigured");
+        provider = hasStripe ? "stripe" : "mock";
+      }
+      providerCurrency = "usd";
+      providerAmount = amount;
+    } else if (paymentMethod === "vietqr") {
+      provider = vietqrProvider();
+      if (prod && provider === "mock") throw new HttpError(503, "VietQR payment gateway is not configured.", "gateway_unconfigured");
+      if (prod && provider === "payos" && !hasPayos) throw new HttpError(503, "payOS credentials are incomplete.", "gateway_unconfigured");
+      if (prod && provider === "sepay" && !hasSepay) throw new HttpError(503, "SePay credentials are incomplete.", "gateway_unconfigured");
+      providerCurrency = "vnd";
+      providerAmount = amount;
+      if (provider === "payos" && hasPayos) {
+        initProviderRef = String(Math.floor(now() / 1000) * 100000 + crypto.randomInt(10000, 99999));
+      }
+    } else {
+      if (prod && !hasStripe) throw new HttpError(503, "International card payment is not configured.", "card_unconfigured");
+      provider = hasStripe ? "stripe" : "mock";
+      providerCurrency = String(env.STRIPE_CURRENCY || "usd").toLowerCase() === "vnd" ? "vnd" : "usd";
+      providerAmount = providerCurrency === "usd" ? vndToUsdCents(amount, env.USD_VND_RATE) : amount;
+    }
+
+    // Stripe requires >= 30 min session TTL (we set 31 min); hold DB order for 35 min so webhooks arrive before expiry.
+    const ttlMin = paymentMethod === "bank" ? Math.round((Number(SITE.idg.bankHoldDays) || 7) * 1440)
+      : paymentMethod === "card" ? Math.max(orderTtlMin, 35) : orderTtlMin;
+    const t = now();
+    const hasDeal = lines.some((l) => l.deal);
+
+    const pollToken = crypto.randomBytes(32).toString("hex");
+    const order = tx(db, () => {
+      if (hasDeal) {
+        // Limit to 1 active PENDING promo order per email to prevent trivial slot exhaustion.
+        const activePromo = db.prepare("SELECT items_json FROM orders WHERE email=? AND status='PENDING'").all(email)
+          .some((row) => JSON.parse(row.items_json).some((l) => l.deal));
+        if (activePromo) throw new HttpError(409, "You already have a pending promotion order. Complete it or wait for it to expire.", "promo_pending");
+        for (const l of lines) if (l.deal) {
+          const r = db.prepare("UPDATE deal_slots SET sold = sold + 1 WHERE deal_id=? AND sold < total").run(l.id);
+          if (!r.changes) throw new HttpError(409, "This deal is sold out.", "sold_out");
+        }
+      }
+      if (voucher) {
+        if (voucher.slotsLeft !== null) {
+          const dup = db.prepare("SELECT 1 FROM orders WHERE email=? AND status='PENDING' AND voucher_code=?").get(email, voucher.code);
+          if (dup) throw new HttpError(409, "You already have a pending order with this voucher. Complete it or wait for it to expire.", "voucher_pending");
+        }
+        // Atomic: the slot is taken only while used < quota, so concurrent orders can never oversell it.
+        const r = db.prepare("UPDATE vouchers SET used = used + 1 WHERE code=? AND (quota IS NULL OR used < quota)").run(voucher.code);
+        if (!r.changes) throw new HttpError(409, "All slots of this voucher have been used.", "voucher_exhausted");
+      }
+      let code; do { code = newCode(); } while (db.prepare("SELECT 1 FROM orders WHERE code=?").get(code));
+      let tc = transfer;
+      if (tc) {
+        // Two pending orders with the same policy content (same name, package) could not be told apart: add the order code to the newer one.
+        const taken = new Set();
+        for (const r of db.prepare("SELECT match_keys FROM orders WHERE status='PENDING' AND match_keys IS NOT NULL").all()) for (const k of JSON.parse(r.match_keys)) taken.add(k);
+        if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
+      }
+      if (initProviderRef) {
+        while (db.prepare("SELECT 1 FROM orders WHERE provider=? AND provider_ref=?").get(provider, initProviderRef)) {
+          initProviderRef = String(Math.floor(now() / 1000) * 100000 + crypto.randomInt(10000, 99999));
+        }
+      }
+      db.prepare(
+        "INSERT INTO orders (code,kind,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash) VALUES (?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?,?)"
+      ).run(code, kind, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, paymentMethod, provider, initProviderRef, providerCurrency, providerAmount, sha(pollToken));
+      if (kind === "registration") {
+        db.prepare("UPDATE orders SET package_id=?, voucher_code=?, half_choice=?, transfer_content=?, match_keys=? WHERE code=?")
+          .run(pkg.id, voucher?.code ?? null, cleanReg.half ?? null, tc ? tc.content : null, tc ? JSON.stringify(tc.keys) : null, code);
+        db.prepare("INSERT INTO registrations (order_code,email,data_json,created_at) VALUES (?,?,?,?)").run(code, email, JSON.stringify(cleanReg), t);
+      }
+      return db.prepare("SELECT * FROM orders WHERE code=?").get(code);
+    });
+
+    let pay;
+    try {
+      if (idg && (paymentMethod === "vietqr" || paymentMethod === "bank")) {
+        pay = idgBankPayment(order);
+      } else if (paymentMethod === "vietqr") {
+        if (provider === "payos" && hasPayos) {
+          pay = await createPayosCheckout(order, env, fetchImpl);
+        } else {
+          pay = staticVietQrPayment(order, provider, env);
+        }
+      } else if (provider === "stripe") {
+        pay = await createStripeCheckout(order, env, now(), fetchImpl);
+        db.prepare("UPDATE orders SET provider_ref=? WHERE code=?").run(pay.sessionId, order.code);
+      } else {
+        pay = {
+          provider: "mock",
+          method: "card",
+          currency: providerCurrency,
+          chargeAmount: providerAmount,
+          amount: order.amount,
+          transferContent: order.code,
+          orderCode: order.code,
+          checkoutUrl: null,
+          expiresAt: order.expires_at
+        };
+      }
+    } catch (err) {
+      releaseOrder(order.code);
+      console.error("[gateway_error]", err?.message || err);
+      throw new HttpError(502, "Could not create payment session. Please try again.", "gateway_error");
+    }
+
+    pay.orderCurrency = pkgCurrency(pkg);
+    if (pkg) pay.amount = toMajor(order.amount, pkg);
+    if (idg) pay.exchangeFeeUsd = Number(SITE.idg.exchangeFeeUsd) || 0; // informational for a USD bank transfer; never added to the card price
+    const updated = db.prepare("SELECT * FROM orders WHERE code=?").get(order.code);
+    const payLine = paymentMethod === "card"
+      ? (pay.checkoutUrl ? `Complete payment by Card / Link: ${pay.checkoutUrl}` : `Order ${order.code} (card demo mode).`)
+      : (idg && paymentMethod === "bank" ? bankMailLine(pay) : `Transfer to ${pay.bank} ${pay.accountNo} (${pay.accountName}) with this exact content: ${pay.transferContent}`);
+    try {
+      await mailer.send({
+        to: email,
+        subject: `Your ILEAD 2027 order ${order.code}`,
+        text: `Hi ${name},\n\nOrder ${order.code}: ${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`}.${idg && Number(SITE.idg.exchangeFeeUsd) ? ` A USD bank transfer adds USD ${SITE.idg.exchangeFeeUsd} exchange fee (not charged on card).` : ""}\n${payLine}\n${paymentMethod === "bank" ? `This order is held for ${SITE.idg.bankHoldDays || 7} days and is confirmed by our team once your transfer is received. Bank-wire fees are paid by the sender.` : `This order is held for ${ttlMin} minutes and will be confirmed automatically once paid.`}\nTrack it: ${siteUrl}/#orders\n`
+      });
+    } catch (mailErr) {
+      console.error("[mail_error]", mailErr?.message || mailErr);
+    }
+    return { order: publicOrder(updated), payment: pay, pollToken };
+  }
+
+  function lookupOrder(code, email) {
+    expireStale();
+    const o = db.prepare("SELECT * FROM orders WHERE code=?").get(String(code || "").toUpperCase());
+    // same answer for "missing" and "wrong e-mail": no way to probe which codes exist
+    if (!o || o.email !== normEmail(email)) throw new HttpError(404, "Order not found.", "not_found");
+    // Unauthenticated lookup intentionally omits checkIn QR payload (delivered via /api/me & confirmation e-mail).
+    return publicOrder(o, { includeCheckIn: false });
+  }
+
+  function orderByPollToken(code, pollToken) {
+    expireStale();
+    const tok = String(pollToken || "");
+    if (!/^[0-9a-f]{64}$/i.test(tok)) throw new HttpError(404, "Order not found.", "not_found");
+    const o = db.prepare("SELECT * FROM orders WHERE code=?").get(String(code || "").toUpperCase());
+    if (!o || !o.poll_token_hash) throw new HttpError(404, "Order not found.", "not_found");
+    const want = Buffer.from(o.poll_token_hash, "hex");
+    const got = Buffer.from(sha(tok), "hex");
+    if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) throw new HttpError(404, "Order not found.", "not_found");
+    return o;
+  }
+
+  /* Customer cancels a still unpaid order: it expires at once and its voucher / promo slot is given back. */
+  function cancelOrder(code, pollToken) {
+    const o0 = orderByPollToken(code, pollToken);
+    tx(db, () => {
+      const o = db.prepare("SELECT code, status, items_json, voucher_code FROM orders WHERE code=?").get(o0.code);
+      if (o.status !== "PENDING") throw new HttpError(409, "Only an unpaid order can be cancelled.", "not_cancellable");
+      db.prepare("UPDATE orders SET status='EXPIRED', note='Cancelled by the customer.' WHERE code=?").run(o.code);
+      releaseHolds(o);
+    });
+    return pollOrderStatus(code, pollToken);
+  }
+
+  function pollOrderStatus(code, pollToken) {
+    const o = orderByPollToken(code, pollToken);
+    // Minimal non-PII status payload for checkout live polling.
+    return {
+      code: o.code,
+      status: o.status,
+      awaitingConfirmation: o.status === "PENDING" && o.payment_method === "bank",
+      stage: stageOf(o),
+      amount: toMajor(o.amount, orderPkg(o)),
+      amountMinor: o.amount,
+      orderCurrency: pkgCurrency(orderPkg(o)),
+      currency: o.provider_currency || "vnd",
+      chargeAmount: o.provider_amount ?? o.amount,
+      note: o.note,
+      paidAt: o.paid_at,
+      expiresAt: o.expires_at
+    };
+  }
+
+  /* ---------- payment webhook ---------- */
+  function verifySignature(rawBody, signature) {
+    if (!secret || typeof signature !== "string" || signature.length !== 64 || !/^[0-9a-f]+$/i.test(signature)) return false;
+    const want = crypto.createHmac("sha256", secret).update(rawBody).digest();
+    const got = Buffer.from(signature, "hex");
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
+  const sign = (rawBody) => crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+
+  /* Matches a bank transfer that carries no order code by the normalized policy content stored with each order
+     (SITE.transfer formats). Same provider and payment method only. Pass 1 wants the exact amount, pass 2 any amount
+     (the normal amount check then sends it to REVIEW). The longest matching key wins, so "... NGUYEN VAN AN" is not
+     taken for "... NGUYEN VAN A". Several equally good orders = ambiguous = no match, a person decides. */
+  function matchByContent(provider, memoNorm, amount) {
+    if (!memoNorm) return { order: null };
+    const pick = (rows, requireAmount) => {
+      const scored = [];
+      for (const r of rows) {
+        if (requireAmount && (r.provider_amount ?? r.amount) !== amount) continue;
+        let best = 0;
+        for (const k of JSON.parse(r.match_keys)) {
+          if (contentMatches(memoNorm, k)) best = Math.max(best, memoNorm.includes(k) ? k.length : k.length - 1000);
+        }
+        if (best !== 0) scored.push({ r, best });
+      }
+      if (!scored.length) return { order: null };
+      const top = Math.max(...scored.map((x) => x.best));
+      const tops = scored.filter((x) => x.best === top);
+      return tops.length === 1 ? { order: tops[0].r } : { order: null, ambiguous: true };
+    };
+    const q = (status) => db.prepare(
+      `SELECT * FROM orders WHERE match_keys IS NOT NULL AND payment_method='vietqr' AND provider=? AND status ${status}`
+    ).all(provider);
+    const pending = q("= 'PENDING'");
+    let r = pick(pending, true);
+    if (r.order || r.ambiguous) return r;
+    r = pick(pending, false);
+    if (r.order || r.ambiguous) return r;
+    return pick(q("!= 'PENDING'"), false);
+  }
+
+  /* Provider-neutral transaction: { txnId, amount, content, providerRef?, currency? }.
+     Enforces strict provider binding and provider_ref-first matching. */
+  async function applyPayment(provider, txn) {
+    expireStale();
+    const txnId = String(txn.txnId || "").slice(0, 100), amount = Number(txn.amount);
+    if (!txnId || !Number.isSafeInteger(amount) || amount <= 0) throw bad("Invalid transaction.");
+    const content = String(txn.content || "").toUpperCase().replace(/[\s\-_.]/g, "");
+    const codes = [...new Set(content.match(CODE_RE) || [])];
+    const code = codes.length === 1 ? codes[0] : null;
+    const ambiguousCodes = codes.length > 1;
+    const memoNorm = normalizeContent(txn.content);
+    const providerRef = txn.providerRef ? String(txn.providerRef).slice(0, 120) : null;
+    const paidCurrency = txn.currency ? String(txn.currency).toLowerCase() : null;
+
+    const outcome = tx(db, () => {
+      if (db.prepare("SELECT 1 FROM payments WHERE provider=? AND txn_id=?").get(provider, txnId)) return { duplicate: true };
+
+      // 1. Match by (provider, provider_ref) FIRST whenever providerRef is present (payOS, Stripe).
+      const byRef = providerRef
+        ? db.prepare("SELECT * FROM orders WHERE provider=? AND provider_ref=?").get(provider, providerRef)
+        : null;
+      const byCode = code ? db.prepare("SELECT * FROM orders WHERE code=?").get(code) : null;
+
+      let o = null;
+      let result = null;
+      let note = null;
+      let mutateOrder = true;
+      let matchedBy = "code";
+
+      if (byRef) {
+        o = byRef;
+        if (byCode && byCode.code !== byRef.code) {
+          result = "CONTENT_MISMATCH";
+          note = `Gateway reference matched ${byRef.code} but transfer content named ${byCode.code}; manual review required.`;
+        }
+      } else if (provider === "stripe") {
+        // Stripe MUST match a known Stripe session (provider_ref); never settle from arbitrary client_reference_id alone.
+        result = "UNMATCHED";
+        mutateOrder = false;
+      } else if (ambiguousCodes) {
+        result = "UNMATCHED";
+        mutateOrder = false;
+      } else if (byCode) {
+        if (byCode.provider && byCode.provider !== provider) {
+          // Cross-provider transfer: record in payments table without mutating the victim's order!
+          result = "PROVIDER_MISMATCH";
+          mutateOrder = false;
+        } else if (byCode.provider_ref && providerRef && byCode.provider_ref !== providerRef) {
+          result = "REF_MISMATCH";
+          mutateOrder = false;
+        } else {
+          o = byCode;
+        }
+      } else {
+        // 3. No order code in the memo: match by the policy transfer content (+ amount), see matchByContent.
+        const hit = matchByContent(provider, memoNorm, amount);
+        if (hit.order) {
+          o = hit.order;
+          matchedBy = "content";
+        } else {
+          result = "UNMATCHED";
+          mutateOrder = false;
+          if (hit.ambiguous) note = "Transfer content matches several orders; manual review required.";
+        }
+      }
+
+      if (!result && o) {
+        const expectedCurrency = (o.provider_currency || "vnd").toLowerCase();
+        const expectedAmount = o.provider_amount ?? o.amount;
+        if (o.status === "PAID") {
+          result = "DUPLICATE_PAYMENT";
+          note = `Second payment of ${amount} ${paidCurrency || expectedCurrency} received; refund needed.`;
+        } else if (o.status === "EXPIRED") {
+          // Keep status='EXPIRED' so released promo deal_slots can NEVER be bypassed by a second late payment.
+          result = "LATE";
+          note = "Paid after the hold expired; confirm stock, then mark paid or refund.";
+        } else if (o.status === "REVIEW") {
+          // Never auto-settle an order already flagged for manual finance review.
+          result = "REVIEW_PENDING";
+          note = `Additional payment of ${amount} ${paidCurrency || expectedCurrency} received while under review.`;
+        } else if (!paidCurrency && expectedCurrency !== "vnd") {
+          result = "CURRENCY_MISMATCH";
+          note = `Missing payment currency, expected ${expectedCurrency}.`;
+        } else if (paidCurrency && paidCurrency !== expectedCurrency) {
+          result = "CURRENCY_MISMATCH";
+          note = `Received ${paidCurrency}, expected ${expectedCurrency}.`;
+        } else if (amount < expectedAmount) {
+          result = "UNDERPAID";
+          note = `Received ${amount} of ${expectedAmount} (${expectedCurrency}).`;
+        } else if (amount > expectedAmount) {
+          result = "OVERPAID";
+          note = `Received ${amount}, expected ${expectedAmount} (${expectedCurrency}); refund the difference.`;
+        } else {
+          result = "OK";
+        }
+      }
+
+      db.prepare("INSERT INTO payments (provider,txn_id,order_code,amount,content,result,raw_json,received_at) VALUES (?,?,?,?,?,?,?,?)")
+        .run(provider, txnId, o?.code ?? null, amount, String(txn.content || "").slice(0, 300), result, JSON.stringify(txn).slice(0, 4000), now());
+
+      let checkinToken = o?.checkin_token || null;
+      // Fixed-price Stripe orders require exact amount (OVERPAID -> REVIEW); VietQR bank transfers may auto-confirm OVERPAID with refund note.
+      const autoPaid = result === "OK" || (result === "OVERPAID" && provider !== "stripe");
+      if (mutateOrder && o) {
+        const mergedNote = note || o.note || null;
+        if (autoPaid) {
+          if (o.kind === "registration" && !checkinToken) checkinToken = crypto.randomBytes(12).toString("hex");
+          db.prepare("UPDATE orders SET status='PAID', paid_at=?, note=?, checkin_token=? WHERE code=?")
+            .run(now(), mergedNote, checkinToken, o.code);
+        } else if (result === "LATE" || result === "DUPLICATE_PAYMENT" || result === "REVIEW_PENDING") {
+          db.prepare("UPDATE orders SET note=? WHERE code=?").run(mergedNote, o.code);
+        } else {
+          db.prepare("UPDATE orders SET status='REVIEW', note=? WHERE code=?").run(mergedNote, o.code);
+        }
+      }
+      return { result, order: o, checkinToken, autoPaid };
+    });
+
+    if (outcome.duplicate) return { ok: true, duplicate: true };
+    if (outcome.order && outcome.autoPaid) {
+      const qrLine = outcome.checkinToken
+        ? `\nYour personal check-in code: ILEAD27:${outcome.order.code}:${outcome.checkinToken}`
+        : "";
+      try {
+        await mailer.send({
+          to: outcome.order.email,
+          subject: `Payment confirmed for ${outcome.order.code}`,
+          text: `Hi ${outcome.order.name},\n\nWe received your payment for ${outcome.order.code}. Your order is confirmed automatically — no receipt upload needed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
+        });
+      } catch (mailErr) {
+        console.error("[mail_error]", mailErr?.message || mailErr);
+      }
+    }
+    return { ok: true, result: outcome.result };
+  }
+
+  /* ---------- passwordless sign-in ---------- */
+  const attempts = new Map();
+  async function requestLogin(emailRaw) {
+    const email = normEmail(emailRaw);
+    if (!EMAIL_RE.test(email)) throw bad("A valid e-mail is required.");
+    const t = now(), recent = (attempts.get(email) || []).filter((x) => t - x < 600000);
+    if (recent.length >= 5) throw new HttpError(429, "Too many requests. Try again in a few minutes.", "rate_limited");
+    attempts.set(email, [...recent, t]);
+    if (attempts.size > 5000) {
+      for (const [k, v] of attempts) if (!v.some((x) => t - x < 600000)) attempts.delete(k);
+    }
+    const token = crypto.randomBytes(32).toString("hex");
+    db.prepare("INSERT INTO magic_links (token_hash,email,expires_at) VALUES (?,?,?)").run(sha(token), email, t + 15 * 60000);
+    const link = `${siteUrl}/#verify=${token}`;
+    await mailer.send({ to: email, subject: "Your ILEAD 2027 sign-in link", text: `Sign in (valid 15 minutes, one use): ${link}\nIf you did not ask for this, ignore this e-mail.\n` });
+    return { link };
+  }
+  function verifyLogin(token) {
+    const raw = String(token || "");
+    if (!/^[0-9a-f]{64}$/i.test(raw)) throw new HttpError(400, "This sign-in link is invalid or has expired.", "bad_link");
+    const t = now();
+    const session = crypto.randomBytes(32).toString("hex");
+    // Consume magic link AND create session atomically in a single transaction.
+    const row = tx(db, () => {
+      const r = db.prepare("SELECT * FROM magic_links WHERE token_hash=?").get(sha(raw));
+      if (!r || r.used || r.expires_at < t) return null;
+      db.prepare("UPDATE magic_links SET used=1 WHERE token_hash=?").run(r.token_hash);
+      db.prepare("INSERT OR IGNORE INTO users (email,created_at) VALUES (?,?)").run(r.email, t);
+      db.prepare("INSERT INTO sessions (token_hash,email,expires_at) VALUES (?,?,?)").run(sha(session), r.email, t + 30 * 86400000);
+      return r;
+    });
+    if (!row) throw new HttpError(400, "This sign-in link is invalid or has expired.", "bad_link");
+    return { session, email: row.email };
+  }
+  function userFromSession(session) {
+    if (!session || !/^[0-9a-f]{64}$/i.test(session)) return null;
+    const r = db.prepare("SELECT email FROM sessions WHERE token_hash=? AND expires_at > ?").get(sha(session), now());
+    return r?.email ?? null;
+  }
+  function revokeSession(session) {
+    if (!session || !/^[0-9a-f]{64}$/i.test(session)) return false;
+    const r = db.prepare("DELETE FROM sessions WHERE token_hash=?").run(sha(session));
+    return r.changes > 0;
+  }
+  function me(email) {
+    expireStale();
+    const orders = db.prepare("SELECT * FROM orders WHERE email=? ORDER BY created_at DESC").all(email)
+      .map((o) => publicOrder(o, { includeCheckIn: true }));
+    // Prioritize PAID registrations so an attacker's unpaid PENDING/EXPIRED order never shadows a paid registration.
+    const reg = db.prepare(
+      `SELECT r.order_code, r.data_json FROM registrations r
+       JOIN orders o ON o.code=r.order_code
+       WHERE r.email=? AND o.status != 'EXPIRED'
+       ORDER BY CASE WHEN o.package_id='night' THEN 1 ELSE 0 END, CASE o.status WHEN 'PAID' THEN 0 WHEN 'REVIEW' THEN 1 ELSE 2 END, r.created_at DESC
+       LIMIT 1`
+    ).get(email);
+    const paidReg = orders.find((o) => o.kind === "registration" && o.status === "PAID" && o.checkIn);
+    return {
+      email,
+      orders,
+      registration: reg ? { orderCode: reg.order_code, data: JSON.parse(reg.data_json) } : null,
+      checkIn: paidReg ? paidReg.checkIn : null
+    };
+  }
+
+  /* ---------- manual confirmation (IDG bank transfer) ---------- */
+  const ADMIN_STAGES = { awaiting_confirmation: "status='PENDING' AND payment_method='bank'", paid: "status='PAID' AND payment_method='bank'", expired: "status='EXPIRED' AND payment_method='bank'" };
+  function listAdminOrders(stage = "awaiting_confirmation") {
+    expireStale();
+    const where = ADMIN_STAGES[stage];
+    if (!where) throw bad("Unknown status filter.");
+    return db.prepare(`SELECT * FROM orders WHERE ${where} ORDER BY created_at ASC`).all().map((o) => {
+      const reg = o.kind === "registration" ? db.prepare("SELECT data_json FROM registrations WHERE order_code=?").get(o.code) : null;
+      const data = reg ? JSON.parse(reg.data_json) : {};
+      return {
+        code: o.code, status: stageOf(o), name: o.name, email: o.email, nation: data.nation || "", packageId: o.package_id || null,
+        voucherCode: o.voucher_code || null, amount: o.amount / 100, currency: "USD", amountMinor: o.amount,
+        transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at, note: o.note
+      };
+    });
+  }
+
+  async function confirmManual(code) {
+    expireStale();
+    const result = tx(db, () => {
+      const o = db.prepare("SELECT * FROM orders WHERE code=?").get(String(code || "").toUpperCase());
+      if (!o || o.payment_method !== "bank") throw new HttpError(404, "Order not found.", "not_found");
+      if (o.status === "PAID") throw new HttpError(409, "This order is already paid.", "already_paid");
+      if (o.status !== "PENDING") throw new HttpError(409, "This order is no longer pending (expired or under review).", "not_pending");
+      const token = o.kind === "registration" ? crypto.randomBytes(16).toString("hex") : null;
+      db.prepare("UPDATE orders SET status='PAID', paid_at=?, checkin_token=?, note=? WHERE code=?").run(now(), token, "Confirmed manually by an administrator.", o.code);
+      return { o, token };
+    });
+    const { o, token } = result;
+    const qrLine = token ? `\nYour personal check-in code: ILEAD27:${o.code}:${token}` : "";
+    try {
+      await mailer.send({
+        to: o.email,
+        subject: `Payment confirmed for ${o.code}`,
+        text: `Hi ${o.name},\n\nWe received your payment for ${o.code}. Your order is confirmed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
+      });
+    } catch (mailErr) {
+      console.error("[mail_error]", mailErr?.message || mailErr);
+    }
+    return publicOrder(db.prepare("SELECT * FROM orders WHERE code=?").get(o.code));
+  }
+
+  function slots() {
+    expireStale();
+    return Object.fromEntries(db.prepare("SELECT deal_id, total - sold AS left FROM deal_slots").all().map((r) => [r.deal_id, r.left]));
+  }
+
+  return { createOrder, lookupOrder, pollOrderStatus, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual };
+}

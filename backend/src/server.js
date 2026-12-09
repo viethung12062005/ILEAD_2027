@@ -1,0 +1,303 @@
+import http from "node:http";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { openDb } from "./db.js";
+import { createMailer } from "./mail.js";
+import { createService, HttpError, isProdEnv, normEmail } from "./service.js";
+import { SITE } from "./catalog.js";
+import {
+  verifyPayosWebhook,
+  parsePayosWebhook,
+  verifySepayWebhook,
+  parseSepayWebhook,
+  verifyStripeWebhook,
+  parseStripeWebhook,
+  parseUsdVndRate,
+  safeHttpsUrl
+} from "./payments.js";
+
+const MAX_BODY = 256 * 1024;
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+function createRateLimiter(limit, windowMs, now) {
+  const buckets = new Map();
+  return (key) => {
+    const t = now();
+    const prev = (buckets.get(key) || []).filter((x) => t - x < windowMs);
+    if (prev.length >= limit) throw new HttpError(429, "Too many requests. Please try again later.", "rate_limited");
+    buckets.set(key, [...prev, t]);
+    if (buckets.size > 5000) {
+      for (const [k, v] of buckets) if (!v.some((x) => t - x < windowMs)) buckets.delete(k);
+    }
+  };
+}
+
+function validateProductionConfig(env) {
+  const forced = String(env.PAYMENT_PROVIDER || "").toLowerCase();
+  const anyPayos = Boolean(env.PAYOS_CLIENT_ID || env.PAYOS_API_KEY || env.PAYOS_CHECKSUM_KEY || forced === "payos");
+  const fullPayos = Boolean(env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY);
+  if (anyPayos && !fullPayos) {
+    throw new Error("Incomplete payOS configuration: PAYOS_CLIENT_ID, PAYOS_API_KEY, and PAYOS_CHECKSUM_KEY are all required.");
+  }
+  if (forced === "sepay" && !env.SEPAY_API_KEY) {
+    throw new Error("SEPAY_API_KEY is required when PAYMENT_PROVIDER=sepay.");
+  }
+  const anyStripe = Boolean(env.STRIPE_SECRET_KEY || env.STRIPE_WEBHOOK_SECRET);
+  const fullStripe = Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
+  if (anyStripe && !fullStripe) {
+    throw new Error("Incomplete Stripe configuration: both STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are required.");
+  }
+  if (!fullPayos && !env.SEPAY_API_KEY && !fullStripe) {
+    throw new Error("At least one complete real payment gateway (payOS, SePay, or Stripe) must be configured in production.");
+  }
+  if (fullStripe && String(env.STRIPE_CURRENCY || "usd").toLowerCase() === "usd") {
+    parseUsdVndRate(env.USD_VND_RATE);
+  }
+  if (!safeHttpsUrl(env.SITE_URL, false)) {
+    throw new Error("SITE_URL must be a valid https:// URL in production.");
+  }
+  if (!String(env.ALLOWED_ORIGINS || "").trim()) {
+    throw new Error("ALLOWED_ORIGINS must be explicitly set in production.");
+  }
+}
+
+export function createApp(opts = {}) {
+  const env = opts.env ?? process.env;
+  const prod = isProdEnv(env);
+  const isTest = env.NODE_ENV === "test";
+  const now = opts.now ?? (() => Date.now());
+  if (prod) validateProductionConfig(env);
+
+  const secret = env.WEBHOOK_SECRET || (prod ? "" : "dev-webhook-secret");
+  const db = opts.db ?? openDb(env.DB_PATH || path.join(here, "../data/ilead.db"));
+  if (prod && !opts.mailer && (!env.RESEND_API_KEY || !env.MAIL_FROM)) {
+    throw new Error("Production mailer required: set RESEND_API_KEY and MAIL_FROM.");
+  }
+  const mailer = opts.mailer ?? createMailer({
+    file: prod ? null : path.join(here, "../data/outbox.jsonl"),
+    log: !prod && !isTest,
+    resendApiKey: env.RESEND_API_KEY || "",
+    from: env.MAIL_FROM || "",
+    fetchImpl: opts.fetchImpl ?? fetch
+  });
+  const svc = createService({
+    db,
+    roundsNow: opts.roundsNow ?? null,
+    mailer,
+    secret,
+    env,
+    fetchImpl: opts.fetchImpl ?? fetch,
+    now,
+    siteUrl: env.SITE_URL || "http://localhost:5170"
+  });
+  const origins = (env.ALLOWED_ORIGINS || (prod ? "" : "http://localhost:5170,http://127.0.0.1:5170"))
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const trustProxy = String(env.TRUST_PROXY || "").toLowerCase() === "true";
+
+  const limitOrder = createRateLimiter(Number(env.ORDER_RATE_LIMIT || 30), 600000, now);
+  const limitLookup = createRateLimiter(Number(env.LOOKUP_RATE_LIMIT || 120), 600000, now);
+  const limitAuthIp = createRateLimiter(Number(env.AUTH_IP_RATE_LIMIT || 30), 600000, now);
+
+  const clientIp = (req) => {
+    if (trustProxy) {
+      const cf = req.headers["cf-connecting-ip"];
+      if (typeof cf === "string" && cf.trim()) return cf.trim();
+      const xff = req.headers["x-forwarded-for"];
+      if (typeof xff === "string" && xff.trim()) return xff.split(",")[0].trim();
+    }
+    return req.socket?.remoteAddress || "unknown";
+  };
+
+  const requireJsonContentType = (req) => {
+    const ct = String(req.headers["content-type"] || "").toLowerCase();
+    if (!ct.startsWith("application/json")) {
+      throw new HttpError(415, "Content-Type must be application/json.", "unsupported_media_type");
+    }
+  };
+
+  const readBody = (req) => new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    let tooLarge = false;
+    req.on("data", (c) => {
+      n += c.length;
+      if (n > MAX_BODY) {
+        if (!tooLarge) { tooLarge = true; req.pause(); reject(new HttpError(413, "Request too large.")); }
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => { if (!tooLarge) resolve(Buffer.concat(chunks)); });
+    req.on("error", reject);
+  });
+  const json = (res, status, obj) => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(obj));
+  };
+  const parse = (raw) => {
+    try { return JSON.parse(raw.toString("utf8") || "{}"); } catch { throw new HttpError(400, "Body must be JSON."); }
+  };
+  const bearer = (req) => {
+    const m = String(req.headers.authorization || "").match(/^Bearer\s+([0-9a-f]{64})$/i);
+    return m ? m[1] : null;
+  };
+
+  /* Admin endpoints: ADMIN_TOKEN env, constant-time compare (hashed to equal length); disabled (404) while it is unset. */
+  const limitAdmin = createRateLimiter(Number(env.ADMIN_RATE_LIMIT || 60), 600000, now);
+  const adminToken = String(env.ADMIN_TOKEN || "");
+  const sha256 = (v) => crypto.createHash("sha256").update(String(v)).digest();
+  const requireAdmin = (req) => {
+    if (!adminToken) throw new HttpError(404, "Not found.", "not_found");
+    const h = String(req.headers.authorization || "");
+    const given = h.startsWith("Bearer ") ? h.slice(7).trim() : String(req.headers["x-admin-token"] || "");
+    if (!crypto.timingSafeEqual(sha256(given), sha256(adminToken))) throw new HttpError(401, "Invalid admin token.", "unauthorized");
+  };
+
+  /* Route entries: [method, regex, { auth, jsonOnly, limiter }, handler] */
+  const routes = [
+    ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
+    ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: svc.slots(), voucherSlots: svc.voucherSlots() })],
+    ["GET", /^\/api\/rounds$/, { limiter: limitLookup }, async () => ({ ok: true, ...svc.roundsStatus() })],
+    ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...svc.validateVoucher(body) })],
+    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, m }) => ({
+      ok: true,
+      order: svc.cancelOrder(m[1], req.headers["x-order-token"])
+    })],
+    ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitOrder }, async ({ body, user }) => {
+      if (user && body?.customer?.email && normEmail(body.customer.email) !== user) {
+        throw new HttpError(403, "E-mail does not match your account.", "forbidden");
+      }
+      return { ok: true, ...(await svc.createOrder(body)) };
+    }],
+    ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
+      requireAdmin(req);
+      return { ok: true, orders: svc.listAdminOrders(url.searchParams.get("status") || "awaiting_confirmation") };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
+      requireAdmin(req);
+      return { ok: true, order: await svc.confirmManual(m[1]) };
+    }],
+    ["POST", /^\/api\/orders\/lookup$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({
+      ok: true,
+      order: svc.lookupOrder(body?.code, body?.email)
+    })],
+    ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/status$/, { limiter: limitLookup }, async ({ req, m }) => ({
+      ok: true,
+      order: svc.pollOrderStatus(m[1], req.headers["x-order-token"])
+    })],
+    ["GET", /^\/api\/orders\/([A-Za-z0-9]+)$/, { limiter: limitLookup }, async ({ m, url }) => ({
+      ok: true,
+      order: svc.lookupOrder(m[1], url.searchParams.get("email"))
+    })],
+    ["POST", /^\/api\/auth\/request$/, { jsonOnly: true, limiter: limitAuthIp }, async ({ body }) => {
+      const { link } = await svc.requestLogin(body?.email);
+      const exposeDevLink = isTest || (!prod && String(env.ALLOW_DEV_ENDPOINTS || "").toLowerCase() === "true");
+      return { ok: true, ...(exposeDevLink ? { devLink: link } : {}) };
+    }],
+    ["POST", /^\/api\/auth\/verify$/, { jsonOnly: true, limiter: limitAuthIp }, async ({ body }) => ({
+      ok: true,
+      ...svc.verifyLogin(body?.token)
+    })],
+    ["POST", /^\/api\/auth\/logout$/, { jsonOnly: true, limiter: limitAuthIp }, async ({ req }) => ({
+      ok: true,
+      revoked: svc.revokeSession(bearer(req))
+    })],
+    ["GET", /^\/api\/me$/, { auth: true, limiter: limitLookup }, async ({ user }) => {
+      if (!user) throw new HttpError(401, "Sign in required.", "unauthorized");
+      return { ok: true, ...svc.me(user) };
+    }],
+
+    /* ---------- Real payment webhooks (skip Bearer session lookup) ---------- */
+    ["POST", /^\/api\/payments\/webhook\/payos$/, {}, async ({ body }) => {
+      if (!env.PAYOS_CHECKSUM_KEY) throw new HttpError(503, "payOS webhook not configured.", "unconfigured");
+      if (!verifyPayosWebhook(body, env.PAYOS_CHECKSUM_KEY)) throw new HttpError(401, "Bad signature.", "bad_signature");
+      const parsed = parsePayosWebhook(body);
+      if (parsed.invalid) throw new HttpError(400, "Invalid payOS payload.", "bad_request");
+      if (parsed.ping) return { ok: true, ping: true };
+      if (parsed.ignored) return { ok: true, ignored: true };
+      return svc.applyPayment("payos", parsed);
+    }],
+    ["POST", /^\/api\/payments\/webhook\/sepay$/, {}, async ({ req, body }) => {
+      if (!env.SEPAY_API_KEY) throw new HttpError(503, "SePay webhook not configured.", "unconfigured");
+      if (!verifySepayWebhook(req.headers.authorization, env.SEPAY_API_KEY)) throw new HttpError(401, "Bad API key.", "bad_signature");
+      const expectedAccount = String(env.SEPAY_ACCOUNT_NO || SITE.bank.accountNo || "").trim();
+      const parsed = parseSepayWebhook(body, expectedAccount);
+      if (parsed.invalid) throw new HttpError(400, "Invalid SePay payload.", "bad_request");
+      if (parsed.ignored) return { ok: true, success: true, ignored: true };
+      const r = await svc.applyPayment("sepay", parsed);
+      return { ...r, success: true }; // SePay expects { success: true }
+    }],
+    ["POST", /^\/api\/payments\/webhook\/stripe$/, {}, async ({ req, raw, body }) => {
+      if (!env.STRIPE_WEBHOOK_SECRET) throw new HttpError(503, "Stripe webhook not configured.", "unconfigured");
+      if (!verifyStripeWebhook(raw, req.headers["stripe-signature"], env.STRIPE_WEBHOOK_SECRET, now())) {
+        throw new HttpError(401, "Bad signature.", "bad_signature");
+      }
+      const parsed = parseStripeWebhook(body, { requireLivemode: prod });
+      if (parsed.invalid) throw new HttpError(400, "Invalid Stripe event.", "bad_request");
+      if (parsed.ignored) return { ok: true, ignored: true };
+      return svc.applyPayment("stripe", parsed);
+    }]
+  ];
+
+  if (!prod) {
+    routes.push(["POST", /^\/api\/payments\/webhook\/mock$/, {}, async ({ raw, req, body }) => {
+      if (!svc.verifySignature(raw, req.headers["x-signature"])) throw new HttpError(401, "Bad signature.", "bad_signature");
+      return svc.applyPayment("mock", { txnId: body.txnId, amount: body.amount, content: body.content, currency: body.currency });
+    }]);
+    routes.push(["POST", /^\/api\/dev\/simulate-payment$/, { jsonOnly: true }, async ({ body }) => {
+      const o = svc.lookupOrder(body.code, body.email);
+      return svc.applyPayment(o.provider || "mock", {
+        txnId: body.txnId || "SIM" + crypto.randomBytes(5).toString("hex"),
+        amount: body.amount ?? o.chargeAmount,
+        currency: body.currency ?? o.currency,
+        content: `${o.name} chuyen tien ${o.code}`
+      });
+    }]);
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const origin = req.headers.origin;
+    if (origin && origins.includes(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Order-Token, X-Admin-Token");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    }
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    if (prod) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    res.setHeader("Cache-Control", "no-store");
+    if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+    try {
+      const url = new URL(req.url, "http://x");
+      for (const [method, re, optsRoute, handler] of routes) {
+        const m = url.pathname.match(re);
+        if (req.method !== method || !m) continue;
+        // Pre-body checks: enforce Content-Type and rate limit BEFORE buffering body.
+        if (optsRoute.jsonOnly) requireJsonContentType(req);
+        if (optsRoute.limiter) optsRoute.limiter(clientIp(req));
+        const raw = method === "POST" ? await readBody(req) : Buffer.alloc(0);
+        const body = method === "POST" ? parse(raw) : {};
+        const user = optsRoute.auth ? svc.userFromSession(bearer(req)) : null;
+        return json(res, 200, await handler({ req, url, m, raw, body, user }));
+      }
+      json(res, 404, { ok: false, error: "Not found." });
+    } catch (e) {
+      if (e instanceof HttpError) return json(res, e.status, { ok: false, error: e.message, code: e.code });
+      console.error("[error]", e?.message || "internal_error");
+      json(res, 500, { ok: false, error: "Something went wrong." });
+    }
+  });
+  return { server, db, svc, mailer };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT || 8787);
+  const host = process.env.HOST || (isProdEnv(process.env) ? "0.0.0.0" : "127.0.0.1");
+  createApp().server.listen(port, host, () => console.log(`ILEAD backend listening on http://${host}:${port}`));
+}
