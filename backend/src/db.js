@@ -1,93 +1,119 @@
-import { DatabaseSync } from "node:sqlite";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
 import { SITE } from "./catalog.js";
 
-export function openDb(path = ":memory:") {
-  const db = new DatabaseSync(path);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE IF NOT EXISTS users (
-      email TEXT PRIMARY KEY, created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS magic_links (
-      token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-      token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS orders (
-      code TEXT PRIMARY KEY,
-      kind TEXT NOT NULL CHECK (kind IN ('merch','registration')),
-      email TEXT NOT NULL, name TEXT NOT NULL, phone TEXT,
-      items_json TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0),
-      status TEXT NOT NULL CHECK (status IN ('PENDING','PAID','EXPIRED','REVIEW')),
-      note TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, paid_at INTEGER,
-      payment_method TEXT NOT NULL DEFAULT 'vietqr',
-      provider TEXT,
-      provider_ref TEXT,
-      provider_currency TEXT NOT NULL DEFAULT 'vnd',
-      provider_amount INTEGER,
-      checkin_token TEXT,
-      poll_token_hash TEXT
-    );
-    CREATE INDEX IF NOT EXISTS orders_email ON orders(email);
-    CREATE INDEX IF NOT EXISTS orders_status_exp ON orders(status, expires_at);
-    CREATE TABLE IF NOT EXISTS registrations (
-      order_code TEXT PRIMARY KEY REFERENCES orders(code), email TEXT NOT NULL, data_json TEXT NOT NULL, created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS payments (
-      provider TEXT NOT NULL, txn_id TEXT NOT NULL, order_code TEXT, amount INTEGER NOT NULL,
-      content TEXT, result TEXT NOT NULL, raw_json TEXT NOT NULL, received_at INTEGER NOT NULL,
-      PRIMARY KEY (provider, txn_id)
-    );
-    CREATE TABLE IF NOT EXISTS deal_slots (
-      deal_id TEXT PRIMARY KEY, total INTEGER NOT NULL, sold INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS vouchers (
-      code TEXT PRIMARY KEY, quota INTEGER, used INTEGER NOT NULL DEFAULT 0
-    );
-  `);
-  /* Safe migrations for pre-existing local SQLite databases. */
-  const cols = new Set(db.prepare("PRAGMA table_info(orders)").all().map((c) => c.name));
-  if (!cols.has("payment_method")) db.exec("ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'vietqr'");
-  if (!cols.has("provider")) db.exec("ALTER TABLE orders ADD COLUMN provider TEXT");
-  if (!cols.has("provider_ref")) db.exec("ALTER TABLE orders ADD COLUMN provider_ref TEXT");
-  if (!cols.has("provider_currency")) db.exec("ALTER TABLE orders ADD COLUMN provider_currency TEXT NOT NULL DEFAULT 'vnd'");
-  if (!cols.has("provider_amount")) db.exec("ALTER TABLE orders ADD COLUMN provider_amount INTEGER");
-  if (!cols.has("checkin_token")) db.exec("ALTER TABLE orders ADD COLUMN checkin_token TEXT");
-  if (!cols.has("poll_token_hash")) db.exec("ALTER TABLE orders ADD COLUMN poll_token_hash TEXT");
-  if (!cols.has("package_id")) db.exec("ALTER TABLE orders ADD COLUMN package_id TEXT");
-  if (!cols.has("voucher_code")) db.exec("ALTER TABLE orders ADD COLUMN voucher_code TEXT");
-  if (!cols.has("half_choice")) db.exec("ALTER TABLE orders ADD COLUMN half_choice TEXT");
-  if (!cols.has("transfer_content")) db.exec("ALTER TABLE orders ADD COLUMN transfer_content TEXT");
-  if (!cols.has("match_keys")) db.exec("ALTER TABLE orders ADD COLUMN match_keys TEXT");
-  db.exec("CREATE INDEX IF NOT EXISTS orders_status_exp ON orders(status, expires_at)");
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS orders_provider_ref_uniq ON orders(provider, provider_ref) WHERE provider_ref IS NOT NULL");
+/* bigint (OID 20) arrives as a string by default; every bigint in this schema (money in minor units, epoch ms) is a safe integer. */
+pg.types.setTypeParser(20, (v) => Number(v));
 
-  const seed = db.prepare("INSERT OR IGNORE INTO deal_slots (deal_id, total) VALUES (?, ?)");
-  for (const d of SITE.promo.deals) seed.run(d.id, d.slots);
-  /* The config is the source of truth for voucher codes and quotas; the used count lives in the database and is kept. */
-  const vSeed = db.prepare("INSERT OR IGNORE INTO vouchers (code, quota) VALUES (?, ?)");
-  const vSync = db.prepare("UPDATE vouchers SET quota=? WHERE code=?");
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const MIGRATIONS_DIR = path.join(here, "../migrations");
+
+/* Timestamps are timestamptz in the database and epoch milliseconds in the API and the service code (unchanged shapes).
+   ms(col) reads a column as epoch ms; ts(n) turns parameter $n (epoch ms) into a timestamptz. Both are fixed fragments:
+   only the parameter index is interpolated, never a value. */
+export const ms = (col) => `(extract(epoch from ${col}) * 1000)::bigint`;
+export const ts = (n) => `to_timestamp($${Number(n)}::bigint / 1000.0)`;
+
+export const ORDER_COLS = [
+  "code", "kind", "email", "name", "phone", "items_json", "amount", "status", "note",
+  `${ms("created_at")} AS created_at`, `${ms("expires_at")} AS expires_at`, `${ms("paid_at")} AS paid_at`,
+  "payment_method", "provider", "provider_ref", "provider_currency", "provider_amount", "checkin_token", "poll_token_hash",
+  "package_id", "voucher_code", "half_choice", "transfer_content", "match_keys"
+].join(", ");
+
+const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;
+const assertSchema = (s) => { if (!SCHEMA_RE.test(s)) throw new Error(`Invalid schema name "${s}".`); return s; };
+
+/* Applies backend/migrations/NNN_name.sql in name order and records each file in schema_migrations.
+   An advisory lock (per schema) makes it safe to run twice and from two processes at once. Returns the names applied now. */
+export async function runMigrations(pool, dir = MIGRATIONS_DIR) {
+  const files = (await fs.readdir(dir)).filter((f) => /^\d+_.+\.sql$/.test(f)).sort();
+  const client = await pool.connect();
+  try {
+    await client.query("SELECT pg_advisory_lock(hashtext('ilead:migrations:' || current_schema()))");
+    try {
+      await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
+      const done = new Set((await client.query("SELECT name FROM schema_migrations")).rows.map((r) => r.name));
+      const applied = [];
+      for (const f of files) {
+        if (done.has(f)) continue;
+        const sql = await fs.readFile(path.join(dir, f), "utf8");
+        try {
+          await client.query("BEGIN");
+          await client.query(sql);
+          await client.query("INSERT INTO schema_migrations (name) VALUES ($1)", [f]);
+          await client.query("COMMIT");
+        } catch (e) {
+          try { await client.query("ROLLBACK"); } catch {}
+          throw new Error(`Migration ${f} failed: ${e.message}`);
+        }
+        applied.push(f);
+      }
+      return applied;
+    } finally {
+      await client.query("SELECT pg_advisory_unlock(hashtext('ilead:migrations:' || current_schema()))");
+    }
+  } finally {
+    client.release();
+  }
+}
+
+/* The config is the source of truth for deal totals (inserted once) and voucher codes and quotas (synced); the sold / used counts live in the database and are kept. */
+export async function seed(db) {
+  for (const d of SITE.promo.deals) {
+    await db.query("INSERT INTO deal_slots (deal_id, total) VALUES ($1, $2) ON CONFLICT (deal_id) DO NOTHING", [d.id, d.slots]);
+  }
   for (const v of SITE.vouchers || []) {
     const code = String(v.code).trim().toUpperCase();
     const quota = v.quota == null ? null : Number(v.quota);
-    vSeed.run(code, quota);
-    vSync.run(quota, code);
+    await db.query("INSERT INTO vouchers (code, quota) VALUES ($1, $2) ON CONFLICT (code) DO UPDATE SET quota = EXCLUDED.quota", [code, quota]);
   }
+}
+
+/* Pool wrapper. query(text, params) runs one statement; tx(fn) runs fn(client) between BEGIN and COMMIT on one client and
+   rolls back when fn throws. `schema` (tests) pins search_path to its own schema so parallel files never share tables. */
+export function createDb({ connectionString = process.env.DATABASE_URL, schema = null, max = 10 } = {}) {
+  if (!connectionString) throw new Error("DATABASE_URL is required.");
+  if (schema) assertSchema(schema);
+  const pool = new pg.Pool({ connectionString, max, ...(schema ? { options: `-c search_path=${schema}` } : {}) });
+  pool.on("error", (e) => console.error("[db_pool_error]", e?.message || e));
+
+  const db = {
+    pool,
+    schema,
+    query: (text, params) => pool.query(text, params),
+    async tx(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const r = await fn(client);
+        await client.query("COMMIT");
+        return r;
+      } catch (e) {
+        try { await client.query("ROLLBACK"); } catch {}
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+    async migrate() {
+      if (schema) {
+        const c = new pg.Client({ connectionString });
+        await c.connect();
+        try { await c.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`); } finally { await c.end(); }
+      }
+      return runMigrations(pool);
+    },
+    async init() { await db.migrate(); await seed(db); return db; },
+    close: () => pool.end()
+  };
   return db;
 }
 
-/* BEGIN IMMEDIATE ... COMMIT; rolls back safely when fn throws. */
-export function tx(db, fn) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const r = fn();
-    db.exec("COMMIT");
-    return r;
-  } catch (e) {
-    try { db.exec("ROLLBACK"); } catch {}
-    throw e;
-  }
+/* Connects, applies pending migrations and seeds deal slots and vouchers. */
+export async function openDb(opts = {}) {
+  const db = createDb(opts);
+  try { return await db.init(); } catch (e) { await db.close().catch(() => {}); throw e; }
 }

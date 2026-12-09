@@ -1,12 +1,17 @@
 # ILEAD 2027 Backend
 
-Zero-dependency Node service (Node 22.5+, built-in `node:sqlite`). Handles server-priced orders, automatic payment confirmation via real webhooks (no receipt/evidence upload needed), passwordless sign-in, and delegate check-in QR.
+Node service (Node 24+) on PostgreSQL 17 (`pg`). Handles server-priced orders, automatic payment confirmation via real webhooks (no receipt/evidence upload needed), passwordless sign-in, and delegate check-in QR.
 
 ```bash
 cd backend
-npm test          # unit & security tests
-npm run dev       # http://localhost:8787  (data/ilead.db, outbox in data/outbox.jsonl)
+npm ci
+npm run db:up     # Postgres 17 in Docker on 127.0.0.1:5433 (user/password ilead, data in tmpfs)
+npm test          # runs against TEST_DATABASE_URL; each app gets its own throw-away schema
+npm run db:down
+DATABASE_URL=postgres://ilead:ilead@localhost:5433/ilead_test npm run dev   # http://localhost:8787
 ```
+
+Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recorded in `schema_migrations`, and are safe to run twice or from two processes (`pg_advisory_lock`). Add a new numbered file for every schema change; never edit one that has shipped.
 
 ## Supported Payment Gateways
 
@@ -40,7 +45,9 @@ npm run dev       # http://localhost:8787  (data/ilead.db, outbox in data/outbox
 | `PORT` | `8787` | |
 | `ALLOWED_ORIGINS` | `http://localhost:5170,http://127.0.0.1:5170` | CORS allow-list (comma-separated) |
 | `SITE_URL` | `http://localhost:5170` | Used in checkout return URLs and e-mails |
-| `DB_PATH` | `data/ilead.db` | SQLite database path |
+| `DATABASE_URL` | — (required) | Postgres connection string, e.g. `postgres://user:pass@host:5432/ilead` |
+| `TEST_DATABASE_URL` | `postgres://ilead:ilead@localhost:5433/ilead_test` | Used by `npm test` only |
+| `MAIL_OUTBOX_FILE` | — | Optional: append every e-mail as a JSON line (dev/test) |
 | `PAYMENT_PROVIDER` | auto | Optional override: `payos`, `sepay`, or `mock` |
 | `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` | — | Required for live payOS dynamic VietQR & webhook |
 | `SEPAY_API_KEY`, `SEPAY_ACCOUNT_NO` | `19133180497081` | Required for live SePay webhook |

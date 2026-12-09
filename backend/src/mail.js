@@ -1,5 +1,5 @@
-/* Mailer: Resend HTTP API in production (zero dependencies), local outbox.jsonl in dev/test. */
-import fs from "node:fs";
+/* Mailer: Resend HTTP API in production (zero dependencies), optional outbox file (MAIL_OUTBOX_FILE) and console log in dev/test. */
+import fs from "node:fs/promises";
 
 const MAIL_TIMEOUT_MS = 10000;
 
@@ -24,7 +24,7 @@ export function createMailer({ file = null, log = false, resendApiKey = "", from
         if (!res.ok) throw new Error(`Mailer provider failed (${res.status}).`);
         return;
       }
-      if (file) fs.appendFileSync(file, JSON.stringify(rec) + "\n");
+      if (file) await fs.appendFile(file, JSON.stringify(rec) + "\n");
       if (log) console.log(`[mail] to=${msg.to} subject="${msg.subject}"`);
     }
   };

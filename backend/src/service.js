@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { SITE, productById, dealById, packageById } from "./catalog.js";
-import { tx } from "./db.js";
+import { ts, ORDER_COLS } from "./db.js";
 import { buildTransferContent, normalizeContent, contentMatches } from "./transfer.js";
 import {
   createPayosCheckout,
@@ -68,6 +68,10 @@ export function createService({
     return now();
   };
   const prod = isProdEnv(env);
+  const tx = (fn) => db.tx(fn);
+  const SELECT_ORDER = `SELECT ${ORDER_COLS} FROM orders`;
+  /* First row of a statement on the pool or on a transaction client. */
+  const one = async (q, text, params) => (await q.query(text, params)).rows[0];
 
   function vietqrProvider() {
     const forced = String(env.PAYMENT_PROVIDER || "").toLowerCase();
@@ -146,7 +150,7 @@ export function createService({
   }
 
   /* Pure check + price. Quota is read here for the answer; createOrder takes the slot atomically. */
-  function evaluateVoucher(rawCode, pkg, delegateType) {
+  async function evaluateVoucher(rawCode, pkg, delegateType) {
     const code = normVoucher(rawCode);
     if (!code) return voucherNo("voucher_missing", "Enter a voucher code.");
     const v = (SITE.vouchers || []).find((x) => normVoucher(x.code) === code);
@@ -162,7 +166,7 @@ export function createService({
     const t = ruleNow();
     if (v.validFrom && t < SITE.dayStart(v.validFrom)) return voucherNo("voucher_not_started", `This voucher is valid from ${v.validFrom}.`);
     if (v.validUntil && t > SITE.dayEnd(v.validUntil)) return voucherNo("voucher_expired", "This voucher has expired.");
-    const row = db.prepare("SELECT quota, used FROM vouchers WHERE code=?").get(normVoucher(v.code));
+    const row = await one(db, "SELECT quota, used FROM vouchers WHERE code=$1", [normVoucher(v.code)]);
     const quota = row ? row.quota : (v.quota ?? null);
     const used = row ? row.used : 0;
     if (quota != null && used >= quota) return voucherNo("voucher_exhausted", "All slots of this voucher have been used.");
@@ -180,10 +184,10 @@ export function createService({
     };
   }
 
-  function validateVoucher(body) {
+  async function validateVoucher(body) {
     const pkg = resolvePackage(String(body?.package || ""), body?.region);
     if (!pkg) throw bad("Choose a valid package.");
-    const r = evaluateVoucher(body?.code, pkg, body?.delegateType ? String(body.delegateType).toLowerCase() : undefined);
+    const r = await evaluateVoucher(body?.code, pkg, body?.delegateType ? String(body.delegateType).toLowerCase() : undefined);
     if (!r.valid) return { valid: false, reason: r.reason, message: r.message, package: pkg.id };
     return {
       valid: true, code: r.code, label: r.voucher.label || r.code, type: r.type, percent: r.percent, package: pkg.id,
@@ -192,13 +196,13 @@ export function createService({
     };
   }
 
-  function voucherSlots() {
+  async function voucherSlots() {
     const out = {};
-    for (const r of db.prepare("SELECT code, quota, used FROM vouchers").all()) out[r.code] = r.quota == null ? null : Math.max(r.quota - r.used, 0);
+    for (const r of (await db.query("SELECT code, quota, used FROM vouchers")).rows) out[r.code] = r.quota == null ? null : Math.max(r.quota - r.used, 0);
     return out;
   }
 
-  function checkGroup(cleanReg) {
+  async function checkGroup(cleanReg) {
     const members = cleanReg.group_members || [];
     const code = String(cleanReg.group_code || "").toUpperCase().replace(/\s+/g, "");
     if (members.length) {
@@ -209,14 +213,17 @@ export function createService({
     if (!code) throw new HttpError(400, "A Group of 3 needs a group code or the names of the 3 members.", "group_required");
     if (!/^[A-Z0-9]{4,20}$/.test(code)) throw new HttpError(400, "The group code must be 4 to 20 letters or digits.", "group_invalid");
     cleanReg.group_code = code;
-    const used = db.prepare(
-      `SELECT COUNT(*) AS n FROM registrations r JOIN orders o ON o.code=r.order_code
-       WHERE o.status != 'EXPIRED' AND o.package_id LIKE 'group3%' AND json_extract(r.data_json,'$.group_code')=?`
-    ).get(code).n;
+    await assertGroupHasRoom(db, code); // early, cheap refusal; the binding check is repeated inside the order transaction
+  }
+  async function assertGroupHasRoom(q, code) {
+    const used = (await one(q,
+      `SELECT COUNT(*)::int AS n FROM registrations r JOIN orders o ON o.code=r.order_code
+       WHERE o.status <> 'EXPIRED' AND o.package_id LIKE 'group3%' AND (r.data_json::jsonb)->>'group_code' = $1`,
+      [code])).n;
     if (used >= 3) throw new HttpError(409, "This group already has 3 members.", "group_full");
   }
 
-  function priceRegistration(data) {
+  async function priceRegistration(data) {
     const pkg = packageById(data?.package);
     if (!pkg) throw bad("Choose a valid package.");
     assertPackageOpen(pkg);
@@ -226,14 +233,14 @@ export function createService({
     if (pkg.halfChoice) {
       if (!SITE.halves.some((h) => h.id === data.half)) throw new HttpError(400, "Choose the first half or the second half.", "half_required");
     } else delete data.half;
-    if (pkg.groupSize) checkGroup(data);
+    if (pkg.groupSize) await checkGroup(data);
     else { delete data.group_code; delete data.group_members; }
 
     let amount = priceMinorOf(pkg), voucher = null; // minor units
     const code = normVoucher(data.voucher_code);
     if (pkg.needsVoucher && !code) throw new HttpError(400, `${pkg.name} needs a voucher code.`, "voucher_required");
     if (code) {
-      const r = evaluateVoucher(code, pkg);
+      const r = await evaluateVoucher(code, pkg);
       if (!r.valid) throw new HttpError(409, r.message, r.reason);
       amount = r.priceMinor; voucher = r;
       data.voucher_code = r.code;
@@ -245,31 +252,40 @@ export function createService({
   }
 
   /* ---------- orders ---------- */
-  function releaseOrder(code) {
-    tx(db, () => {
-      const o = db.prepare("SELECT code, status, items_json, voucher_code FROM orders WHERE code=?").get(code);
+  async function releaseOrder(code) {
+    await tx(async (q) => {
+      const o = await one(q, "SELECT code, status, items_json, voucher_code FROM orders WHERE code=$1 FOR UPDATE", [code]);
       if (!o || o.status !== "PENDING") return;
-      db.prepare("UPDATE orders SET status='EXPIRED', note='Payment gateway initialization failed.' WHERE code=?").run(code);
-      releaseHolds(o);
+      await q.query("UPDATE orders SET status='EXPIRED', note='Payment gateway initialization failed.' WHERE code=$1", [code]);
+      await releaseHolds(q, [o]);
     });
   }
 
-  /* Give back the promo slot and the voucher slot held by an order. Call inside a transaction. */
-  function releaseHolds(o) {
-    for (const l of JSON.parse(o.items_json)) {
-      if (l.deal) db.prepare("UPDATE deal_slots SET sold = MAX(sold-1,0) WHERE deal_id=?").run(l.id);
+  /* Give back the promo slots and the voucher slots held by orders. Call inside a transaction, after the orders were set to
+     EXPIRED by this same transaction (so a held order is released exactly once). Rows are touched in sorted key order, deals
+     before vouchers, so two concurrent releases and a concurrent claim can never deadlock. */
+  async function releaseHolds(q, orders) {
+    const deals = new Map(), vouchers = new Map();
+    for (const o of orders) {
+      for (const l of JSON.parse(o.items_json)) if (l.deal) deals.set(l.id, (deals.get(l.id) || 0) + 1);
+      if (o.voucher_code) vouchers.set(o.voucher_code, (vouchers.get(o.voucher_code) || 0) + 1);
     }
-    if (o.voucher_code) db.prepare("UPDATE vouchers SET used = MAX(used-1,0) WHERE code=?").run(o.voucher_code);
+    for (const id of [...deals.keys()].sort()) {
+      await q.query("UPDATE deal_slots SET sold = GREATEST(sold - $2::int, 0) WHERE deal_id=$1", [id, deals.get(id)]);
+    }
+    for (const code of [...vouchers.keys()].sort()) {
+      await q.query("UPDATE vouchers SET used = GREATEST(used - $2::int, 0) WHERE code=$1", [code, vouchers.get(code)]);
+    }
   }
 
-  function expireStale() {
+  async function expireStale() {
     const t = now();
-    tx(db, () => {
-      const stale = db.prepare("SELECT code, items_json, voucher_code FROM orders WHERE status='PENDING' AND expires_at < ?").all(t);
-      for (const o of stale) {
-        db.prepare("UPDATE orders SET status='EXPIRED' WHERE code=?").run(o.code);
-        releaseHolds(o);
-      }
+    await tx(async (q) => {
+      /* One statement flips and returns the stale orders: a concurrent expiry or payment cannot take the same row twice. */
+      const stale = (await q.query(
+        `UPDATE orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)} RETURNING code, items_json, voucher_code`, [t]
+      )).rows;
+      if (stale.length) await releaseHolds(q, stale);
     });
   }
 
@@ -340,10 +356,10 @@ export function createService({
     if (!["merch", "registration"].includes(kind)) throw bad("Unknown order kind.");
     if (kind === "registration" && !SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
 
-    expireStale();
+    await expireStale();
     const cleanReg = kind === "registration" ? sanitizeRegistration(body.registration) : null;
     if (cleanReg && body.voucherCode && !cleanReg.voucher_code) cleanReg.voucher_code = String(body.voucherCode).slice(0, 40);
-    const { amount, lines, pkg, voucher } = kind === "merch" ? priceMerch(body.items) : priceRegistration(cleanReg);
+    const { amount, lines, pkg, voucher } = kind === "merch" ? priceMerch(body.items) : await priceRegistration(cleanReg);
     const transfer = pkg
       ? buildTransferContent({ pkg, voucherCode: voucher?.code, name, lc: cleanReg.entity, fn: cleanReg.role, nation: cleanReg.nation })
       : null;
@@ -396,48 +412,63 @@ export function createService({
     const hasDeal = lines.some((l) => l.deal);
 
     const pollToken = crypto.randomBytes(32).toString("hex");
-    const order = tx(db, () => {
+    const order = await tx(async (q) => {
+      /* The old SQLite writer lock made these read-then-write checks safe. Here they are serialised per e-mail (pending-order
+         limits) and, for policy transfer content, across all orders. Always taken in this order, so no deadlock.
+         The slot claims themselves do not rely on these locks: each is one conditional UPDATE. */
+      if (hasDeal || voucher) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:order-email:${email}`]);
+      if (transfer) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:transfer-content"]);
+      if (pkg?.groupSize && cleanReg.group_code) {
+        // The member cap must hold under concurrency: one lock per group code, then count on this transaction's connection.
+        await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:group:${cleanReg.group_code}`]);
+        await assertGroupHasRoom(q, cleanReg.group_code);
+      }
       if (hasDeal) {
         // Limit to 1 active PENDING promo order per email to prevent trivial slot exhaustion.
-        const activePromo = db.prepare("SELECT items_json FROM orders WHERE email=? AND status='PENDING'").all(email)
+        const activePromo = (await q.query("SELECT items_json FROM orders WHERE email=$1 AND status='PENDING'", [email])).rows
           .some((row) => JSON.parse(row.items_json).some((l) => l.deal));
         if (activePromo) throw new HttpError(409, "You already have a pending promotion order. Complete it or wait for it to expire.", "promo_pending");
         for (const l of lines) if (l.deal) {
-          const r = db.prepare("UPDATE deal_slots SET sold = sold + 1 WHERE deal_id=? AND sold < total").run(l.id);
-          if (!r.changes) throw new HttpError(409, "This deal is sold out.", "sold_out");
+          // Atomic: the slot is taken only while sold < total, so concurrent orders can never oversell the deal.
+          const r = await q.query("UPDATE deal_slots SET sold = sold + 1 WHERE deal_id=$1 AND sold < total RETURNING deal_id", [l.id]);
+          if (!r.rowCount) throw new HttpError(409, "This deal is sold out.", "sold_out");
         }
       }
       if (voucher) {
         if (voucher.slotsLeft !== null) {
-          const dup = db.prepare("SELECT 1 FROM orders WHERE email=? AND status='PENDING' AND voucher_code=?").get(email, voucher.code);
+          const dup = await one(q, "SELECT 1 FROM orders WHERE email=$1 AND status='PENDING' AND voucher_code=$2", [email, voucher.code]);
           if (dup) throw new HttpError(409, "You already have a pending order with this voucher. Complete it or wait for it to expire.", "voucher_pending");
         }
         // Atomic: the slot is taken only while used < quota, so concurrent orders can never oversell it.
-        const r = db.prepare("UPDATE vouchers SET used = used + 1 WHERE code=? AND (quota IS NULL OR used < quota)").run(voucher.code);
-        if (!r.changes) throw new HttpError(409, "All slots of this voucher have been used.", "voucher_exhausted");
+        const r = await q.query("UPDATE vouchers SET used = used + 1 WHERE code=$1 AND (quota IS NULL OR used < quota) RETURNING code", [voucher.code]);
+        if (!r.rowCount) throw new HttpError(409, "All slots of this voucher have been used.", "voucher_exhausted");
       }
-      let code; do { code = newCode(); } while (db.prepare("SELECT 1 FROM orders WHERE code=?").get(code));
+      let code; do { code = newCode(); } while (await one(q, "SELECT 1 FROM orders WHERE code=$1", [code]));
       let tc = transfer;
       if (tc) {
         // Two pending orders with the same policy content (same name, package) could not be told apart: add the order code to the newer one.
         const taken = new Set();
-        for (const r of db.prepare("SELECT match_keys FROM orders WHERE status='PENDING' AND match_keys IS NOT NULL").all()) for (const k of JSON.parse(r.match_keys)) taken.add(k);
+        for (const r of (await q.query("SELECT match_keys FROM orders WHERE status='PENDING' AND match_keys IS NOT NULL")).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
         if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
       }
       if (initProviderRef) {
-        while (db.prepare("SELECT 1 FROM orders WHERE provider=? AND provider_ref=?").get(provider, initProviderRef)) {
+        while (await one(q, "SELECT 1 FROM orders WHERE provider=$1 AND provider_ref=$2", [provider, initProviderRef])) {
           initProviderRef = String(Math.floor(now() / 1000) * 100000 + crypto.randomInt(10000, 99999));
         }
       }
-      db.prepare(
-        "INSERT INTO orders (code,kind,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash) VALUES (?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?,?)"
-      ).run(code, kind, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, paymentMethod, provider, initProviderRef, providerCurrency, providerAmount, sha(pollToken));
-      if (kind === "registration") {
-        db.prepare("UPDATE orders SET package_id=?, voucher_code=?, half_choice=?, transfer_content=?, match_keys=? WHERE code=?")
-          .run(pkg.id, voucher?.code ?? null, cleanReg.half ?? null, tc ? tc.content : null, tc ? JSON.stringify(tc.keys) : null, code);
-        db.prepare("INSERT INTO registrations (order_code,email,data_json,created_at) VALUES (?,?,?,?)").run(code, email, JSON.stringify(cleanReg), t);
+      const reg = kind === "registration";
+      await q.query(
+        `INSERT INTO orders (code,kind,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING',${ts(8)},${ts(9)},$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+        [code, kind, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, paymentMethod, provider,
+          initProviderRef, providerCurrency, providerAmount, sha(pollToken),
+          reg ? pkg.id : null, reg ? (voucher?.code ?? null) : null, reg ? (cleanReg.half ?? null) : null,
+          reg && tc ? tc.content : null, reg && tc ? JSON.stringify(tc.keys) : null]
+      );
+      if (reg) {
+        await q.query(`INSERT INTO registrations (order_code,email,data_json,created_at) VALUES ($1,$2,$3,${ts(4)})`, [code, email, JSON.stringify(cleanReg), t]);
       }
-      return db.prepare("SELECT * FROM orders WHERE code=?").get(code);
+      return one(q, `${SELECT_ORDER} WHERE code=$1`, [code]);
     });
 
     let pay;
@@ -452,7 +483,7 @@ export function createService({
         }
       } else if (provider === "stripe") {
         pay = await createStripeCheckout(order, env, now(), fetchImpl);
-        db.prepare("UPDATE orders SET provider_ref=? WHERE code=?").run(pay.sessionId, order.code);
+        await db.query("UPDATE orders SET provider_ref=$1 WHERE code=$2", [pay.sessionId, order.code]);
       } else {
         pay = {
           provider: "mock",
@@ -467,7 +498,7 @@ export function createService({
         };
       }
     } catch (err) {
-      releaseOrder(order.code);
+      await releaseOrder(order.code);
       console.error("[gateway_error]", err?.message || err);
       throw new HttpError(502, "Could not create payment session. Please try again.", "gateway_error");
     }
@@ -475,7 +506,7 @@ export function createService({
     pay.orderCurrency = pkgCurrency(pkg);
     if (pkg) pay.amount = toMajor(order.amount, pkg);
     if (idg) pay.exchangeFeeUsd = Number(SITE.idg.exchangeFeeUsd) || 0; // informational for a USD bank transfer; never added to the card price
-    const updated = db.prepare("SELECT * FROM orders WHERE code=?").get(order.code);
+    const updated = await one(db, `${SELECT_ORDER} WHERE code=$1`, [order.code]);
     const payLine = paymentMethod === "card"
       ? (pay.checkoutUrl ? `Complete payment by Card / Link: ${pay.checkoutUrl}` : `Order ${order.code} (card demo mode).`)
       : (idg && paymentMethod === "bank" ? bankMailLine(pay) : `Transfer to ${pay.bank} ${pay.accountNo} (${pay.accountName}) with this exact content: ${pay.transferContent}`);
@@ -491,20 +522,20 @@ export function createService({
     return { order: publicOrder(updated), payment: pay, pollToken };
   }
 
-  function lookupOrder(code, email) {
-    expireStale();
-    const o = db.prepare("SELECT * FROM orders WHERE code=?").get(String(code || "").toUpperCase());
+  async function lookupOrder(code, email) {
+    await expireStale();
+    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code || "").toUpperCase()]);
     // same answer for "missing" and "wrong e-mail": no way to probe which codes exist
     if (!o || o.email !== normEmail(email)) throw new HttpError(404, "Order not found.", "not_found");
     // Unauthenticated lookup intentionally omits checkIn QR payload (delivered via /api/me & confirmation e-mail).
     return publicOrder(o, { includeCheckIn: false });
   }
 
-  function orderByPollToken(code, pollToken) {
-    expireStale();
+  async function orderByPollToken(code, pollToken) {
+    await expireStale();
     const tok = String(pollToken || "");
     if (!/^[0-9a-f]{64}$/i.test(tok)) throw new HttpError(404, "Order not found.", "not_found");
-    const o = db.prepare("SELECT * FROM orders WHERE code=?").get(String(code || "").toUpperCase());
+    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code || "").toUpperCase()]);
     if (!o || !o.poll_token_hash) throw new HttpError(404, "Order not found.", "not_found");
     const want = Buffer.from(o.poll_token_hash, "hex");
     const got = Buffer.from(sha(tok), "hex");
@@ -513,19 +544,19 @@ export function createService({
   }
 
   /* Customer cancels a still unpaid order: it expires at once and its voucher / promo slot is given back. */
-  function cancelOrder(code, pollToken) {
-    const o0 = orderByPollToken(code, pollToken);
-    tx(db, () => {
-      const o = db.prepare("SELECT code, status, items_json, voucher_code FROM orders WHERE code=?").get(o0.code);
+  async function cancelOrder(code, pollToken) {
+    const o0 = await orderByPollToken(code, pollToken);
+    await tx(async (q) => {
+      const o = await one(q, "SELECT code, status, items_json, voucher_code FROM orders WHERE code=$1 FOR UPDATE", [o0.code]);
       if (o.status !== "PENDING") throw new HttpError(409, "Only an unpaid order can be cancelled.", "not_cancellable");
-      db.prepare("UPDATE orders SET status='EXPIRED', note='Cancelled by the customer.' WHERE code=?").run(o.code);
-      releaseHolds(o);
+      await q.query("UPDATE orders SET status='EXPIRED', note='Cancelled by the customer.' WHERE code=$1", [o.code]);
+      await releaseHolds(q, [o]);
     });
     return pollOrderStatus(code, pollToken);
   }
 
-  function pollOrderStatus(code, pollToken) {
-    const o = orderByPollToken(code, pollToken);
+  async function pollOrderStatus(code, pollToken) {
+    const o = await orderByPollToken(code, pollToken);
     // Minimal non-PII status payload for checkout live polling.
     return {
       code: o.code,
@@ -556,7 +587,7 @@ export function createService({
      (SITE.transfer formats). Same provider and payment method only. Pass 1 wants the exact amount, pass 2 any amount
      (the normal amount check then sends it to REVIEW). The longest matching key wins, so "... NGUYEN VAN AN" is not
      taken for "... NGUYEN VAN A". Several equally good orders = ambiguous = no match, a person decides. */
-  function matchByContent(provider, memoNorm, amount) {
+  async function matchByContent(q, provider, memoNorm, amount) {
     if (!memoNorm) return { order: null };
     const pick = (rows, requireAmount) => {
       const scored = [];
@@ -573,21 +604,22 @@ export function createService({
       const tops = scored.filter((x) => x.best === top);
       return tops.length === 1 ? { order: tops[0].r } : { order: null, ambiguous: true };
     };
-    const q = (status) => db.prepare(
-      `SELECT * FROM orders WHERE match_keys IS NOT NULL AND payment_method='vietqr' AND provider=? AND status ${status}`
-    ).all(provider);
-    const pending = q("= 'PENDING'");
+    const candidates = async (isPending) => (await q.query(
+      `${SELECT_ORDER} WHERE match_keys IS NOT NULL AND payment_method='vietqr' AND provider=$1 AND (status = 'PENDING') = $2`,
+      [provider, isPending]
+    )).rows;
+    const pending = await candidates(true);
     let r = pick(pending, true);
     if (r.order || r.ambiguous) return r;
     r = pick(pending, false);
     if (r.order || r.ambiguous) return r;
-    return pick(q("!= 'PENDING'"), false);
+    return pick(await candidates(false), false);
   }
 
   /* Provider-neutral transaction: { txnId, amount, content, providerRef?, currency? }.
      Enforces strict provider binding and provider_ref-first matching. */
   async function applyPayment(provider, txn) {
-    expireStale();
+    await expireStale();
     const txnId = String(txn.txnId || "").slice(0, 100), amount = Number(txn.amount);
     if (!txnId || !Number.isSafeInteger(amount) || amount <= 0) throw bad("Invalid transaction.");
     const content = String(txn.content || "").toUpperCase().replace(/[\s\-_.]/g, "");
@@ -598,14 +630,19 @@ export function createService({
     const providerRef = txn.providerRef ? String(txn.providerRef).slice(0, 120) : null;
     const paidCurrency = txn.currency ? String(txn.currency).toLowerCase() : null;
 
-    const outcome = tx(db, () => {
-      if (db.prepare("SELECT 1 FROM payments WHERE provider=? AND txn_id=?").get(provider, txnId)) return { duplicate: true };
+    const outcome = await tx(async (q) => {
+      /* Payments are applied one at a time (this lock replaces the old SQLite writer lock): the same transaction id twice, or two
+         payments for one order, can never both pass the checks below. Matched orders are also row-locked (FOR UPDATE), so a
+         concurrent cancel or expiry cannot slip between the status check and the update. */
+      await q.query("SET LOCAL lock_timeout = '15s'"); // one stuck transaction must not block every webhook forever
+      await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:payments"]);
+      if (await one(q, "SELECT 1 FROM payments WHERE provider=$1 AND txn_id=$2", [provider, txnId])) return { duplicate: true };
 
       // 1. Match by (provider, provider_ref) FIRST whenever providerRef is present (payOS, Stripe).
       const byRef = providerRef
-        ? db.prepare("SELECT * FROM orders WHERE provider=? AND provider_ref=?").get(provider, providerRef)
+        ? await one(q, `${SELECT_ORDER} WHERE provider=$1 AND provider_ref=$2 FOR UPDATE`, [provider, providerRef])
         : null;
-      const byCode = code ? db.prepare("SELECT * FROM orders WHERE code=?").get(code) : null;
+      const byCode = code ? await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [code]) : null;
 
       let o = null;
       let result = null;
@@ -639,9 +676,9 @@ export function createService({
         }
       } else {
         // 3. No order code in the memo: match by the policy transfer content (+ amount), see matchByContent.
-        const hit = matchByContent(provider, memoNorm, amount);
+        const hit = await matchByContent(q, provider, memoNorm, amount);
         if (hit.order) {
-          o = hit.order;
+          o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [hit.order.code]);
           matchedBy = "content";
         } else {
           result = "UNMATCHED";
@@ -681,8 +718,10 @@ export function createService({
         }
       }
 
-      db.prepare("INSERT INTO payments (provider,txn_id,order_code,amount,content,result,raw_json,received_at) VALUES (?,?,?,?,?,?,?,?)")
-        .run(provider, txnId, o?.code ?? null, amount, String(txn.content || "").slice(0, 300), result, JSON.stringify(txn).slice(0, 4000), now());
+      await q.query(
+        `INSERT INTO payments (provider,txn_id,order_code,amount,content,result,raw_json,received_at) VALUES ($1,$2,$3,$4,$5,$6,$7,${ts(8)})`,
+        [provider, txnId, o?.code ?? null, amount, String(txn.content || "").slice(0, 300), result, JSON.stringify(txn).slice(0, 4000), now()]
+      );
 
       let checkinToken = o?.checkin_token || null;
       // Fixed-price Stripe orders require exact amount (OVERPAID -> REVIEW); VietQR bank transfers may auto-confirm OVERPAID with refund note.
@@ -691,12 +730,11 @@ export function createService({
         const mergedNote = note || o.note || null;
         if (autoPaid) {
           if (o.kind === "registration" && !checkinToken) checkinToken = crypto.randomBytes(12).toString("hex");
-          db.prepare("UPDATE orders SET status='PAID', paid_at=?, note=?, checkin_token=? WHERE code=?")
-            .run(now(), mergedNote, checkinToken, o.code);
+          await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, note=$2, checkin_token=$3 WHERE code=$4`, [now(), mergedNote, checkinToken, o.code]);
         } else if (result === "LATE" || result === "DUPLICATE_PAYMENT" || result === "REVIEW_PENDING") {
-          db.prepare("UPDATE orders SET note=? WHERE code=?").run(mergedNote, o.code);
+          await q.query("UPDATE orders SET note=$1 WHERE code=$2", [mergedNote, o.code]);
         } else {
-          db.prepare("UPDATE orders SET status='REVIEW', note=? WHERE code=?").run(mergedNote, o.code);
+          await q.query("UPDATE orders SET status='REVIEW', note=$1 WHERE code=$2", [mergedNote, o.code]);
         }
       }
       return { result, order: o, checkinToken, autoPaid };
@@ -732,50 +770,51 @@ export function createService({
       for (const [k, v] of attempts) if (!v.some((x) => t - x < 600000)) attempts.delete(k);
     }
     const token = crypto.randomBytes(32).toString("hex");
-    db.prepare("INSERT INTO magic_links (token_hash,email,expires_at) VALUES (?,?,?)").run(sha(token), email, t + 15 * 60000);
+    await db.query(`INSERT INTO magic_links (token_hash,email,expires_at) VALUES ($1,$2,${ts(3)})`, [sha(token), email, t + 15 * 60000]);
     const link = `${siteUrl}/#verify=${token}`;
     await mailer.send({ to: email, subject: "Your ILEAD 2027 sign-in link", text: `Sign in (valid 15 minutes, one use): ${link}\nIf you did not ask for this, ignore this e-mail.\n` });
     return { link };
   }
-  function verifyLogin(token) {
+  async function verifyLogin(token) {
     const raw = String(token || "");
     if (!/^[0-9a-f]{64}$/i.test(raw)) throw new HttpError(400, "This sign-in link is invalid or has expired.", "bad_link");
     const t = now();
     const session = crypto.randomBytes(32).toString("hex");
     // Consume magic link AND create session atomically in a single transaction.
-    const row = tx(db, () => {
-      const r = db.prepare("SELECT * FROM magic_links WHERE token_hash=?").get(sha(raw));
-      if (!r || r.used || r.expires_at < t) return null;
-      db.prepare("UPDATE magic_links SET used=1 WHERE token_hash=?").run(r.token_hash);
-      db.prepare("INSERT OR IGNORE INTO users (email,created_at) VALUES (?,?)").run(r.email, t);
-      db.prepare("INSERT INTO sessions (token_hash,email,expires_at) VALUES (?,?,?)").run(sha(session), r.email, t + 30 * 86400000);
+    const row = await tx(async (q) => {
+      // One conditional UPDATE consumes the link: two parallel verifications of the same link cannot both succeed.
+      const r = await one(q, `UPDATE magic_links SET used=true WHERE token_hash=$1 AND NOT used AND expires_at >= ${ts(2)} RETURNING email`, [sha(raw), t]);
+      if (!r) return null;
+      await q.query(`INSERT INTO users (email,created_at) VALUES ($1,${ts(2)}) ON CONFLICT (email) DO NOTHING`, [r.email, t]);
+      await q.query(`INSERT INTO sessions (token_hash,email,expires_at) VALUES ($1,$2,${ts(3)})`, [sha(session), r.email, t + 30 * 86400000]);
       return r;
     });
     if (!row) throw new HttpError(400, "This sign-in link is invalid or has expired.", "bad_link");
     return { session, email: row.email };
   }
-  function userFromSession(session) {
+  async function userFromSession(session) {
     if (!session || !/^[0-9a-f]{64}$/i.test(session)) return null;
-    const r = db.prepare("SELECT email FROM sessions WHERE token_hash=? AND expires_at > ?").get(sha(session), now());
+    const r = await one(db, `SELECT email FROM sessions WHERE token_hash=$1 AND expires_at > ${ts(2)}`, [sha(session), now()]);
     return r?.email ?? null;
   }
-  function revokeSession(session) {
+  async function revokeSession(session) {
     if (!session || !/^[0-9a-f]{64}$/i.test(session)) return false;
-    const r = db.prepare("DELETE FROM sessions WHERE token_hash=?").run(sha(session));
-    return r.changes > 0;
+    const r = await db.query("DELETE FROM sessions WHERE token_hash=$1", [sha(session)]);
+    return r.rowCount > 0;
   }
-  function me(email) {
-    expireStale();
-    const orders = db.prepare("SELECT * FROM orders WHERE email=? ORDER BY created_at DESC").all(email)
+  async function me(email) {
+    await expireStale();
+    const orders = (await db.query(`${SELECT_ORDER} WHERE email=$1 ORDER BY created_at DESC`, [email])).rows
       .map((o) => publicOrder(o, { includeCheckIn: true }));
     // Prioritize PAID registrations so an attacker's unpaid PENDING/EXPIRED order never shadows a paid registration.
-    const reg = db.prepare(
+    const reg = await one(db,
       `SELECT r.order_code, r.data_json FROM registrations r
        JOIN orders o ON o.code=r.order_code
-       WHERE r.email=? AND o.status != 'EXPIRED'
+       WHERE r.email=$1 AND o.status <> 'EXPIRED'
        ORDER BY CASE WHEN o.package_id='night' THEN 1 ELSE 0 END, CASE o.status WHEN 'PAID' THEN 0 WHEN 'REVIEW' THEN 1 ELSE 2 END, r.created_at DESC
-       LIMIT 1`
-    ).get(email);
+       LIMIT 1`,
+      [email]
+    );
     const paidReg = orders.find((o) => o.kind === "registration" && o.status === "PAID" && o.checkIn);
     return {
       email,
@@ -786,31 +825,31 @@ export function createService({
   }
 
   /* ---------- manual confirmation (IDG bank transfer) ---------- */
-  const ADMIN_STAGES = { awaiting_confirmation: "status='PENDING' AND payment_method='bank'", paid: "status='PAID' AND payment_method='bank'", expired: "status='EXPIRED' AND payment_method='bank'" };
-  function listAdminOrders(stage = "awaiting_confirmation") {
-    expireStale();
-    const where = ADMIN_STAGES[stage];
-    if (!where) throw bad("Unknown status filter.");
-    return db.prepare(`SELECT * FROM orders WHERE ${where} ORDER BY created_at ASC`).all().map((o) => {
-      const reg = o.kind === "registration" ? db.prepare("SELECT data_json FROM registrations WHERE order_code=?").get(o.code) : null;
+  const ADMIN_STAGES = { awaiting_confirmation: "PENDING", paid: "PAID", expired: "EXPIRED" };
+  async function listAdminOrders(stage = "awaiting_confirmation") {
+    await expireStale();
+    if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown status filter.");
+    const rows = (await db.query(`${SELECT_ORDER} WHERE status=$1 AND payment_method='bank' ORDER BY created_at ASC`, [ADMIN_STAGES[stage]])).rows;
+    return Promise.all(rows.map(async (o) => {
+      const reg = o.kind === "registration" ? await one(db, "SELECT data_json FROM registrations WHERE order_code=$1", [o.code]) : null;
       const data = reg ? JSON.parse(reg.data_json) : {};
       return {
         code: o.code, status: stageOf(o), name: o.name, email: o.email, nation: data.nation || "", packageId: o.package_id || null,
         voucherCode: o.voucher_code || null, amount: o.amount / 100, currency: "USD", amountMinor: o.amount,
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at, note: o.note
       };
-    });
+    }));
   }
 
   async function confirmManual(code) {
-    expireStale();
-    const result = tx(db, () => {
-      const o = db.prepare("SELECT * FROM orders WHERE code=?").get(String(code || "").toUpperCase());
+    await expireStale();
+    const result = await tx(async (q) => {
+      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
       if (!o || o.payment_method !== "bank") throw new HttpError(404, "Order not found.", "not_found");
       if (o.status === "PAID") throw new HttpError(409, "This order is already paid.", "already_paid");
       if (o.status !== "PENDING") throw new HttpError(409, "This order is no longer pending (expired or under review).", "not_pending");
       const token = o.kind === "registration" ? crypto.randomBytes(16).toString("hex") : null;
-      db.prepare("UPDATE orders SET status='PAID', paid_at=?, checkin_token=?, note=? WHERE code=?").run(now(), token, "Confirmed manually by an administrator.", o.code);
+      await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, checkin_token=$2, note=$3 WHERE code=$4`, [now(), token, "Confirmed manually by an administrator.", o.code]);
       return { o, token };
     });
     const { o, token } = result;
@@ -824,12 +863,12 @@ export function createService({
     } catch (mailErr) {
       console.error("[mail_error]", mailErr?.message || mailErr);
     }
-    return publicOrder(db.prepare("SELECT * FROM orders WHERE code=?").get(o.code));
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]));
   }
 
-  function slots() {
-    expireStale();
-    return Object.fromEntries(db.prepare("SELECT deal_id, total - sold AS left FROM deal_slots").all().map((r) => [r.deal_id, r.left]));
+  async function slots() {
+    await expireStale();
+    return Object.fromEntries((await db.query("SELECT deal_id, total - sold AS slots_left FROM deal_slots")).rows.map((r) => [r.deal_id, r.slots_left]));
   }
 
   return { createOrder, lookupOrder, pollOrderStatus, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual };

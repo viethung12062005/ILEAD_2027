@@ -1,8 +1,7 @@
 import http from "node:http";
-import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { openDb } from "./db.js";
+import { createDb } from "./db.js";
 import { createMailer } from "./mail.js";
 import { createService, HttpError, isProdEnv, normEmail } from "./service.js";
 import { SITE } from "./catalog.js";
@@ -18,7 +17,6 @@ import {
 } from "./payments.js";
 
 const MAX_BODY = 256 * 1024;
-const here = path.dirname(fileURLToPath(import.meta.url));
 
 function createRateLimiter(limit, windowMs, now) {
   const buckets = new Map();
@@ -70,12 +68,15 @@ export function createApp(opts = {}) {
   if (prod) validateProductionConfig(env);
 
   const secret = env.WEBHOOK_SECRET || (prod ? "" : "dev-webhook-secret");
-  const db = opts.db ?? openDb(env.DB_PATH || path.join(here, "../data/ilead.db"));
   if (prod && !opts.mailer && (!env.RESEND_API_KEY || !env.MAIL_FROM)) {
     throw new Error("Production mailer required: set RESEND_API_KEY and MAIL_FROM.");
   }
+  /* opts.db: an already opened database (tests). Otherwise a pool on DATABASE_URL; ready resolves once migrations ran and the seed is in. */
+  const db = opts.db ?? createDb({ connectionString: env.DATABASE_URL });
+  const ready = opts.db ? Promise.resolve() : db.init().then(() => {});
+  ready.catch(() => {}); // surfaced by the caller that awaits `ready`; avoids an unhandled rejection meanwhile
   const mailer = opts.mailer ?? createMailer({
-    file: prod ? null : path.join(here, "../data/outbox.jsonl"),
+    file: env.MAIL_OUTBOX_FILE || null,
     log: !prod && !isTest,
     resendApiKey: env.RESEND_API_KEY || "",
     from: env.MAIL_FROM || "",
@@ -159,12 +160,12 @@ export function createApp(opts = {}) {
   /* Route entries: [method, regex, { auth, jsonOnly, limiter }, handler] */
   const routes = [
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
-    ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: svc.slots(), voucherSlots: svc.voucherSlots() })],
+    ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots(), voucherSlots: await svc.voucherSlots() })],
     ["GET", /^\/api\/rounds$/, { limiter: limitLookup }, async () => ({ ok: true, ...svc.roundsStatus() })],
-    ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...svc.validateVoucher(body) })],
+    ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...(await svc.validateVoucher(body)) })],
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, m }) => ({
       ok: true,
-      order: svc.cancelOrder(m[1], req.headers["x-order-token"])
+      order: await svc.cancelOrder(m[1], req.headers["x-order-token"])
     })],
     ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitOrder }, async ({ body, user }) => {
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) {
@@ -174,7 +175,7 @@ export function createApp(opts = {}) {
     }],
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       requireAdmin(req);
-      return { ok: true, orders: svc.listAdminOrders(url.searchParams.get("status") || "awaiting_confirmation") };
+      return { ok: true, orders: await svc.listAdminOrders(url.searchParams.get("status") || "awaiting_confirmation") };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
       requireAdmin(req);
@@ -182,15 +183,15 @@ export function createApp(opts = {}) {
     }],
     ["POST", /^\/api\/orders\/lookup$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({
       ok: true,
-      order: svc.lookupOrder(body?.code, body?.email)
+      order: await svc.lookupOrder(body?.code, body?.email)
     })],
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/status$/, { limiter: limitLookup }, async ({ req, m }) => ({
       ok: true,
-      order: svc.pollOrderStatus(m[1], req.headers["x-order-token"])
+      order: await svc.pollOrderStatus(m[1], req.headers["x-order-token"])
     })],
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)$/, { limiter: limitLookup }, async ({ m, url }) => ({
       ok: true,
-      order: svc.lookupOrder(m[1], url.searchParams.get("email"))
+      order: await svc.lookupOrder(m[1], url.searchParams.get("email"))
     })],
     ["POST", /^\/api\/auth\/request$/, { jsonOnly: true, limiter: limitAuthIp }, async ({ body }) => {
       const { link } = await svc.requestLogin(body?.email);
@@ -199,15 +200,15 @@ export function createApp(opts = {}) {
     }],
     ["POST", /^\/api\/auth\/verify$/, { jsonOnly: true, limiter: limitAuthIp }, async ({ body }) => ({
       ok: true,
-      ...svc.verifyLogin(body?.token)
+      ...(await svc.verifyLogin(body?.token))
     })],
     ["POST", /^\/api\/auth\/logout$/, { jsonOnly: true, limiter: limitAuthIp }, async ({ req }) => ({
       ok: true,
-      revoked: svc.revokeSession(bearer(req))
+      revoked: await svc.revokeSession(bearer(req))
     })],
     ["GET", /^\/api\/me$/, { auth: true, limiter: limitLookup }, async ({ user }) => {
       if (!user) throw new HttpError(401, "Sign in required.", "unauthorized");
-      return { ok: true, ...svc.me(user) };
+      return { ok: true, ...(await svc.me(user)) };
     }],
 
     /* ---------- Real payment webhooks (skip Bearer session lookup) ---------- */
@@ -248,7 +249,7 @@ export function createApp(opts = {}) {
       return svc.applyPayment("mock", { txnId: body.txnId, amount: body.amount, content: body.content, currency: body.currency });
     }]);
     routes.push(["POST", /^\/api\/dev\/simulate-payment$/, { jsonOnly: true }, async ({ body }) => {
-      const o = svc.lookupOrder(body.code, body.email);
+      const o = await svc.lookupOrder(body.code, body.email);
       return svc.applyPayment(o.provider || "mock", {
         txnId: body.txnId || "SIM" + crypto.randomBytes(5).toString("hex"),
         amount: body.amount ?? o.chargeAmount,
@@ -283,7 +284,7 @@ export function createApp(opts = {}) {
         if (optsRoute.limiter) optsRoute.limiter(clientIp(req));
         const raw = method === "POST" ? await readBody(req) : Buffer.alloc(0);
         const body = method === "POST" ? parse(raw) : {};
-        const user = optsRoute.auth ? svc.userFromSession(bearer(req)) : null;
+        const user = optsRoute.auth ? await svc.userFromSession(bearer(req)) : null;
         return json(res, 200, await handler({ req, url, m, raw, body, user }));
       }
       json(res, 404, { ok: false, error: "Not found." });
@@ -293,11 +294,19 @@ export function createApp(opts = {}) {
       json(res, 500, { ok: false, error: "Something went wrong." });
     }
   });
-  return { server, db, svc, mailer };
+  const close = async () => {
+    await new Promise((resolve) => (server.listening ? server.close(() => resolve()) : resolve()));
+    if (!opts.db) await db.close();
+  };
+  return { server, db, svc, mailer, ready, close };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8787);
   const host = process.env.HOST || (isProdEnv(process.env) ? "0.0.0.0" : "127.0.0.1");
-  createApp().server.listen(port, host, () => console.log(`ILEAD backend listening on http://${host}:${port}`));
+  const app = createApp();
+  app.ready.then(
+    () => app.server.listen(port, host, () => console.log(`ILEAD backend listening on http://${host}:${port}`)),
+    (e) => { console.error("[startup]", e?.message || e); process.exit(1); }
+  );
 }

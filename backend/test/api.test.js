@@ -1,7 +1,9 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
-import { openDb } from "../src/db.js";
+import { openDbForTest as openDb, makeDbForTest as mkDb, closeTestDbs } from "./helpers.js";
+const row = async (db, sql, params = []) => (await db.query(sql, params)).rows[0];
+const allRows = async (db, sql, params = []) => (await db.query(sql, params)).rows;
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { signPayos, signStripe, buildDynamicVietQr, crc16Ccitt, vndToUsdCents } from "../src/payments.js";
@@ -35,7 +37,7 @@ before(async () => {
       LOOKUP_RATE_LIMIT: "200",
       AUTH_IP_RATE_LIMIT: "200"
     },
-    db: openDb(":memory:"),
+    db: await openDb(),
     mailer,
     now: () => clock,
     roundsNow: () => ruleClock
@@ -43,7 +45,7 @@ before(async () => {
   await new Promise((r) => app.server.listen(0, r));
   base = `http://127.0.0.1:${app.server.address().port}`;
 });
-after(() => app.server.close());
+after(async () => { app.server.close(); await closeTestDbs(); });
 
 const api = async (method, path, body, headers = {}) => {
   const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
@@ -194,7 +196,7 @@ test("payOS: matches provider_ref first, blocks memo hijack, verifies HMAC-SHA25
   };
   const pApp = createApp({
     env: { NODE_ENV: "test", PAYMENT_PROVIDER: "payos", PAYOS_CLIENT_ID: "cid", PAYOS_API_KEY: "akey", PAYOS_CHECKSUM_KEY: PAYOS_KEY },
-    db: openDb(":memory:"), mailer: createMailer(), fetchImpl: fakeFetch, now: () => clock
+    db: await openDb(), mailer: createMailer(), fetchImpl: fakeFetch, now: () => clock
   });
   await new Promise((r) => pApp.server.listen(0, r));
   const pBase = `http://127.0.0.1:${pApp.server.address().port}`;
@@ -218,8 +220,8 @@ test("payOS: matches provider_ref first, blocks memo hijack, verifies HMAC-SHA25
     // Create two payOS orders; attacker tries memo hijack on Order A referencing Order B
     const oA = (await pApi("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "a@example.org"))).json.order;
     const oB = (await pApi("POST", "/api/orders", merch([{ id: "tshirt", size: "M", qty: 1 }], "b@example.org"))).json.order;
-    const refA = Number(pApp.db.prepare("SELECT provider_ref FROM orders WHERE code=?").get(oA.code).provider_ref);
-    const refB = Number(pApp.db.prepare("SELECT provider_ref FROM orders WHERE code=?").get(oB.code).provider_ref);
+    const refA = Number((await row(pApp.db, "SELECT provider_ref FROM orders WHERE code=$1", [oA.code])).provider_ref);
+    const refB = Number((await row(pApp.db, "SELECT provider_ref FROM orders WHERE code=$1", [oB.code])).provider_ref);
 
     const hijack = { orderCode: refA, code: "00", amount: oA.amount, description: `HIJACK ${oB.code}`, reference: "FT-HIJACK" };
     const hRes = await pApi("POST", "/api/payments/webhook/payos", { code: "00", success: true, data: hijack, signature: signPayos(hijack, PAYOS_KEY) });
@@ -240,7 +242,7 @@ test("payOS: matches provider_ref first, blocks memo hijack, verifies HMAC-SHA25
 test("SePay: verifies Apikey, TCB account, transferType=in, returns {success:true}, and blocks cross-provider spoofing", async () => {
   const spApp = createApp({
     env: { NODE_ENV: "test", PAYMENT_PROVIDER: "sepay", SEPAY_API_KEY: SEPAY_KEY, SEPAY_ACCOUNT_NO: "19133180497081" },
-    db: openDb(":memory:"), mailer: createMailer(), now: () => clock
+    db: await openDb(), mailer: createMailer(), now: () => clock
   });
   await new Promise((r) => spApp.server.listen(0, r));
   const spBase = `http://127.0.0.1:${spApp.server.address().port}`;
@@ -290,7 +292,7 @@ test("Stripe (Link + Credit Card): unique sessions, replay & duplicate-t checks,
   };
   const sApp = createApp({
     env: { NODE_ENV: "test", STRIPE_SECRET_KEY: "sk_test_123", STRIPE_WEBHOOK_SECRET: STRIPE_WH_SECRET, STRIPE_CURRENCY: "usd", USD_VND_RATE: "25000" },
-    db: openDb(":memory:"), mailer: createMailer(), fetchImpl: fakeFetch, now: () => clock
+    db: await openDb(), mailer: createMailer(), fetchImpl: fakeFetch, now: () => clock
   });
   await new Promise((r) => sApp.server.listen(0, r));
   const sBase = `http://127.0.0.1:${sApp.server.address().port}`;
@@ -340,14 +342,14 @@ test("Stripe (Link + Credit Card): unique sessions, replay & duplicate-t checks,
 
 test("fail-closed production config: rejects unset NODE_ENV, incomplete keys, HTTP SITE_URL, and Stripe test events", async () => {
   // Unset NODE_ENV or staging fails closed
-  assert.throws(() => createApp({ env: {}, db: openDb(":memory:"), mailer: createMailer() }));
-  assert.throws(() => createApp({ env: { NODE_ENV: "staging" }, db: openDb(":memory:"), mailer: createMailer() }));
+  assert.throws(() => createApp({ env: {}, db: mkDb(), mailer: createMailer() }));
+  assert.throws(() => createApp({ env: { NODE_ENV: "staging" }, db: mkDb(), mailer: createMailer() }));
   // Partial payOS keys rejected
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", PAYOS_CHECKSUM_KEY: PAYOS_KEY, SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: openDb(":memory:"), mailer: createMailer() }));
+  assert.throws(() => createApp({ env: { NODE_ENV: "production", PAYOS_CHECKSUM_KEY: PAYOS_KEY, SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
   // Partial Stripe keys rejected
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", STRIPE_SECRET_KEY: "sk_live_x", SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: openDb(":memory:"), mailer: createMailer() }));
+  assert.throws(() => createApp({ env: { NODE_ENV: "production", STRIPE_SECRET_KEY: "sk_live_x", SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
   // HTTP SITE_URL rejected in prod
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", SEPAY_API_KEY: SEPAY_KEY, SITE_URL: "http://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: openDb(":memory:"), mailer: createMailer() }));
+  assert.throws(() => createApp({ env: { NODE_ENV: "production", SEPAY_API_KEY: SEPAY_KEY, SITE_URL: "http://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
 
   // Valid prod config starts, hides mock routes, and ignores Stripe livemode=false events
   const pApp = createApp({
@@ -359,7 +361,7 @@ test("fail-closed production config: rejects unset NODE_ENV, incomplete keys, HT
       SITE_URL: "https://ilead2027.vn",
       ALLOWED_ORIGINS: "https://ilead2027.vn"
     },
-    db: openDb(":memory:"),
+    db: await openDb(),
     mailer: createMailer(),
     now: () => clock
   });
@@ -426,7 +428,7 @@ test("production requires RESEND_API_KEY + MAIL_FROM when no custom mailer is in
       SITE_URL: "https://ilead2027.vn",
       ALLOWED_ORIGINS: "https://ilead2027.vn"
     },
-    db: openDb(":memory:")
+    db: mkDb()
   }));
 });
 
@@ -469,7 +471,7 @@ test("config: fee policy prices, bank account and seeded vouchers", async () => 
     [2649000, 2599000, 2549000, 2499000, 1449000, 1399000]
   );
   assert.equal(pkgOf("night").price, 390000);
-  const rows = Object.fromEntries(app.db.prepare("SELECT code, quota FROM vouchers").all().map((r) => [r.code, r.quota]));
+  const rows = Object.fromEntries((await allRows(app.db, "SELECT code, quota FROM vouchers", [])).map((r) => [r.code, r.quota]));
   assert.deepEqual(rows, { OCIP: null, EARLYBIRD: null, DISC25: 3, DISC15: 6 });
 });
 
@@ -562,7 +564,7 @@ test("vouchers: price recomputed by the server, required for OCIP and Early Bird
 
 test("vouchers: quota exhaustion, then released on expiry and on cancel", async () => {
   const idg = (email) => reg("idg", { nation: "Vietnam", voucher_code: "DISC25" }, { name: "Quota " + email.slice(0, 2), email });
-  const left = () => app.db.prepare("SELECT quota - used AS n FROM vouchers WHERE code='DISC25'").get().n;
+  const left = async () => (await row(app.db, "SELECT quota - used AS n FROM vouchers WHERE code='DISC25'", [])).n;
   const used = [];
   for (let i = 0; i < 3; i++) {
     const r = await api("POST", "/api/orders", idg(`q${i}@example.org`));
@@ -570,7 +572,7 @@ test("vouchers: quota exhaustion, then released on expiry and on cancel", async 
     assert.equal(r.json.order.orderCurrency, "USD"); assert.equal(r.json.order.currency, "usd"); assert.equal(r.json.order.chargeAmount, 17250);
     used.push(r.json);
   }
-  assert.equal(left(), 0);
+  assert.equal(await left(), 0);
   const full = await api("POST", "/api/orders", idg("q9@example.org"));
   assert.equal(full.status, 409); assert.equal(full.json.code, "voucher_exhausted");
   assert.match(full.json.error, /slots/i);
@@ -583,15 +585,15 @@ test("vouchers: quota exhaustion, then released on expiry and on cancel", async 
   assert.equal((await api("POST", `/api/orders/${c.order.code}/cancel`, {}, { "x-order-token": "0".repeat(64) })).status, 404);
   const cancelled = await api("POST", `/api/orders/${c.order.code}/cancel`, {}, { "x-order-token": c.pollToken });
   assert.equal(cancelled.status, 200); assert.equal(cancelled.json.order.status, "EXPIRED");
-  assert.equal(left(), 1);
+  assert.equal(await left(), 1);
   assert.equal((await api("POST", "/api/orders", idg("q10@example.org"))).status, 200);
-  assert.equal(left(), 0);
+  assert.equal(await left(), 0);
 
   // the holds expire: all slots return
   clock += 31 * 60000;
   try {
     assert.equal((await api("POST", "/api/orders", reg("night", {}, { email: "tick@example.org" }))).status, 200); // runs expireStale
-    assert.equal(left(), 3);
+    assert.equal(await left(), 3);
   } finally { clock -= 31 * 60000; }
 });
 
@@ -605,7 +607,7 @@ test("vouchers: a paid order keeps its slot; one pending order per e-mail on a l
   clock += 31 * 60000;
   try {
     await api("POST", "/api/orders", reg("night", {}, { email: "tick2@example.org" }));
-    assert.equal(app.db.prepare("SELECT used FROM vouchers WHERE code='DISC15'").get().used, 1);
+    assert.equal((await row(app.db, "SELECT used FROM vouchers WHERE code='DISC15'", [])).used, 1);
   } finally { clock -= 31 * 60000; }
 });
 
@@ -617,7 +619,7 @@ test("Half Delegate: first or second half is required and stored on the order", 
   assert.equal(h1.status, 200); assert.equal(h1.json.order.half, "half1"); assert.equal(h1.json.order.amount, 1449000);
   const h2 = await api("POST", "/api/orders", reg("half-south", { half: "half2" }));
   assert.equal(h2.json.order.half, "half2"); assert.equal(h2.json.order.amount, 1399000);
-  assert.equal(app.db.prepare("SELECT half_choice FROM orders WHERE code=?").get(h2.json.order.code).half_choice, "half2");
+  assert.equal((await row(app.db, "SELECT half_choice FROM orders WHERE code=$1", [h2.json.order.code])).half_choice, "half2");
   // a full delegate never carries a half
   const f = await api("POST", "/api/orders", reg("full", { half: "half1" }));
   assert.equal(f.json.order.half, null);
@@ -630,7 +632,7 @@ test("Award Night is a standalone registration with its own flow", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.json.order.amount, 390000);
   assert.equal(r.json.order.half, null);
-  const data = JSON.parse(app.db.prepare("SELECT data_json FROM registrations WHERE order_code=?").get(r.json.order.code).data_json);
+  const data = JSON.parse((await row(app.db, "SELECT data_json FROM registrations WHERE order_code=$1", [r.json.order.code])).data_json);
   assert.equal(data.tshirt_size, undefined); assert.equal(data.half, undefined); assert.equal(data.group_code, undefined);
   assert.equal(r.json.payment.transferContent, r.json.order.code); // no policy format: the order code is the content
   assert.equal((await api("POST", "/api/orders", reg("night", { voucher_code: "OCIP" }))).json.code, "voucher_not_applicable");
@@ -725,8 +727,8 @@ test("content matching: same content twice gets the order code appended; longest
   const t2 = await mk("Truncate Bella", "tr2@example.org");
   const r = await webhook({ txnId: "D-4", amount: t1.order.amount, content: "ILEAD 2027 Full Delegate North Truncate" });
   assert.equal(r.json.result, "UNMATCHED");
-  assert.equal(app.db.prepare("SELECT status FROM orders WHERE code=?").get(t1.order.code).status, "PENDING");
-  assert.equal(app.db.prepare("SELECT status FROM orders WHERE code=?").get(t2.order.code).status, "PENDING");
+  assert.equal((await row(app.db, "SELECT status FROM orders WHERE code=$1", [t1.order.code])).status, "PENDING");
+  assert.equal((await row(app.db, "SELECT status FROM orders WHERE code=$1", [t2.order.code])).status, "PENDING");
 });
 
 test("content matching: IDG formats (standard, DISC25, DISC15) and a late repeat payment", async () => {
@@ -755,7 +757,7 @@ test("IDG card payment: Stripe is charged the USD amount in cents, no VND rate; 
   // a wild VND rate proves it is never used for IDG
   const sApp = createApp({
     env: { NODE_ENV: "test", STRIPE_SECRET_KEY: "sk_test_123", STRIPE_WEBHOOK_SECRET: STRIPE_WH_SECRET, USD_VND_RATE: "99000" },
-    db: openDb(":memory:"), mailer: createMailer(), fetchImpl: fakeFetch, now: () => clock, roundsNow: () => ruleClock
+    db: await openDb(), mailer: createMailer(), fetchImpl: fakeFetch, now: () => clock, roundsNow: () => ruleClock
   });
   await new Promise((r) => sApp.server.listen(0, r));
   SITE.idg.methods.card = true; // the Stripe path is off by default; switch it on for this test only
@@ -791,7 +793,7 @@ test("IDG card payment: Stripe is charged the USD amount in cents, no VND rate; 
 });
 
 test("IDG bank transfer is refused outside the offline mock provider; Vietnam packages keep VND", async () => {
-  const sp = createApp({ env: { NODE_ENV: "test", PAYMENT_PROVIDER: "sepay", SEPAY_API_KEY: SEPAY_KEY }, db: openDb(":memory:"), mailer: createMailer(), now: () => clock, roundsNow: () => ruleClock });
+  const sp = createApp({ env: { NODE_ENV: "test", PAYMENT_PROVIDER: "sepay", SEPAY_API_KEY: SEPAY_KEY }, db: await openDb(), mailer: createMailer(), now: () => clock, roundsNow: () => ruleClock });
   await new Promise((r) => sp.server.listen(0, r));
   try {
     const r = await fetch(`http://127.0.0.1:${sp.server.address().port}/api/orders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reg("idg", { nation: "Laos" })) });
@@ -815,7 +817,7 @@ async function startAdminApp(env = {}) {
   aClock = clock;
   adminApp = createApp({
     env: { NODE_ENV: "test", ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "200", LOOKUP_RATE_LIMIT: "200", ...env },
-    db: openDb(":memory:"), mailer: aMailer, now: () => aClock, roundsNow: () => ruleClock
+    db: await openDb(), mailer: aMailer, now: () => aClock, roundsNow: () => ruleClock
   });
   await new Promise((r) => adminApp.server.listen(0, r));
   aBase = `http://127.0.0.1:${adminApp.server.address().port}`;
