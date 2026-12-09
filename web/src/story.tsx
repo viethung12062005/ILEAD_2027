@@ -21,11 +21,12 @@ export function Waves() {
 
 const LETTER = [
   'Have you ever wondered how far a single journey can take you?',
-  'For generations, the story of Vietnam has been shaped by generations of people who have journeyed before us. From the mountains to the open sea, along winding rivers and through villages that hold generations of memories, people have found their way forward, carrying with them stories, hopes and the spirit of those who came before us.',
+  'For generations, people in Vietnam have journeyed before us, from the mountains to the open sea, along winding rivers and through villages full of memories. They carried stories, hopes and the spirit of those who came before.',
   'Today, we find ourselves on a journey of our own.',
-  'ILEAD 2027 brings together more than 200 AIESECers and international delegates for five days of learning, sharing and connecting beyond borders. We believe that when young people get to experience different cultures, meet people with different perspectives and step outside what they know, they begin to see the world differently. And through these experiences, we can build stronger connections, greater understanding and a future where people from different backgrounds can live and grow together. This is what this year’s theme PAVE THE WAY – Enable Real Changemakers is about: creating opportunities for young people to make meaningful connections across cultures and become part of something bigger than themselves.',
-  'Over these five days, we hope you will find more than new knowledge or another set of plans to bring back to your team. You might discover a different perspective through a conversation with someone you have just met, find reassurance in a story that sounds a little too familiar, or finally see how the work you do every day connects to something much bigger. Because every great journey needs people who are willing to make the first move, people who keep the connections alive, and people who believe that the road ahead is worth building together.',
-  'As we come together to celebrate how far we have travelled, may ILEAD 2027 be where you find your place in the bigger picture, and the belief to pave the way forward.',
+  'ILEAD 2027 brings together more than 200 AIESECers and international delegates for five days of learning, sharing and connecting beyond borders. When young people meet different cultures and perspectives, they begin to see the world differently.',
+  'That is what this year’s theme, PAVE THE WAY – Enable Real Changemakers, is about: creating opportunities for young people to connect across cultures and become part of something bigger than themselves.',
+  'Over these five days, we hope you find more than new knowledge. Maybe a new perspective from someone you have just met, a story that feels familiar, or the way your everyday work connects to something much bigger.',
+  'May ILEAD 2027 be where you find your place in the bigger picture, and the belief to pave the way forward.',
   'The road ahead is ours to build. See you at ILEAD 2027!',
 ]
 
