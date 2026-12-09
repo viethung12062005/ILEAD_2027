@@ -90,8 +90,9 @@ type OrderFile = { id: string | number; kind: string; contentType: string; size:
 type Voucher = {
   code: string
   label: string
-  type: 'unlock' | 'percent' | 'price'
+  type: 'unlock' | 'percent' | 'price' | 'amount'
   percent?: number | null
+  amountOff?: number | null
   price?: { north?: number; south?: number; all?: number } | null
   appliesTo: string[]
   delegateTypes: string[]
@@ -115,12 +116,13 @@ const STAGES = [
   ['expired', 'Expired'],
 ] as const
 type Opts = { packages: { id: string; name: string; delegateType: string; needsVoucher: boolean }[]; entities: string[]; types: string[] }
-type Preset = 'early' | 'ocip' | 'discountVn' | 'discountIdg' | 'price' | 'custom'
+type Preset = 'early' | 'ocip' | 'discountVn' | 'discountIdg' | 'discountAmount' | 'price' | 'custom'
 const PRESETS: [Preset, string][] = [
   ['early', 'Early Bird'],
   ['ocip', 'OCIP for one LC'],
   ['discountVn', 'Discount % for Vietnamese delegates'],
   ['discountIdg', 'Discount % for IDG'],
+  ['discountAmount', 'Discount fixed amount (VND)'],
   ['price', 'Fixed price'],
   ['custom', 'Custom'],
 ]
@@ -512,8 +514,9 @@ function OrderRow({ o, isOpen, toggle, onChanged }: { o: Order; isOpen: boolean;
 type Form = {
   code: string
   label: string
-  type: 'unlock' | 'percent' | 'price'
+  type: 'unlock' | 'percent' | 'price' | 'amount'
   percent: string
+  amountOff: string
   priceAll: string
   priceNorth: string
   priceSouth: string
@@ -532,6 +535,7 @@ const emptyForm: Form = {
   label: '',
   type: 'unlock',
   percent: '',
+  amountOff: '',
   priceAll: '',
   priceNorth: '',
   priceSouth: '',
@@ -555,6 +559,7 @@ function validate(f: Form, creating: boolean): Record<string, string> {
   else if (f.label.length > 80) e.label = 'Keep the label under 80 characters.'
   if (creating) {
     if (f.type === 'percent' && !(posInt(f.percent) && Number(f.percent) <= 100)) e.percent = 'Enter a whole percent from 1 to 100.'
+    if (f.type === 'amount' && !posInt(f.amountOff)) e.amountOff = 'Enter the discount as a whole number of VND, 1 or more.'
     if (f.type === 'price') {
       const hasAll = f.priceAll.trim() !== ''
       const hasReg = f.priceNorth.trim() !== '' || f.priceSouth.trim() !== ''
@@ -589,6 +594,7 @@ function toPayload(f: Form, creating: boolean) {
     code: f.code.trim().toUpperCase(),
     type: f.type,
     ...(f.type === 'percent' ? { percent: Number(f.percent) } : {}),
+    ...(f.type === 'amount' ? { amountOff: Number(f.amountOff) } : {}),
     ...(f.type === 'price' ? { price: f.priceAll.trim() ? { all: Number(f.priceAll) } : { north: Number(f.priceNorth), south: Number(f.priceSouth) } } : {}),
     appliesTo: f.appliesTo,
     delegateTypes: f.delegateTypes,
@@ -643,7 +649,7 @@ function summary(f: Form, creating: boolean, opts: Opts | null): string {
   const name = (id: string) => opts?.packages.find((p) => p.id === id)?.name ?? id
   const pk = f.appliesTo.map(name).join(', ') || 'no package yet'
   const what =
-    f.type === 'percent' ? `${f.percent || '?'}% off ${pk}` : f.type === 'price' ? `fixed price for ${pk}` : `unlocks ${pk}`
+    f.type === 'percent' ? `${f.percent || '?'}% off ${pk}` : f.type === 'amount' ? `${f.amountOff && posInt(f.amountOff) ? vnd(Number(f.amountOff)) : '? VND'} off ${pk}` : f.type === 'price' ? `fixed price for ${pk}` : `unlocks ${pk}`
   const ents = splitList(f.entities)
   const who = ents.length ? `, only for ${ents.join(', ')}` : ''
   const slots = f.quota.trim() === '' ? 'unlimited slots' : `${f.quota} slot${f.quota.trim() === '1' ? '' : 's'}`
@@ -663,6 +669,8 @@ function applyPreset(p: Preset, opts: Opts | null, prev: Form): Form {
       return { ...base, type: 'percent', appliesTo: vnPk, delegateTypes: ['vn'] }
     case 'discountIdg':
       return { ...base, type: 'percent', appliesTo: ['idg'], delegateTypes: ['idg'] }
+    case 'discountAmount':
+      return { ...base, type: 'amount', appliesTo: vnPk, delegateTypes: ['vn'] }
     case 'price':
       return { ...base, type: 'price', delegateTypes: ['vn'] }
     default:
@@ -731,10 +739,11 @@ function VoucherForm({ initial, creating, onSaved, onCancel, code, opts }: { ini
           <input id={`${p}-label`} value={f.label} onChange={(e) => upd('label', e.target.value)} aria-invalid={!!show('label')} aria-describedby={`${p}-label-d`} />
         </Field>
         {creating && (
-          <Field id={`${p}-type`} label="Type" help="Unlock: lets the buyer take a voucher-only package. Percent: percent off. Price: fixed price.">
+          <Field id={`${p}-type`} label="Type" help="Unlock: lets the buyer take a voucher-only package. Percent: percent off. Amount: fixed amount off in VND. Price: fixed price.">
             <select id={`${p}-type`} value={f.type} onChange={(e) => upd('type', e.target.value as Form['type'])} aria-describedby={`${p}-type-d`}>
               <option value="unlock">unlock</option>
               <option value="percent">percent</option>
+              <option value="amount">amount off (VND)</option>
               <option value="price">price</option>
             </select>
           </Field>
@@ -742,6 +751,11 @@ function VoucherForm({ initial, creating, onSaved, onCancel, code, opts }: { ini
         {creating && f.type === 'percent' && (
           <Field id={`${p}-pct`} label="Percent off" error={show('percent')}>
             <input id={`${p}-pct`} inputMode="numeric" value={f.percent} onChange={(e) => upd('percent', e.target.value)} aria-invalid={!!show('percent')} aria-describedby={`${p}-pct-d`} />
+          </Field>
+        )}
+        {creating && f.type === 'amount' && (
+          <Field id={`${p}-amt`} label="Amount off (VND)" error={show('amountOff')} help="Taken off the package price. It must stay below the lowest package price, so the final price is above 0.">
+            <input id={`${p}-amt`} inputMode="numeric" value={f.amountOff} onChange={(e) => upd('amountOff', e.target.value)} aria-invalid={!!show('amountOff')} aria-describedby={`${p}-amt-d`} />
           </Field>
         )}
         {creating && f.type === 'price' && (
@@ -973,7 +987,7 @@ function Vouchers() {
     setEdit(null)
     void load()
   }
-  const price = (v: Voucher) => (v.type === 'percent' ? `${v.percent}% off` : v.type === 'price' && v.price ? Object.entries(v.price).map(([k, n]) => `${k} ${vnd(n as number)}`).join(', ') : 'unlock')
+  const price = (v: Voucher) => (v.type === 'percent' ? `${v.percent}% off` : v.type === 'amount' && v.amountOff ? `${vnd(v.amountOff)} off` : v.type === 'price' && v.price ? Object.entries(v.price).map(([k, n]) => `${k} ${vnd(n as number)}`).join(', ') : 'unlock')
   return (
     <section aria-labelledby="adm-v-h">
       <h2 id="adm-v-h" className="adm-h2">

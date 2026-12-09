@@ -145,6 +145,7 @@ window.SITE = {
        type          "unlock"  = lets the buyer take a package that needs a voucher, at the package price
                      "percent" = percent off the package price (field percent)
                      "price"   = fixed price instead of the package price (field price: { north, south } or { all })
+                      "amount"  = fixed amount off the package price, whole VND (field amountOff, below the lowest package price)
        appliesTo     package base ids (no "-south" suffix)
        delegateTypes "vn" and/or "idg"
        regions       null or ["north","south"]: regions the voucher is valid for

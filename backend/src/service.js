@@ -177,13 +177,17 @@ export function createService({
     const quota = v.quota, used = v.used;
     if (quota != null && used >= quota) return voucherNo("voucher_exhausted", "All slots of this voucher have been used.");
     const baseMinor = priceMinorOf(pkg);
-    let price = baseMinor; // minor units of the package currency; a percent discount is rounded to the cent (USD) or the dong (VND)
+    /* Minor units of the package currency (VND, minorUnit 1, for every package). Rounding rule: a percent discount leaves
+       round(base * (100 - percent) / 100) whole VND, halves rounded up, so the final price is always a whole number of VND and
+       the discount is base minus final. An amount voucher takes amountOff VND off. The final price must stay above zero. */
+    let price = baseMinor;
     if (v.type === "percent") price = Math.round(baseMinor * (100 - Number(v.percent)) / 100);
+    else if (v.type === "amount") price = baseMinor - Number(v.amountOff);
     else if (v.type === "price") price = (v.price?.[pkg.region] ?? v.price?.all ?? baseMinor);
     else if (v.type !== "unlock") return voucherNo("voucher_misconfigured", "This voucher is not configured correctly.");
     if (!Number.isSafeInteger(price) || price <= 0) return voucherNo("voucher_misconfigured", "This voucher is not configured correctly.");
     return {
-      valid: true, voucher: v, code: normVoucher(v.code), type: v.type, percent: v.type === "percent" ? Number(v.percent) : undefined,
+      valid: true, voucher: v, code: normVoucher(v.code), type: v.type, percent: v.type === "percent" ? Number(v.percent) : undefined, amountOff: v.type === "amount" ? Number(v.amountOff) : undefined,
       priceMinor: price, basePriceMinor: baseMinor, discountMinor: baseMinor - price,
       basePrice: toMajor(baseMinor, pkg), price: toMajor(price, pkg), discount: toMajor(baseMinor - price, pkg),
       currency: pkgCurrency(pkg), slotsLeft: quota == null ? null : quota - used
@@ -196,7 +200,7 @@ export function createService({
     const r = await evaluateVoucher(body?.code, pkg, body?.delegateType ? String(body.delegateType).toLowerCase() : undefined, body?.entity);
     if (!r.valid) return { valid: false, reason: r.reason, message: r.message, package: pkg.id };
     return {
-      valid: true, code: r.code, label: r.voucher.label || r.code, type: r.type, percent: r.percent, package: pkg.id,
+      valid: true, code: r.code, label: r.voucher.label || r.code, type: r.type, percent: r.percent, amountOff: r.amountOff, package: pkg.id,
       currency: r.currency, minorUnit: pkgMinor(pkg), basePrice: r.basePrice, price: r.price, discount: r.discount,
       basePriceMinor: r.basePriceMinor, priceMinor: r.priceMinor, discountMinor: r.discountMinor, slotsLeft: r.slotsLeft
     };
@@ -210,11 +214,11 @@ export function createService({
 
   /* ---------- voucher administration (database is the source of truth; SITE.vouchers only seeds) ---------- */
   const jsonCol = (s) => (s == null ? null : JSON.parse(s));
-  const VOUCHER_SELECT = `SELECT code, label, type, percent, price_json, applies_to, delegate_types, regions, entities, quota, used,
+  const VOUCHER_SELECT = `SELECT code, label, type, percent, amount_off, price_json, applies_to, delegate_types, regions, entities, quota, used,
     to_char(valid_from, 'YYYY-MM-DD') AS valid_from, to_char(valid_until, 'YYYY-MM-DD') AS valid_until, active,
     ${ms("updated_at")} AS updated_at, updated_by FROM vouchers`;
   const rowToVoucher = (r) => ({
-    code: r.code, label: r.label || r.code, type: r.type, percent: r.percent ?? null, price: jsonCol(r.price_json),
+    code: r.code, label: r.label || r.code, type: r.type, percent: r.percent ?? null, amountOff: r.amount_off == null ? null : Number(r.amount_off), price: jsonCol(r.price_json),
     appliesTo: jsonCol(r.applies_to) || [], delegateTypes: jsonCol(r.delegate_types) || [], regions: jsonCol(r.regions), entities: jsonCol(r.entities),
     quota: r.quota ?? null, used: r.used, left: r.quota == null ? null : Math.max(r.quota - r.used, 0),
     validFrom: r.valid_from || null, validUntil: r.valid_until || null, active: !!r.active,
@@ -222,7 +226,7 @@ export function createService({
   });
 
   const vErr = (field, msg) => new HttpError(400, `${field}: ${msg}`, "invalid_voucher");
-  const VOUCHER_FIELDS = ["code", "label", "type", "percent", "price", "appliesTo", "delegateTypes", "regions", "entities", "quota", "validFrom", "validUntil", "active", "by"];
+  const VOUCHER_FIELDS = ["code", "label", "type", "percent", "amountOff", "price", "appliesTo", "delegateTypes", "regions", "entities", "quota", "validFrom", "validUntil", "active", "by"];
   const READ_ONLY_ECHO = ["left", "updatedAt", "updatedBy"]; // a client may send back a whole row; these are ignored
   const isoDate = (s) => {
     if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
@@ -247,12 +251,16 @@ export function createService({
     if (!/^[A-Z0-9_-]{3,40}$/.test(code)) throw E("code", "3 to 40 characters: letters, digits, underscore or hyphen.");
     const label = raw.label == null || raw.label === "" ? code : raw.label;
     if (typeof label !== "string" || label.length > 120) throw E("label", "text of at most 120 characters.");
-    if (!["unlock", "percent", "price"].includes(raw.type)) throw E("type", "must be unlock, percent or price.");
-    let percent = null, price = null;
+    if (!["unlock", "percent", "price", "amount"].includes(raw.type)) throw E("type", "must be unlock, percent, price or amount.");
+    let percent = null, price = null, amountOff = null;
     if (raw.type === "percent") {
       percent = raw.percent;
       if (!Number.isInteger(percent) || percent < 1 || percent > 100) throw E("percent", "whole number from 1 to 100.");
     } else if (raw.percent != null) throw E("percent", "only allowed for type percent.");
+    if (raw.type === "amount") {
+      amountOff = raw.amountOff;
+      if (!Number.isSafeInteger(amountOff) || amountOff < 1) throw E("amountOff", "whole number of VND, 1 or more.");
+    } else if (raw.amountOff != null) throw E("amountOff", "only allowed for type amount.");
     if (raw.type === "price") {
       const p = raw.price;
       if (!p || typeof p !== "object" || Array.isArray(p)) throw E("price", "required for type price: { north, south } or { all } in VND.");
@@ -265,6 +273,11 @@ export function createService({
     const appliesTo = strList(raw.appliesTo, prefix + "appliesTo", { max: 20 });
     if (!appliesTo.length) throw E("appliesTo", "choose at least one package.");
     for (const id of appliesTo) if (!baseIds.has(id)) throw E("appliesTo", `unknown package "${id.slice(0, 40)}".`);
+    if (amountOff != null) {
+      /* The discount must leave a price above zero on every package the voucher applies to (lowest price of any region). */
+      const floor = Math.min(...SITE.packages.filter((p) => appliesTo.includes(p.base)).map((p) => priceMinorOf(p)));
+      if (amountOff >= floor) throw E("amountOff", `must be less than the lowest package price (${floor} VND), so the final price stays above 0.`);
+    }
     const delegateTypes = raw.delegateTypes == null ? ["vn", "idg"] : strList(raw.delegateTypes, prefix + "delegateTypes", { max: 2 });
     if (!delegateTypes.length || delegateTypes.some((d) => !["vn", "idg"].includes(d))) throw E("delegateTypes", "use vn and/or idg.");
     let regions = null;
@@ -298,14 +311,14 @@ export function createService({
     if (validFrom && validUntil && validFrom > validUntil) throw E("validUntil", "must not be before validFrom.");
     if (raw.active != null && typeof raw.active !== "boolean") throw E("active", "true or false.");
     const by = raw.by == null ? "admin" : String(raw.by).trim().slice(0, 80) || "admin";
-    return { code, label, type: raw.type, percent, price, appliesTo, delegateTypes, regions, entities, quota, validFrom, validUntil, active: raw.active !== false, by };
+    return { code, label, type: raw.type, percent, amountOff, price, appliesTo, delegateTypes, regions, entities, quota, validFrom, validUntil, active: raw.active !== false, by };
   }
 
-  const INSERT_VOUCHER = `INSERT INTO vouchers (code, label, type, percent, price_json, applies_to, delegate_types, regions, entities, quota, valid_from, valid_until, active, updated_at, updated_by)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $12::date, $13, ${ts(14)}, $15) ON CONFLICT (code) DO NOTHING RETURNING code`;
+  const INSERT_VOUCHER = `INSERT INTO vouchers (code, label, type, percent, price_json, applies_to, delegate_types, regions, entities, quota, valid_from, valid_until, active, updated_at, updated_by, amount_off)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $12::date, $13, ${ts(14)}, $15, $16) ON CONFLICT (code) DO NOTHING RETURNING code`;
   const js = (x) => (x == null ? null : JSON.stringify(x));
   const insertVoucher = (q, v) => q.query(INSERT_VOUCHER, [v.code, v.label, v.type, v.percent, js(v.price), JSON.stringify(v.appliesTo), JSON.stringify(v.delegateTypes),
-    js(v.regions), js(v.entities), v.quota, v.validFrom, v.validUntil, v.active, now(), v.by]);
+    js(v.regions), js(v.entities), v.quota, v.validFrom, v.validUntil, v.active, now(), v.by, v.amountOff]);
   const exists = (code) => new HttpError(409, `Voucher ${code} already exists.`, "voucher_exists");
   const fetchVoucher = async (q, code) => { const r = await one(q, `${VOUCHER_SELECT} WHERE code=$1`, [code]); return r && r.type ? rowToVoucher(r) : null; };
 
@@ -320,7 +333,7 @@ export function createService({
       packages: SITE.packageDefs.map((d) => ({ id: d.id, name: d.name, delegateType: "vn", needsVoucher: !!d.needsVoucher }))
         .concat([{ id: "idg", name: "International delegate", delegateType: "idg", needsVoucher: false }]),
       entities: [...(SITE.entities || [])],
-      types: ["unlock", "percent", "price"]
+      types: ["unlock", "percent", "price", "amount"]
     };
   }
 
@@ -359,14 +372,15 @@ export function createService({
       for (const k of VOUCHER_FIELDS) if (k !== "code" && k !== "by" && k in body) merged[k] = body[k];
       if (merged.type !== "percent" && !("percent" in body)) merged.percent = null;
       if (merged.type !== "price" && !("price" in body)) merged.price = null;
+      if (merged.type !== "amount" && !("amountOff" in body)) merged.amountOff = null;
       merged.by = body.by;
       const v = validateVoucherRecord(merged);
       if (v.quota != null && v.quota < row.used) throw new HttpError(409, `Quota ${v.quota} is below the ${row.used} slots already used.`, "quota_below_used");
       await q.query(
         `UPDATE vouchers SET label=$2, type=$3, percent=$4, price_json=$5, applies_to=$6, delegate_types=$7, regions=$8, entities=$9, quota=$10,
-           valid_from=$11::date, valid_until=$12::date, active=$13, updated_at=${ts(14)}, updated_by=$15 WHERE code=$1`,
+           valid_from=$11::date, valid_until=$12::date, active=$13, updated_at=${ts(14)}, updated_by=$15, amount_off=$16 WHERE code=$1`,
         [code, v.label, v.type, v.percent, js(v.price), JSON.stringify(v.appliesTo), JSON.stringify(v.delegateTypes), js(v.regions), js(v.entities),
-          v.quota, v.validFrom, v.validUntil, v.active, now(), v.by]
+          v.quota, v.validFrom, v.validUntil, v.active, now(), v.by, v.amountOff]
       );
       return fetchVoucher(q, code);
     });

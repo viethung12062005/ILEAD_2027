@@ -76,16 +76,16 @@ export async function seed(db) {
     const json = (x) => (x == null ? null : JSON.stringify(x));
     await db.query(
       `INSERT INTO vouchers (code, quota, label, type, percent, price_json, applies_to, delegate_types, regions, entities,
-                             valid_from, valid_until, active, updated_at, updated_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $12::date, true, now(), 'seed')
-       ON CONFLICT (code) DO UPDATE SET label = EXCLUDED.label, type = EXCLUDED.type, percent = EXCLUDED.percent,
+                             valid_from, valid_until, active, updated_at, updated_by, amount_off)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $12::date, true, now(), 'seed', $13)
+       ON CONFLICT (code) DO UPDATE SET label = EXCLUDED.label, type = EXCLUDED.type, percent = EXCLUDED.percent, amount_off = EXCLUDED.amount_off,
          price_json = EXCLUDED.price_json, applies_to = EXCLUDED.applies_to, delegate_types = EXCLUDED.delegate_types,
          regions = EXCLUDED.regions, entities = EXCLUDED.entities, valid_from = EXCLUDED.valid_from,
          valid_until = EXCLUDED.valid_until, active = true, updated_at = now(), updated_by = 'seed'
        WHERE vouchers.type IS NULL`,
       [code, quota, v.label || code, v.type, v.type === "percent" ? Number(v.percent) : null, json(v.price),
         JSON.stringify(v.appliesTo || []), JSON.stringify(v.delegateTypes || ["vn", "idg"]), json(v.regions),
-        json(Array.isArray(v.entities) && v.entities.length ? v.entities : null), v.validFrom || null, v.validUntil || null]
+        json(Array.isArray(v.entities) && v.entities.length ? v.entities : null), v.validFrom || null, v.validUntil || null, v.type === "amount" ? Number(v.amountOff) : null]
     );
   }
 }

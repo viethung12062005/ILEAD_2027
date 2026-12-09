@@ -66,7 +66,7 @@ test("seed inserts missing codes and never overwrites an admin edit or the used 
 test("list shape, create (201), duplicate 409, patch, unknown 404", async () => {
   const c = await call("POST", "/api/admin/vouchers", mk({ code: "t-disc", by: "me" }));
   assert.equal(c.status, 201); assert.equal(c.json.voucher.code, "T-DISC");
-  assert.deepEqual(Object.keys(c.json.voucher).sort(), ["active", "appliesTo", "code", "delegateTypes", "entities", "label", "left", "percent", "price", "quota", "regions", "type", "updatedAt", "updatedBy", "used", "validFrom", "validUntil"]);
+  assert.deepEqual(Object.keys(c.json.voucher).sort(), ["active", "amountOff", "appliesTo", "code", "delegateTypes", "entities", "label", "left", "percent", "price", "quota", "regions", "type", "updatedAt", "updatedBy", "used", "validFrom", "validUntil"]);
   assert.equal(c.json.voucher.left, 2); assert.equal(c.json.voucher.updatedBy, "me");
   const dup = await call("POST", "/api/admin/vouchers", mk());
   assert.equal(dup.status, 409); assert.equal(dup.json.code, "voucher_exists");
@@ -179,7 +179,7 @@ test("vouchers do not stack: one voucher per order, a second code is refused", a
 test("voucher-options lists packages, entities and types", async () => {
   const r = await call("GET", "/api/admin/voucher-options");
   assert.equal(r.status, 200); assert.equal(r.cache, "no-store");
-  assert.deepEqual(r.json.types, ["unlock", "percent", "price"]);
+  assert.deepEqual(r.json.types, ["unlock", "percent", "price", "amount"]);
   const by = Object.fromEntries(r.json.packages.map((p) => [p.id, p]));
   assert.deepEqual(by.early, { id: "early", name: "Early Bird", delegateType: "vn", needsVoucher: true });
   assert.equal(by.idg.delegateType, "idg"); assert.equal(by.full.needsVoucher, false); assert.ok(by.group3 && by.night);

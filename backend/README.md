@@ -57,12 +57,12 @@ Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as
 | POST | `/api/admin/orders/:code/confirm` | Admin only. Optional JSON `{by}` (max 80 characters, stored as `confirmed_by`). Marks `PAID` and e-mails the delegate. 409 `already_paid` on repeat |
 | POST | `/api/admin/orders/:code/host-submitted` | Admin only. Paid registrations only: 409 `not_paid` before confirm, 409 `already_host_submitted` on repeat |
 | GET | `/api/admin/orders/:code/files` | Admin only (`ADMIN_TOKEN`): file list with 5-minute signed links |
-| POST | `/api/vouchers/validate` | `{code, package, region?, delegateType?, entity?}`. `entity` is the delegate's LC (the form's `entity` field); a voucher with an `entities` list answers `voucher_wrong_entity` when it is missing or not listed. `slotsLeft` is the voucher's remaining slots (null = unlimited) |
-| GET | `/api/admin/vouchers` | Admin only (`ADMIN_TOKEN`, same rate limit, `Cache-Control: no-store`): `{ ok, vouchers:[{ code, label, type, percent, price, appliesTo, delegateTypes, regions, entities, quota, used, left, validFrom, validUntil, active, updatedAt (ISO), updatedBy }] }` |
+| POST | `/api/vouchers/validate` | `{code, package, region?, delegateType?, entity?}`. A valid answer carries the price recomputed on the server (see "Voucher types and pricing"): `basePrice`, `discount`, `price` in VND with `currency` and `minorUnit`, plus the same as `basePriceMinor`, `discountMinor`, `priceMinor`, and `type`, `percent` or `amountOff`. `entity` is the delegate's LC (the form's `entity` field); a voucher with an `entities` list answers `voucher_wrong_entity` when it is missing or not listed. `slotsLeft` is the voucher's remaining slots (null = unlimited) |
+| GET | `/api/admin/vouchers` | Admin only (`ADMIN_TOKEN`, same rate limit, `Cache-Control: no-store`): `{ ok, vouchers:[{ code, label, type, percent, amountOff, price, appliesTo, delegateTypes, regions, entities, quota, used, left, validFrom, validUntil, active, updatedAt (ISO), updatedBy }] }` |
 | POST | `/api/admin/vouchers` | Admin only. Body = one voucher (camelCase, optional `by`). 201 `{ ok, voucher }`; 409 `voucher_exists`; 400 `<field>: message` |
 | PATCH | `/api/admin/vouchers/:code` | Admin only. Partial update of any field except `code` and `used`. 409 `quota_below_used`, 404 unknown. Deactivate with `{ "active": false }` (there is no delete) |
 | POST | `/api/admin/vouchers/bulk` | Admin only. `{ vouchers:[...] }`, max 200, all or nothing in one transaction. 201 `{ ok, created }` |
-| GET | `/api/admin/voucher-options` | Admin only: `{ ok, packages:[{ id, name, delegateType, needsVoucher }], entities:[...], types:["unlock","percent","price"] }` to build the admin form |
+| GET | `/api/admin/voucher-options` | Admin only: `{ ok, packages:[{ id, name, delegateType, needsVoucher }], entities:[...], types:["unlock","percent","price","amount"] }` to build the admin form |
 | POST | `/api/auth/request`, `/api/auth/verify` | Passwordless sign-in |
 | GET | `/api/me` | `Authorization: Bearer <session>` |
 | POST | `/api/payments/webhook/payos` | payOS HMAC-SHA256 webhook |
@@ -74,9 +74,22 @@ Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as
 
 The `vouchers` table is the source of truth. `SITE.vouchers` in `site-config.js` is only a seed: at start, codes that do not exist yet are inserted; a row that exists is never overwritten (admin edits win, `used` is kept). Edit vouchers through the admin API above.
 
-Fields: `code` (3 to 40 of A-Z 0-9 `_` `-`, upper-cased), `label`, `type` (`unlock` lets the buyer take a package that needs a voucher at the package price; `percent` takes 1 to 100 percent off; `price` sets a fixed price `{north,south}` or `{all}` in VND), `appliesTo` (package base ids, VN and IDG alike, from `voucher-options`), `delegateTypes` (`vn` and/or `idg`), `regions` (null or north/south), `entities` (optional on every kind: null = any LC; otherwise only those local committees, names from the registration form's list, else 409 `voucher_wrong_entity`), `quota` (null = unlimited), `validFrom` / `validUntil` (inclusive dates, Vietnam time), `active`.
+Fields: `code` (3 to 40 of A-Z 0-9 `_` `-`, upper-cased), `label`, `type` (`unlock` lets the buyer take a package that needs a voucher at the package price; `percent` takes 1 to 100 percent off; `price` sets a fixed price `{north,south}` or `{all}` in VND; `amount` takes `amountOff` VND off, a whole number from 1 up to one below the lowest price of the packages in `appliesTo`), `appliesTo` (package base ids, VN and IDG alike, from `voucher-options`), `delegateTypes` (`vn` and/or `idg`), `regions` (null or north/south), `entities` (optional on every kind: null = any LC; otherwise only those local committees, names from the registration form's list, else 409 `voucher_wrong_entity`), `quota` (null = unlimited), `validFrom` / `validUntil` (inclusive dates, Vietnam time), `active`.
 
 Kinds in practice: Early Bird (`unlock`, `appliesTo: ["early"]`, global), OCIP (`unlock`, `appliesTo: ["ocip"]`, usually one voucher per LC with its own quota and `entities: ["<that LC>"]`; OCIP is extra support for each LC's delegation leader, nothing more), and plain discounts for Vietnam delegates (`delegateTypes: ["vn"]`) or IDG (`["idg"]`) with `percent` or `price`. Percent and price work on every Vietnam package, Group of 3 included (the discount applies to that package's price for the delegate's region; the group member checks are unchanged). Matching ignores case and extra spaces for codes and LC names.
+
+### Voucher types and pricing
+
+| type | field | final price |
+|---|---|---|
+| `unlock` | none | package price (opens a package that needs a voucher) |
+| `percent` | `percent` 1 to 100 | `round(base * (100 - percent) / 100)` |
+| `amount` | `amountOff` whole VND, 1 or more | `base - amountOff` |
+| `price` | `price` `{north,south}` or `{all}` | that price instead of the package price |
+
+Rounding rule: every package, IDG included, is priced in whole VND (no USD conversion). A percent discount is rounded once, to a whole dong, halves up; the discount shown is `base - final`, so the numbers always add up. The final price must stay above 0: a voucher that would make it 0 or negative (for example `percent` 100) answers `voucher_misconfigured` and cannot be used; the admin API refuses an `amountOff` that is not below the lowest package price it applies to. The price is recomputed on the server at validation and again at order creation, and that one figure is the order amount, the VietQR amount (`payment.amount`, `payment.chargeAmount`, QR `amount=`) and the amount the bank transfer must match. The transfer content follows the fee policy formats (`transfer` in `site-config.js`); a voucher code appears in it only where the policy gives the voucher its own label (IDG `DISC25` / `DISC15`), otherwise it carries the package label as usual.
+
+Validate response (200): `{ ok, valid:true, code, label, type, percent?, amountOff?, package, currency:"VND", minorUnit:1, basePrice, discount, price, basePriceMinor, discountMinor, priceMinor, slotsLeft }`. Refused: `{ ok, valid:false, reason, message, package }` with `voucher_unknown`, `voucher_not_applicable`, `voucher_wrong_delegate`, `voucher_wrong_region`, `voucher_wrong_entity`, `voucher_not_started`, `voucher_expired`, `voucher_exhausted`, `voucher_misconfigured`.
 
 Stacking: vouchers never stack. An order carries at most one voucher (one campaign per order). Sending a second, different code (top-level `voucherCode` next to `registration.voucher_code`, or several codes in one field) is refused with 400 `voucher_single`, never summed.
 
