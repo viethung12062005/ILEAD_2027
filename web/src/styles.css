@@ -886,8 +886,6 @@ main:not(:has(.hero)) > .scene:first-child,
 main:not(:has(.hero)) > :first-child > .scene:first-child { padding-top: calc(86px + clamp(40px, 6vw, 88px)); }
 
 /* The wordmark has a swirl on its left, so centre the date on the letters */
-.hero .when { padding-left: 3em; }
-.letter-mark p { padding-left: 2.4em; }
 
 /* Quote: make the line the loudest thing in its section */
 .narrow:has(> .quote) { max-width: 820px; }
@@ -916,3 +914,5 @@ main:not(:has(.hero)) > :first-child > .scene:first-child { padding-top: calc(86
 .scene-water p, .scene-dusk p, .scene-market p, .scene-night p, .scene-sea p, .scene-water li { font-weight: 500; text-shadow: 0 1px 8px rgb(8 31 51 / 0.6); }
 .scene-water h3, .scene-dusk h3, .scene-market h3, .scene-night h3 { color: var(--peach); }
 .facts, .who { color: var(--peach); }
+
+.hero-copy h1 img { object-fit: contain; }

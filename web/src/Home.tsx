@@ -24,7 +24,7 @@ export function Home() {
 
         <div className="hero-copy">
           <h1>
-            <img src={asset('art/wordmark.svg')} alt="The Silk Roads, ILEAD 2027" />
+            <img src={asset('art/logo-wordmark.webp')} alt="ILEAD 2027" />
           </h1>
           <p className="theme">Pave the Way – Enable Real Changemakers</p>
           <p className="when">27 – 31 January 2027</p>
