@@ -831,3 +831,10 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
 @media (max-width: 480px) {
   .member-tab { flex: 1 1 100%; text-align: left; }
 }
+
+/* IDG form: arrival and departure rows, event facts */
+.when-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.when-row label { display: grid; gap: 6px; }
+.idg-facts h3 { margin-bottom: 8px; }
+.idg .idg-steps li { white-space: nowrap; }
+@media (max-width: 560px) { .when-row { grid-template-columns: 1fr; } }

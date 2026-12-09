@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { ApiError, apiJson, apiUpload } from './api'
 import { Payment, SESSION_KEY, Submitting, sniffType, uploadMessage, type OrderInfo, type PaymentInfo, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
 import { Scene } from './ui'
+import { RegisterIdg } from './RegisterIdg'
 
 /* Public Register page. Options, packages and rounds come from GET /api/registration/config. Every price shown is the server's:
    POST /api/quote on the Package and Review steps, and the order response after Register. The client never computes a price.
@@ -129,7 +130,13 @@ const saveSession = (s: Session) => {
   }
 }
 
+/* Two separate flows: the Vietnam wizard below and the international delegate (IDG) form in RegisterIdg.tsx. */
 export function Register() {
+  const [idgFlow, setIdgFlow] = useState(() => loadSession()?.idg === true)
+  return idgFlow ? <RegisterIdg onVietnam={() => { setIdgFlow(false); window.scrollTo(0, 0) }} /> : <RegisterVn onIdg={() => { setIdgFlow(true); window.scrollTo(0, 0) }} />
+}
+
+function RegisterVn({ onIdg }: { onIdg: () => void }) {
   const [cfg, setCfg] = useState<Config | null>(null)
   const [cfgErr, setCfgErr] = useState(false)
   const [session, setSession] = useState<Session | null>(loadSession)
@@ -625,7 +632,7 @@ export function Register() {
         <fieldset className="full delegate">
           <legend>Delegate type</legend>
           <label className="check-row"><input type="radio" name="delegate" checked={!idg} onChange={() => setShared('delegate', 'vn')} /> <span>Vietnam delegate (AIESEC in Vietnam)</span></label>
-          <label className="check-row"><input type="radio" name="delegate" checked={idg} onChange={() => { setSh((p) => ({ ...p, delegate: 'idg', base: '', mode: '' })); setCur(0) }} /> <span>International delegate (IDG)</span></label>
+          <label className="check-row"><input type="radio" name="delegate" checked={idg} onChange={onIdg} /> <span>International delegate (IDG)</span></label>
         </fieldset>
         {!idg && (
           <fieldset className="full delegate">
