@@ -818,3 +818,16 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
   .bank .kv, .bank .kv-plain { grid-template-columns: 1fr auto; }
   .bank .kv dt { grid-column: 1 / -1; }
 }
+
+/* Register: group of 3 member switcher, submitting screen, server price box */
+.members { display: grid; gap: 8px; }
+.member-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.member-tab { min-height: 44px; padding: 8px 16px; border: 1.5px solid var(--color-ocean); border-radius: 999px; font-weight: 700; cursor: pointer; background: #fff; }
+.member-tab.on { background: var(--color-ocean); color: #fff; }
+.submitting { display: grid; gap: 12px; }
+.submitting progress, .files progress { width: 100%; height: 10px; accent-color: var(--color-teal); }
+.files li progress { flex: 1 1 140px; width: auto; }
+.price-box .summary { margin: 4px 0 8px; }
+@media (max-width: 480px) {
+  .member-tab { flex: 1 1 100%; text-align: left; }
+}

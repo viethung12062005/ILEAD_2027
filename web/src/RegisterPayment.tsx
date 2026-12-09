@@ -23,8 +23,11 @@ export type PaymentInfo = {
 }
 
 export type OrderInfo = { code: string; amount: number; status: string; stage: string; expiresAt?: number; packageId?: string | null; voucherCode?: string | null }
-export type Session = { code: string; pollToken: string }
-export type PendingFile = { id: number; kind: 'id_front' | 'id_back'; file: File; type: string; state: 'waiting' | 'sending' | 'done' | 'error'; progress: number; error?: string }
+export type Session = { code: string; pollToken: string; plan?: PlanItem[]; idg?: boolean; people?: number; finished?: boolean }
+/* One planned ID photo upload. The plan (without the File objects) is kept in sessionStorage with the order token, so a refreshed page knows what is
+   still missing and asks for exactly those files again. kind is the API kind: id_front, id_back, id_front_2 ... id_back_3. */
+export type PlanItem = { id: number; kind: string; label: string; name: string; done: boolean }
+export type PendingFile = PlanItem & { file?: File; type?: string; state: 'waiting' | 'sending' | 'done' | 'error' | 'missing'; progress: number; error?: string }
 
 export const SESSION_KEY = 'ilead27.order'
 const vnd = (n: number) => `${n.toLocaleString('en-US')} VND`
@@ -63,6 +66,62 @@ const UPLOAD_ERR: Record<string, string> = {
 }
 export const uploadMessage = (e: unknown) => (e instanceof ApiError ? UPLOAD_ERR[e.code] ?? e.message : 'Upload failed. Try again.')
 
+/* Submitting screen: shown from the moment the delegate presses Register until the order exists AND every ID photo is uploaded.
+   There is no success message before that. Each file has its own progress and its own retry. */
+export function Submitting({ code, creating, files, error, onRetry, onPick }: {
+  code: string | null
+  creating: boolean
+  files: PendingFile[]
+  error: string
+  onRetry: (id: number) => void
+  onPick: (id: number, file: File | undefined) => void
+}) {
+  const done = files.filter((f) => f.state === 'done').length
+  const total = files.length
+  const part = files.reduce((a, f) => a + (f.state === 'done' ? 1 : f.state === 'sending' ? f.progress : 0), 0)
+  const overall = creating ? 0.02 : (1 + part) / (1 + total)
+  const failed = files.some((f) => f.state === 'error')
+  return (
+    <div className="submitting">
+      <h3>Submitting your registration</h3>
+      <progress value={overall} max={1} aria-label="Overall progress" />
+      <p aria-live="polite" role="status">
+        {creating && 'Creating your order'}
+        {!creating && total === 0 && 'Order created.'}
+        {!creating && total > 0 && done < total && `Order ${code} created. Uploading ID photos: ${done} of ${total} done.`}
+        {!creating && total > 0 && done === total && `All ${total} ID photos uploaded.`}
+      </p>
+      {error && <p className="field-err" role="alert">{error}</p>}
+      {total > 0 && (
+        <ul className="files">
+          {files.map((f) => (
+            <li key={f.id}>
+              <span>{f.label}: {f.name}</span>
+              {f.state === 'sending' && <progress value={f.progress} max={1} aria-label={`Uploading ${f.name}`} />}
+              <span aria-live="polite" className={f.state === 'error' ? 'field-err' : 'hint'}>
+                {f.state === 'waiting' && 'Waiting'}
+                {f.state === 'sending' && `${Math.round(f.progress * 100)}%`}
+                {f.state === 'done' && 'Uploaded'}
+                {f.state === 'error' && (f.error || 'Failed')}
+                {f.state === 'missing' && 'Choose this file again to finish'}
+              </span>
+              {f.state === 'error' && <button type="button" className="btn-outline" onClick={() => onRetry(f.id)}>Try again</button>}
+              {f.state === 'missing' && (
+                <input type="file" accept=".jpg,.jpeg,.png,.pdf" aria-label={`Choose ${f.label} again`} onChange={(e) => { onPick(f.id, e.target.files?.[0]); e.target.value = '' }} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!creating && done < total && (
+        <p className="hint">
+          Your registration is already created. Keep this page open until every photo shows Uploaded{failed ? ', and try the failed ones again' : ''}. You see the payment details as soon as the last photo is in.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function CopyRow({ label, value, announce }: { label: string; value: string; announce: (t: string) => void }) {
   const copy = async () => {
     try {
@@ -92,6 +151,8 @@ export function Payment({
   files,
   onRetryFile,
   onForget,
+  onDone,
+  people,
 }: {
   session: Session
   idg: boolean
@@ -101,6 +162,8 @@ export function Payment({
   files: PendingFile[]
   onRetryFile: (id: number) => void
   onForget: () => void
+  onDone: () => void
+  people: number
 }) {
   const [payment, setPayment] = useState<PaymentInfo | null>(initialPayment)
   const [stage, setStage] = useState<string>(initialOrder?.stage ?? 'awaiting_payment')
@@ -214,6 +277,16 @@ export function Payment({
         </p>
       )}
 
+      {unpaid && !idg && (
+        <p className="notice" role="note">
+          Payment is part of registering. Pay now with the details below: your place is not secured until the OC confirms your transfer.{people > 1 ? ` One payment covers all ${people} members.` : ''}
+        </p>
+      )}
+      {unpaid && idg && (
+        <p role="note">
+          You can pay later: the same details are in the e-mail we sent you, and the order is held for {days} days. When you have paid, upload the proof below.
+        </p>
+      )}
       {unpaid && payment && (
         <>
           {amount != null && (
@@ -280,39 +353,28 @@ export function Payment({
         </>
       )}
 
-      {files.length > 0 && (
-        <div className="upload">
-          <h3>ID card photos</h3>
-          <ul className="files">
-            {files.map((f) => (
-              <li key={f.id}>
-                <span>
-                  {f.kind === 'id_front' ? 'Front' : 'Back'}: {f.file.name}
-                </span>
-                {f.state === 'sending' && <progress value={f.progress} max={1} aria-label={`Uploading ${f.file.name}`} />}
-                <span aria-live="polite" className={f.state === 'error' ? 'field-err' : 'hint'}>
-                  {f.state === 'waiting' && 'Waiting'}
-                  {f.state === 'sending' && `${Math.round(f.progress * 100)}%`}
-                  {f.state === 'done' && 'Uploaded'}
-                  {f.state === 'error' && (f.error || 'Failed')}
-                </span>
-                {f.state === 'error' && (
-                  <button type="button" className="btn-outline" onClick={() => onRetryFile(f.id)}>
-                    Try again
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          {files.some((f) => f.state !== 'done') && <p className="hint">Keep this page open until every photo shows Uploaded. Your registration is already created.</p>}
-        </div>
+      {files.length > 0 && files.every((f) => f.state === 'done') && <p className="hint">All {files.length} ID photos are uploaded.</p>}
+      {files.some((f) => f.state !== 'done') && (
+        <p className="field-err" role="alert">
+          Some ID photos are not uploaded yet.{' '}
+          <button type="button" className="link-btn" onClick={() => files.filter((f) => f.state === 'error').forEach((f) => onRetryFile(f.id))}>Try again</button>
+        </p>
       )}
 
-      <p>
-        <button type="button" className="link-btn" onClick={onForget}>
-          Start a new registration
-        </button>
-      </p>
+      {idg && unpaid && (
+        <p>
+          <button type="button" className="btn-primary" onClick={onDone}>
+            Done
+          </button>
+        </p>
+      )}
+      {(idg || DONE_STAGES.includes(stage)) && (
+        <p>
+          <button type="button" className="link-btn" onClick={onForget}>
+            Start a new registration
+          </button>
+        </p>
+      )}
     </div>
   )
 }
