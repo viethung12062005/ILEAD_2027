@@ -125,11 +125,6 @@ export function ForMe() {
               <li key={line}>{line}</li>
             ))}
           </ul>
-          <div className="actions start">
-            <a className="btn-ghost" href="#/faq">
-              I still have a question
-            </a>
-          </div>
         </div>
         <Photo name="tl" alt="The Khue Van pavilion gate at the Temple of Literature in Hanoi" tilt={2} />
       </div>
