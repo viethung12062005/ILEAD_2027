@@ -1,0 +1,1761 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { API_ORIGIN } from './api'
+
+/* Internal admin page for OC F&L / OC Delegation. Reached only by #/admin, not linked anywhere.
+   The admin token lives in memory and sessionStorage only. It is never put in a URL, a log or an error message. */
+
+const TOKEN_KEY = 'ilead_admin_token'
+const NAME_KEY = 'ilead_admin_by'
+
+let memoryToken = ''
+try {
+  memoryToken = sessionStorage.getItem(TOKEN_KEY) ?? ''
+} catch {
+  memoryToken = ''
+}
+const setToken = (t: string) => {
+  memoryToken = t
+  try {
+    if (t) sessionStorage.setItem(TOKEN_KEY, t)
+    else sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    /* sessionStorage unavailable: memory only */
+  }
+}
+
+class ApiError extends Error {
+  status: number
+  code: string
+  fields?: Record<string, string>
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+let onUnauthorized: () => void = () => {}
+
+async function api<T>(method: string, path: string, body?: unknown, tokenOverride?: string): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`${API_ORIGIN}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${tokenOverride ?? memoryToken}`,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
+    })
+  } catch {
+    throw new ApiError(0, 'network', 'Cannot reach the server. Check your connection and the API address above.')
+  }
+  let data: { ok?: boolean; error?: unknown; code?: unknown; fields?: Record<string, string> } | null = null
+  try {
+    data = await res.json()
+  } catch {
+    data = null
+  }
+  if (res.ok && data && data.ok !== false) return data as T
+  if (res.status === 401) {
+    if (tokenOverride === undefined) onUnauthorized()
+    throw new ApiError(401, 'unauthorized', 'Wrong token.')
+  }
+  if (res.status === 404 && path.startsWith('/api/admin') && !(data && typeof data.code === 'string' && data.code !== 'not_found')) {
+    if (!(data && typeof data.code === 'string')) throw new ApiError(404, 'admin_disabled', 'Admin is disabled on this server.')
+  }
+  const code = data && typeof data.code === 'string' ? data.code : 'error'
+  const msg = data && typeof data.error === 'string' && data.error.length < 300 ? data.error : `Request failed (status ${res.status}).`
+  const failure = new ApiError(res.status, code, msg)
+  if (data && data.fields && typeof data.fields === 'object') failure.fields = data.fields
+  throw failure
+}
+
+const errText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong.')
+
+/* ---------- types ---------- */
+type Order = {
+  code: string
+  stage: string
+  proofSubmitted: boolean
+  transferContent: string
+  amount: number
+  packageId: string
+  voucherCode: string | null
+  name: string
+  email: string
+  createdAt: string | number
+  paidAt: string | number | null
+  hostSubmittedAt: string | number | null
+  cancelledAt?: number | null
+  adjustments?: { total: number; active: number; cancellations: number }
+}
+type OrderFile = { id: string | number; kind: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string; originalName?: string | null; nameOk?: boolean | null; expectedName?: string | null }
+type Voucher = {
+  code: string
+  label: string
+  type: 'unlock' | 'percent' | 'price' | 'amount'
+  percent?: number | null
+  amountOff?: number | null
+  price?: { north?: number; south?: number; all?: number } | null
+  appliesTo: string[]
+  delegateTypes: string[]
+  regions: string[] | null
+  entities: string[] | null
+  quota: number | null
+  used: number
+  left: number | null
+  validFrom: string | null
+  validUntil: string | null
+  active: boolean
+  updatedAt?: string
+  updatedBy?: string | null
+}
+
+const STAGES = [
+  ['awaiting_payment', 'Awaiting payment'],
+  ['proof_submitted', 'Proof submitted'],
+  ['paid', 'Paid'],
+  ['submitted_to_host', 'Submitted to host'],
+  ['expired', 'Expired'],
+] as const
+type Opts = { packages: { id: string; name: string; delegateType: string; needsVoucher: boolean }[]; entities: string[]; types: string[] }
+type Preset = 'early' | 'ocip' | 'discountVn' | 'discountIdg' | 'discountAmount' | 'price' | 'custom'
+const PRESETS: [Preset, string][] = [
+  ['early', 'Early Bird'],
+  ['ocip', 'OCIP for one LC'],
+  ['discountVn', 'Discount % for Vietnamese delegates'],
+  ['discountIdg', 'Discount % for IDG'],
+  ['discountAmount', 'Discount fixed amount (VND)'],
+  ['price', 'Fixed price'],
+  ['custom', 'Custom'],
+]
+const vnd = (n: number) => `${new Intl.NumberFormat('en-US').format(n)} VND`
+const when = (s: string | number | null | undefined) => (s == null || s === '' ? '' : typeof s === 'number' ? new Date(s).toISOString().replace('T', ' ').slice(0, 16) : s.replace('T', ' ').slice(0, 16))
+
+/* ---------- small pieces ---------- */
+function Status({ kind, children }: { kind: 'error' | 'ok' | 'info'; children: ReactNode }) {
+  const mark = kind === 'error' ? 'Error: ' : kind === 'ok' ? 'Done: ' : ''
+  return (
+    <p className={`adm-msg adm-${kind}`} role={kind === 'error' ? 'alert' : 'status'}>
+      <span className="adm-vh">{mark}</span>
+      {children}
+    </p>
+  )
+}
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setDone(true)
+      setTimeout(() => setDone(false), 1500)
+    } catch {
+      window.prompt('Copy this text', text)
+    }
+  }
+  return (
+    <button type="button" className="adm-btn adm-small" onClick={copy} aria-label={`Copy ${label}`}>
+      {done ? 'Copied' : 'Copy'}
+    </button>
+  )
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = ref.current
+    if (d && !d.open) d.showModal()
+  }, [])
+  return (
+    <dialog ref={ref} className="adm-dialog" aria-labelledby="adm-dlg-title" onClose={onClose}>
+      <h2 id="adm-dlg-title" className="adm-h2">
+        {title}
+      </h2>
+      {children}
+    </dialog>
+  )
+}
+
+/* ---------- sign in ---------- */
+function SignIn({ onDone }: { onDone: () => void }) {
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const t = value.trim()
+    if (!t) return setErr('Paste the admin token.')
+    setBusy(true)
+    setErr('')
+    try {
+      await api('GET', '/api/admin/vouchers', undefined, t)
+      setToken(t)
+      setValue('')
+      onDone()
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="adm-card adm-login" onSubmit={submit} noValidate>
+      <h2 className="adm-h2">Sign in</h2>
+      <label htmlFor="adm-token">Admin token</label>
+      <input id="adm-token" type="password" autoComplete="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)} aria-describedby="adm-token-help" />
+      <p id="adm-token-help" className="adm-help">
+        Kept in this tab only and cleared when you sign out or close the tab.
+      </p>
+      {err && <Status kind="error">{err}</Status>}
+      <button className="adm-btn adm-primary" disabled={busy}>
+        {busy ? 'Checking' : 'Sign in'}
+      </button>
+    </form>
+  )
+}
+
+/* ---------- orders ---------- */
+function OrderFiles({ code }: { code: string }) {
+  const [files, setFiles] = useState<OrderFile[] | null>(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await api<{ files: OrderFile[] }>('GET', `/api/admin/orders/${encodeURIComponent(code)}/files`)
+      setFiles(r.files)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }, [code])
+  useEffect(() => {
+    void load()
+  }, [load])
+  return (
+    <div className="adm-files">
+      <h3 className="adm-h3">Files</h3>
+      {err && <Status kind="error">{err}</Status>}
+      {files === null && !err && <p className="adm-help">Loading files</p>}
+      {files && files.length === 0 && <p className="adm-help">No files uploaded for this order.</p>}
+      {files && files.length > 0 && (
+        <ul>
+          {files.map((f) => (
+            <li key={f.id}>
+              <a href={f.url} target="_blank" rel="noopener noreferrer">
+                {f.kind === 'id_front' ? 'ID card, front' : f.kind === 'id_back' ? 'ID card, back' : f.kind.replace('_', ' ')}
+                {f.downloadName ? `: ${f.downloadName}` : ''} (opens in a new tab)
+              </a>{' '}
+              <span className="adm-help">
+                {f.contentType}, {Math.max(1, Math.round(f.size / 1024))} KB, link valid {Math.round(f.expiresInSeconds / 60)} min
+              </span>
+              {f.nameOk === false && (
+                <p className="adm-msg adm-error">
+                  File name does not follow the format. Uploaded as "{f.originalName || 'unknown'}", expected "{f.expectedName}".
+                </p>
+              )}
+              {f.nameOk === true && <span className="adm-help"> File name OK.</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" className="adm-btn adm-small" onClick={load} disabled={busy}>
+        {busy ? 'Refreshing' : 'Refresh links'}
+      </button>
+    </div>
+  )
+}
+
+
+/* Registration answers, read-only. Loaded only when the admin opens the section; never logged. */
+const ANSWER_LABELS: [string, string][] = [
+  ['date_of_birth', 'Date of birth'], ['gender', 'Gender'], ['gender_other', 'Gender (own words)'], ['id_number', 'National ID number'], ['social_link', 'Facebook link'],
+  ['function', 'Function'], ['role', 'Role'], ['expected_role', 'Expected role'], ['why_attend', 'Why attend'], ['contribution', 'Contribution'],
+  ['agenda_expectation', 'Agenda expectations'], ['tribe_expectation', 'Tribe expectations'], ['food_preference', 'Food preference'], ['medical', 'Medical conditions'],
+  ['room_arrangement', 'Room arrangement'], ['emergency_contact', 'Emergency contact'], ['night_expectation', 'Night expectations'], ['night_suggestion', 'Night suggestion'],
+  ['message', 'Message to the OC'], ['consent_at', 'Consent recorded at'],
+]
+function OrderAnswers({ code }: { code: string }) {
+  const [data, setData] = useState<Record<string, string> | null | undefined>(undefined)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await api<{ registration: Record<string, string> | null }>('GET', `/api/admin/orders/${encodeURIComponent(code)}/registration`)
+      setData(r.registration)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="adm-files">
+      <h3 className="adm-h3">Registration answers</h3>
+      {err && <Status kind="error">{err}</Status>}
+      {data === undefined && (
+        <button type="button" className="adm-btn adm-small" onClick={load} disabled={busy}>
+          {busy ? 'Loading' : 'Show answers'}
+        </button>
+      )}
+      {data === null && <p className="adm-help">No answers stored for this order.</p>}
+      {data && (
+        <dl className="adm-dl">
+          {ANSWER_LABELS.filter(([k]) => data[k]).map(([k, l]) => (
+            <Fragment key={k}>
+              <dt>{l}</dt>
+              <dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{String(data[k])}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
+    </div>
+  )
+}
+
+function CsvDownload() {
+  const [full, setFull] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const run = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const res = await fetch(`${API_ORIGIN}/api/admin/orders/export.csv?stage=all${full ? '&full=1' : ''}`, { headers: { Authorization: `Bearer ${memoryToken}` }, cache: 'no-store' })
+      if (res.status === 401) {
+        onUnauthorized()
+        throw new ApiError(401, 'unauthorized', 'Wrong token.')
+      }
+      if (!res.ok) throw new ApiError(res.status, 'error', `Export failed (status ${res.status}).`)
+      const url = URL.createObjectURL(await res.blob())
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'ilead-2027-registrations.csv'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="adm-actions">
+      <button type="button" className="adm-btn" onClick={run} disabled={busy}>
+        {busy ? 'Preparing CSV' : 'Download CSV'}
+      </button>
+      <label className="adm-check">
+        <input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} /> Include ID number, date of birth, emergency contact and medical notes
+      </label>
+      {err && <Status kind="error">{err}</Status>}
+    </div>
+  )
+}
+
+function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: string) => void }) {
+  const [dlg, setDlg] = useState<'confirm' | 'host' | null>(null)
+  const [by, setBy] = useState(() => {
+    try {
+      return sessionStorage.getItem(NAME_KEY) ?? ''
+    } catch {
+      return ''
+    }
+  })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const close = () => {
+    setDlg(null)
+    setErr('')
+  }
+  const run = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      if (dlg === 'confirm') {
+        const name = by.trim()
+        if (!name) throw new ApiError(0, 'by', 'Enter your name.')
+        try {
+          sessionStorage.setItem(NAME_KEY, name)
+        } catch {
+          /* ignore */
+        }
+        await api('POST', `/api/admin/orders/${encodeURIComponent(order.code)}/confirm`, { by: name })
+        onChanged(`${order.code} confirmed as paid.`)
+      } else {
+        await api('POST', `/api/admin/orders/${encodeURIComponent(order.code)}/host-submitted`)
+        onChanged(`${order.code} marked as submitted to host.`)
+      }
+      setDlg(null)
+    } catch (x) {
+      if (x instanceof ApiError && x.status === 409) {
+        const m: Record<string, string> = {
+          already_paid: 'This order is already confirmed as paid.',
+          not_pending: 'This order is not waiting for payment any more.',
+          not_paid: 'This order is not paid yet, so it cannot be submitted to host.',
+          already_host_submitted: 'This order is already marked as submitted to host.',
+        }
+        setErr(m[x.code] ?? x.message)
+      } else setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const canConfirm = order.stage === 'awaiting_payment' || order.stage === 'proof_submitted'
+  return (
+    <div className="adm-actions">
+      {canConfirm && (
+        <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('confirm')}>
+          Confirm payment
+        </button>
+      )}
+      {order.stage === 'paid' && (
+        <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('host')}>
+          Mark submitted to host
+        </button>
+      )}
+      {dlg && (
+        <Modal title={dlg === 'confirm' ? 'Confirm payment' : 'Mark submitted to host'} onClose={close}>
+          <dl className="adm-dl">
+            <dt>Code</dt>
+            <dd>{order.code}</dd>
+            <dt>Amount</dt>
+            <dd>{vnd(order.amount)}</dd>
+            <dt>Transfer content</dt>
+            <dd>{order.transferContent}</dd>
+          </dl>
+          {dlg === 'confirm' && (
+            <>
+              <label htmlFor="adm-by">Your name</label>
+              <input id="adm-by" value={by} maxLength={80} autoComplete="off" onChange={(e) => setBy(e.target.value)} />
+              <p className="adm-help">Recorded as the person who confirmed. This marks the order paid and e-mails the delegate.</p>
+            </>
+          )}
+          {err && <Status kind="error">{err}</Status>}
+          <div className="adm-actions">
+            <button type="button" className="adm-btn adm-primary" onClick={run} disabled={busy}>
+              {busy ? 'Sending' : dlg === 'confirm' ? 'Confirm payment' : 'Mark submitted'}
+            </button>
+            <button type="button" className="adm-btn" onClick={() => ref_close(close)} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
+const ref_close = (fn: () => void) => fn()
+
+function Orders() {
+  const [stage, setStage] = useState<string>('proof_submitted')
+  const [rows, setRows] = useState<Order[] | null>(null)
+  const [err, setErr] = useState('')
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useState<string | null>(null)
+  const [note, setNote] = useState('')
+  const reqId = useRef(0)
+
+  const load = useCallback(async (s: string) => {
+    const id = ++reqId.current
+    setRows(null)
+    setErr('')
+    try {
+      const r = await api<{ orders: Order[] }>('GET', `/api/admin/orders?stage=${encodeURIComponent(s)}`)
+      if (id === reqId.current) setRows(r.orders)
+    } catch (x) {
+      if (id === reqId.current) setErr(errText(x))
+    }
+  }, [])
+  useEffect(() => {
+    void load(stage)
+  }, [stage, load])
+
+  const shown = useMemo(() => {
+    const t = q.trim().toLowerCase()
+    if (!rows) return null
+    return t ? rows.filter((o) => `${o.code} ${o.name} ${o.email}`.toLowerCase().includes(t)) : rows
+  }, [rows, q])
+
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const onTabKey = (e: React.KeyboardEvent, i: number) => {
+    const n = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -1
+    if (n < 0) return
+    const j = (n + STAGES.length) % STAGES.length
+    setStage(STAGES[j][0])
+    tabRefs.current[j]?.focus()
+    e.preventDefault()
+  }
+
+  return (
+    <section aria-labelledby="adm-orders-h">
+      <h2 id="adm-orders-h" className="adm-h2">
+        Orders
+      </h2>
+      <CsvDownload />
+      <div role="tablist" aria-label="Order stage" className="adm-tabs">
+        {STAGES.map(([id, label], i) => (
+          <button
+            key={id}
+            ref={(el) => {
+              tabRefs.current[i] = el
+            }}
+            role="tab"
+            id={`adm-tab-${id}`}
+            aria-selected={stage === id}
+            aria-controls="adm-orders-panel"
+            tabIndex={stage === id ? 0 : -1}
+            className="adm-tab"
+            onClick={() => {
+              setStage(id)
+              setOpen(null)
+            }}
+            onKeyDown={(e) => onTabKey(e, i)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div id="adm-orders-panel" role="tabpanel" aria-labelledby={`adm-tab-${stage}`}>
+        <div className="adm-bar">
+          <label htmlFor="adm-search" className="adm-vh">
+            Search loaded orders by code, name or email
+          </label>
+          <input id="adm-search" type="search" placeholder="Search code, name, email" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button type="button" className="adm-btn" onClick={() => load(stage)}>
+            Reload
+          </button>
+        </div>
+        <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
+        {err && <Status kind="error">{err}</Status>}
+        {!err && shown === null && <p className="adm-help adm-block">Loading orders</p>}
+        {shown && shown.length === 0 && <p className="adm-help adm-block">{rows && rows.length ? 'No loaded order matches the search.' : 'No orders in this stage.'}</p>}
+        {shown && shown.length > 0 && (
+          <div className="adm-scroll">
+            <table className="adm-table">
+              <caption className="adm-vh">Orders in stage {stage.replace('_', ' ')}</caption>
+              <thead>
+                <tr>
+                  {['Code', 'Name', 'Email', 'Package', 'Voucher', 'Amount', 'Transfer content', 'Created', 'Proof', 'Details'].map((h) => (
+                    <th key={h} scope="col">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((o) => (
+                  <OrderRow
+                    key={o.code}
+                    o={o}
+                    isOpen={open === o.code}
+                    toggle={() => setOpen(open === o.code ? null : o.code)}
+                    onChanged={(m) => {
+                      setNote(m)
+                      setOpen(null)
+                      void load(stage)
+                    }}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function OrderRow({ o, isOpen, toggle, onChanged }: { o: Order; isOpen: boolean; toggle: () => void; onChanged: (m: string) => void }) {
+  return (
+    <>
+      <tr>
+        <th scope="row">{o.code}{o.cancelledAt ? ' (cancelled)' : ''}</th>
+        <td>{o.name}</td>
+        <td>{o.email}</td>
+        <td>{o.packageId}</td>
+        <td>{o.voucherCode ?? 'none'}</td>
+        <td className="adm-num">{vnd(o.amount)}</td>
+        <td>
+          <span className="adm-tc">{o.transferContent}</span> <CopyButton text={o.transferContent} label={`transfer content for ${o.code}`} />
+        </td>
+        <td>{when(o.createdAt)}</td>
+        <td>{o.proofSubmitted ? 'Yes' : 'No'}</td>
+        <td>
+          <button type="button" className="adm-btn adm-small" aria-expanded={isOpen} onClick={toggle}>
+            {isOpen ? 'Hide' : 'Open'}
+            <span className="adm-vh"> details for {o.code}</span>
+          </button>
+        </td>
+      </tr>
+      {isOpen && (
+        <tr>
+          <td colSpan={10} className="adm-detail">
+            <p className="adm-help">
+              Stage: {o.stage.replace(/_/g, ' ')}
+              {o.paidAt ? `. Paid ${when(o.paidAt)}` : ''}
+              {o.hostSubmittedAt ? `. Submitted to host ${when(o.hostSubmittedAt)}` : ''}
+              {o.cancelledAt ? `. Cancelled ${when(o.cancelledAt)} (recorded by the OC; the order itself is unchanged)` : ''}
+              {o.adjustments && o.adjustments.total > 0 ? `. Adjustments: ${o.adjustments.active} active of ${o.adjustments.total}` : ''}
+            </p>
+            <OrderFiles code={o.code} />
+            <OrderAnswers code={o.code} />
+            <OrderActions order={o} onChanged={onChanged} />
+            <OrderAdjustments code={o.code} />
+          </td>
+        </tr>
+      )}
+    </>
+  )
+}
+
+/* ---------- settings (booklet links) ---------- */
+function SettingsTab() {
+  const [vn, setVn] = useState('')
+  const [idg, setIdg] = useState('')
+  const [fieldErr, setFieldErr] = useState<Record<string, string>>({})
+  const [err, setErr] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    api<{ bookletUrlVn: string; bookletUrlIdg: string }>('GET', '/api/admin/settings').then(
+      (r) => { setVn(r.bookletUrlVn || ''); setIdg(r.bookletUrlIdg || ''); setLoaded(true) },
+      (x) => setErr(errText(x)),
+    )
+  }, [])
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true); setErr(''); setNote(''); setFieldErr({})
+    try {
+      const r = await api<{ bookletUrlVn: string; bookletUrlIdg: string }>('PUT', '/api/admin/settings', { bookletUrlVn: vn.trim(), bookletUrlIdg: idg.trim() })
+      setVn(r.bookletUrlVn || ''); setIdg(r.bookletUrlIdg || '')
+      setNote('Booklet links saved. The registration forms use them straight away.')
+    } catch (x) {
+      const f = (x as { fields?: Record<string, string> }).fields
+      if (f) setFieldErr(f)
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section aria-labelledby="adm-s-h">
+      <h2 id="adm-s-h" className="adm-h2">Settings</h2>
+      <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
+      {err && <Status kind="error">{err}</Status>}
+      <form className="adm-card" onSubmit={save} noValidate>
+        <h3 className="adm-h3">Booklet links</h3>
+        <p className="adm-help">Shown to delegates at the start of each registration form. Leave a field empty to hide the link (the international form then falls back to its default link).</p>
+        <Field id="set-vn" label="Vietnam delegates booklet link" error={fieldErr.bookletUrlVn} help="A full link that starts with https://">
+          <input id="set-vn" type="url" value={vn} onChange={(e) => setVn(e.target.value)} disabled={!loaded} aria-invalid={fieldErr.bookletUrlVn ? true : undefined} aria-describedby={`set-vn-d`} />
+        </Field>
+        <Field id="set-idg" label="International delegates (IDG) booklet link" error={fieldErr.bookletUrlIdg} help="A full link that starts with https://">
+          <input id="set-idg" type="url" value={idg} onChange={(e) => setIdg(e.target.value)} disabled={!loaded} aria-invalid={fieldErr.bookletUrlIdg ? true : undefined} aria-describedby={`set-idg-d`} />
+        </Field>
+        <button className="adm-btn adm-primary" disabled={busy || !loaded}>{busy ? 'Saving' : 'Save booklet links'}</button>
+      </form>
+    </section>
+  )
+}
+
+/* ---------- vouchers ---------- */
+type Form = {
+  code: string
+  label: string
+  type: 'unlock' | 'percent' | 'price' | 'amount'
+  percent: string
+  amountOff: string
+  priceAll: string
+  priceNorth: string
+  priceSouth: string
+  appliesTo: string[]
+  delegateTypes: string[]
+  regions: string[]
+  entities: string
+  quota: string
+  validFrom: string
+  validUntil: string
+  active: boolean
+  preset: Preset
+}
+const emptyForm: Form = {
+  code: '',
+  label: '',
+  type: 'unlock',
+  percent: '',
+  amountOff: '',
+  priceAll: '',
+  priceNorth: '',
+  priceSouth: '',
+  appliesTo: [],
+  delegateTypes: ['vn'],
+  regions: [],
+  entities: '',
+  quota: '',
+  validFrom: '2026-12-12',
+  validUntil: '2026-12-20',
+  active: true,
+  preset: 'custom',
+}
+const posInt = (s: string) => /^\d+$/.test(s.trim()) && Number(s) > 0
+const splitList = (s: string) => s.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean)
+
+function validate(f: Form, creating: boolean): Record<string, string> {
+  const e: Record<string, string> = {}
+  if (creating && !/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(f.code.trim().toUpperCase())) e.code = 'Use 2 to 40 letters, digits, dash or underscore.'
+  if (!f.label.trim()) e.label = 'Enter a label.'
+  else if (f.label.length > 80) e.label = 'Keep the label under 80 characters.'
+  if (creating) {
+    if (f.type === 'percent' && !(posInt(f.percent) && Number(f.percent) <= 100)) e.percent = 'Enter a whole percent from 1 to 100.'
+    if (f.type === 'amount' && !posInt(f.amountOff)) e.amountOff = 'Enter the discount as a whole number of VND, 1 or more.'
+    if (f.type === 'price') {
+      const hasAll = f.priceAll.trim() !== ''
+      const hasReg = f.priceNorth.trim() !== '' || f.priceSouth.trim() !== ''
+      if (hasAll === hasReg) e.price = 'Enter one price for all regions, or both north and south.'
+      else if (hasAll && !posInt(f.priceAll)) e.price = 'Price must be a positive whole number of VND.'
+      else if (hasReg && !(posInt(f.priceNorth) && posInt(f.priceSouth))) e.price = 'Enter both north and south as positive whole numbers.'
+    }
+    if (f.appliesTo.length === 0) e.appliesTo = 'Pick at least one package.'
+    if (f.delegateTypes.length === 0) e.delegateTypes = 'Pick at least one delegate type.'
+  }
+  if (creating && f.preset === 'ocip' && !posInt(f.quota)) e.quota = 'OCIP slots need a quota (whole number, 1 or more).'
+  if (creating && f.preset === 'ocip' && splitList(f.entities).length !== 1) e.entities = 'Pick the LC this voucher is for.'
+  if (f.quota.trim() !== '' && !/^\d+$/.test(f.quota.trim())) e.quota = 'Whole number, or leave empty for unlimited.'
+  if (f.validFrom && f.validUntil && f.validUntil < f.validFrom) e.validUntil = 'End date is before the start date.'
+  return e
+}
+
+function toPayload(f: Form, creating: boolean) {
+  const entities = splitList(f.entities)
+  const base = {
+    label: f.label.trim(),
+    quota: f.quota.trim() === '' ? null : Number(f.quota),
+    validFrom: f.validFrom || null,
+    validUntil: f.validUntil || null,
+    entities: entities.length ? entities : null,
+    active: f.active,
+  }
+  if (!creating) return base
+  const regions = f.regions.length === 0 || f.regions.length === 2 ? null : f.regions
+  return {
+    ...base,
+    code: f.code.trim().toUpperCase(),
+    type: f.type,
+    ...(f.type === 'percent' ? { percent: Number(f.percent) } : {}),
+    ...(f.type === 'amount' ? { amountOff: Number(f.amountOff) } : {}),
+    ...(f.type === 'price' ? { price: f.priceAll.trim() ? { all: Number(f.priceAll) } : { north: Number(f.priceNorth), south: Number(f.priceSouth) } } : {}),
+    appliesTo: f.appliesTo,
+    delegateTypes: f.delegateTypes,
+    regions,
+  }
+}
+
+function Field({ id, label, error, help, children }: { id: string; label: string; error?: string; help?: string; children: ReactNode }) {
+  return (
+    <div className="adm-field">
+      <label htmlFor={id}>{label}</label>
+      {children}
+      {help && !error && (
+        <p id={`${id}-d`} className="adm-help">
+          {help}
+        </p>
+      )}
+      {error && (
+        <p id={`${id}-d`} className="adm-msg adm-error">
+          <span className="adm-vh">Error: </span>
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function Checks({ legend, name, options, labels, value, onChange, error }: { legend: string; name: string; options: string[]; labels?: Record<string, string>; value: string[]; onChange: (v: string[]) => void; error?: string }) {
+  return (
+    <fieldset className="adm-field">
+      <legend>{legend}</legend>
+      <div className="adm-checks">
+        {options.map((o) => (
+          <label key={o} className="adm-check">
+            <input type="checkbox" name={name} checked={value.includes(o)} onChange={(e) => onChange(e.target.checked ? [...value, o] : value.filter((x) => x !== o))} /> {labels?.[o] ?? o}
+          </label>
+        ))}
+      </div>
+      {error && (
+        <p className="adm-msg adm-error">
+          <span className="adm-vh">Error: </span>
+          {error}
+        </p>
+      )}
+    </fieldset>
+  )
+}
+
+const DM = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const shortDate = (d: string) => (/^\d{4}-\d\d-\d\d$/.test(d) ? `${Number(d.slice(8))} ${DM[Number(d.slice(5, 7)) - 1]}` : d)
+function summary(f: Form, creating: boolean, opts: Opts | null): string {
+  const name = (id: string) => opts?.packages.find((p) => p.id === id)?.name ?? id
+  const pk = f.appliesTo.map(name).join(', ') || 'no package yet'
+  const what =
+    f.type === 'percent' ? `${f.percent || '?'}% off ${pk}` : f.type === 'amount' ? `${f.amountOff && posInt(f.amountOff) ? vnd(Number(f.amountOff)) : '? VND'} off ${pk}` : f.type === 'price' ? `fixed price for ${pk}` : `unlocks ${pk}`
+  const ents = splitList(f.entities)
+  const who = ents.length ? `, only for ${ents.join(', ')}` : ''
+  const slots = f.quota.trim() === '' ? 'unlimited slots' : `${f.quota} slot${f.quota.trim() === '1' ? '' : 's'}`
+  const dates = f.validFrom || f.validUntil ? `${f.validFrom ? shortDate(f.validFrom) : 'any time'} to ${f.validUntil ? shortDate(f.validUntil) : 'no end'}` : 'no date limit'
+  return `${f.label.trim() || f.code.trim().toUpperCase() || 'This voucher'}: ${creating ? what : 'changes apply to label, slots, dates, LCs and status'}${creating ? who : ''}, ${slots}, ${dates}${f.active ? '' : ', inactive'}.`
+}
+
+function applyPreset(p: Preset, opts: Opts | null, prev: Form): Form {
+  const vnPk = opts ? opts.packages.filter((x) => x.delegateType !== 'idg' && !x.needsVoucher && x.id !== 'night').map((x) => x.id) : []
+  const base: Form = { ...emptyForm, validFrom: prev.validFrom, validUntil: prev.validUntil, active: prev.active, preset: p }
+  switch (p) {
+    case 'early':
+      return { ...base, code: 'EARLYBIRD', label: 'Early Bird', type: 'unlock', appliesTo: ['early'], delegateTypes: ['vn'] }
+    case 'ocip':
+      return { ...base, type: 'unlock', appliesTo: ['ocip'], delegateTypes: ['vn'] }
+    case 'discountVn':
+      return { ...base, type: 'percent', appliesTo: vnPk, delegateTypes: ['vn'] }
+    case 'discountIdg':
+      return { ...base, type: 'percent', appliesTo: ['idg'], delegateTypes: ['idg'] }
+    case 'discountAmount':
+      return { ...base, type: 'amount', appliesTo: vnPk, delegateTypes: ['vn'] }
+    case 'price':
+      return { ...base, type: 'price', delegateTypes: ['vn'] }
+    default:
+      return base
+  }
+}
+
+function VoucherForm({ initial, creating, onSaved, onCancel, code, opts }: { initial: Form; creating: boolean; onSaved: (m: string) => void; onCancel?: () => void; code?: string; opts?: Opts | null }) {
+  const [f, setF] = useState<Form>(initial)
+  const [touched, setTouched] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const errors = validate(f, creating)
+  const upd = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }))
+  const show = (k: string) => (touched ? errors[k] : undefined)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setTouched(true)
+    setErr('')
+    if (Object.keys(errors).length) return
+    setBusy(true)
+    try {
+      const by = (() => {
+        try {
+          return sessionStorage.getItem(NAME_KEY) ?? undefined
+        } catch {
+          return undefined
+        }
+      })()
+      if (creating) await api('POST', '/api/admin/vouchers', { ...toPayload(f, true), ...(by ? { by } : {}) })
+      else await api('PATCH', `/api/admin/vouchers/${encodeURIComponent(code!)}`, { ...toPayload(f, false), ...(by ? { by } : {}) })
+      onSaved(creating ? `Voucher ${f.code.trim().toUpperCase()} created.` : `Voucher ${code} saved.`)
+      if (creating) {
+        setF(emptyForm)
+        setTouched(false)
+      }
+    } catch (x) {
+      if (x instanceof ApiError && x.status === 409) {
+        setErr(x.code === 'voucher_exists' ? 'A voucher with this code already exists.' : x.code === 'quota_below_used' ? `${x.message} Quota cannot go below the number already used.` : x.message)
+      } else setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const p = creating ? 'new' : `ed-${code}`
+  return (
+    <form onSubmit={submit} noValidate className="adm-form">
+      {creating && (
+        <Field id="new-preset" label="Start from" help="Pre-fills the form. You can change every field after.">
+          <select id="new-preset" value={f.preset} onChange={(e) => { setF((prev) => applyPreset(e.target.value as Preset, opts ?? null, prev)); setTouched(false); setErr('') }} aria-describedby="new-preset-d">
+            {PRESETS.map(([id, l]) => (
+              <option key={id} value={id}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <div className="adm-grid">
+        {creating && (
+          <Field id={`${p}-code`} label="Code" error={show('code')} help="Stored in capitals.">
+            <input id={`${p}-code`} value={f.code} onChange={(e) => upd('code', e.target.value)} autoComplete="off" aria-invalid={!!show('code')} aria-describedby={`${p}-code-d`} />
+          </Field>
+        )}
+        <Field id={`${p}-label`} label="Label" error={show('label')}>
+          <input id={`${p}-label`} value={f.label} onChange={(e) => upd('label', e.target.value)} aria-invalid={!!show('label')} aria-describedby={`${p}-label-d`} />
+        </Field>
+        {creating && (
+          <Field id={`${p}-type`} label="Type" help="Unlock: lets the buyer take a voucher-only package. Percent: percent off. Amount: fixed amount off in VND. Price: fixed price.">
+            <select id={`${p}-type`} value={f.type} onChange={(e) => upd('type', e.target.value as Form['type'])} aria-describedby={`${p}-type-d`}>
+              <option value="unlock">unlock</option>
+              <option value="percent">percent</option>
+              <option value="amount">amount off (VND)</option>
+              <option value="price">price</option>
+            </select>
+          </Field>
+        )}
+        {creating && f.type === 'percent' && (
+          <Field id={`${p}-pct`} label="Percent off" error={show('percent')}>
+            <input id={`${p}-pct`} inputMode="numeric" value={f.percent} onChange={(e) => upd('percent', e.target.value)} aria-invalid={!!show('percent')} aria-describedby={`${p}-pct-d`} />
+          </Field>
+        )}
+        {creating && f.type === 'amount' && (
+          <Field id={`${p}-amt`} label="Amount off (VND)" error={show('amountOff')} help="Taken off the package price. It must stay below the lowest package price, so the final price is above 0.">
+            <input id={`${p}-amt`} inputMode="numeric" value={f.amountOff} onChange={(e) => upd('amountOff', e.target.value)} aria-invalid={!!show('amountOff')} aria-describedby={`${p}-amt-d`} />
+          </Field>
+        )}
+        {creating && f.type === 'price' && (
+          <Field id={`${p}-pall`} label="Price, all regions (VND)" error={show('price')} help="Or fill north and south below, not both.">
+            <input id={`${p}-pall`} inputMode="numeric" value={f.priceAll} onChange={(e) => upd('priceAll', e.target.value)} aria-invalid={!!show('price')} aria-describedby={`${p}-pall-d`} />
+            <label htmlFor={`${p}-pn`}>Price north (VND)</label>
+            <input id={`${p}-pn`} inputMode="numeric" value={f.priceNorth} onChange={(e) => upd('priceNorth', e.target.value)} />
+            <label htmlFor={`${p}-ps`}>Price south (VND)</label>
+            <input id={`${p}-ps`} inputMode="numeric" value={f.priceSouth} onChange={(e) => upd('priceSouth', e.target.value)} />
+          </Field>
+        )}
+        <Field id={`${p}-quota`} label="Quota" error={show('quota')} help="Empty means unlimited.">
+          <input id={`${p}-quota`} inputMode="numeric" value={f.quota} onChange={(e) => upd('quota', e.target.value)} aria-invalid={!!show('quota')} aria-describedby={`${p}-quota-d`} />
+        </Field>
+        <Field id={`${p}-from`} label="Valid from">
+          <input id={`${p}-from`} type="date" value={f.validFrom} onChange={(e) => upd('validFrom', e.target.value)} />
+        </Field>
+        <Field id={`${p}-until`} label="Valid until" error={show('validUntil')}>
+          <input id={`${p}-until`} type="date" value={f.validUntil} onChange={(e) => upd('validUntil', e.target.value)} aria-invalid={!!show('validUntil')} aria-describedby={`${p}-until-d`} />
+        </Field>
+        {!(opts && opts.entities.length) && (
+          <Field id={`${p}-ent`} label="Entities (LC names)" error={show('entities')} help="Comma or one per line. Empty means any LC. Write each LC as in the registration form.">
+            <textarea id={`${p}-ent`} rows={2} value={f.entities} onChange={(e) => upd('entities', e.target.value)} aria-describedby={`${p}-ent-d`} />
+          </Field>
+        )}
+      </div>
+      {opts && opts.entities.length > 0 &&
+        (f.preset === 'ocip' ? (
+          <Field id={`${p}-lc`} label="Local committee (LC)" error={show('entities')}>
+            <select id={`${p}-lc`} value={splitList(f.entities)[0] ?? ''} onChange={(e) => setF((prev) => ({ ...prev, entities: e.target.value, label: prev.label || (e.target.value ? `OCIP ${e.target.value}` : '') }))} aria-describedby={`${p}-lc-d`}>
+              <option value="">Choose an LC</option>
+              {opts.entities.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <Checks legend="Limit to LCs (none ticked means any LC)" name="entities" options={opts.entities} value={splitList(f.entities)} onChange={(v) => upd('entities', v.join('\n'))} />
+        ))}
+      {creating &&
+        (opts ? (
+          <>
+            <Checks legend="Applies to packages" name="appliesTo" options={opts.packages.map((x) => x.id)} labels={Object.fromEntries(opts.packages.map((x) => [x.id, x.name]))} value={f.appliesTo} onChange={(v) => upd('appliesTo', v)} error={show('appliesTo')} />
+            <Checks legend="Delegate types" name="delegateTypes" options={['vn', 'idg']} value={f.delegateTypes} onChange={(v) => upd('delegateTypes', v)} error={show('delegateTypes')} />
+            <Checks legend="Regions (none ticked means all)" name="regions" options={['north', 'south']} value={f.regions} onChange={(v) => upd('regions', v)} />
+          </>
+        ) : (
+          <>
+            <Field id={`${p}-pk`} label="Applies to packages (package ids, comma separated)" error={show('appliesTo')} help="The package list could not be loaded from the server, so type the ids, for example ocip, early.">
+              <input id={`${p}-pk`} value={f.appliesTo.join(', ')} onChange={(e) => upd('appliesTo', splitList(e.target.value))} aria-invalid={!!show('appliesTo')} aria-describedby={`${p}-pk-d`} />
+            </Field>
+            <Checks legend="Delegate types" name="delegateTypes" options={['vn', 'idg']} value={f.delegateTypes} onChange={(v) => upd('delegateTypes', v)} error={show('delegateTypes')} />
+            <Checks legend="Regions (none ticked means all)" name="regions" options={['north', 'south']} value={f.regions} onChange={(v) => upd('regions', v)} />
+          </>
+        ))}
+      <label className="adm-check">
+        <input type="checkbox" checked={f.active} onChange={(e) => upd('active', e.target.checked)} /> Active
+      </label>
+      <p className="adm-summary" aria-live="polite">
+        <strong>Summary:</strong> {summary(f, creating, opts ?? null)}
+      </p>
+      {err && <Status kind="error">{err}</Status>}
+      <div className="adm-actions">
+        <button className="adm-btn adm-primary" disabled={busy}>
+          {busy ? 'Saving' : creating ? 'Create voucher' : 'Save changes'}
+        </button>
+        {onCancel && (
+          <button type="button" className="adm-btn" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
+  )
+}
+
+const formFromVoucher = (v: Voucher): Form => ({
+  ...emptyForm,
+  code: v.code,
+  label: v.label,
+  type: v.type,
+  quota: v.quota === null ? '' : String(v.quota),
+  validFrom: v.validFrom ?? '',
+  validUntil: v.validUntil ?? '',
+  entities: (v.entities ?? []).join('\n'),
+  active: v.active,
+})
+
+type BulkRow = { line: number; lc: string; code: string; quota: string; error?: string }
+function parseBulk(text: string): BulkRow[] {
+  const rows: BulkRow[] = []
+  const seen = new Set<string>()
+  text.split(/\r?\n/).forEach((raw, i) => {
+    if (!raw.trim()) return
+    const parts = (raw.includes('\t') ? raw.split('\t') : raw.split(',')).map((x) => x.trim())
+    if (i === 0 && parts.length >= 3 && !/^\d+$/.test(parts[parts.length - 1]) && /quota/i.test(parts[parts.length - 1])) return
+    const row: BulkRow = { line: i + 1, lc: '', code: '', quota: '' }
+    if (parts.length < 3) {
+      rows.push({ ...row, lc: raw.trim(), error: 'Expected: LC name, CODE, quota.' })
+      return
+    }
+    row.quota = parts[parts.length - 1]
+    row.code = parts[parts.length - 2].toUpperCase()
+    row.lc = parts.slice(0, -2).join(', ')
+    if (!row.lc) row.error = 'LC name is empty.'
+    else if (!/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(row.code)) row.error = 'Code: 2 to 40 letters, digits, dash or underscore.'
+    else if (!/^\d+$/.test(row.quota)) row.error = 'Quota must be a whole number.'
+    else if (seen.has(row.code)) row.error = 'Duplicate code in this list.'
+    seen.add(row.code)
+    rows.push(row)
+  })
+  return rows
+}
+
+function BulkAdd({ onSaved }: { onSaved: (m: string) => void }) {
+  const [text, setText] = useState('')
+  const [from, setFrom] = useState('2026-12-12')
+  const [until, setUntil] = useState('2026-12-20')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const rows = useMemo(() => parseBulk(text), [text])
+  const bad = rows.some((r) => r.error) || (from && until && until < from)
+  const flagged = useMemo(() => (err ? rows.filter((r) => err.toUpperCase().includes(r.code) && r.code).map((r) => r.line) : []), [err, rows])
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!rows.length || bad) return
+    setBusy(true)
+    setErr('')
+    try {
+      const vouchers = rows.map((r) => ({
+        code: r.code,
+        label: `OCIP ${r.lc}`,
+        type: 'unlock',
+        appliesTo: ['ocip'],
+        delegateTypes: ['vn'],
+        regions: null,
+        entities: [r.lc],
+        quota: Number(r.quota),
+        validFrom: from || null,
+        validUntil: until || null,
+        active: true,
+      }))
+      const r = await api<{ created: number }>('POST', '/api/admin/vouchers/bulk', { vouchers })
+      setText('')
+      onSaved(`${r.created} OCIP vouchers created.`)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form onSubmit={submit} noValidate className="adm-form">
+      <Field id="bulk-text" label="One line per LC: LC name, CODE, quota" help="Comma or tab separated, so you can paste from a Sheet. Each line becomes an OCIP voucher limited to that LC.">
+        <textarea id="bulk-text" rows={6} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} aria-describedby="bulk-text-d" />
+      </Field>
+      <div className="adm-grid">
+        <Field id="bulk-from" label="Valid from">
+          <input id="bulk-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </Field>
+        <Field id="bulk-until" label="Valid until" error={from && until && until < from ? 'End date is before the start date.' : undefined}>
+          <input id="bulk-until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} aria-describedby="bulk-until-d" />
+        </Field>
+      </div>
+      {rows.length > 0 && (
+        <div className="adm-scroll">
+          <table className="adm-table">
+            <caption className="adm-vh">Preview of vouchers to create</caption>
+            <thead>
+              <tr>
+                {['Line', 'LC', 'Code', 'Quota', 'Check'].map((h) => (
+                  <th key={h} scope="col">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.line}>
+                  <th scope="row">{r.line}</th>
+                  <td>{r.lc}</td>
+                  <td>{r.code}</td>
+                  <td>{r.quota}</td>
+                  <td>{r.error ? `Problem: ${r.error}` : flagged.includes(r.line) ? 'Problem: named in the server error' : 'OK'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {err && <Status kind="error">{err}</Status>}
+      <button className="adm-btn adm-primary" disabled={busy || !rows.length || !!bad}>
+        {busy ? 'Creating' : rows.length ? `Create ${rows.length} vouchers` : 'Create vouchers'}
+      </button>
+    </form>
+  )
+}
+
+function Vouchers() {
+  const [rows, setRows] = useState<Voucher[] | null>(null)
+  const [err, setErr] = useState('')
+  const [note, setNote] = useState('')
+  const [edit, setEdit] = useState<string | null>(null)
+  const [opts, setOpts] = useState<Opts | null>(null)
+  const [optsMissing, setOptsMissing] = useState(false)
+  useEffect(() => {
+    api<Opts>('GET', '/api/admin/voucher-options').then(
+      (o) => setOpts(o),
+      () => setOptsMissing(true),
+    )
+  }, [])
+  const load = useCallback(async () => {
+    setErr('')
+    try {
+      const r = await api<{ vouchers: Voucher[] }>('GET', '/api/admin/vouchers')
+      setRows(r.vouchers)
+    } catch (x) {
+      setErr(errText(x))
+    }
+  }, [])
+  useEffect(() => {
+    void load()
+  }, [load])
+  const saved = (m: string) => {
+    setNote(m)
+    setEdit(null)
+    void load()
+  }
+  const price = (v: Voucher) => (v.type === 'percent' ? `${v.percent}% off` : v.type === 'amount' && v.amountOff ? `${vnd(v.amountOff)} off` : v.type === 'price' && v.price ? Object.entries(v.price).map(([k, n]) => `${k} ${vnd(n as number)}`).join(', ') : 'unlock')
+  return (
+    <section aria-labelledby="adm-v-h">
+      <h2 id="adm-v-h" className="adm-h2">
+        Vouchers
+      </h2>
+      <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
+      {err && <Status kind="error">{err}</Status>}
+      {!err && rows === null && <p className="adm-help adm-block">Loading vouchers</p>}
+      {rows && rows.length === 0 && <p className="adm-help adm-block">No vouchers yet.</p>}
+      {rows && rows.length > 0 && (
+        <div className="adm-scroll">
+          <table className="adm-table">
+            <caption className="adm-vh">All vouchers</caption>
+            <thead>
+              <tr>
+                {['Code', 'Label', 'Type', 'Packages', 'Entities', 'Quota', 'Used', 'Left', 'Valid', 'Active', 'Edit'].map((h) => (
+                  <th key={h} scope="col">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((v) => (
+                <VoucherRow key={v.code} v={v} price={price(v)} editing={edit === v.code} onEdit={() => setEdit(edit === v.code ? null : v.code)} onSaved={saved} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <details className="adm-card">
+        <summary>New voucher</summary>
+        {optsMissing && <Status kind="info">Package and LC lists could not be loaded from the server. Type package ids and LC names by hand.</Status>}
+        {!opts && !optsMissing ? <p className="adm-help">Loading options</p> : <VoucherForm initial={emptyForm} creating onSaved={saved} opts={opts} />}
+      </details>
+      <details className="adm-card">
+        <summary>Bulk add OCIP vouchers per LC</summary>
+        <BulkAdd onSaved={saved} />
+      </details>
+    </section>
+  )
+}
+
+function VoucherRow({ v, price, editing, onEdit, onSaved }: { v: Voucher; price: string; editing: boolean; onEdit: () => void; onSaved: (m: string) => void }) {
+  return (
+    <>
+      <tr>
+        <th scope="row">{v.code}</th>
+        <td>{v.label}</td>
+        <td>{price}</td>
+        <td>{v.appliesTo.join(', ')}</td>
+        <td>{v.entities?.length ? v.entities.join(', ') : 'any'}</td>
+        <td className="adm-num">{v.quota ?? 'unlimited'}</td>
+        <td className="adm-num">{v.used}</td>
+        <td className="adm-num">{v.left ?? 'unlimited'}</td>
+        <td>
+          {v.validFrom ?? '?'} to {v.validUntil ?? '?'}
+        </td>
+        <td>{v.active ? 'Active' : 'Inactive'}</td>
+        <td>
+          <button type="button" className="adm-btn adm-small" aria-expanded={editing} onClick={onEdit}>
+            {editing ? 'Close' : 'Edit'}
+            <span className="adm-vh"> {v.code}</span>
+          </button>
+        </td>
+      </tr>
+      {editing && (
+        <tr>
+          <td colSpan={11} className="adm-detail">
+            <p className="adm-help">Used so far: {v.used}. Quota cannot go below this.</p>
+            <VoucherForm initial={formFromVoucher(v)} creating={false} code={v.code} onSaved={onSaved} onCancel={onEdit} />
+          </td>
+        </tr>
+      )}
+    </>
+  )
+}
+
+/* ---------- adjustments: late fines and cancellations, recorded by hand (nothing is charged, refunded or e-mailed by the system) ---------- */
+type Adj = {
+  id: string
+  orderCode: string
+  kind: 'late_fine' | 'cancellation' | 'other'
+  amount: number
+  suggestedAmount: number | null
+  reason: string
+  status: 'recorded' | 'collected' | 'refunded' | 'waived' | 'voided'
+  releaseSlot: boolean
+  slotReleased: boolean
+  slotReleaseNote: string | null
+  createdAt: number
+  createdBy: string | null
+  updatedAt: number
+  updatedBy: string | null
+  notifiedAt: number | null
+  voidReason: string | null
+  name?: string
+  email?: string
+  packageId?: string | null
+  packageName?: string | null
+}
+type CancelSuggestion = {
+  tier: 'free' | 'half' | 'full_fee' | null
+  feePercent: number | null
+  refundAmount: number | null
+  paidAmount: number | null
+  freeUntil: string | null
+  cutoff: string | null
+  note: string
+  slotRelease?: { willRelease: boolean; note: string }
+}
+type LateSuggestion = { amount: number; baseAmount: number; merchAmount: number; withMerchAmount?: number; delegateType: string }
+type Suggestions = { lateFine: LateSuggestion | null; cancellation: CancelSuggestion | null }
+const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other' }
+const STATUS_LABEL: Record<string, string> = { recorded: 'Recorded', collected: 'Collected', refunded: 'Refunded', waived: 'Waived', voided: 'Voided' }
+const TIER_LABEL: Record<string, string> = { free: 'Free cancellation', half: '50% cancellation fee', full_fee: '100% fee (nothing to refund)' }
+const readBy = () => {
+  try {
+    return sessionStorage.getItem(NAME_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+const saveBy = (n: string) => {
+  try {
+    sessionStorage.setItem(NAME_KEY, n)
+  } catch {
+    /* ignore */
+  }
+}
+const adjError = (x: unknown) => {
+  if (x instanceof ApiError && x.status === 409) {
+    const m: Record<string, string> = {
+      already_cancelled: 'This order already has an active cancellation. Void it first if it was a mistake.',
+      adjustment_voided: 'This case is voided and cannot be changed.',
+    }
+    return m[x.code] ?? x.message
+  }
+  return errText(x)
+}
+
+function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: string) => void }) {
+  const [dlg, setDlg] = useState<'void' | 'edit' | null>(null)
+  const [by, setBy] = useState(readBy)
+  const [reason, setReason] = useState('')
+  const [amount, setAmount] = useState(String(a.amount))
+  const [status, setStatus] = useState<string>(a.status)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const close = () => {
+    setDlg(null)
+    setErr('')
+  }
+  const go = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true)
+    setErr('')
+    try {
+      await fn()
+      setDlg(null)
+      onChanged(done)
+    } catch (x) {
+      setErr(adjError(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const needBy = () => {
+    const n = by.trim()
+    if (!n) throw new ApiError(0, 'by', 'Enter your name.')
+    saveBy(n)
+    return n
+  }
+  const voided = a.status === 'voided'
+  return (
+    <div className="adm-actions">
+      {!voided && (
+        <button type="button" className="adm-btn adm-small" onClick={() => setDlg('edit')}>
+          Edit<span className="adm-vh"> case {a.id}</span>
+        </button>
+      )}
+      {!voided && (
+        <button type="button" className="adm-btn adm-small" onClick={() => setDlg('void')}>
+          Void<span className="adm-vh"> case {a.id}</span>
+        </button>
+      )}
+      {!a.notifiedAt && (
+        <button
+          type="button"
+          className="adm-btn adm-small"
+          disabled={busy}
+          onClick={() => go(async () => api('POST', `/api/admin/adjustments/${encodeURIComponent(a.id)}/notified`, { by: readBy() || undefined }), 'Marked as notified (no e-mail is sent by the system).')}
+        >
+          Mark notified<span className="adm-vh"> for case {a.id}</span>
+        </button>
+      )}
+      {dlg === 'void' && (
+        <Modal title="Void this case" onClose={close}>
+          <p>
+            {KIND_LABEL[a.kind]} for {a.orderCode}, {vnd(a.amount)}. The case stays in the history with your reason. Voiding does not return a released voucher slot.
+          </p>
+          <label htmlFor="adm-void-reason">Reason (required)</label>
+          <textarea id="adm-void-reason" value={reason} maxLength={500} rows={3} onChange={(e) => setReason(e.target.value)} />
+          <label htmlFor="adm-void-by">Your name</label>
+          <input id="adm-void-by" value={by} maxLength={80} autoComplete="off" onChange={(e) => setBy(e.target.value)} />
+          {err && <Status kind="error">{err}</Status>}
+          <div className="adm-actions">
+            <button
+              type="button"
+              className="adm-btn adm-primary"
+              disabled={busy}
+              onClick={() =>
+                go(async () => {
+                  if (!reason.trim()) throw new ApiError(0, 'reason', 'Enter a reason.')
+                  await api('POST', `/api/admin/adjustments/${encodeURIComponent(a.id)}/void`, { reason: reason.trim(), by: needBy() })
+                }, 'Case voided and kept in the history.')
+              }
+            >
+              {busy ? 'Saving' : 'Void case'}
+            </button>
+            <button type="button" className="adm-btn" onClick={close} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dlg === 'edit' && (
+        <Modal title="Edit case" onClose={close}>
+          <label htmlFor="adm-edit-amount">Amount (VND)</label>
+          <input id="adm-edit-amount" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <p className="adm-help">The suggested amount ({a.suggestedAmount == null ? 'none' : vnd(a.suggestedAmount)}) stays stored for the record.</p>
+          <label htmlFor="adm-edit-status">Status</label>
+          <select id="adm-edit-status" value={status} onChange={(e) => setStatus(e.target.value)}>
+            {['recorded', 'collected', 'refunded', 'waived'].map((k) => (
+              <option key={k} value={k}>
+                {STATUS_LABEL[k]}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="adm-edit-by">Your name</label>
+          <input id="adm-edit-by" value={by} maxLength={80} autoComplete="off" onChange={(e) => setBy(e.target.value)} />
+          {err && <Status kind="error">{err}</Status>}
+          <div className="adm-actions">
+            <button
+              type="button"
+              className="adm-btn adm-primary"
+              disabled={busy}
+              onClick={() =>
+                go(async () => {
+                  if (!/^\d+$/.test(amount.trim())) throw new ApiError(0, 'amount', 'Amount must be a whole number of VND, 0 or more.')
+                  await api('PATCH', `/api/admin/adjustments/${encodeURIComponent(a.id)}`, { amount: Number(amount), status, by: needBy() })
+                }, 'Case updated.')
+              }
+            >
+              {busy ? 'Saving' : 'Save'}
+            </button>
+            <button type="button" className="adm-btn" onClick={close} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </Modal>
+      )}
+      {err && !dlg && <Status kind="error">{err}</Status>}
+    </div>
+  )
+}
+
+function AdjTable({ rows, withOrder, onChanged }: { rows: Adj[]; withOrder: boolean; onChanged: (m: string) => void }) {
+  return (
+    <div className="adm-scroll">
+      <table className="adm-table">
+        <caption className="adm-vh">Adjustment cases</caption>
+        <thead>
+          <tr>
+            {[...(withOrder ? ['Order', 'Delegate'] : []), 'Recorded', 'Kind', 'Amount', 'Suggested', 'Status', 'Reason', 'Voucher slot', 'Notified', 'Actions'].map((h) => (
+              <th key={h} scope="col">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((a) => (
+            <tr key={a.id}>
+              {withOrder && (
+                <>
+                  <th scope="row">{a.orderCode}</th>
+                  <td>
+                    {a.name}
+                    <br />
+                    <span className="adm-help">
+                      {a.email}
+                      {a.packageName ? `, ${a.packageName}` : ''}
+                    </span>
+                  </td>
+                </>
+              )}
+              {!withOrder ? <th scope="row">{when(a.createdAt)}</th> : <td>{when(a.createdAt)}</td>}
+              <td>{KIND_LABEL[a.kind]}</td>
+              <td className="adm-num">{vnd(a.amount)}</td>
+              <td className="adm-num">{a.suggestedAmount == null ? 'none' : vnd(a.suggestedAmount)}</td>
+              <td>
+                {STATUS_LABEL[a.status]}
+                {a.status === 'voided' && a.voidReason ? <span className="adm-help"> ({a.voidReason})</span> : null}
+              </td>
+              <td>
+                {a.reason}
+                <br />
+                <span className="adm-help">by {a.createdBy ?? 'unknown'}</span>
+              </td>
+              <td>{a.kind === 'cancellation' ? (a.slotReleased ? 'Released' : 'Not released') + (a.slotReleaseNote ? `: ${a.slotReleaseNote}` : '') : 'n/a'}</td>
+              <td>{a.notifiedAt ? when(a.notifiedAt) : 'Not yet'}</td>
+              <td>
+                <AdjustmentActions a={a} onChanged={onChanged} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function OrderAdjustments({ code }: { code: string }) {
+  const [data, setData] = useState<{ adjustments: Adj[]; suggestions: Suggestions } | null>(null)
+  const [err, setErr] = useState('')
+  const [note, setNote] = useState('')
+  const [kind, setKind] = useState<'late_fine' | 'cancellation' | 'other'>('late_fine')
+  const [amount, setAmount] = useState('')
+  const [reason, setReason] = useState('')
+  const [by, setBy] = useState(readBy)
+  const [release, setRelease] = useState(true)
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [ferr, setFerr] = useState('')
+  const base = `/api/admin/orders/${encodeURIComponent(code)}/adjustments`
+  const load = useCallback(async () => {
+    setErr('')
+    try {
+      setData(await api<{ adjustments: Adj[]; suggestions: Suggestions }>('GET', base))
+    } catch (x) {
+      setErr(errText(x))
+    }
+  }, [base])
+  useEffect(() => {
+    void load()
+  }, [load])
+  const sug = data?.suggestions
+  const suggestedFor = (k: string): number | null => (k === 'late_fine' ? (sug?.lateFine?.amount ?? null) : k === 'cancellation' ? (sug?.cancellation?.refundAmount ?? null) : null)
+  const pickKind = (k: 'late_fine' | 'cancellation' | 'other') => {
+    setKind(k)
+    const v = suggestedFor(k)
+    setAmount(v == null ? '' : String(v))
+  }
+  const check = (): boolean => {
+    if (!/^\d+$/.test(amount.trim())) return setFerr('Enter the amount as a whole number of VND, 0 or more.'), false
+    if (!reason.trim()) return setFerr('Enter a reason.'), false
+    if (!by.trim()) return setFerr('Enter your name.'), false
+    setFerr('')
+    return true
+  }
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!check()) return
+    if (kind === 'cancellation') setConfirm(true)
+    else void send()
+  }
+  const send = async () => {
+    setBusy(true)
+    setFerr('')
+    try {
+      saveBy(by.trim())
+      const r = await api<{ adjustment: Adj; slotReleased: boolean }>('POST', base, {
+        kind,
+        amount: Number(amount),
+        reason: reason.trim(),
+        by: by.trim(),
+        ...(kind === 'cancellation' ? { releaseSlot: release } : {}),
+      })
+      setConfirm(false)
+      setReason('')
+      setNote(`${KIND_LABEL[kind]} recorded.${kind === 'cancellation' ? ` Voucher slot: ${r.adjustment.slotReleased ? 'released' : 'not released'}${r.adjustment.slotReleaseNote ? ` (${r.adjustment.slotReleaseNote})` : ''}.` : ''}`)
+      await load()
+    } catch (x) {
+      setConfirm(false)
+      setFerr(adjError(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const c = sug?.cancellation
+  const l = sug?.lateFine
+  const slotText = !release ? 'The voucher slot will NOT be released (you unticked the box).' : c?.slotRelease ? (c.slotRelease.willRelease ? `Voucher slot will be released (${c.slotRelease.note}).` : `No slot released: ${c.slotRelease.note}.`) : ''
+  return (
+    <div className="adm-adjust">
+      <h3 className="adm-h3">Adjustments</h3>
+      <p className="adm-help">Late fines and cancellations are handled by hand. Recording a case does not charge, refund or e-mail anyone. Cases are never deleted; a mistake is voided.</p>
+      {err && <Status kind="error">{err}</Status>}
+      {!data && !err && <p className="adm-help">Loading adjustments</p>}
+      <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
+      {data && (
+        <>
+          {data.adjustments.length === 0 ? <p className="adm-help">No cases recorded for this order.</p> : <AdjTable rows={data.adjustments} withOrder={false} onChanged={(m) => { setNote(m); void load() }} />}
+          <div className="adm-summary">
+            <strong>Suggestions (server time, you can override)</strong>
+            <ul>
+              <li>{l ? `Late fine: ${vnd(l.amount)}${l.merchAmount ? ` (plus ${vnd(l.merchAmount)} if merchandise is late too, ${vnd(l.withMerchAmount ?? l.amount)})` : ''}.` : 'Late fine: no suggestion for this order.'}</li>
+              <li>
+                {c
+                  ? c.tier
+                    ? `Cancellation: ${TIER_LABEL[c.tier]}, suggested refund ${vnd(c.refundAmount ?? 0)} of ${vnd(c.paidAmount ?? 0)} paid. Free until ${when(c.freeUntil)} UTC, fee-bearing until ${when(c.cutoff)} UTC.`
+                    : `Cancellation: no suggestion. ${c.note}`
+                  : 'Cancellation: no suggestion for this order.'}
+              </li>
+            </ul>
+          </div>
+          <form className="adm-card" onSubmit={submit} noValidate aria-labelledby="adm-adj-form-h">
+            <h4 id="adm-adj-form-h" className="adm-h3">
+              Record a case
+            </h4>
+            <div className="adm-grid">
+              <div>
+                <label htmlFor={`adm-adj-kind-${code}`}>Kind</label>
+                <select id={`adm-adj-kind-${code}`} value={kind} onChange={(e) => pickKind(e.target.value as 'late_fine' | 'cancellation' | 'other')}>
+                  <option value="late_fine">Late fine (amount to collect)</option>
+                  <option value="cancellation">Cancellation (amount to refund)</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`adm-adj-amount-${code}`}>Amount (VND)</label>
+                <input id={`adm-adj-amount-${code}`} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} aria-describedby={`adm-adj-amount-help-${code}`} />
+                <p id={`adm-adj-amount-help-${code}`} className="adm-help">
+                  Prefilled from the suggestion when there is one. Change it if the OC decides otherwise.
+                </p>
+              </div>
+              <div>
+                <label htmlFor={`adm-adj-by-${code}`}>Your name</label>
+                <input id={`adm-adj-by-${code}`} value={by} maxLength={80} autoComplete="off" onChange={(e) => setBy(e.target.value)} />
+              </div>
+            </div>
+            <label htmlFor={`adm-adj-reason-${code}`}>Reason (required, 500 characters at most)</label>
+            <textarea id={`adm-adj-reason-${code}`} value={reason} maxLength={500} rows={3} onChange={(e) => setReason(e.target.value)} />
+            {kind === 'cancellation' && (
+              <label className="adm-check">
+                <input type="checkbox" checked={release} onChange={(e) => setRelease(e.target.checked)} />
+                Give the voucher slot back (only done while the voucher is still valid)
+              </label>
+            )}
+            {ferr && <Status kind="error">{ferr}</Status>}
+            <div className="adm-actions">
+              <button className="adm-btn adm-primary" disabled={busy}>
+                {busy ? 'Saving' : 'Record case'}
+              </button>
+            </div>
+          </form>
+          {confirm && (
+            <Modal title="Record this cancellation" onClose={() => setConfirm(false)}>
+              <dl className="adm-dl">
+                <dt>Order</dt>
+                <dd>{code}</dd>
+                <dt>Refund amount</dt>
+                <dd>{vnd(Number(amount))}</dd>
+                <dt>Voucher slot</dt>
+                <dd>{slotText || 'No voucher or promo slot on this order.'}</dd>
+              </dl>
+              <p className="adm-help">The order stays as it is and all files are kept. Nothing is refunded by the system and the delegate is not e-mailed.</p>
+              <div className="adm-actions">
+                <button type="button" className="adm-btn adm-primary" onClick={() => void send()} disabled={busy}>
+                  {busy ? 'Saving' : 'Record cancellation'}
+                </button>
+                <button type="button" className="adm-btn" onClick={() => setConfirm(false)} disabled={busy}>
+                  Cancel
+                </button>
+              </div>
+            </Modal>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function AdjustmentsTab() {
+  const [kind, setKind] = useState('')
+  const [status, setStatus] = useState('')
+  const [unnotified, setUnnotified] = useState(false)
+  const [rows, setRows] = useState<Adj[] | null>(null)
+  const [err, setErr] = useState('')
+  const [note, setNote] = useState('')
+  const reqId = useRef(0)
+  const load = useCallback(async () => {
+    const id = ++reqId.current
+    setRows(null)
+    setErr('')
+    const p = new URLSearchParams()
+    if (kind) p.set('kind', kind)
+    if (status) p.set('status', status)
+    if (unnotified) p.set('notified', 'false')
+    try {
+      const r = await api<{ adjustments: Adj[] }>('GET', `/api/admin/adjustments?${p.toString()}`)
+      if (id === reqId.current) setRows(r.adjustments)
+    } catch (x) {
+      if (id === reqId.current) setErr(errText(x))
+    }
+  }, [kind, status, unnotified])
+  useEffect(() => {
+    void load()
+  }, [load])
+  return (
+    <section aria-labelledby="adm-adjtab-h">
+      <h2 id="adm-adjtab-h" className="adm-h2">
+        Adjustments
+      </h2>
+      <p className="adm-help">Late fines and cancellations across all orders. Add a case from an order's details (Orders tab).</p>
+      <div className="adm-bar">
+        <label htmlFor="adm-f-kind">Kind</label>
+        <select id="adm-f-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
+          <option value="">All</option>
+          <option value="late_fine">Late fine</option>
+          <option value="cancellation">Cancellation</option>
+          <option value="other">Other</option>
+        </select>
+        <label htmlFor="adm-f-status">Status</label>
+        <select id="adm-f-status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">All</option>
+          {Object.entries(STATUS_LABEL).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+        <label className="adm-check">
+          <input type="checkbox" checked={unnotified} onChange={(e) => setUnnotified(e.target.checked)} />
+          Not yet notified
+        </label>
+        <button type="button" className="adm-btn" onClick={() => void load()}>
+          Reload
+        </button>
+      </div>
+      <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
+      {err && <Status kind="error">{err}</Status>}
+      {!err && rows === null && <p className="adm-help adm-block">Loading cases</p>}
+      {rows && rows.length === 0 && <p className="adm-help adm-block">No cases match these filters.</p>}
+      {rows && rows.length > 0 && (
+        <AdjTable
+          rows={rows}
+          withOrder
+          onChanged={(m) => {
+            setNote(m)
+            void load()
+          }}
+        />
+      )}
+    </section>
+  )
+}
+
+/* ---------- page ---------- */
+export function AdminPage() {
+  const [authed, setAuthed] = useState(!!memoryToken)
+  const [view, setView] = useState<'orders' | 'vouchers' | 'adjustments' | 'settings'>('orders')
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    document.title = 'Admin'
+    onUnauthorized = () => {
+      setToken('')
+      setAuthed(false)
+      setNotice('Wrong token. Sign in again.')
+    }
+    return () => {
+      onUnauthorized = () => {}
+    }
+  }, [])
+  const signOut = () => {
+    setToken('')
+    setAuthed(false)
+    setNotice('')
+  }
+  return (
+    <div className="adm">
+      <header className="adm-head">
+        <h1 className="adm-h1">ILEAD 2027 admin</h1>
+        <p className="adm-help">
+          API: <code>{API_ORIGIN || window.location.origin}</code> <span aria-hidden="true">|</span> {authed ? 'Signed in' : 'Signed out'}
+        </p>
+        {authed && (
+          <>
+            <nav aria-label="Admin sections" className="adm-tabs">
+              <button type="button" className="adm-tab" aria-current={view === 'orders' ? 'page' : undefined} onClick={() => setView('orders')}>
+                Orders
+              </button>
+              <button type="button" className="adm-tab" aria-current={view === 'vouchers' ? 'page' : undefined} onClick={() => setView('vouchers')}>
+                Vouchers
+              </button>
+              <button type="button" className="adm-tab" aria-current={view === 'adjustments' ? 'page' : undefined} onClick={() => setView('adjustments')}>
+                Adjustments
+              </button>
+              <button type="button" className="adm-tab" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setView('settings')}>
+                Settings
+              </button>
+            </nav>
+            <button type="button" className="adm-btn adm-small" onClick={signOut}>
+              Sign out
+            </button>
+          </>
+        )}
+      </header>
+      <main className="adm-main">
+        {notice && !authed && <Status kind="error">{notice}</Status>}
+        {!authed ? <SignIn onDone={() => { setNotice(''); setAuthed(true) }} /> : view === 'orders' ? <Orders /> : view === 'vouchers' ? <Vouchers /> : view === 'settings' ? <SettingsTab /> : <AdjustmentsTab />}
+      </main>
+    </div>
+  )
+}

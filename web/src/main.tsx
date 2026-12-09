@@ -1,5 +1,6 @@
 import { StrictMode, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
+import { AdminPage } from './Admin'
 import { Home } from './Home'
 import { About, FaqPage, Fees, Register, Store, Venue, Vietnam } from './Pages'
 import { Footer, Header, useMotion, useRoute } from './ui'
@@ -18,6 +19,7 @@ const PAGES: Record<string, ComponentType> = {
 function App() {
   const route = useRoute()
   useMotion(route)
+  if (route === 'admin') return <AdminPage />
   const Page = PAGES[route] ?? Home
   return (
     <>

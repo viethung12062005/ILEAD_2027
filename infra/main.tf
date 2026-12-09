@@ -1,0 +1,240 @@
+locals {
+  apis = [
+    "run.googleapis.com",
+    "cloudbuild.googleapis.com",
+    "artifactregistry.googleapis.com",
+    "secretmanager.googleapis.com",
+    "billingbudgets.googleapis.com",
+    "cloudresourcemanager.googleapis.com",
+    "iam.googleapis.com",
+  ]
+
+  pages_origin = "https://${var.pages_project_name}.pages.dev"
+  origins      = distinct(concat([local.pages_origin], var.custom_origins))
+  site_url     = var.site_url != "" ? var.site_url : local.pages_origin
+
+  generated = {
+    ADMIN_TOKEN    = random_password.admin.result
+    WEBHOOK_SECRET = random_password.webhook.result
+  }
+  all_secrets = merge(local.generated, { for k, v in merge(var.secrets, var.secrets_from_script) : k => v if v != "" })
+  secret_keys = nonsensitive(toset(keys(local.all_secrets)))
+}
+
+resource "random_password" "admin" {
+  length  = 40
+  special = false
+}
+
+resource "random_password" "webhook" {
+  length  = 40
+  special = false
+}
+
+# ---------- Supabase Postgres (free plan) ----------
+resource "random_password" "db" {
+  length  = 32
+  special = false
+}
+
+resource "supabase_project" "db" {
+  organization_id   = var.supabase_org_id
+  name              = "ilead-2027"
+  database_password = random_password.db.result
+  region            = var.supabase_region
+}
+
+# ---------- Google Cloud project ----------
+resource "google_project" "this" {
+  project_id      = var.project_id
+  name            = var.project_id
+  billing_account = var.billing_account
+  deletion_policy = "PREVENT"
+}
+
+resource "google_project_service" "apis" {
+  for_each           = toset(local.apis)
+  project            = google_project.this.project_id
+  service            = each.value
+  disable_on_destroy = false
+}
+
+resource "google_artifact_registry_repository" "backend" {
+  project       = google_project.this.project_id
+  location      = var.region
+  repository_id = "ilead"
+  format        = "DOCKER"
+  depends_on    = [google_project_service.apis]
+}
+
+resource "google_service_account" "runtime" {
+  project      = google_project.this.project_id
+  account_id   = "ilead-backend"
+  display_name = "ILEAD backend runtime"
+  depends_on   = [google_project_service.apis]
+}
+
+resource "google_secret_manager_secret" "s" {
+  for_each  = local.secret_keys
+  project   = google_project.this.project_id
+  secret_id = "ilead-${lower(replace(each.value, "_", "-"))}"
+  replication {
+    auto {}
+  }
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_secret_manager_secret_version" "s" {
+  for_each    = local.secret_keys
+  secret      = google_secret_manager_secret.s[each.value].id
+  secret_data = local.all_secrets[each.value]
+}
+
+resource "google_secret_manager_secret_iam_member" "runtime" {
+  for_each  = local.secret_keys
+  project   = google_project.this.project_id
+  secret_id = google_secret_manager_secret.s[each.value].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.runtime.email}"
+}
+
+# ---------- Deployer used by the GitHub "Deploy" button ----------
+resource "google_service_account" "deployer" {
+  project      = google_project.this.project_id
+  account_id   = "github-deployer"
+  display_name = "GitHub deploy workflow"
+  depends_on   = [google_project_service.apis]
+}
+
+resource "google_project_iam_member" "deployer" {
+  for_each = toset([
+    "roles/run.admin",
+    "roles/cloudbuild.builds.editor",
+    "roles/artifactregistry.writer",
+    "roles/storage.admin",
+    "roles/iam.serviceAccountUser",
+    "roles/serviceusage.serviceUsageConsumer",
+    "roles/logging.viewer", # gcloud builds submit streams the build log
+  ])
+  project = google_project.this.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.deployer.email}"
+}
+
+# Cloud Build runs as the default compute account in new projects.
+resource "google_project_iam_member" "build" {
+  for_each = toset(["roles/cloudbuild.builds.builder", "roles/artifactregistry.writer", "roles/logging.logWriter"])
+  project  = google_project.this.project_id
+  role     = each.value
+  member   = "serviceAccount:${google_project.this.number}-compute@developer.gserviceaccount.com"
+}
+
+resource "google_service_account_key" "deployer" {
+  service_account_id = google_service_account.deployer.name
+}
+
+# ---------- Cloud Run (only once an image exists) ----------
+resource "google_cloud_run_v2_service" "backend" {
+  count               = var.image == "" ? 0 : 1
+  project             = google_project.this.project_id
+  name                = "ilead-backend"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+
+  template {
+    service_account = google_service_account.runtime.email
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 3
+    }
+    containers {
+      image = var.image
+      resources {
+        limits = { cpu = "1", memory = "512Mi" }
+      }
+
+      dynamic "env" {
+        for_each = {
+          NODE_ENV        = "production"
+          HOST            = "0.0.0.0"
+          TRUST_PROXY     = "true"
+          PAYMENT_MODE    = "manual"
+          BANK_CODE       = "TCB"
+          SITE_URL        = local.site_url
+          ALLOWED_ORIGINS = join(",", local.origins)
+          MAIL_FROM       = var.mail_from
+          IDG_BANK_NAME   = var.idg_bank_name
+          R2_ACCOUNT_ID   = var.cloudflare_account_id
+          R2_BUCKET       = var.r2_bucket_name
+        }
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.secret_keys
+        content {
+          name = env.value
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.s[env.value].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  # The deploy workflow rolls out new images with gcloud; Terraform must not roll them back.
+  lifecycle {
+    ignore_changes = [template[0].containers[0].image, client, client_version]
+  }
+
+  depends_on = [google_secret_manager_secret_version.s, google_secret_manager_secret_iam_member.runtime]
+}
+
+# The API is public (delegates call it from the browser); the app has its own admin token and rate limits.
+resource "google_cloud_run_v2_service_iam_member" "public" {
+  count    = var.image == "" ? 0 : 1
+  project  = google_project.this.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.backend[0].name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+# ---------- Budget alert ----------
+resource "google_billing_budget" "this" {
+  provider        = google.quota
+  count           = var.budget_units > 0 ? 1 : 0
+  billing_account = var.billing_account
+  display_name    = "ilead-monthly"
+  amount {
+    specified_amount {
+      currency_code = var.budget_currency
+      units         = tostring(var.budget_units)
+    }
+  }
+  threshold_rules { threshold_percent = 0.5 }
+  threshold_rules { threshold_percent = 0.9 }
+  threshold_rules { threshold_percent = 1.0 }
+  depends_on = [google_project_service.apis]
+}
+
+# ---------- Cloudflare: R2 bucket (private) and Pages project ----------
+resource "cloudflare_r2_bucket" "uploads" {
+  count      = var.create_r2_bucket ? 1 : 0
+  account_id = var.cloudflare_account_id
+  name       = var.r2_bucket_name
+  location   = "apac"
+}
+
+resource "cloudflare_pages_project" "web" {
+  account_id        = var.cloudflare_account_id
+  name              = var.pages_project_name
+  production_branch = "main"
+}

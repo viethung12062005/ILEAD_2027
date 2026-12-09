@@ -13,17 +13,17 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 1. Registration Form Notice: must acknowledge the form is filled in English (checkbox, required).
 2. Consent Notice (required): data stored for AIESEC internal use; photos and videos may be used for ILEAD and future AIESEC events.
 3. I. Personal Information (all required unless noted):
-   - Full name (example: Phan Trung Hieu); Date of birth (date picker); Gender (Male, Female, Other + free text; used for room allocation); Phone number; National ID number.
+   - Full name (example: Phan Trung Hieu); Date of birth (date picker); Gender (Male, Female, Other + free text; used for room allocation); Phone number; National ID number (IDG: passport number).
    - National ID card photos, front and back: upload up to 5 files, max 10 MB each, naming rule "[full name] - [LC/OE] - Front/Back".
    - T-shirt size XS, S, M, L, XL, 2XL, 3XL, with the size chart image (weight, height, length, chest, sleeve). The chart is in Vietnamese ("BANG SIZE AO"); re-draw for the site.
    - Email (AIESEC email if you have one; Newbie or Alumni give a personal email); Facebook profile link (delegate group lives on Facebook).
    - LC/OE dropdown: Hanoi, FHN, NEU, Danang, HCMC, FHCMC, HCME, HCMS, Cantho.
    - Function dropdown: YE, iGV, EwA, ER, F&L, iGTa, iGTe, oGTa, oGV, TM, LC/OE President.
    - Role dropdown: MC Team, LC/OE President, LC/OE Vice President, Team Leader, Team Member, EST/AST, Alumni, Newbie (less than 3 months).
-   - Expected role next term (original "Winter 26.27", with a note for graduating members to pick "Outgoing member"): same list plus Outgoing member. CONFIRM the term wording for ILEAD (Jan 2027).
+   - Expected role next term (original "Winter 26.27", with a note for graduating members to pick "Outgoing member"): same list plus Outgoing member. The website uses "Summer 26.27" (confirmed, `expectedTerm` in the config).
    - Package (radio): original Early Bird or OCIP Discount (OCIP only for OCIP team). ILEAD list: Early Bird, Round 1, Group 3, Round 2, Extra Round, OCIP, Full or Half, IDG. Package decides price and region (North vs other regions from LC).
 4. II. Registration (long text, required): why attend; how ILEAD contributes to your success in the next 6 months or future plan; expectations of the ILEAD agenda (sessions, mood, flow, activities); expectations of tribe activities (a tribe is a team of delegates from different local entities; confirm ILEAD keeps tribes).
-5. III. Organizing preference: expectations of ILEAD organizing (venue, transport, process, agenda, OC service); food preference (allergies, dislikes; required); medical conditions (type "N/A" if none; required); room arrangement (stay with my LE members, with other LE members, no preference); emergency contact in the order [name] - [phone] - [relationship]; expectations of Night Activities (required); suggestions for Night Activities (optional).
+5. III. Organizing preference: expectations of ILEAD organizing (venue, transport, process, agenda, OC service; OPTIONAL, decided in the website build: the field is on the Answers step and may stay empty); food preference (allergies, dislikes; required); medical conditions (type "N/A" if none; required); room arrangement (stay with my LE members, with other LE members, no preference); emergency contact in the order [name] - [phone] - [relationship]; expectations of Night Activities (required); suggestions for Night Activities (optional).
 6. IV. Closing: "Do you have anything to say to the OC Team?" (optional, long text) with a friendly mascot or illustration; submit; thank-you page with the payment instructions.
 
 ## Product features the website must build itself
@@ -39,9 +39,32 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 ## Confirmed 2026-12-07 (later)
 - Early Bird and OCIP are NOT separate package pickers with their own slot rules: they are vouchers. The user enters a voucher code; when the slots for that voucher (Early Bird, OCIP) are used up, the code stops working. UI/UX must handle states: valid, applied (price updates), exhausted ("slots are full"), expired, invalid, already used, plus the fallback to the regular round price.
 - Expected-role term: "Summer 26.27".
+- Group of 3 on the website: Vietnam only, one wizard, one order, one payment. The registering person fills in the questions for all three members (member switcher on steps 1 to 3, each with ID photos), each needs their own e-mail and ID number, the server generates the group code, and a voucher applies to each person (per-person discount, order amount = per person x 3).
 - Tribe concept stays.
 
 ## Open questions
 - Exact package list and prices per round for Delegate VN vs IDG discount slots.
 - Whether the mascot art is allowed (use ILEAD-style illustration instead).
 - Contacts on the Fee Policy include personal phone numbers; do not publish without OC approval.
+
+## IDG form (international delegates)
+
+Mirrors the IDG registration Google Form, adapted to ILEAD 2027. Event name, dates, nights, city, deadline and the two links come from the backend config (`registrationConfig().idgForm`); nothing is hard-coded in the web. The Vietnam wizard is unchanged. No group of 3 for IDG.
+
+Pages, in order (R = required, O = optional):
+1. Intro (text): greeting, short description, sign-off, and an info block: Timeline, Location, International Delegate Booklet (link), International Delegate Fee Policy (link), Deadline for IDG registration. A row is hidden when its value is empty.
+2. Registration Form Notice: English acknowledgement (R, `ack_english`); Consent Notice (R, `consent`, server stamps `consent_at`).
+3. I. Personal Information: first name R, surname R, date of birth R, gender R (Male or Female), social media platform R (Facebook, Instagram, Whatsapp, Other + text), social media link R, identity card photo R (file `id_front`), passport photo R (file `passport`), phone R, e-mail R, AIESEC country R, country of citizenship R, LC/OE/IG R, function R, role R, commission R, Newbie confirmation letter (file `newbie_letter`, R only when role is Newbie), portrait photo for the namecard R (file `portrait`), T-shirt size R.
+4. II. Moving sensing: join the whole event R (Yes, or Other with a reason), transport support R ("N/A" allowed).
+5. III. Registration: why attend R, contribution in the next 6 months R, agenda expectations R.
+6. IV. Organizing preference: needs visa R (Yes/No), needs invitation letter R (Yes/No), where to apply for the visa R ("N/A" allowed), organizing expectations R, food preference R, medical conditions R ("N/A" allowed), room arrangement R (3 options), tribe activities R, who to accompany R, emergency contact R, arrival date and time R, departure date and time R (after arrival), night activity expectations R, night activity suggestions O.
+7. V. Closing: "Do you have anything to say to the OC Team?" O (stored as `message`). No image.
+8. Review, Submit, then payment (IDG may pay later, as in the Vietnam flow).
+
+Arrival and departure are entered in Vietnam time, GMT+7, and stored as entered: no time zone conversion. `arrive_date` + `arrive_time` give `arrive_at` ("YYYY-MM-DDTHH:MM"), same for `leave_at`. The form shows the note "Vietnam time, GMT+7".
+
+Stored fields (inside `registrations.data_json`, no new columns): `first_name`, `surname`, `full_name` (= first + surname, set by the server), `date_of_birth`, `gender`, `social_platform`, `social_platform_other`, `social_link`, `phone`, `email`, `aiesec_country`, `nation` (= aiesec_country, used in the transfer content), `citizenship`, `lc_oe_ig`, `function`, `role`, `commission`, `newbie_letter` ("yes" when a letter is uploaded), `tshirt_size`, `join_fully` (yes | other), `join_fully_reason`, `transport_support`, `why_attend`, `contribution`, `agenda_expectation`, `needs_visa`, `needs_invitation_letter`, `visa_apply_place`, `organizing_expectation`, `food_preference`, `medical`, `room_arrangement`, `tribe_expectation`, `accompany_preference`, `emergency_contact`, `arrive_date`, `arrive_time`, `arrive_at`, `leave_date`, `leave_time`, `leave_at`, `arrival_city` (config snapshot at order time), `night_expectation`, `night_suggestion`, `message`, `consent`, `consent_at`, `ack_english`.
+
+IDG has no ID or passport number: `id_number` is not asked or stored, and the duplicate check for IDG uses the e-mail only. Option lists are in `SITE.registrationForm.idg`. The booklet and fee policy links are TODO placeholders (example.com) until the owner sets `IDG_BOOKLET_URL` and `IDG_FEE_POLICY_URL`.
+
+Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file), `passport`, `portrait`, `newbie_letter`. IDG does not use `id_back` or the member kinds; Vietnam orders cannot use `passport`, `portrait` or `newbie_letter` (400 `kind_not_allowed`). Admin download names: `[full name] - [LC/OE/IG] - Identity card | Passport | Portrait | Newbie letter`.

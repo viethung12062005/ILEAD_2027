@@ -1,0 +1,170 @@
+# ILEAD 2027 Backend
+
+Node service (Node 24+) on PostgreSQL 17 (`pg`). Handles server-priced orders, manual payment confirmation by the organising committee (transfer, proof upload, admin confirm), optional payment webhooks, passwordless sign-in, and delegate check-in QR.
+
+```bash
+cd backend
+npm ci
+npm run db:up     # Postgres 17 in Docker on 127.0.0.1:5433 (user/password ilead, data in tmpfs)
+npm test          # runs against TEST_DATABASE_URL; each app gets its own throw-away schema
+npm run db:down
+cp .env.example .env   # placeholders only; .env is gitignored. Put the real bank account and tokens only there
+DATABASE_URL=postgres://ilead:ilead@localhost:5433/ilead_test npm run dev   # http://localhost:8787
+```
+
+Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recorded in `schema_migrations`, and are safe to run twice or from two processes (`pg_advisory_lock`). Add a new numbered file for every schema change; never edit one that has shipped.
+
+## Manual payment flow (all delegates, domestic and IDG)
+
+Set `PAYMENT_MODE=manual` (also applied in production when no payOS or SePay gateway is configured; production then starts without a gateway and never answers `gateway_unconfigured` for registrations). No gateway and no bank-email parsing.
+
+1. The delegate submits the registration (`POST /api/orders`). The order is created `PENDING` and the response carries the VietQR (exact amount and exact transfer content) plus `pollToken`. Domestic `vietqr`/`bank` orders are stored as `payment_method='bank'`, `provider='manual'`; IDG orders behave as before (bank, VND). Card is refused. Merch is unchanged.
+2. The delegate pays the conference account, then uploads the proof with `POST /api/orders/:code/files/payment_proof` (`X-Order-Token` = `pollToken`).
+3. The OC F&L team reconciles the bank statement, opens the proof (`GET /api/admin/orders/:code/files`) and confirms (`POST /api/admin/orders/:code/confirm`). The order becomes `PAID` and the delegate gets an e-mail (a mail failure never rolls the confirmation back).
+4. The OC registers the delegate on the AIESEC host platform and marks it (`POST /api/admin/orders/:code/host-submitted`).
+
+Manual orders are held `SITE.idg.bankHoldDays` days (default 7). `expireStale` never expires a `PENDING` bank order that already has a payment proof: the admin decides. The customer can still cancel while it is `PENDING`.
+
+Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as `stage` plus `proofSubmitted` on orders and admin rows:
+
+| Stage | Meaning |
+|---|---|
+| `awaiting_payment` | `PENDING`, no payment proof yet |
+| `proof_submitted` | `PENDING`, has a payment proof |
+| `paid` | `PAID` (confirmed), not yet submitted to the host |
+| `submitted_to_host` | `PAID` and `host_submitted_at` set |
+| `expired` / `review` | `EXPIRED` / `REVIEW` |
+
+## Supported Payment Gateways (used when `PAYMENT_MODE` is unset)
+
+1. **Domestic Vietnam — VietQR to the conference account (`BANK_ACCOUNT_NO` and `BANK_ACCOUNT_NAME` from the environment, `BANK_CODE` optional; never in the repo):**
+   - **payOS** (`POST /api/payments/webhook/payos`): Dynamic VietQR + checkout link, webhook verified via **HMAC-SHA256** (`PAYOS_CHECKSUM_KEY`).
+   - **SePay** (`POST /api/payments/webhook/sepay`): Direct bank transfer webhook verified via `Authorization: Apikey <SEPAY_API_KEY>`, `transferType === "in"`, and destination account match (`SEPAY_ACCOUNT_NO`, default `BANK_ACCOUNT_NO`).
+2. **International Delegates (IDG), VND by bank transfer:** orders use `paymentMethod: "bank"`, stay PENDING until the finance team confirms the transfer (see the manual flow above, needs `ADMIN_TOKEN`), and are held 7 days. See `docs/api-register-contract.md` section 8. Stripe Checkout code (`POST /api/payments/webhook/stripe`, `STRIPE_*` variables) is kept but switched off for IDG (`SITE.idg.methods.card` is false); it still charges Vietnam packages by card in USD.
+3. **Local Dev Simulator (`NODE_ENV !== "production"` only):**
+   - `POST /api/dev/simulate-payment` and `POST /api/payments/webhook/mock` are completely disabled in production.
+
+## Endpoints
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/health` | Health check |
+| GET | `/api/slots` | Remaining promo slots |
+| POST | `/api/orders` | `{kind:"merch"\|"registration", paymentMethod:"vietqr"\|"bank"\|"card", customer, items\|registration}`. Returns `order` (with `stage`, `proofSubmitted`), `payment` and `pollToken` |
+| GET | `/api/orders/:code?email=` | Guest lookup + live polling status + check-in QR once `PAID` |
+| POST | `/api/orders/:code/files/:kind` | Upload `id_photo` or `payment_proof`. Raw body, `Content-Type` = the file's type, `X-Order-Token` = the order's poll token. 5 MB max, jpeg/png/webp (PDF too for `payment_proof`), checked by magic bytes |
+| GET | `/api/admin/orders?stage=` | Admin only (`ADMIN_TOKEN`): `awaiting_payment`, `proof_submitted` (default), `paid`, `submitted_to_host`, `expired`. Rows: `code`, `stage`, `proofSubmitted`, `transferContent`, `amount`, `packageId`, `voucherCode`, `name`, `email`, `createdAt`, `paidAt`, `hostSubmittedAt`, `cancelledAt`, `adjustments:{ total, active, cancellations }`. The older `?status=awaiting_confirmation` still lists every unpaid bank order |
+| POST | `/api/admin/orders/:code/confirm` | Admin only. Optional JSON `{by}` (max 80 characters, stored as `confirmed_by`). Marks `PAID` and e-mails the delegate. 409 `already_paid` on repeat |
+| POST | `/api/admin/orders/:code/host-submitted` | Admin only. Paid registrations only: 409 `not_paid` before confirm, 409 `already_host_submitted` on repeat |
+| GET | `/api/admin/orders/:code/adjustments` | Admin only: `{ ok, adjustments:[...], cancelledAt, suggestions:{ lateFine:{ amount, baseAmount, merchAmount, withMerchAmount?, delegateType }\|null, cancellation:{ tier, feePercent, refundAmount, paidAmount, freeUntil, cutoff, round, note, slotRelease:{ willRelease, note } }\|null } }`. Suggestions use the server clock, the order's delegate type, package, round and paid amount |
+| POST | `/api/admin/orders/:code/adjustments` | Admin only. `{ kind: late_fine\|cancellation\|other, amount (whole VND, 0 or more), reason (1 to 500), releaseSlot?, by? }` (unknown fields are refused). 201 `{ ok, adjustment, slotReleased }`. A cancellation sets `orders.cancelled_at` / `cancelled_by` and nothing else (status, files and data stay); 409 `already_cancelled` while an active (not voided) cancellation exists. A late fine can be recorded any number of times. `releaseSlot` is only for a cancellation, default true (see "Late fines and cancellations") |
+| GET | `/api/admin/adjustments?kind=&status=&notified=false` | Admin only: every case across orders (newest first, 1000 max) with `orderCode`, `name`, `email`, `packageId`, `packageName` |
+| PATCH | `/api/admin/adjustments/:id` | Admin only. `{ status? (recorded, collected, refunded, waived), amount?, reason?, by? }`; `suggestedAmount` is never changed; 409 `adjustment_voided` on a voided case |
+| POST | `/api/admin/adjustments/:id/void` | Admin only. `{ reason, by? }`: status `voided`, `void_reason` stored, amount unchanged, row kept. Voiding a cancellation clears `orders.cancelled_at` so a new one can be recorded |
+| POST | `/api/admin/adjustments/:id/notified` | Admin only. `{ by? }` sets `notified_at`. A manual flag: no e-mail is sent |
+| GET | `/api/admin/orders/:code/files` | Admin only (`ADMIN_TOKEN`): file list with 5-minute signed links |
+| POST | `/api/quote` | Public price check, same rate limit as voucher validation. `{ registration:{ package, form?, entity?, half?, voucher_code? }, voucherCode? }`. Prices with the same code as order creation (`priceRegistration`), so the answer equals the order amount. Takes no voucher slot and stores nothing. A v2 registration on the group package is priced as 3 people. Answer: `{ ok, package, name, currency, minorUnit, people, group, basePerPerson, perPerson, discountPerPerson, amount, amountMinor, voucher:{code,label,type}\|null, lines }`. Errors as for orders: 400 `half_required`, `voucher_single`, unknown package; 409 `round_closed`, `voucher_*` |
+| POST | `/api/vouchers/validate` | `{code, package, region?, delegateType?, entity?}`. A valid answer carries the price recomputed on the server (see "Voucher types and pricing"): `basePrice`, `discount`, `price` in VND with `currency` and `minorUnit`, plus the same as `basePriceMinor`, `discountMinor`, `priceMinor`, and `type`, `percent` or `amountOff`. `entity` is the delegate's LC (the form's `entity` field); a voucher with an `entities` list answers `voucher_wrong_entity` when it is missing or not listed. `slotsLeft` is the voucher's remaining slots (null = unlimited) |
+| GET | `/api/admin/vouchers` | Admin only (`ADMIN_TOKEN`, same rate limit, `Cache-Control: no-store`): `{ ok, vouchers:[{ code, label, type, percent, amountOff, price, appliesTo, delegateTypes, regions, entities, quota, used, left, validFrom, validUntil, active, updatedAt (ISO), updatedBy }] }` |
+| POST | `/api/admin/vouchers` | Admin only. Body = one voucher (camelCase, optional `by`). 201 `{ ok, voucher }`; 409 `voucher_exists`; 400 `<field>: message` |
+| PATCH | `/api/admin/vouchers/:code` | Admin only. Partial update of any field except `code` and `used`. 409 `quota_below_used`, 404 unknown. Deactivate with `{ "active": false }` (there is no delete) |
+| POST | `/api/admin/vouchers/bulk` | Admin only. `{ vouchers:[...] }`, max 200, all or nothing in one transaction. 201 `{ ok, created }` |
+| GET | `/api/admin/voucher-options` | Admin only: `{ ok, packages:[{ id, name, delegateType, needsVoucher }], entities:[...], types:["unlock","percent","price","amount"] }` to build the admin form |
+| POST | `/api/auth/request`, `/api/auth/verify` | Passwordless sign-in |
+| GET | `/api/me` | `Authorization: Bearer <session>` |
+| POST | `/api/payments/webhook/payos` | payOS HMAC-SHA256 webhook |
+| POST | `/api/payments/webhook/sepay` | SePay Apikey webhook |
+| POST | `/api/payments/webhook/stripe` | Stripe `Stripe-Signature` HMAC-SHA256 webhook |
+| POST | `/api/dev/simulate-payment` | Non-production only |
+
+## Vouchers (database, managed by the admin API)
+
+The `vouchers` table is the source of truth. `SITE.vouchers` in `site-config.js` is only a seed: at start, codes that do not exist yet are inserted; a row that exists is never overwritten (admin edits win, `used` is kept). Edit vouchers through the admin API above.
+
+Fields: `code` (3 to 40 of A-Z 0-9 `_` `-`, upper-cased), `label`, `type` (`unlock` lets the buyer take a package that needs a voucher at the package price; `percent` takes 1 to 100 percent off; `price` sets a fixed price `{north,south}` or `{all}` in VND; `amount` takes `amountOff` VND off, a whole number from 1 up to one below the lowest price of the packages in `appliesTo`), `appliesTo` (package base ids, VN and IDG alike, from `voucher-options`), `delegateTypes` (`vn` and/or `idg`), `regions` (null or north/south), `entities` (optional on every kind: null = any LC; otherwise only those local committees, names from the registration form's list, else 409 `voucher_wrong_entity`), `quota` (null = unlimited), `validFrom` / `validUntil` (inclusive dates, Vietnam time), `active`.
+
+Kinds in practice: Early Bird (`unlock`, `appliesTo: ["early"]`, global), OCIP (`unlock`, `appliesTo: ["ocip"]`, usually one voucher per LC with its own quota and `entities: ["<that LC>"]`; OCIP is extra support for each LC's delegation leader, nothing more), and plain discounts for Vietnam delegates (`delegateTypes: ["vn"]`) or IDG (`["idg"]`) with `percent` or `price`. Percent, amount and price work on every Vietnam package, Group of 3 included. On a v2 group order the voucher applies to each of the three people: the discount is worked out once on the per-person price of the group package (for the lead's region) and the order amount is that per-person price times 3. The voucher uses one slot per order, not three. Matching ignores case. Matching ignores case and extra spaces for codes and LC names.
+
+### Voucher types and pricing
+
+| type | field | final price |
+|---|---|---|
+| `unlock` | none | package price (opens a package that needs a voucher) |
+| `percent` | `percent` 1 to 100 | `round(base * (100 - percent) / 100)` |
+| `amount` | `amountOff` whole VND, 1 or more | `base - amountOff` |
+| `price` | `price` `{north,south}` or `{all}` | that price instead of the package price |
+
+Rounding rule: every package, IDG included, is priced in whole VND (no USD conversion). A percent discount is rounded once, to a whole dong, halves up; the discount shown is `base - final`, so the numbers always add up. The final price must stay above 0: a voucher that would make it 0 or negative (for example `percent` 100) answers `voucher_misconfigured` and cannot be used; the admin API refuses an `amountOff` that is not below the lowest package price it applies to. The price is recomputed on the server at validation and again at order creation, and that one figure is the order amount, the VietQR amount (`payment.amount`, `payment.chargeAmount`, QR `amount=`) and the amount the bank transfer must match. The transfer content follows the fee policy formats (`transfer` in `site-config.js`); a voucher code appears in it only where the policy gives the voucher its own label (IDG `DISC25` / `DISC15`), otherwise it carries the package label as usual.
+
+Validate response (200): `{ ok, valid:true, code, label, type, percent?, amountOff?, package, currency:"VND", minorUnit:1, basePrice, discount, price, basePriceMinor, discountMinor, priceMinor, slotsLeft }`. Refused: `{ ok, valid:false, reason, message, package }` with `voucher_unknown`, `voucher_not_applicable`, `voucher_wrong_delegate`, `voucher_wrong_region`, `voucher_wrong_entity`, `voucher_not_started`, `voucher_expired`, `voucher_exhausted`, `voucher_misconfigured`.
+
+Stacking: vouchers never stack. An order carries at most one voucher (one campaign per order). Sending a second, different code (top-level `voucherCode` next to `registration.voucher_code`, or several codes in one field) is refused with 400 `voucher_single`, never summed.
+
+Quota: a slot is claimed atomically with the order and given back when the order is cancelled, expires or fails gateway start; a paid order keeps it. When the quota is used up, the order with that code is refused (409 `voucher_exhausted`) and nothing is charged; the buyer can register again without the code at the regular price of the open round (a package that needs a voucher, such as Early Bird or OCIP, cannot be bought without one). The server does not switch to the regular price by itself. An inactive voucher answers like a code that does not exist.
+
+## Late fines and cancellations (manual, by the OC)
+
+User decision 2026-12-09: the system never charges a late fine and never refunds a cancellation. The OC (F&L) decides each case in the admin page (Orders, order details, "Adjustments"; the "Adjustments" tab lists every case with filters) and handles the money outside the system. Notifying the delegate by e-mail is a later step: today `notified_at` is only a manual flag set by `POST /api/admin/adjustments/:id/notified`, and nothing is mailed.
+
+Every case is stored permanently in `order_adjustments` (migration `006_order_adjustments.sql`). Nothing is ever deleted: a mistake is voided (`status='voided'`, `void_reason`, amount unchanged). Columns: `id`, `order_code`, `kind` (`late_fine`, `cancellation`, `other`), `amount` (VND; refund for a cancellation, extra amount to collect for a late fine), `suggested_amount` (what the rules suggested, kept even when the OC overrides `amount`), `reason`, `status` (`recorded`, `collected`, `refunded`, `waived`, `voided`), `release_slot` (what the admin asked for), `slot_released` and `slot_release_note` (what really happened), `created_at/by`, `updated_at/by`, `notified_at`, `void_reason`. `orders` gets `cancelled_at`, `cancelled_by` (mirror the active cancellation) and `slots_released_at` (guards against releasing twice). A cancellation never changes `orders.status` and keeps all files.
+
+Suggestions only (the OC can type any amount). Values are in `site-config.js` (`adjustments`, `idg.lateFineVnd`):
+- Late fine: delegates in Vietnam 500,000 VND, plus 100,000 VND if merchandise is late too (the suggestion is 500,000 and shows the total); IDG 530,000 VND.
+- Cancellation tiers, from the paid amount and the registration round the order was placed in (the round that offers the package on the order's date): `free` until the end of the day after the round's last registration day (round `to` + 1 day; the config holds dates only, so end of day Vietnam time), refund = paid amount; `half` after that, fee 50 percent, refund = half of the paid amount rounded to whole VND, until the cutoff (domestic 20 January 2027 22:00, IDG 3 January 2027, end of that day); `full_fee` after the cutoff, refund 0. For IDG the round is the IDG window (ends 31 December 2026). If the order is not paid or its round cannot be found, `tier` is null with a `note` and no amount is guessed.
+- Voucher slot on a cancellation: given back automatically only while the voucher still has effect (active and today <= `validUntil`, same clock and override as voucher validation). An expired or inactive voucher keeps its slot used, and the outcome is stored on the case (`released: voucher slot`, `voucher expired`, `voucher inactive`, `no voucher`, `already released` for an order that already expired, `release skipped by the admin`). `releaseSlot: false` in the body skips the release. Promo deal slots follow the same rule while the promotion window is open (`promo ended` otherwise). The release uses the same atomic code as cancel and expiry and happens at most once per order.
+
+## Configuration (Environment Variables)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `NODE_ENV` | `development` | In `production`, requires at least one real webhook secret and disables mock endpoints |
+| `PORT` | `8787` | |
+| `ALLOWED_ORIGINS` | `http://localhost:5170,http://127.0.0.1:5170` | CORS allow-list (comma-separated) |
+| `SITE_URL` | `http://localhost:5170` | Used in checkout return URLs and e-mails |
+| `DATABASE_URL` | — (required) | Postgres connection string, e.g. `postgres://user:pass@host:5432/ilead` |
+| `TEST_DATABASE_URL` | `postgres://ilead:ilead@localhost:5433/ilead_test` | Used by `npm test` only |
+| `MAIL_OUTBOX_FILE` | — | Optional: append every e-mail as a JSON line (dev/test) |
+| `PAYMENT_MODE` | — | `manual`: manual transfer, proof and admin confirmation for everyone (see above). No gateway needed, also in production |
+| `PAYMENT_PROVIDER` | auto | Optional override: `payos`, `sepay`, or `mock` |
+| `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` | — | Required for live payOS dynamic VietQR & webhook |
+| `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | — | The conference bank account. Required in production and when `PAYMENT_MODE=manual`: startup is refused (the message names the variables, never values) when missing. Development and test fall back to an obviously fake account. `BANK_CODE` (default `TCB`) is optional |
+| `IDG_BANK_BENEFICIARY`, `IDG_BANK_NAME`, `IDG_BANK_ACCOUNT_NO`, `IDG_BANK_REFERENCE` | — | Optional IDG transfer block. While the account number is empty, IDG delegates are told the details arrive by e-mail |
+| `SEPAY_API_KEY`, `SEPAY_ACCOUNT_NO` | `BANK_ACCOUNT_NO` | Required for live SePay webhook |
+| `ADMIN_TOKEN`, `ADMIN_RATE_LIMIT` | — / `60` | Admin API token (unset = 404) and requests per IP per 10 minutes |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | — | Required for live international Card + Stripe Link |
+| `STRIPE_CURRENCY` | `usd` | `usd` or `vnd` |
+| `USD_VND_RATE` | `25000` | VND-to-USD conversion rate when `STRIPE_CURRENCY=usd` |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | — | Cloudflare R2 storage for uploads; all four or none. With none set, non-production uses an in-memory fake (files lost on restart) and production answers 503 on upload routes. The bucket stays private: only admins get signed links (max 15 min) |
+| `UPLOAD_RATE_LIMIT` | `30` | Uploads per IP per 10 minutes |
+
+## Registration form (v2)
+
+The website sends `registration.form = "v2"` with `POST /api/orders` (`kind: "registration"`). Without `form` the older minimal payload is still accepted.
+
+- `GET /api/registration/config` (public): option lists (functions, roles, expected roles, genders, rooms, T-shirt sizes, LCs/OEs, south LCs), packages, halves, hold days, upload limits and round status. Prices here are for display only; every order is priced again on the server.
+- Required-ness (same on the web form, here and in `design/REGISTRATION.md`):
+
+| Field | UI | Backend | Note |
+|---|---|---|---|
+| `customer.name` (full name), `customer.email` | required | required | e-mail is checked for format and duplicates |
+| `phone` | required | required | `customer.phone` or `registration.phone` |
+| `date_of_birth`, `gender` (+ `gender_other` for "Other"), `id_number`, `social_link`, `function`, `role`, `expected_role` | required | required | IDG: `id_number` is the passport number |
+| `entity` (Vietnam) / `nation` (IDG) | required | required | |
+| `tshirt_size` | required for Vietnam | required when the package has a T-shirt | not asked for IDG |
+| `why_attend`, `contribution`, `agenda_expectation`, `tribe_expectation` | required | required | |
+| `food_preference`, `medical` ("N/A" if none), `room_arrangement`, `emergency_contact`, `night_expectation` | required | required | |
+| `consent`, `ack_english` | required | required | `true` |
+| ID photos (front and back, or passport photo page and one more page for IDG) | required, per person | not enforced at order time | uploaded after the order exists (`id_front`, `id_back`, `id_front_2` ...) |
+| `organizing_expectation`, `night_suggestion`, `message` | optional | optional | |
+| `vat_invoice`, `vat_information`, `voucher_code`, `half` | optional (`half` required for the Half package) | same | |
+
+  Text answers are trimmed to 2000 characters. The server stamps `consent_at`.
+- Group of 3 (Vietnam only): one `POST /api/orders` for the whole group. `registration.package` is `group3` (`group3-south` for the south price), `registration.form = "v2"`. The registering person is member 1 (`customer` plus the top-level answers). `registration.members` holds exactly two more people with the same fields (`full_name`, `email`, `phone` and every member answer; `package`, `consent` and `ack_english` are taken from the lead). Fewer or more than two: 400 `group_invalid`. Field errors are keyed `members.N.<field>` (N = 1 for member 2, N = 2 for member 3). The three people must differ in e-mail and ID number (400 inside the group, 409 `duplicate_email` / `duplicate_id_number` against other live orders, including their members; the checks run under one set of advisory locks, so two groups that share a person cannot both succeed). The server generates `group_code` (`GRP` + 6 characters) and ignores one sent by the client. One order, one amount (`per person x 3`, voucher per person, see "Vouchers"), one QR amount, one payment. Member data lives in the registration answers (`members[]`) and in `order_members(order_code, position, email, id_key)` for duplicate checks. A cancelled or expired order frees all three. The older per-person `group_code` flow (non-v2) is unchanged.
+- Errors: 400 `validation_failed` with `fields: { field: message }`; 409 `duplicate_email` / `duplicate_id_number` (case-insensitive, ignoring spaces, dots and dashes in the ID; cancelled or expired orders free them); a non-empty `website` field (honeypot) is refused with 400. Order creation is rate limited per IP.
+- Region: the package id must match the LC (`full` for north, `full-south` for Danang, HCMC, FHCMC, HCME, HCMS, Cantho), otherwise `fields.package`.
+- `GET /api/orders/:code/payment` and `GET /api/orders/:code/registration` (header `X-Order-Token`): the payment block of an unpaid bank order and the owner's own answers.
+- `GET /api/admin/orders/:code/registration` (admin): the answers, read-only. Answers are never logged.
+- `GET /api/admin/orders/export.csv?stage=all|<stage>[&full=1]` (admin): CSV (UTF-8 with BOM), cells that start with `= + - @` are prefixed with `'`. ID number, date of birth, emergency contact and medical notes only with `full=1`.
+- Files `POST /api/orders/:code/files/:kind`: `id_front` and `id_back` (JPG, PNG, PDF; 10 MB each; 5 files per kind); for a group also `id_front_2`, `id_back_2`, `id_front_3`, `id_back_3` for members 2 and 3 (same limits), `payment_proof` and `id_photo` (5 MB, 3 files). Admin downloads of `id_front`/`id_back` are named `<full name> - <LC/OE or nation> - Front|Back` (members use their own name and LC/OE). The CSV export has `group_code` and `member_no` columns; a group has one row per person, the amount only on the lead row.
+- IDG form (kind = international, package `idg`): a different field set, validated by `idgErrors` (design/REGISTRATION.md, "IDG form"). Option lists, event facts, intro text and links are in `GET /api/registration/config` under `idgForm`. The booklet and fee policy links are **TODO placeholders** (`https://example.com/...` in `site-config.js`): set the real ones with the env vars `IDG_BOOKLET_URL` and `IDG_FEE_POLICY_URL`. Arrival and departure (`arrive_date`/`arrive_time`, `leave_date`/`leave_time`) are Vietnam time, GMT+7, stored as entered (`arrive_at`, `leave_at` are local strings, no conversion). IDG has no ID number, so duplicates are checked by e-mail only. Files: `id_front` (identity card), `passport`, `portrait`, `newbie_letter` (migration `009_idg_files.sql`); IDG-only kinds are refused for Vietnam orders and `id_back` and member kinds for IDG orders (400 `kind_not_allowed`). The CSV adds IDG columns; visa answers and the itinerary only with `full=1`.
+- Migration `007_id_card_files.sql` widens the `order_files.kind` check. Migration `008_group_members.sql` adds `order_members` and the member file kinds. No new environment variables.
