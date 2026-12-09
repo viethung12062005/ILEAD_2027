@@ -553,6 +553,7 @@ function RegisterVn({ onIdg }: { onIdg: () => void }) {
   const onContinue = (e: FormEvent) => {
     e.preventDefault()
     if (phase === 'submitting') return
+    if (step === 0 && idg) return onIdg()
     if (step === 5) return void submit()
     const err = check(step)
     if (Object.keys(err).length) return fail(err)
@@ -639,7 +640,7 @@ function RegisterVn({ onIdg }: { onIdg: () => void }) {
         <fieldset className="full delegate">
           <legend>Delegate type</legend>
           <label className="check-row"><input type="radio" name="delegate" checked={!idg} onChange={() => setShared('delegate', 'vn')} /> <span>Vietnam delegate (AIESEC in Vietnam)</span></label>
-          <label className="check-row"><input type="radio" name="delegate" checked={idg} onChange={onIdg} /> <span>International delegate (IDG)</span></label>
+          <label className="check-row"><input type="radio" name="delegate" checked={idg} onChange={() => setShared('delegate', 'idg')} /> <span>International delegate (IDG)</span></label>
         </fieldset>
         {!idg && (
           <fieldset className="full delegate">
