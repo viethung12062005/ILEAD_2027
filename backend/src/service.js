@@ -129,9 +129,8 @@ export function createService({
   }
 
   /* ---------- currency helpers ----------
-     Orders are stored in minor units of the package currency: VND (minorUnit 1) or USD cents (minorUnit 100, IDG).
-     The API shows price / amount fields in major units (USD 172.5) and always adds the currency; chargeAmount and webhook
-     amounts are minor units (cents) like the payment gateways. IDG is USD-native: no VND rate is ever applied to it. */
+     Orders are stored in minor units of the package currency. Every package, IDG included, is priced in VND (minorUnit 1).
+     The API shows price / amount fields in major units and always adds the currency. No USD rate is ever applied to a package price. */
   const pkgCurrency = (pkg) => (pkg && pkg.currency) || "VND";
   const pkgMinor = (pkg) => (pkg && pkg.minorUnit) || 1;
   const priceMinorOf = (pkg) => (pkg.priceMinor != null ? pkg.priceMinor : pkg.price);
@@ -320,29 +319,25 @@ export function createService({
       : null
   });
 
-  /* IDG transfer block (USD, to a personal VISA account). The exchange fee is information, not part of the price.
-     Empty account values (not yet filled in config) switch detailsByEmail on: the order is still created. */
+  /* IDG transfer block (VND, to a personal Techcombank account). Empty account values (not yet filled in config)
+     switch detailsByEmail on: the order is still created. */
   function idgBankPayment(order) {
-    const a = SITE.idg.account || {}, fee = Number(SITE.idg.exchangeFeeUsd) || 0;
-    const detailsByEmail = !a.accountNo && !a.cardNumber;
+    const a = SITE.idg.account || {};
+    const detailsByEmail = !a.accountNo;
     return {
-      provider: order.provider, method: "bank", currency: "usd", chargeAmount: order.provider_amount, amount: order.amount / 100,
-      beneficiary: a.beneficiary || "", accountName: a.beneficiary || "", bank: a.bank || "", swift: a.swift || "",
-      accountNo: a.accountNo || "", cardNumber: a.cardNumber || "", cardHolder: a.cardHolder || "", reference: a.reference || "",
+      provider: order.provider, method: "bank", currency: "vnd", chargeAmount: order.provider_amount, amount: order.amount,
+      beneficiary: a.beneficiary || "", accountName: a.beneficiary || "", bank: a.bank || "", accountNo: a.accountNo || "", reference: a.reference || "",
       detailsByEmail,
       message: detailsByEmail ? "Payment details will be sent by e-mail." : "",
       transferContent: order.transfer_content || order.code, orderCode: order.code, qrCode: null, qrUrl: null, checkoutUrl: null,
-      exchangeFeeUsd: fee, totalWithExchangeFeeUsd: order.amount / 100 + fee,
-      feeNote: "Bank-wire fees are paid by the sender. The exchange fee is shown for information.",
       holdDays: Number(SITE.idg.bankHoldDays) || 7, expiresAt: order.expires_at
     };
   }
   function bankMailLine(p) {
-    const fee = `Exchange fee USD ${p.exchangeFeeUsd} is for information; bank-wire fees are paid by the sender.`;
-    if (p.detailsByEmail) return `Payment details will be sent by e-mail. Transfer content: ${p.transferContent}\n${fee}`;
-    const rows = [["Beneficiary", p.beneficiary], ["Bank", p.bank], ["SWIFT", p.swift], ["Account", p.accountNo], ["VISA card", p.cardNumber], ["Card holder", p.cardHolder], ["Reference", p.reference]]
+    if (p.detailsByEmail) return `Payment details will be sent by e-mail. Transfer content: ${p.transferContent}`;
+    const rows = [["Beneficiary", p.beneficiary], ["Bank", p.bank], ["Account", p.accountNo], ["Reference", p.reference]]
       .filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n");
-    return `Pay in USD by transfer:\n${rows}\nTransfer content: ${p.transferContent}\n${fee}`;
+    return `Pay in VND by transfer:\n${rows}\nTransfer content: ${p.transferContent}`;
   }
 
   async function createOrder(body) {
@@ -370,23 +365,20 @@ export function createService({
     const hasStripe = Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
 
     const idg = isIdgPkg(pkg);
-    if (!idg && paymentMethod === "bank") throw new HttpError(409, "Bank transfer in USD is only for international delegates.", "bank_idg_only");
+    if (!idg && paymentMethod === "bank") throw new HttpError(409, "Bank transfer is only for international delegates.", "bank_idg_only");
     const idgMethods = SITE.idg.methods || {};
     if (idg) {
-      /* IDG is USD-native: no VND conversion. IDG pays by transfer to a personal VISA account ("bank"): the order waits for a
-         manual confirmation. The Stripe card path stays in the code but is off unless SITE.idg.methods.card is switched on. */
+      /* IDG is priced in VND and pays by transfer ("bank"): the order waits for a manual confirmation. There is no card (Stripe) path. */
       if (paymentMethod === "bank") {
         if (!idgMethods.bank) throw new HttpError(409, "Bank transfer is not available.", "idg_bank_off");
         provider = "manual";
       } else if (paymentMethod === "vietqr") {
         provider = vietqrProvider();
-        if (prod || provider !== "mock") throw new HttpError(409, "International delegates pay by transfer in USD (paymentMethod \"bank\").", "idg_bank_only");
+        if (prod || provider !== "mock") throw new HttpError(409, "International delegates pay by bank transfer in VND (paymentMethod \"bank\").", "idg_bank_only");
       } else {
-        if (!idgMethods.card) throw new HttpError(409, "International delegates pay by transfer in USD (paymentMethod \"bank\").", "idg_bank_only");
-        if (prod && !hasStripe) throw new HttpError(503, "International card payment is not configured.", "card_unconfigured");
-        provider = hasStripe ? "stripe" : "mock";
+        throw new HttpError(409, "International delegates pay by bank transfer in VND (paymentMethod \"bank\").", "idg_bank_only");
       }
-      providerCurrency = "usd";
+      providerCurrency = "vnd";
       providerAmount = amount;
     } else if (paymentMethod === "vietqr") {
       provider = vietqrProvider();
@@ -505,7 +497,6 @@ export function createService({
 
     pay.orderCurrency = pkgCurrency(pkg);
     if (pkg) pay.amount = toMajor(order.amount, pkg);
-    if (idg) pay.exchangeFeeUsd = Number(SITE.idg.exchangeFeeUsd) || 0; // informational for a USD bank transfer; never added to the card price
     const updated = await one(db, `${SELECT_ORDER} WHERE code=$1`, [order.code]);
     const payLine = paymentMethod === "card"
       ? (pay.checkoutUrl ? `Complete payment by Card / Link: ${pay.checkoutUrl}` : `Order ${order.code} (card demo mode).`)
@@ -514,7 +505,7 @@ export function createService({
       await mailer.send({
         to: email,
         subject: `Your ILEAD 2027 order ${order.code}`,
-        text: `Hi ${name},\n\nOrder ${order.code}: ${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`}.${idg && Number(SITE.idg.exchangeFeeUsd) ? ` A USD bank transfer adds USD ${SITE.idg.exchangeFeeUsd} exchange fee (not charged on card).` : ""}\n${payLine}\n${paymentMethod === "bank" ? `This order is held for ${SITE.idg.bankHoldDays || 7} days and is confirmed by our team once your transfer is received. Bank-wire fees are paid by the sender.` : `This order is held for ${ttlMin} minutes and will be confirmed automatically once paid.`}\nTrack it: ${siteUrl}/#orders\n`
+        text: `Hi ${name},\n\nOrder ${order.code}: ${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`}.\n${payLine}\n${paymentMethod === "bank" ? `This order is held for ${SITE.idg.bankHoldDays || 7} days and is confirmed by our team once your transfer is received.` : `This order is held for ${ttlMin} minutes and will be confirmed automatically once paid.`}\nTrack it: ${siteUrl}/#orders\n`
       });
     } catch (mailErr) {
       console.error("[mail_error]", mailErr?.message || mailErr);
@@ -835,7 +826,7 @@ export function createService({
       const data = reg ? JSON.parse(reg.data_json) : {};
       return {
         code: o.code, status: stageOf(o), name: o.name, email: o.email, nation: data.nation || "", packageId: o.package_id || null,
-        voucherCode: o.voucher_code || null, amount: o.amount / 100, currency: "USD", amountMinor: o.amount,
+        voucherCode: o.voucher_code || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at, note: o.note
       };
     }));

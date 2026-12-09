@@ -25,7 +25,7 @@ window.SITE = {
   /* Backend switch for creating registration orders. The calendar below decides which round the site shows as open. */
   registrationOpen: true,
   internationalFormUrl: "",
-  /* Only used for a Vietnam package paid by card (charged in USD). International delegates (IDG) are USD-native and never use it. */
+  /* Only used for a Vietnam package paid by card (charged in USD). International delegates (IDG) are priced in VND and never use it. */
   usdVndRate: 25000,
 
   /* Domestic VietQR payment (Techcombank, account of the LC Host; fee policy, Delegate VN tab). Confirmed automatically by the payment webhook.
@@ -34,22 +34,21 @@ window.SITE = {
      next to it and is the first matching key of the webhook; the payment is otherwise matched by amount plus normalized content. */
   bank: { bankCode: "TCB", accountNo: "19033180497079", accountName: "CTY TNHH XH AIESEC VIET NAM", template: "qr_only" },
 
-  /* International delegates (IDG): USD 230, paid in USD by bank transfer.
-     Paid by transfer to a personal VISA account; the account block is filled in by the finance team (empty in the repo). */
+  /* International delegates (IDG): 6,095,000 VND (VAT inclusive), paid in VND by bank transfer within 7 days of the confirmation e-mail.
+     Paid by transfer to a personal Techcombank account; the account block is filled in by the finance team (empty in the repo).
+     Never commit real account numbers here: the finance team fills the empty values below at deploy time. While accountNo is empty,
+     the delegate is told that the payment details arrive by e-mail. */
   idg: {
-    feeUsd: 230,
-    method: "Paid in USD by bank transfer (VISA account)",
+    feeVnd: 6095000,
+    method: "Paid in VND by bank transfer (Techcombank account)",
     registration: "12 to 31 December 2026",
-    cancelFreeUntil: "within 1 day of the confirmation e-mail",
+    cancelFreeUntil: "within 1 day after registration",
     noCancelAfter: "3 January 2027",
-    /* Fee policy, IDG tab. The USD amount is transferred to a personal VISA account; the exchange fee below is
-       information for the delegate (bank-wire fees are paid by the sender). Never commit real account or card numbers here:
-       the finance team fills the empty values below at deploy time. While accountNo and cardNumber are empty, the delegate is
-       told that the payment details arrive by e-mail. */
-    exchangeFeeUsd: 15,
-    /* Payment methods offered to IDG. Card (Stripe) stays in the code but is off: IDG pays only by bank transfer. */
+    /* Late payment fine for IDG, in VND. */
+    lateFineVnd: 530000,
+    /* Payment methods offered to IDG. IDG pays only by bank transfer in VND: there is no card (Stripe) path. */
     methods: { bank: true, card: false },
-    account: { beneficiary: "", bank: "", swift: "", accountNo: "", cardNumber: "", cardHolder: "", reference: "" },
+    account: { beneficiary: "", bank: "Techcombank", accountNo: "", reference: "" },
     /* Pending IDG orders wait for manual confirmation for 7 days ("payment due 7 days after the confirmation e-mail"). */
     bankHoldDays: 7
   },
@@ -101,24 +100,24 @@ window.SITE = {
        tshirt        false = no T-shirt, so the size question is skipped
        standalone    true = its own flow, not tied to a delegate pass (Award Night)
        priceConfirmed false = the fee policy does not state this price; placeholder to confirm with the organising committee
-     The international delegate package ("idg") is paid in USD and is kept separate from this list. */
+     The international delegate package ("idg") is priced in VND from idg.feeVnd and is kept separate from this list. */
   packageDefs: [
-    { id: "full",   name: "Full Delegate",  group: "full",   prices: { north: 2649000, south: 2599000 }, tshirt: true,
+    { id: "full",   name: "Full Delegate",  group: "full",   prices: { north: 2699000, south: 2649000 }, tshirt: true,
       rounds: ["round1", "round2", "extra"],
       note: "T-shirt and welcome kit, meals and accommodation for 5 days 4 nights, Hanoi to venue transport" },
-    { id: "half",   name: "Half Delegate",  group: "half",   prices: { north: 1449000, south: 1399000 }, tshirt: false, halfChoice: true,
+    { id: "half",   name: "Half Delegate",  group: "half",   prices: { north: 1499000, south: 1449000 }, tshirt: false, halfChoice: true,
       rounds: ["round1", "round2", "extra"],
       note: "Welcome kit, 2 days 2 nights, one-way Hanoi transport. No T-shirt" },
-    { id: "early",  name: "Early Bird",     group: "early",  prices: { north: 2449000, south: 2399000 }, tshirt: true, needsVoucher: true, priceConfirmed: false,
+    { id: "early",  name: "Early Bird",     group: "early",  prices: { north: 2569000, south: 2519000 }, tshirt: true, needsVoucher: true,
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
-    { id: "ocip",   name: "OCIP",           group: "ocip",   prices: { north: 2549000, south: 2499000 }, tshirt: true, needsVoucher: true,
+    { id: "ocip",   name: "OCIP",           group: "ocip",   prices: { north: 2569000, south: 2519000 }, tshirt: true, needsVoucher: true,
       rounds: ["earlybird", "round1"],
       note: "Full delegate programme for OCIP members" },
-    { id: "group3", name: "Group of 3",     group: "group3", prices: { north: 2499000, south: 2449000 }, tshirt: true, groupSize: 3, priceConfirmed: false,
+    { id: "group3", name: "Group of 3",     group: "group3", prices: { north: 2619000, south: 2569000 }, tshirt: true, groupSize: 3,
       rounds: ["group3"],
       note: "Full delegate programme for three delegates registering together" },
-    { id: "night",  name: "Award Night",    group: "night",  prices: { all: 390000 }, tshirt: false, standalone: true, priceConfirmed: false,
+    { id: "night",  name: "Award Night",    group: "night",  prices: { all: 600000 }, tshirt: false, standalone: true,
       rounds: ["earlybird", "round1", "group3", "round2", "extra"],
       note: "The award night only. Registered on its own, no delegate pass needed" }
   ],
@@ -227,17 +226,20 @@ window.SITE = {
   faq: [
     ["Who can attend?", "Members of AIESEC in Vietnam and invited international delegates."],
     ["Which days does each package cover?", "The Full Delegate package covers all five days and four nights. The Half Delegate package covers two days and two nights: the first half is 27 to 29 January, the second half is 29 to 31 January."],
-    ["How do I pay?", "Delegates in Vietnam pay by bank transfer with a VietQR code, confirmed automatically. International delegates pay USD 230 by bank transfer (VISA account)."],
+    ["How do I pay?", "Delegates in Vietnam pay by bank transfer with a VietQR code, confirmed automatically. International delegates pay 6,095,000 VND by bank transfer within 7 days of the confirmation e-mail."],
     ["Can I swap with someone?", "Yes. Once the fee is paid, a delegate can be substituted until 20 January 2027."],
-    ["Can I cancel?", "Free within 1 day of the round deadline, then 50 percent is kept. No cancellation after 20 January 2027."]
+    ["Can I cancel?", "Delegates in Vietnam: free within 1 day after the round deadline, then 50 percent is kept. International delegates: free within 1 day after registration, then 50 percent is kept. The last day to cancel is 20 January 2027 at 22:00 for delegates in Vietnam and 3 January 2027 for international delegates."]
   ],
   policy: {
-    late: ["Late fine for delegates in Vietnam: 500,000 VND per delegate on the fee and 100,000 VND on merchandise, paid within 24 hours.",
+    late: ["Late fine for delegates in Vietnam: 500,000 VND plus 100,000 VND for merchandise, paid within 24 hours.",
+           "Late fine for international delegates: 530,000 VND.",
            "Attending without a paid fee is not allowed."],
-    cancellation: ["Free within 1 day of the round deadline, then 50 percent of the fee is kept.", "No cancellation after 20 January 2027."],
+    cancellation: ["Delegates in Vietnam: free within 1 day after the round deadline, then 50 percent of the fee is kept. The last day to cancel is 20 January 2027 at 22:00.",
+                   "International delegates: free within 1 day after registration, then 50 percent of the fee is kept. The last day to cancel is 3 January 2027."],
     substitution: ["A paid registration can be transferred to another delegate until 20 January 2027."],
     transfer: "Delegates in Vietnam pay by bank transfer. The transfer content uses the format ILEAD 2027, package, full name, committee and role (shown on the payment step). The account number is shown only on the payment step.",
-    prices: "Prices are in VND and include VAT."
+    prices: "All prices are in VND and include VAT.",
+    idgTransfer: "International delegates pay in VND by bank transfer to a Techcombank account within 7 days of the confirmation e-mail. The transfer content is ILEAD 2027 Standard IDG, full name and nation. The account details are sent by e-mail."
   }
 };
 
@@ -256,7 +258,7 @@ window.SITE = {
     });
   });
   S.packages.push({ id: "idg", base: "idg", name: "International delegate", region: "intl", group: "idg",
-    price: S.idg.feeUsd, currency: "USD", minorUnit: 100, priceMinor: Math.round(S.idg.feeUsd * 100), note: "Paid in USD by bank transfer (VISA account)",
+    price: S.idg.feeVnd, currency: "VND", minorUnit: 1, priceMinor: S.idg.feeVnd, note: "Paid in VND by bank transfer (Techcombank account)",
     needsVoucher: false, needsOcip: false, halfChoice: false, standalone: false, groupSize: 0, tshirt: false, priceConfirmed: true, delegateType: "idg", rounds: ["idg"], window: null });
   S.rounds.forEach((r) => {
     r.packages = S.packages.filter((p) => p.rounds.indexOf(r.id) >= 0).map((p) => p.id);

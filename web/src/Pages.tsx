@@ -284,19 +284,36 @@ export function Fees() {
         <div className="cards">
           <article className="card reveal">
             <h3>International delegate</h3>
-            <p className="price">USD 230</p>
-            <p>All five days and four nights. Paid by VISA card.</p>
+            <p className="price">6,095,000 VND</p>
+            <p>All five days and four nights. Paid in VND by bank transfer within 7 days of the confirmation email. Vouchers DISC15 (15% off, 5,180,750 VND, 6 slots) and DISC25 (25% off, 4,571,250 VND, 3 slots) are available.</p>
           </article>
           <article className="card reveal">
-            <h3>Delegate from Vietnam</h3>
-            <p className="price">Soon</p>
-            <p>The price follows the registration round. Paid by VietQR bank transfer.</p>
+            <h3>Full Delegate</h3>
+            <p className="price">2,699,000 VND</p>
+            <p>North. Other regions (Ho Chi Minh City, Da Nang, Can Tho): 2,649,000 VND. Paid by VietQR bank transfer.</p>
           </article>
           <article className="card reveal">
-            <h3>Vouchers</h3>
-            <p>Early Bird and OCIP discounts are voucher codes with limited slots. Enter your code at the payment step.</p>
+            <h3>Half Delegate</h3>
+            <p className="price">1,499,000 VND</p>
+            <p>North. Other regions (Ho Chi Minh City, Da Nang, Can Tho): 1,449,000 VND.</p>
+          </article>
+          <article className="card reveal">
+            <h3>Early Bird and OCIP vouchers</h3>
+            <p className="price">2,569,000 VND</p>
+            <p>North. Other regions (Ho Chi Minh City, Da Nang, Can Tho): 2,519,000 VND. Voucher codes with limited slots. Enter your code at the payment step.</p>
+          </article>
+          <article className="card reveal">
+            <h3>Group of 3</h3>
+            <p className="price">2,619,000 VND</p>
+            <p>North, per delegate. Other regions (Ho Chi Minh City, Da Nang, Can Tho): 2,569,000 VND.</p>
+          </article>
+          <article className="card reveal">
+            <h3>Award Night</h3>
+            <p className="price">600,000 VND</p>
+            <p>Everywhere. Registered on its own, no delegate pass needed.</p>
           </article>
         </div>
+        <p className="fine">All prices are in VND and include VAT.</p>
         <h2 className="gap">Registration rounds</h2>
         <Cards
           items={[
@@ -312,8 +329,8 @@ export function Fees() {
         <Faq
           items={[
             ['What happens after I register?', 'You get your result by email, then you pay to confirm your place. You receive a payment confirmation email.'],
-            ['What if I pay late?', 'We send a late payment notice with a second deadline and a late fee. Exact amounts will be published with the rounds.'],
-            ['Can I cancel or send someone in my place?', 'Yes to both. Deadlines, fees and refunds will be published before registration opens.'],
+            ['What if I pay late?', 'We send a late payment notice with a second deadline. Late fine for delegates in Vietnam: 500,000 VND plus 100,000 VND for merchandise. Late fine for international delegates: 530,000 VND.'],
+            ['Can I cancel or send someone in my place?', 'Yes to both. Delegates in Vietnam: free within 1 day after the round deadline, then 50 percent of the fee is kept, and the last day to cancel is 20 January 2027 at 22:00. International delegates: free within 1 day after registration, then 50 percent is kept, and the last day to cancel is 3 January 2027.'],
           ]}
         />
         <div className="actions">
@@ -357,7 +374,7 @@ export function Register() {
     const c = code.trim().toUpperCase()
     setVoucher(c === 'SAMPLE15' ? 'applied' : c === 'SAMPLEFULL' ? 'full' : 'invalid')
   }
-  const price = voucher === 'applied' ? 195.5 : 230
+  const price = voucher === 'applied' ? 5180750 : 6095000
   return (
     <Scene tone="lake">
       <div className="register">
@@ -414,14 +431,14 @@ export function Register() {
                 {voucher === 'invalid' && 'We do not recognise this code. Check it and try again.'}
               </p>
               <p className="full">
-                International delegate total: <strong>USD {price}</strong>
+                International delegate total: <strong>{price.toLocaleString('en-US')} VND</strong>
               </p>
             </div>
           )}
           {step === 2 && (
             <div>
               <h3>Payment opens with registration</h3>
-              <p>International delegates pay by VISA card. Delegates from Vietnam pay by VietQR transfer and upload the payment proof.</p>
+              <p>International delegates pay in VND by bank transfer within 7 days of the confirmation email. Delegates from Vietnam pay by VietQR transfer and upload the payment proof.</p>
             </div>
           )}
           <div className="form-nav">

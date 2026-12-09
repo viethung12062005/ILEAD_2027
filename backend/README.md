@@ -18,7 +18,7 @@ Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recor
 1. **Domestic Vietnam — VietQR (Techcombank `TCB 19133180497081`):**
    - **payOS** (`POST /api/payments/webhook/payos`): Dynamic VietQR + checkout link, webhook verified via **HMAC-SHA256** (`PAYOS_CHECKSUM_KEY`).
    - **SePay** (`POST /api/payments/webhook/sepay`): Direct bank transfer webhook verified via `Authorization: Apikey <SEPAY_API_KEY>`, `transferType === "in"`, and destination account match (`SEPAY_ACCOUNT_NO`).
-2. **International Delegates (IDG), USD by bank transfer:** orders use `paymentMethod: "bank"`, stay PENDING until the finance team confirms the transfer (`/admin/` page or `POST /api/admin/orders/:code/confirm`, needs `ADMIN_TOKEN`), and are held 7 days. See `docs/api-register-contract.md` section 8. Stripe Checkout code (`POST /api/payments/webhook/stripe`, `STRIPE_*` variables) is kept but switched off for IDG (`SITE.idg.methods.card` is false); it still charges Vietnam packages by card in USD.
+2. **International Delegates (IDG), VND by bank transfer:** orders use `paymentMethod: "bank"`, stay PENDING until the finance team confirms the transfer (`/admin/` page or `POST /api/admin/orders/:code/confirm`, needs `ADMIN_TOKEN`), and are held 7 days. See `docs/api-register-contract.md` section 8. Stripe Checkout code (`POST /api/payments/webhook/stripe`, `STRIPE_*` variables) is kept but switched off for IDG (`SITE.idg.methods.card` is false); it still charges Vietnam packages by card in USD.
 3. **Local Dev Simulator (`NODE_ENV !== "production"` only):**
    - `POST /api/dev/simulate-payment` and `POST /api/payments/webhook/mock` are completely disabled in production.
 
