@@ -54,7 +54,8 @@ Protection: the master Sheet is shared view-only (or comment) with OC members; t
 - Enqueue a `file_copy` job keyed by file ID. Stream R2 to Drive using a resumable upload (max 10 MB). Make retries idempotent by reusing the Drive copy for the same file ID. Upload a replaced proof as a new numbered version and keep the old copy for audit.
 - Add `drive_file_id`, `drive_url` and `drive_synced_at` to `order_files` in a migration. After upload, store these fields and enqueue `order_upsert` in the same transaction. The Orders row uses the Drive `webViewLink` for ID front, ID back and Payment proof (latest), plus a Files folder link.
 - Inherit Shared Drive permissions only. Keep "anyone with the link" off. Give the service account Content manager access and grant people Viewer or Commenter access through a group. Optionally disable download, print and copy for viewers.
-- Deletion is a manual OC action after the retention date recorded in the runbook. There is no automatic deletion.
+- Data is kept for internal audit. There is no automatic or scheduled deletion; any deletion is an explicit OC decision recorded in the runbook.
+- Plan for 5 GB (a few hundred files of up to 10 MB). The sync panel warns when the Shared Drive passes 80% (read the Drive usage if available, otherwise count copied bytes).
 - Expected storage is a few GB at most. Confirm the Shared Drive storage limit with the Workspace admin.
 
 ## Identity and secrets
@@ -66,7 +67,7 @@ Protection: the master Sheet is shared view-only (or comment) with OC members; t
 
 ## Privacy and retention
 - The Sheet contains sensitive personal data, including ID numbers, dates of birth and medical information. Drive contains ID photos and payment proofs. The user confirmed the Sheet is tightly secured.
-- The runbook records the owners, exact share lists, link sharing OFF and the post-event deletion date. Review access after the event. The OC manually deletes the Drive copies and deletes the Sheet or clears its personal data after the retention date.
+- The share lists are decided by the user (owner) and recorded in the runbook together with the owners and "link sharing OFF". The sync never changes permissions. The Sheet, Drive copies and database are kept for internal audit and are not deleted after the event.
 
 ## Failure and edge cases
 - Sheet deleted or permission revoked: jobs fail with `sheet_unavailable`; the admin page shows the banner; registrations continue.
@@ -85,11 +86,11 @@ Protection: the master Sheet is shared view-only (or comment) with OC members; t
 2. Enqueue hooks in the existing service functions (inside their transactions).
 3. Admin status and resync endpoints, including file copy status and resync, and the panel in `Admin.tsx`.
 4. Tests with local HTTP stubs for both APIs: upsert, resumable upload, retry, idempotency, collapse, resync, no PII or file contents in logs, and business calls continue on sync failure.
-5. README runbook: create project, enable both APIs, create service account, configure Shared Drive and Sheet access, set variables, rotate key and document manual deletion after retention.
+5. README runbook: create project, enable both APIs, create service account, configure Shared Drive and Sheet access, set variables, rotate key, record the share list, and note that data is kept for audit.
 
 ## Open questions for the user and OC
 1. Do LC leaders get any view, and if yes the name, package and stage only?
 2. Who owns the Google Cloud project and the Sheet?
-3. Which Workspace owns the Shared Drive, and what is its storage limit?
-4. Who is on the Sheet and Shared Drive share lists?
-5. What is the retention date for the Sheet, Drive copies and personal data in the database?
+3. Which Workspace owns the Shared Drive (a shared OC account, not a personal one)?
+4. Confirm the Orders and Answers column list.
+Resolved: storage about 5 GB; share list decided by the user; no deletion after the event (kept for internal audit).
