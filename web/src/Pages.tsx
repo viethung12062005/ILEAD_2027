@@ -235,27 +235,81 @@ export function Vietnam() {
   )
 }
 
+const ICON: Record<string, ReactNode> = {
+  tee: <path d="M20 14l12-6c2 5 14 5 16 0l12 6 8 14-10 5-3-5v34H25V28l-3 5-10-5z" />,
+  scarf: <path d="M18 12h28c6 0 8 6 4 10L38 34v30l-8 8V34L14 22c-4-4-2-10 4-10z" />,
+  tote: <><path d="M16 26h40l4 40H12z" /><path d="M26 26c0-14 20-14 20 0" fill="none" strokeWidth="4" /></>,
+  pin: <path d="M36 8l7 15 16 2-12 11 3 16-14-8-14 8 3-16L13 25l16-2z" />,
+  set: <><rect x="10" y="30" width="52" height="34" rx="4" /><path d="M10 30l26-18 26 18" fill="none" strokeWidth="4" /></>,
+}
+
+const COMBOS = [
+  ['Delegate set', 'T-shirt + tote bag + enamel pin', 'set'],
+  ['Silk Road set', 'Silk scarf + enamel pin', 'scarf'],
+  ['Squad pack', 'Five enamel pins, fixed combo price', 'pin'],
+]
+const ITEMS = [
+  ['Conference T-shirt', 'Soft cotton, ILEAD 2027 mark', 'tee'],
+  ['Silk scarf', 'Printed with the Silk Roads ribbon', 'scarf'],
+  ['Tote bag', 'Canvas, for everything you carry home', 'tote'],
+  ['Enamel pin', 'The ILEAD star in gold and pink', 'pin'],
+]
+
+function Product({ name, text, icon }: { name: string; text: string; icon: string }) {
+  return (
+    <article className="product reveal">
+      <div className="product-art">
+        <svg viewBox="0 0 72 76" aria-hidden="true">
+          {ICON[icon]}
+        </svg>
+      </div>
+      <div className="product-body">
+        <span className="badge">Sample · coming soon</span>
+        <h3>{name}</h3>
+        <p>{text}</p>
+        <div className="product-foot">
+          <strong>Price to be announced</strong>
+          <button type="button" className="btn-ghost" disabled>
+            Add to cart
+          </button>
+        </div>
+      </div>
+    </article>
+  )
+}
+
 export function Store() {
   return (
     <>
-      <Head
-        tone="market"
-        eyebrow="Store"
-        title="The night market"
-        art={<Art name="market" className="skyline" style={{ left: 0, bottom: 0, width: '100%' }} />}
-      >
-        <p>ILEAD 2027 merchandise is on its way. Items, photos and prices below are samples until the store opens.</p>
-      </Head>
-      <Scene tone="night">
-        <div className="cards">
-          {['Conference T-shirt', 'Silk scarf', 'Tote bag', 'Enamel pin'].map((name) => (
-            <article key={name} className="card reveal">
-              <span className="badge">Sample · coming soon</span>
-              <h3>{name}</h3>
-              <p>Price to be announced</p>
-            </article>
-          ))}
+      <section className="scene scene-market page-head store-head">
+        <div className="wrap">
+          <p className="eyebrow">Store</p>
+          <h1>Merchandise store</h1>
+          <p>ILEAD 2027 merchandise is on its way. Items, photos and prices below are samples until the store opens.</p>
         </div>
+      </section>
+      <Scene tone="night">
+        <div className="store-group">
+          <div className="store-title">
+            <h2>Combo sets</h2>
+            <span>Prices and slots to be announced</span>
+          </div>
+          <div className="products">
+            {COMBOS.map(([n, t, i]) => (
+              <Product key={n} name={n} text={t} icon={i} />
+            ))}
+          </div>
+          <div className="store-title">
+            <h2>Single items</h2>
+            <span>Sample items</span>
+          </div>
+          <div className="products four">
+            {ITEMS.map(([n, t, i]) => (
+              <Product key={n} name={n} text={t} icon={i} />
+            ))}
+          </div>
+        </div>
+        <Art name="market" className="skyline" style={{ left: 0, bottom: 0, width: '100%' }} />
       </Scene>
     </>
   )
