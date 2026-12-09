@@ -48,7 +48,8 @@ function validateProductionConfig(env) {
   if (anyStripe && !fullStripe) {
     throw new Error("Incomplete Stripe configuration: both STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are required.");
   }
-  if (!fullPayos && !env.SEPAY_API_KEY && !fullStripe) {
+  const manualPay = String(env.PAYMENT_MODE || "").toLowerCase() === "manual";
+  if (!manualPay && !fullPayos && !env.SEPAY_API_KEY && !fullStripe) {
     throw new Error("At least one complete real payment gateway (payOS, SePay, or Stripe) must be configured in production.");
   }
   if (fullStripe && String(env.STRIPE_CURRENCY || "usd").toLowerCase() === "usd") {
@@ -182,11 +183,15 @@ export function createApp(opts = {}) {
     }],
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       requireAdmin(req);
-      return { ok: true, orders: await svc.listAdminOrders(url.searchParams.get("status") || "awaiting_confirmation") };
+      return { ok: true, orders: await svc.listAdminOrders(url.searchParams.get("stage") || url.searchParams.get("status") || "proof_submitted") };
     }],
-    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       requireAdmin(req);
-      return { ok: true, order: await svc.confirmManual(m[1]) };
+      return { ok: true, order: await svc.confirmManual(m[1], body?.by) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/host-submitted$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
+      requireAdmin(req);
+      return { ok: true, order: await svc.markHostSubmitted(m[1]) };
     }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files$/, { limiter: limitAdmin }, async ({ req, m }) => {
       requireAdmin(req);

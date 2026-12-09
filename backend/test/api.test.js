@@ -817,7 +817,7 @@ test("IDG bank order: VND amount, awaiting confirmation, empty account says deta
     const r = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "DISC25" }, { name: "Mai Lao", email: "bank1@example.org" }, { paymentMethod: "bank" }));
     assert.equal(r.status, 200);
     const { order, payment } = r.json;
-    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "awaiting_confirmation"); assert.equal(order.awaitingConfirmation, true);
+    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "awaiting_payment"); assert.equal(order.proofSubmitted, false); assert.equal(order.awaitingConfirmation, true);
     assert.equal(order.orderCurrency, "VND"); assert.equal(order.amount, 4571250); assert.equal(order.chargeAmount, 4571250);
     assert.equal(payment.method, "bank"); assert.equal(payment.currency, "vnd"); assert.equal(payment.amount, 4571250);
     assert.equal(payment.transferContent, "ILEAD 2027 DISC25 Mai Lao Laos");
@@ -950,4 +950,143 @@ test("IDG DISC15 and DISC25 orders carry exact VND integers", async () => {
   assert.equal(d25.json.order.amount, 4571250); assert.equal(d25.json.order.chargeAmount, 4571250);
   const std = await api("POST", "/api/orders", reg("idg", { nation: "Laos" }, {}, { paymentMethod: "bank" }));
   assert.equal(std.json.order.amount, 6095000);
+});
+
+/* ---------- manual payments: transfer, proof, admin confirm, submitted to host ---------- */
+const PROOF_JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);
+const uploadProof = async (code, token) => {
+  const r = await fetch(`${aBase}/api/orders/${code}/files/payment_proof`, { method: "POST", headers: { "Content-Type": "image/jpeg", "X-Order-Token": token }, body: PROOF_JPEG });
+  return r.status;
+};
+const manualOrder = async (email, kindOfDelegate = "full", name = "Linh Tran") => {
+  const body = kindOfDelegate === "idg"
+    ? reg("idg", { nation: "Laos" }, { name, email }, { paymentMethod: "bank" })
+    : reg("full", {}, { name, email }, { paymentMethod: "vietqr" });
+  const r = await aApi("POST", "/api/orders", body);
+  assert.equal(r.status, 200);
+  return r.json;
+};
+
+test("manual mode: a domestic registration is stored as bank/manual with the server price and transfer content in the QR", async () => {
+  await startAdminApp({ PAYMENT_MODE: "manual" });
+  try {
+    const { order, payment, pollToken } = await manualOrder("man1@example.org");
+    assert.equal(order.paymentMethod, "bank"); assert.equal(order.provider, "manual");
+    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "awaiting_payment"); assert.equal(order.proofSubmitted, false);
+    assert.equal(order.awaitingConfirmation, true);
+    assert.equal(order.amount, FULL_PRICE);
+    assert.equal(payment.provider, "manual"); assert.equal(payment.amount, FULL_PRICE); assert.equal(payment.transferContent, order.transferContent);
+    assert.ok(payment.qrCode.includes(`54${String(String(FULL_PRICE).length).padStart(2, "0")}${FULL_PRICE}`), "QR locks the exact amount");
+    assert.ok(payment.qrCode.includes(order.transferContent));
+    assert.equal(order.expiresAt - aClock, 7 * 86400000);
+    assert.match(pollToken, /^[0-9a-f]{64}$/);
+    // card stays refused for domestic and IDG; "bank" is accepted for domestic in manual mode
+    assert.equal((await aApi("POST", "/api/orders", reg("full", {}, { email: "man1c@example.org" }, { paymentMethod: "card" }))).json.code, "card_unavailable");
+    assert.equal((await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { email: "man1d@example.org" }, { paymentMethod: "card" }))).json.code, "idg_bank_only");
+    assert.equal((await aApi("POST", "/api/orders", reg("full", {}, { email: "man1b@example.org" }, { paymentMethod: "bank" }))).json.order.provider, "manual");
+    // merch is unchanged
+    assert.equal((await aApi("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "man1m@example.org"))).json.order.provider, "mock");
+  } finally { adminApp.server.close(); }
+});
+
+test("manual mode: proof upload moves the order to proof_submitted; only proof orders survive the hold", async () => {
+  await startAdminApp({ PAYMENT_MODE: "manual" });
+  try {
+    const a = await manualOrder("man2a@example.org", "full", "Anh Nguyen");
+    const b = await manualOrder("man2b@example.org", "full", "Binh Le");
+    assert.equal(await uploadProof(a.order.code, a.pollToken), 200);
+    const look = (await aApi("GET", `/api/orders/${a.order.code}?email=man2a@example.org`)).json.order;
+    assert.equal(look.stage, "proof_submitted"); assert.equal(look.proofSubmitted, true); assert.equal(look.status, "PENDING");
+    const st = (await aApi("GET", `/api/orders/${a.order.code}/status`, null, { "X-Order-Token": a.pollToken })).json.order;
+    assert.equal(st.stage, "proof_submitted"); assert.equal(st.proofSubmitted, true);
+    const byStage = async (s) => (await aApi("GET", `/api/admin/orders?stage=${s}`, null, adminH)).json.orders.map((o) => o.code);
+    assert.ok((await byStage("proof_submitted")).includes(a.order.code));
+    assert.ok(!(await byStage("proof_submitted")).includes(b.order.code));
+    assert.ok((await byStage("awaiting_payment")).includes(b.order.code));
+    assert.deepEqual((await aApi("GET", "/api/admin/orders", null, adminH)).json.orders.map((o) => o.code).filter((c) => [a.order.code, b.order.code].includes(c)), [a.order.code]); // default stage
+    const row = (await aApi("GET", "/api/admin/orders?stage=proof_submitted", null, adminH)).json.orders.find((o) => o.code === a.order.code);
+    assert.deepEqual([row.proofSubmitted, row.amount, row.email, row.name, row.packageId], [true, FULL_PRICE, "man2a@example.org", "Anh Nguyen", "full"]);
+    assert.equal((await aApi("GET", "/api/admin/orders?stage=bogus", null, adminH)).status, 400);
+    aClock += 8 * 86400000; // past the 7 day hold
+    assert.equal((await aApi("GET", `/api/orders/${a.order.code}?email=man2a@example.org`)).json.order.status, "PENDING");
+    assert.equal((await aApi("GET", `/api/orders/${b.order.code}?email=man2b@example.org`)).json.order.status, "EXPIRED");
+    assert.ok((await byStage("expired")).includes(b.order.code));
+    // the customer can still cancel while PENDING
+    const cancel = await aApi("POST", `/api/orders/${a.order.code}/cancel`, {}, { "X-Order-Token": a.pollToken });
+    assert.equal(cancel.status, 200); assert.equal(cancel.json.order.status, "EXPIRED");
+  } finally { adminApp.server.close(); }
+});
+
+test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate, stores confirmed_by, refuses a double confirm", async () => {
+  await startAdminApp({ PAYMENT_MODE: "manual" });
+  try {
+    for (const [kindOfDelegate, email] of [["full", "man3a@example.org"], ["idg", "man3b@example.org"]]) {
+      const o = await manualOrder(email, kindOfDelegate);
+      const code = o.order.code;
+      assert.equal(await uploadProof(code, o.pollToken), 200);
+      aMailer.sent.length = 0;
+      assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, { by: "x".repeat(81) }, adminH)).status, 400);
+      const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, { by: "OC F&L Minh" }, adminH);
+      assert.equal(ok.status, 200); assert.equal(ok.json.order.status, "PAID"); assert.equal(ok.json.order.stage, "paid");
+      assert.equal(aMailer.sent.length, 1); assert.equal(aMailer.sent[0].to, email); assert.match(aMailer.sent[0].subject, /Payment confirmed/);
+      assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM orders WHERE code=$1", [code])).confirmed_by, "OC F&L Minh");
+      assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).status, 409);
+      assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).json.code, "already_paid");
+    }
+    // a confirm without a body leaves confirmed_by empty
+    const n = await manualOrder("man3c@example.org");
+    assert.equal((await aApi("POST", `/api/admin/orders/${n.order.code}/confirm`, {}, adminH)).status, 200);
+    assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM orders WHERE code=$1", [n.order.code])).confirmed_by, null);
+  } finally { adminApp.server.close(); }
+});
+
+test("manual mode: host-submitted needs a paid registration and is set once", async () => {
+  await startAdminApp({ PAYMENT_MODE: "manual" });
+  try {
+    const o = await manualOrder("man4@example.org");
+    const code = o.order.code, path = `/api/admin/orders/${code}/host-submitted`;
+    assert.equal((await aApi("POST", path, {}, { Authorization: "Bearer wrong" })).status, 401);
+    const early = await aApi("POST", path, {}, adminH);
+    assert.equal(early.status, 409); assert.equal(early.json.code, "not_paid");
+    assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).status, 200);
+    const ok = await aApi("POST", path, {}, adminH);
+    assert.equal(ok.status, 200); assert.equal(ok.json.order.stage, "submitted_to_host"); assert.ok(ok.json.order.hostSubmittedAt);
+    const again = await aApi("POST", path, {}, adminH);
+    assert.equal(again.status, 409); assert.equal(again.json.code, "already_host_submitted");
+    const listed = (await aApi("GET", "/api/admin/orders?stage=submitted_to_host", null, adminH)).json.orders.find((x) => x.code === code);
+    assert.ok(listed.hostSubmittedAt);
+    assert.ok(!(await aApi("GET", "/api/admin/orders?stage=paid", null, adminH)).json.orders.some((x) => x.code === code));
+    assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/host-submitted", {}, adminH)).status, 404);
+  } finally { adminApp.server.close(); }
+});
+
+test("manual mode: admin routes are 404 without ADMIN_TOKEN and 401 with a wrong one", async () => {
+  await startAdminApp({ PAYMENT_MODE: "manual", ADMIN_TOKEN: "" });
+  try {
+    assert.equal((await aApi("GET", "/api/admin/orders?stage=paid", null, adminH)).status, 404);
+    assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/confirm", {}, adminH)).status, 404);
+    assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/host-submitted", {}, adminH)).status, 404);
+  } finally { adminApp.server.close(); }
+  await startAdminApp({ PAYMENT_MODE: "manual" });
+  try {
+    const bad = { Authorization: "Bearer wrong" };
+    assert.equal((await aApi("GET", "/api/admin/orders?stage=paid", null, bad)).status, 401);
+    assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/confirm", {}, bad)).status, 401);
+    assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/host-submitted", {}, bad)).status, 401);
+  } finally { adminApp.server.close(); }
+});
+
+test("production with PAYMENT_MODE=manual starts without a gateway and takes registrations (no gateway_unconfigured)", async () => {
+  const pApp = createApp({
+    env: { NODE_ENV: "production", PAYMENT_MODE: "manual", SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn", ORDER_RATE_LIMIT: "200" },
+    db: await openDb(), mailer: { sent: [], async send(m) { this.sent.push(m); } }, now: () => clock, roundsNow: () => ruleClock, storage: null
+  });
+  await new Promise((r) => pApp.server.listen(0, r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${pApp.server.address().port}/api/orders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reg("full", {}, { email: "man6@example.org" }, { paymentMethod: "vietqr" })) });
+    const j = await r.json();
+    assert.equal(r.status, 200); assert.equal(j.order.provider, "manual"); assert.equal(j.payment.provider, "manual"); assert.equal(j.payment.amount, FULL_PRICE);
+  } finally { pApp.server.close(); }
+  // without PAYMENT_MODE a production app with no gateway is still refused at startup
+  assert.throws(() => createApp({ env: { NODE_ENV: "production", SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn" }, db: mkDb(), mailer: createMailer() }));
 });

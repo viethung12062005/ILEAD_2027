@@ -1,6 +1,6 @@
 # ILEAD 2027 Backend
 
-Node service (Node 24+) on PostgreSQL 17 (`pg`). Handles server-priced orders, automatic payment confirmation via real webhooks (no receipt/evidence upload needed), passwordless sign-in, and delegate check-in QR.
+Node service (Node 24+) on PostgreSQL 17 (`pg`). Handles server-priced orders, manual payment confirmation by the organising committee (transfer, proof upload, admin confirm), optional payment webhooks, passwordless sign-in, and delegate check-in QR.
 
 ```bash
 cd backend
@@ -13,12 +13,33 @@ DATABASE_URL=postgres://ilead:ilead@localhost:5433/ilead_test npm run dev   # ht
 
 Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recorded in `schema_migrations`, and are safe to run twice or from two processes (`pg_advisory_lock`). Add a new numbered file for every schema change; never edit one that has shipped.
 
-## Supported Payment Gateways
+## Manual payment flow (all delegates, domestic and IDG)
 
-1. **Domestic Vietnam — VietQR (Techcombank `TCB 19133180497081`):**
+Set `PAYMENT_MODE=manual` (also applied in production when no payOS or SePay gateway is configured; production then starts without a gateway and never answers `gateway_unconfigured` for registrations). No gateway and no bank-email parsing.
+
+1. The delegate submits the registration (`POST /api/orders`). The order is created `PENDING` and the response carries the VietQR (exact amount and exact transfer content) plus `pollToken`. Domestic `vietqr`/`bank` orders are stored as `payment_method='bank'`, `provider='manual'`; IDG orders behave as before (bank, VND). Card is refused. Merch is unchanged.
+2. The delegate pays the conference account, then uploads the proof with `POST /api/orders/:code/files/payment_proof` (`X-Order-Token` = `pollToken`).
+3. The OC F&L team reconciles the bank statement, opens the proof (`GET /api/admin/orders/:code/files`) and confirms (`POST /api/admin/orders/:code/confirm`). The order becomes `PAID` and the delegate gets an e-mail (a mail failure never rolls the confirmation back).
+4. The OC registers the delegate on the AIESEC host platform and marks it (`POST /api/admin/orders/:code/host-submitted`).
+
+Manual orders are held `SITE.idg.bankHoldDays` days (default 7). `expireStale` never expires a `PENDING` bank order that already has a payment proof: the admin decides. The customer can still cancel while it is `PENDING`.
+
+Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as `stage` plus `proofSubmitted` on orders and admin rows:
+
+| Stage | Meaning |
+|---|---|
+| `awaiting_payment` | `PENDING`, no payment proof yet |
+| `proof_submitted` | `PENDING`, has a payment proof |
+| `paid` | `PAID` (confirmed), not yet submitted to the host |
+| `submitted_to_host` | `PAID` and `host_submitted_at` set |
+| `expired` / `review` | `EXPIRED` / `REVIEW` |
+
+## Supported Payment Gateways (used when `PAYMENT_MODE` is unset)
+
+1. **Domestic Vietnam — VietQR to the conference account (set in `site-config.js`):**
    - **payOS** (`POST /api/payments/webhook/payos`): Dynamic VietQR + checkout link, webhook verified via **HMAC-SHA256** (`PAYOS_CHECKSUM_KEY`).
    - **SePay** (`POST /api/payments/webhook/sepay`): Direct bank transfer webhook verified via `Authorization: Apikey <SEPAY_API_KEY>`, `transferType === "in"`, and destination account match (`SEPAY_ACCOUNT_NO`).
-2. **International Delegates (IDG), VND by bank transfer:** orders use `paymentMethod: "bank"`, stay PENDING until the finance team confirms the transfer (`/admin/` page or `POST /api/admin/orders/:code/confirm`, needs `ADMIN_TOKEN`), and are held 7 days. See `docs/api-register-contract.md` section 8. Stripe Checkout code (`POST /api/payments/webhook/stripe`, `STRIPE_*` variables) is kept but switched off for IDG (`SITE.idg.methods.card` is false); it still charges Vietnam packages by card in USD.
+2. **International Delegates (IDG), VND by bank transfer:** orders use `paymentMethod: "bank"`, stay PENDING until the finance team confirms the transfer (see the manual flow above, needs `ADMIN_TOKEN`), and are held 7 days. See `docs/api-register-contract.md` section 8. Stripe Checkout code (`POST /api/payments/webhook/stripe`, `STRIPE_*` variables) is kept but switched off for IDG (`SITE.idg.methods.card` is false); it still charges Vietnam packages by card in USD.
 3. **Local Dev Simulator (`NODE_ENV !== "production"` only):**
    - `POST /api/dev/simulate-payment` and `POST /api/payments/webhook/mock` are completely disabled in production.
 
@@ -28,9 +49,12 @@ Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recor
 |---|---|---|
 | GET | `/api/health` | Health check |
 | GET | `/api/slots` | Remaining promo slots |
-| POST | `/api/orders` | `{kind:"merch"\|"registration", paymentMethod:"vietqr"\|"card", customer, items\|registration}` |
+| POST | `/api/orders` | `{kind:"merch"\|"registration", paymentMethod:"vietqr"\|"bank"\|"card", customer, items\|registration}`. Returns `order` (with `stage`, `proofSubmitted`), `payment` and `pollToken` |
 | GET | `/api/orders/:code?email=` | Guest lookup + live polling status + check-in QR once `PAID` |
 | POST | `/api/orders/:code/files/:kind` | Upload `id_photo` or `payment_proof`. Raw body, `Content-Type` = the file's type, `X-Order-Token` = the order's poll token. 5 MB max, jpeg/png/webp (PDF too for `payment_proof`), checked by magic bytes |
+| GET | `/api/admin/orders?stage=` | Admin only (`ADMIN_TOKEN`): `awaiting_payment`, `proof_submitted` (default), `paid`, `submitted_to_host`, `expired`. Rows: `code`, `stage`, `proofSubmitted`, `transferContent`, `amount`, `packageId`, `voucherCode`, `name`, `email`, `createdAt`, `paidAt`, `hostSubmittedAt`. The older `?status=awaiting_confirmation` still lists every unpaid bank order |
+| POST | `/api/admin/orders/:code/confirm` | Admin only. Optional JSON `{by}` (max 80 characters, stored as `confirmed_by`). Marks `PAID` and e-mails the delegate. 409 `already_paid` on repeat |
+| POST | `/api/admin/orders/:code/host-submitted` | Admin only. Paid registrations only: 409 `not_paid` before confirm, 409 `already_host_submitted` on repeat |
 | GET | `/api/admin/orders/:code/files` | Admin only (`ADMIN_TOKEN`): file list with 5-minute signed links |
 | POST | `/api/auth/request`, `/api/auth/verify` | Passwordless sign-in |
 | GET | `/api/me` | `Authorization: Bearer <session>` |
@@ -50,9 +74,10 @@ Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recor
 | `DATABASE_URL` | — (required) | Postgres connection string, e.g. `postgres://user:pass@host:5432/ilead` |
 | `TEST_DATABASE_URL` | `postgres://ilead:ilead@localhost:5433/ilead_test` | Used by `npm test` only |
 | `MAIL_OUTBOX_FILE` | — | Optional: append every e-mail as a JSON line (dev/test) |
+| `PAYMENT_MODE` | — | `manual`: manual transfer, proof and admin confirmation for everyone (see above). No gateway needed, also in production |
 | `PAYMENT_PROVIDER` | auto | Optional override: `payos`, `sepay`, or `mock` |
 | `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` | — | Required for live payOS dynamic VietQR & webhook |
-| `SEPAY_API_KEY`, `SEPAY_ACCOUNT_NO` | `19133180497081` | Required for live SePay webhook |
+| `SEPAY_API_KEY`, `SEPAY_ACCOUNT_NO` | the account in `site-config.js` | Required for live SePay webhook |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | — | Required for live international Card + Stripe Link |
 | `STRIPE_CURRENCY` | `usd` | `usd` or `vnd` |
 | `USD_VND_RATE` | `25000` | VND-to-USD conversion rate when `STRIPE_CURRENCY=usd` |

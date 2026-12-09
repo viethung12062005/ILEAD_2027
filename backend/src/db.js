@@ -20,7 +20,9 @@ export const ORDER_COLS = [
   "code", "kind", "email", "name", "phone", "items_json", "amount", "status", "note",
   `${ms("created_at")} AS created_at`, `${ms("expires_at")} AS expires_at`, `${ms("paid_at")} AS paid_at`,
   "payment_method", "provider", "provider_ref", "provider_currency", "provider_amount", "checkin_token", "poll_token_hash",
-  "package_id", "voucher_code", "half_choice", "transfer_content", "match_keys"
+  "package_id", "voucher_code", "half_choice", "transfer_content", "match_keys",
+  `${ms("host_submitted_at")} AS host_submitted_at`, "confirmed_by",
+  "EXISTS (SELECT 1 FROM order_files f WHERE f.order_code = orders.code AND f.kind = 'payment_proof') AS has_proof"
 ].join(", ");
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;

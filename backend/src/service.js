@@ -68,6 +68,9 @@ export function createService({
     return now();
   };
   const prod = isProdEnv(env);
+  /* PAYMENT_MODE=manual, or production with no payOS / SePay gateway configured: transfers are reconciled by hand. */
+  const manualMode = String(env.PAYMENT_MODE || "").toLowerCase() === "manual"
+    || (prod && !(env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY) && !env.SEPAY_API_KEY);
   const tx = (fn) => db.tx(fn);
   const SELECT_ORDER = `SELECT ${ORDER_COLS} FROM orders`;
   /* First row of a statement on the pool or on a transaction client. */
@@ -282,13 +285,20 @@ export function createService({
     await tx(async (q) => {
       /* One statement flips and returns the stale orders: a concurrent expiry or payment cannot take the same row twice. */
       const stale = (await q.query(
-        `UPDATE orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)} RETURNING code, items_json, voucher_code`, [t]
+        `UPDATE orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)}
+           AND NOT (payment_method='bank' AND EXISTS (SELECT 1 FROM order_files f WHERE f.order_code = orders.code AND f.kind='payment_proof'))
+         RETURNING code, items_json, voucher_code`, [t]
       )).rows;
       if (stale.length) await releaseHolds(q, stale);
     });
   }
 
-  const stageOf = (o) => (o.status === "PENDING" && o.payment_method === "bank" ? "awaiting_confirmation" : String(o.status).toLowerCase());
+  /* Computed stage (orders.status keeps its vocabulary): awaiting_payment, proof_submitted, paid (confirmed), submitted_to_host, expired, review. */
+  const stageOf = (o) => {
+    if (o.status === "PENDING" && o.payment_method === "bank") return o.has_proof ? "proof_submitted" : "awaiting_payment";
+    if (o.status === "PAID" && o.host_submitted_at) return "submitted_to_host";
+    return String(o.status).toLowerCase();
+  };
   const orderPkg = (o) => (o.package_id ? packageById(o.package_id) : null);
   const publicOrder = (o, { includeCheckIn = false } = {}) => ({
     code: o.code,
@@ -310,7 +320,9 @@ export function createService({
     status: o.status,
     awaitingConfirmation: o.status === "PENDING" && o.payment_method === "bank",
     stage: stageOf(o),
+    proofSubmitted: Boolean(o.has_proof),
     note: o.note,
+    hostSubmittedAt: o.host_submitted_at || null,
     createdAt: o.created_at,
     paidAt: o.paid_at,
     expiresAt: o.expires_at,
@@ -365,7 +377,16 @@ export function createService({
     const hasStripe = Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
 
     const idg = isIdgPkg(pkg);
-    if (!idg && paymentMethod === "bank") throw new HttpError(409, "Bank transfer is only for international delegates.", "bank_idg_only");
+    /* Manual mode: the delegate pays the conference account, uploads a proof, and an admin confirms. Registrations only; merch is unchanged. */
+    const manual = kind === "registration" && manualMode;
+    let storedMethod = paymentMethod;
+    if (manual && !idg && paymentMethod === "card") throw new HttpError(409, "Card payment is not available. Pay by bank transfer.", "card_unavailable");
+    if (manual && !idg) {
+      storedMethod = "bank";
+      provider = "manual";
+      providerCurrency = "vnd";
+      providerAmount = amount;
+    } else if (!idg && paymentMethod === "bank") throw new HttpError(409, "Bank transfer is only for international delegates.", "bank_idg_only");
     const idgMethods = SITE.idg.methods || {};
     if (idg) {
       /* IDG is priced in VND and pays by transfer ("bank"): the order waits for a manual confirmation. There is no card (Stripe) path. */
@@ -380,6 +401,8 @@ export function createService({
       }
       providerCurrency = "vnd";
       providerAmount = amount;
+    } else if (manual) {
+      /* already set above */
     } else if (paymentMethod === "vietqr") {
       provider = vietqrProvider();
       if (prod && provider === "mock") throw new HttpError(503, "VietQR payment gateway is not configured.", "gateway_unconfigured");
@@ -398,7 +421,7 @@ export function createService({
     }
 
     // Stripe requires >= 30 min session TTL (we set 31 min); hold DB order for 35 min so webhooks arrive before expiry.
-    const ttlMin = paymentMethod === "bank" ? Math.round((Number(SITE.idg.bankHoldDays) || 7) * 1440)
+    const ttlMin = storedMethod === "bank" ? Math.round((Number(SITE.idg.bankHoldDays) || 7) * 1440)
       : paymentMethod === "card" ? Math.max(orderTtlMin, 35) : orderTtlMin;
     const t = now();
     const hasDeal = lines.some((l) => l.deal);
@@ -452,7 +475,7 @@ export function createService({
       await q.query(
         `INSERT INTO orders (code,kind,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys)
          VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING',${ts(8)},${ts(9)},$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
-        [code, kind, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, paymentMethod, provider,
+        [code, kind, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, storedMethod, provider,
           initProviderRef, providerCurrency, providerAmount, sha(pollToken),
           reg ? pkg.id : null, reg ? (voucher?.code ?? null) : null, reg ? (cleanReg.half ?? null) : null,
           reg && tc ? tc.content : null, reg && tc ? JSON.stringify(tc.keys) : null]
@@ -467,6 +490,8 @@ export function createService({
     try {
       if (idg && (paymentMethod === "vietqr" || paymentMethod === "bank")) {
         pay = idgBankPayment(order);
+      } else if (manual) {
+        pay = staticVietQrPayment(order, "manual", env);
       } else if (paymentMethod === "vietqr") {
         if (provider === "payos" && hasPayos) {
           pay = await createPayosCheckout(order, env, fetchImpl);
@@ -505,7 +530,7 @@ export function createService({
       await mailer.send({
         to: email,
         subject: `Your ILEAD 2027 order ${order.code}`,
-        text: `Hi ${name},\n\nOrder ${order.code}: ${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`}.\n${payLine}\n${paymentMethod === "bank" ? `This order is held for ${SITE.idg.bankHoldDays || 7} days and is confirmed by our team once your transfer is received.` : `This order is held for ${ttlMin} minutes and will be confirmed automatically once paid.`}\nTrack it: ${siteUrl}/#orders\n`
+        text: `Hi ${name},\n\nOrder ${order.code}: ${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`}.\n${payLine}\n${storedMethod === "bank" ? `This order is held for ${SITE.idg.bankHoldDays || 7} days and is confirmed by our team once your transfer is received. After paying, upload your payment proof on the order page.` : `This order is held for ${ttlMin} minutes and will be confirmed automatically once paid.`}\nTrack it: ${siteUrl}/#orders\n`
       });
     } catch (mailErr) {
       console.error("[mail_error]", mailErr?.message || mailErr);
@@ -554,6 +579,7 @@ export function createService({
       status: o.status,
       awaitingConfirmation: o.status === "PENDING" && o.payment_method === "bank",
       stage: stageOf(o),
+      proofSubmitted: Boolean(o.has_proof),
       amount: toMajor(o.amount, orderPkg(o)),
       amountMinor: o.amount,
       orderCurrency: pkgCurrency(orderPkg(o)),
@@ -815,24 +841,35 @@ export function createService({
     };
   }
 
-  /* ---------- manual confirmation (IDG bank transfer) ---------- */
-  const ADMIN_STAGES = { awaiting_confirmation: "PENDING", paid: "PAID", expired: "EXPIRED" };
-  async function listAdminOrders(stage = "awaiting_confirmation") {
+  /* ---------- manual confirmation (bank transfer, domestic and IDG) ---------- */
+  const PROOF = "EXISTS (SELECT 1 FROM order_files f WHERE f.order_code = orders.code AND f.kind='payment_proof')";
+  const ADMIN_STAGES = {
+    awaiting_payment: `status='PENDING' AND NOT ${PROOF}`,
+    proof_submitted: `status='PENDING' AND ${PROOF}`,
+    paid: "status='PAID' AND host_submitted_at IS NULL",
+    submitted_to_host: "status='PAID' AND host_submitted_at IS NOT NULL",
+    expired: "status='EXPIRED'",
+    awaiting_confirmation: "status='PENDING'" // legacy filter: every unpaid bank order
+  };
+  async function listAdminOrders(stage = "proof_submitted") {
     await expireStale();
-    if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown status filter.");
-    const rows = (await db.query(`${SELECT_ORDER} WHERE status=$1 AND payment_method='bank' ORDER BY created_at ASC`, [ADMIN_STAGES[stage]])).rows;
+    if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
+    const rows = (await db.query(`${SELECT_ORDER} WHERE ${ADMIN_STAGES[stage]} AND payment_method='bank' ORDER BY created_at ASC`)).rows;
     return Promise.all(rows.map(async (o) => {
       const reg = o.kind === "registration" ? await one(db, "SELECT data_json FROM registrations WHERE order_code=$1", [o.code]) : null;
       const data = reg ? JSON.parse(reg.data_json) : {};
       return {
-        code: o.code, status: stageOf(o), name: o.name, email: o.email, nation: data.nation || "", packageId: o.package_id || null,
-        voucherCode: o.voucher_code || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
-        transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at, note: o.note
+        code: o.code, status: stageOf(o), stage: stageOf(o), proofSubmitted: Boolean(o.has_proof), name: o.name, email: o.email, nation: data.nation || "",
+        packageId: o.package_id || null, voucherCode: o.voucher_code || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
+        transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
+        hostSubmittedAt: o.host_submitted_at || null, confirmedBy: o.confirmed_by || null, note: o.note
       };
     }));
   }
 
-  async function confirmManual(code) {
+  async function confirmManual(code, by) {
+    if (by !== undefined && by !== null && (typeof by !== "string" || by.trim().length > 80)) throw bad("\"by\" must be text of at most 80 characters.");
+    const confirmedBy = by ? by.trim() || null : null;
     await expireStale();
     const result = await tx(async (q) => {
       const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
@@ -840,7 +877,7 @@ export function createService({
       if (o.status === "PAID") throw new HttpError(409, "This order is already paid.", "already_paid");
       if (o.status !== "PENDING") throw new HttpError(409, "This order is no longer pending (expired or under review).", "not_pending");
       const token = o.kind === "registration" ? crypto.randomBytes(16).toString("hex") : null;
-      await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, checkin_token=$2, note=$3 WHERE code=$4`, [now(), token, "Confirmed manually by an administrator.", o.code]);
+      await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, checkin_token=$2, note=$3, confirmed_by=$5 WHERE code=$4`, [now(), token, "Confirmed manually by an administrator.", o.code, confirmedBy]);
       return { o, token };
     });
     const { o, token } = result;
@@ -857,10 +894,22 @@ export function createService({
     return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]));
   }
 
+  /* After confirming, the OC registers the delegate on the AIESEC host platform and marks it here. Set once. */
+  async function markHostSubmitted(code) {
+    await tx(async (q) => {
+      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
+      if (!o) throw new HttpError(404, "Order not found.", "not_found");
+      if (o.status !== "PAID" || o.kind !== "registration") throw new HttpError(409, "Only a paid registration can be submitted to the host.", "not_paid");
+      if (o.host_submitted_at) throw new HttpError(409, "This order is already marked as submitted to the host.", "already_host_submitted");
+      await q.query(`UPDATE orders SET host_submitted_at=${ts(1)} WHERE code=$2`, [now(), o.code]);
+    });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code).toUpperCase()]));
+  }
+
   async function slots() {
     await expireStale();
     return Object.fromEntries((await db.query("SELECT deal_id, total - sold AS slots_left FROM deal_slots")).rows.map((r) => [r.deal_id, r.slots_left]));
   }
 
-  return { createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual };
+  return { createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted };
 }
