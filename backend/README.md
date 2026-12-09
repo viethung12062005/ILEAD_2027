@@ -56,12 +56,18 @@ Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as
 | POST | `/api/admin/orders/:code/confirm` | Admin only. Optional JSON `{by}` (max 80 characters, stored as `confirmed_by`). Marks `PAID` and e-mails the delegate. 409 `already_paid` on repeat |
 | POST | `/api/admin/orders/:code/host-submitted` | Admin only. Paid registrations only: 409 `not_paid` before confirm, 409 `already_host_submitted` on repeat |
 | GET | `/api/admin/orders/:code/files` | Admin only (`ADMIN_TOKEN`): file list with 5-minute signed links |
+| POST | `/api/vouchers/validate` | `{code, package, region?, delegateType?, entity?}`. `entity` is the delegate's LC (the form's `entity` field); a voucher with an `entities` list answers `voucher_wrong_entity` when it is missing or not listed. `slotsLeft` is the voucher's remaining slots (null = unlimited) |
+| GET | `/api/admin/vouchers` | Admin only (`ADMIN_TOKEN`, same rate limit): per configured voucher `code`, `label`, `entities` (null = any), `quota`, `used`, `left` (null = unlimited). Use it to follow the OCIP slots per LC |
 | POST | `/api/auth/request`, `/api/auth/verify` | Passwordless sign-in |
 | GET | `/api/me` | `Authorization: Bearer <session>` |
 | POST | `/api/payments/webhook/payos` | payOS HMAC-SHA256 webhook |
 | POST | `/api/payments/webhook/sepay` | SePay Apikey webhook |
 | POST | `/api/payments/webhook/stripe` | Stripe `Stripe-Signature` HMAC-SHA256 webhook |
 | POST | `/api/dev/simulate-payment` | Non-production only |
+
+## OCIP slots per LC
+
+OCIP is not a role. Each local committee (LC) gets a fixed number of OCIP slots by giving it its own voucher in `site-config.js` (`vouchers`): one voucher per LC with its own `code` and `quota`, `appliesTo: ["ocip"]` and `entities: ["<LC name exactly as in the form's entity field>"]`. The owner fills in the real codes and numbers; the repo sets none (a commented example is next to the vouchers list). A voucher with `entities` is refused (409 `voucher_wrong_entity`) for any other LC, so one LC cannot use another's code. Entity matching ignores case and extra spaces. The slot is claimed atomically with the order and given back when the order is cancelled, expires or fails gateway start; a paid order keeps it. The generic `OCIP` voucher is unchanged. Quotas and codes are re-synced at every start.
 
 ## Configuration (Environment Variables)
 

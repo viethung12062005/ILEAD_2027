@@ -185,6 +185,10 @@ export function createApp(opts = {}) {
       requireAdmin(req);
       return { ok: true, orders: await svc.listAdminOrders(url.searchParams.get("stage") || url.searchParams.get("status") || "proof_submitted") };
     }],
+    ["GET", /^\/api\/admin\/vouchers$/, { limiter: limitAdmin }, async ({ req }) => {
+      requireAdmin(req);
+      return { ok: true, vouchers: await svc.listVouchers() };
+    }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       requireAdmin(req);
       return { ok: true, order: await svc.confirmManual(m[1], body?.by) };

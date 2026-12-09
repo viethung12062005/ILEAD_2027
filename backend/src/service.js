@@ -152,7 +152,8 @@ export function createService({
   }
 
   /* Pure check + price. Quota is read here for the answer; createOrder takes the slot atomically. */
-  async function evaluateVoucher(rawCode, pkg, delegateType) {
+  const normEntity = (e) => String(e || "").replace(/\s+/g, " ").trim().toLowerCase();
+  async function evaluateVoucher(rawCode, pkg, delegateType, entity) {
     const code = normVoucher(rawCode);
     if (!code) return voucherNo("voucher_missing", "Enter a voucher code.");
     const v = (SITE.vouchers || []).find((x) => normVoucher(x.code) === code);
@@ -164,6 +165,9 @@ export function createService({
     }
     if (v.regions && (pkg.region === "north" || pkg.region === "south") && !v.regions.includes(pkg.region)) {
       return voucherNo("voucher_wrong_region", "This voucher is not valid in your region.");
+    }
+    if (Array.isArray(v.entities) && v.entities.length && !v.entities.some((e) => normEntity(e) === normEntity(entity))) {
+      return voucherNo("voucher_wrong_entity", "This voucher is not valid for your local committee.");
     }
     const t = ruleNow();
     if (v.validFrom && t < SITE.dayStart(v.validFrom)) return voucherNo("voucher_not_started", `This voucher is valid from ${v.validFrom}.`);
@@ -189,7 +193,7 @@ export function createService({
   async function validateVoucher(body) {
     const pkg = resolvePackage(String(body?.package || ""), body?.region);
     if (!pkg) throw bad("Choose a valid package.");
-    const r = await evaluateVoucher(body?.code, pkg, body?.delegateType ? String(body.delegateType).toLowerCase() : undefined);
+    const r = await evaluateVoucher(body?.code, pkg, body?.delegateType ? String(body.delegateType).toLowerCase() : undefined, body?.entity);
     if (!r.valid) return { valid: false, reason: r.reason, message: r.message, package: pkg.id };
     return {
       valid: true, code: r.code, label: r.voucher.label || r.code, type: r.type, percent: r.percent, package: pkg.id,
@@ -202,6 +206,16 @@ export function createService({
     const out = {};
     for (const r of (await db.query("SELECT code, quota, used FROM vouchers")).rows) out[r.code] = r.quota == null ? null : Math.max(r.quota - r.used, 0);
     return out;
+  }
+
+  /* Admin overview: every configured voucher with its quota and used count (left = null when unlimited). */
+  async function listVouchers() {
+    const rows = Object.fromEntries((await db.query("SELECT code, quota, used FROM vouchers")).rows.map((r) => [r.code, r]));
+    return (SITE.vouchers || []).map((v) => {
+      const code = normVoucher(v.code), r = rows[code];
+      const quota = r ? r.quota : (v.quota ?? null), used = r ? r.used : 0;
+      return { code, label: v.label || code, entities: Array.isArray(v.entities) && v.entities.length ? v.entities : null, quota, used, left: quota == null ? null : Math.max(quota - used, 0) };
+    });
   }
 
   async function checkGroup(cleanReg) {
@@ -242,7 +256,7 @@ export function createService({
     const code = normVoucher(data.voucher_code);
     if (pkg.needsVoucher && !code) throw new HttpError(400, `${pkg.name} needs a voucher code.`, "voucher_required");
     if (code) {
-      const r = await evaluateVoucher(code, pkg);
+      const r = await evaluateVoucher(code, pkg, undefined, data.entity);
       if (!r.valid) throw new HttpError(409, r.message, r.reason);
       amount = r.priceMinor; voucher = r;
       data.voucher_code = r.code;
@@ -911,5 +925,5 @@ export function createService({
     return Object.fromEntries((await db.query("SELECT deal_id, total - sold AS slots_left FROM deal_slots")).rows.map((r) => [r.deal_id, r.slots_left]));
   }
 
-  return { createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted };
+  return { createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted };
 }

@@ -144,9 +144,18 @@ window.SITE = {
        regions       null or ["north","south"]: regions the voucher is valid for
        quota         maximum number of uses, null = unlimited. A slot is held while an order is PENDING or PAID and
                      given back when the order expires or is cancelled
-       validFrom, validUntil   inclusive dates, Vietnam time */
+       entities      optional list of local committees (LC), written exactly as the registration form's "entity" field.
+                     Absent or null = any entity. When set, only a registration whose entity is listed can use the voucher
+                     (409 voucher_wrong_entity otherwise), so one LC cannot use another LC's code.
+       validFrom, validUntil   inclusive dates, Vietnam time
+
+     OCIP slots per LC: add one voucher per LC (own code, own quota, entities: ["<that LC>"]) next to the generic "OCIP" one.
+     The owner fills in the real codes and numbers; none are set here. Example shape (do not enable as is):
+       { code: "OCIP-<LC>", label: "OCIP <LC>", type: "unlock", appliesTo: ["ocip"], delegateTypes: ["vn"], regions: null,
+         entities: ["<LC name as in the form>"], quota: null, validFrom: "2026-12-12", validUntil: "2026-12-20" }
+     Each such voucher uses the same atomic quota claim and release (cancel, expiry) as every other voucher. */
   vouchers: [
-    { code: "OCIP",      label: "OCIP member",    type: "unlock",  appliesTo: ["ocip"],  delegateTypes: ["vn"],  regions: null, quota: null, validFrom: "2026-12-12", validUntil: "2026-12-20" },
+    { code: "OCIP",     label: "OCIP member",    type: "unlock",  appliesTo: ["ocip"],  delegateTypes: ["vn"],  regions: null, quota: null, validFrom: "2026-12-12", validUntil: "2026-12-20" },
     { code: "EARLYBIRD", label: "Early Bird",     type: "unlock",  appliesTo: ["early"], delegateTypes: ["vn"],  regions: null, quota: null, validFrom: "2026-12-12", validUntil: "2026-12-12" },
     { code: "DISC25",    label: "IDG 25% discount", type: "percent", percent: 25, appliesTo: ["idg"], delegateTypes: ["idg"], regions: null, quota: 3, validFrom: "2026-12-12", validUntil: "2026-12-31" },
     { code: "DISC15",    label: "IDG 15% discount", type: "percent", percent: 15, appliesTo: ["idg"], delegateTypes: ["idg"], regions: null, quota: 6, validFrom: "2026-12-12", validUntil: "2026-12-31" }
