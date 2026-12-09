@@ -888,3 +888,17 @@ main:not(:has(.hero)) > :first-child > .scene:first-child { padding-top: calc(86
 /* The wordmark has a swirl on its left, so centre the date on the letters */
 .hero .when { padding-left: 3em; }
 .letter-mark p { padding-left: 2.4em; }
+
+/* Quote: make the line the loudest thing in its section */
+.narrow:has(> .quote) { max-width: 820px; }
+.quote { font-size: clamp(44px, 6.4vw, 96px); line-height: 1.05; color: #ffe08a; text-shadow: 0 3px 0 rgb(8 31 51 / 0.35), 0 0 34px rgb(242 181 68 / 0.45), 0 10px 30px rgb(8 31 51 / 0.55); margin-bottom: 28px; }
+.narrow:has(> .quote) > p:not(.eyebrow):not(.facts) { font-size: clamp(17px, 1.5vw, 21px); line-height: 1.7; color: #fff; }
+.narrow:has(> .quote) .eyebrow { font-size: 15px; color: var(--color-gold); }
+.facts { display: inline-block; padding: 14px 22px; border-left: 4px solid var(--color-gold); background: rgb(8 31 51 / 0.35); border-radius: 0 16px 16px 0; font-size: clamp(15px, 1.3vw, 18px); }
+
+/* Tighter vertical rhythm so the home page does not scroll forever */
+.scene { padding: clamp(52px, 6.5vw, 104px) 0; }
+.scene:has(> .art img[src$='caravan.webp']) { padding-bottom: clamp(120px, 15vw, 230px); }
+.scene-lake { padding-bottom: clamp(96px, 11vw, 170px); }
+.scene-night { padding-block: clamp(72px, 8vw, 128px); }
+:root { --blend: clamp(40px, 5vw, 80px); }
