@@ -74,7 +74,7 @@ for (const c of CASES) {
     // transfer content: policy format with the package label; the voucher code only where the policy has a label for it (IDG DISC25 / DISC15)
     assert.equal(payment.transferContent, row.transfer_content);
     assert.equal(payment.transferContent, order.transferContent);
-    const expect = c.pkg === "idg" ? `ILEAD 2027 Standard IDG Package ${who} Laos` : `ILEAD 2027 Full Delegate North ${who} Test LC Member`;
+    const expect = c.pkg === "idg" ? `ILEAD 2027 Standard IDG ${who} Laos` : `ILEAD 2027 Full Delegate North ${who} Test LC Member`;
     assert.equal(payment.transferContent, expect);
   });
 }

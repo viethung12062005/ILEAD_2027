@@ -321,3 +321,31 @@ test("required-ness table: each required field is refused when empty, each optio
     assert.equal(r.status, 200, `${k} should be optional: ${JSON.stringify(r.json)}`);
   }
 });
+
+
+test("upload checks and persists each member's file name without rejecting mismatches", async () => {
+  const body = groupBody();
+  const created = await call("POST", "/api/orders", body);
+  assert.equal(created.status, 200);
+  const { code } = created.json.order;
+  const token = created.json.pollToken;
+  async function send(kind, name) {
+    const response = await fetch(`${base}/api/orders/${code}/files/${kind}`, { method: "POST", headers: { "Content-Type": "image/jpeg", "X-Order-Token": token, ...(name === null ? {} : { "X-File-Name": encodeURIComponent(name) }) }, body: JPEG });
+    assert.equal(response.status, 200);
+    return (await response.json()).file;
+  }
+  const member = body.registration.members[0];
+  const correct = await send("id_front_2", `${member.full_name} - ${member.entity} - Front.jpg`);
+  assert.equal(correct.nameOk, true);
+  assert.equal(correct.expectedName, `${member.full_name} - ${member.entity} - Front`);
+  const wrong = await send("id_back_3", "wrong.jpg");
+  assert.equal(wrong.nameOk, false);
+  const missing = await send("id_front", null);
+  assert.equal(missing.nameOk, null);
+  for (const path of [`/api/admin/orders/${code}/files`, `/api/admin/orders/${code}/registration`]) {
+    const files = (await call("GET", path, null, AUTH)).json.files;
+    assert.equal(files.find((f) => f.id === correct.id).originalName, `${member.full_name} - ${member.entity} - Front.jpg`);
+    assert.equal(files.find((f) => f.id === wrong.id).nameOk, false);
+    assert.equal(files.find((f) => f.id === missing.id).nameOk, null);
+  }
+});

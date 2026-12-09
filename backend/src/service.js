@@ -982,9 +982,32 @@ export function createService({
 
   /* ---------- registration form: public config, owner and admin reads, export ---------- */
   /* Option lists, packages and rounds for the website. Prices are for display only; every order is priced again on the server. */
-  function registrationConfig() {
+  async function getSettings() {
+    const rows = (await db.query("SELECT key, value FROM app_settings WHERE key IN ('booklet_url_vn', 'booklet_url_idg')")).rows;
+    const values = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    return { bookletUrlVn: values.booklet_url_vn || "", bookletUrlIdg: values.booklet_url_idg || env.IDG_BOOKLET_URL || IDG_FORM.bookletUrl || "" };
+  }
+  async function updateSettings(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Invalid settings payload.");
+    const keys = { bookletUrlVn: "booklet_url_vn", bookletUrlIdg: "booklet_url_idg" };
+    const fields = {};
+    for (const [key, value] of Object.entries(body)) {
+      if (!Object.hasOwn(keys, key)) { fields[key] = "Unknown field."; continue; }
+      try {
+        if (typeof value !== "string" || value.length > 500 || (value !== "" && (new URL(value).protocol !== "https:" || !/^https:\/\//i.test(value) || /\s/.test(value)))) throw new Error();
+      } catch { fields[key] = "Enter an absolute HTTPS URL of at most 500 characters, or an empty string."; }
+    }
+    if (Object.keys(fields).length) throw new HttpError(400, "Please correct the highlighted fields.", "validation_failed", fields);
+    await db.tx(async (q) => {
+      for (const [key, value] of Object.entries(body)) await q.query("INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [keys[key], value]);
+    });
+    return getSettings();
+  }
+  async function registrationConfig() {
+    const settings = await getSettings();
     const rf = SITE.registrationForm || {};
     return {
+      bookletUrls: { vn: settings.bookletUrlVn, idg: settings.bookletUrlIdg },
       form: {
         functions: rf.functions || [], roles: rf.roles || [], expectedRoles: expectedRoleList(), expectedTerm: rf.expectedTerm || "",
         genders: rf.genders || [], rooms: rf.rooms || [], tshirtSizes: rf.tshirtSizes || [], entities: SITE.entities || [],
@@ -998,7 +1021,7 @@ export function createService({
         event: { name: SITE.event?.name || "", dates: SITE.event?.dates || "", nights: SITE.event?.nights || "", venue: SITE.event?.venue || "" },
         location: IDG_FORM.location || IDG_FORM.arrivalCity || "", intro: IDG_FORM.intro || [], signoff: IDG_FORM.signoff || [],
         deadline: SITE.idg?.deadline || SITE.idg?.registration || "",
-        bookletUrl: env.IDG_BOOKLET_URL || IDG_FORM.bookletUrl || "", feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || ""
+        bookletUrl: settings.bookletUrlIdg, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || ""
       },
       packages: SITE.packages.map((p) => ({
         id: p.id, base: p.base, name: p.name, region: p.region, price: p.price, currency: p.currency, note: p.note, needsVoucher: p.needsVoucher,
@@ -1461,5 +1484,5 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, quote };
+  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, quote };
 }

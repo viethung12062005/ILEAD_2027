@@ -179,7 +179,7 @@ export function createApp(opts = {}) {
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
     ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots(), voucherSlots: await svc.voucherSlots() })],
     ["GET", /^\/api\/rounds$/, { limiter: limitLookup }, async () => ({ ok: true, ...svc.roundsStatus() })],
-    ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup }, async () => ({ ok: true, ...svc.registrationConfig() })],
+    ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup }, async () => ({ ok: true, ...(await svc.registrationConfig()) })],
     ["POST", /^\/api\/quote$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...(await svc.quote(body)) })],
     ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...(await svc.validateVoucher(body)) })],
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, m }) => ({
@@ -195,6 +195,14 @@ export function createApp(opts = {}) {
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       requireAdmin(req);
       return { ok: true, orders: await svc.listAdminOrders(url.searchParams.get("stage") || url.searchParams.get("status") || "proof_submitted") };
+    }],
+    ["GET", /^\/api\/admin\/settings$/, { limiter: limitAdmin }, async ({ req }) => {
+      requireAdmin(req);
+      return { ok: true, ...(await svc.getSettings()) };
+    }],
+    ["PUT", /^\/api\/admin\/settings$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, body }) => {
+      requireAdmin(req);
+      return { ok: true, ...(await svc.updateSettings(body)) };
     }],
     ["GET", /^\/api\/admin\/vouchers$/, { limiter: limitAdmin }, async ({ req }) => {
       requireAdmin(req);
@@ -256,7 +264,7 @@ export function createApp(opts = {}) {
     }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/registration$/, { limiter: limitAdmin }, async ({ req, m }) => {
       requireAdmin(req);
-      return { ok: true, ...(await svc.registrationForAdmin(m[1])) };
+      return { ok: true, ...(await svc.registrationForAdmin(m[1])), files: await uploads.listForAdmin(m[1], false) };
     }],
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/registration$/, { limiter: limitLookup }, async ({ req, m }) => ({
       ok: true, ...(await svc.registrationForOwner(m[1], req.headers["x-order-token"]))
@@ -271,7 +279,7 @@ export function createApp(opts = {}) {
     /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the order is yours. kind = id_front | id_back | id_photo | payment_proof. */
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/files\/([a-z0-9_]+)$/, { rawBody: MAX_UPLOAD_BYTES, limiter: limitUpload }, async ({ req, m, raw }) => ({
       ok: true,
-      file: await uploads.attach(m[1], req.headers["x-order-token"], m[2], raw, req.headers["content-type"])
+      file: await uploads.attach(m[1], req.headers["x-order-token"], m[2], raw, req.headers["content-type"], req.headers["x-file-name"])
     })],
     ["POST", /^\/api\/orders\/lookup$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({
       ok: true,
@@ -356,8 +364,8 @@ export function createApp(opts = {}) {
     if (origin && origins.includes(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Order-Token, X-Admin-Token");
-      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Order-Token, X-Admin-Token, X-File-Name");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS");
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
@@ -375,7 +383,7 @@ export function createApp(opts = {}) {
         if (optsRoute.jsonOnly) requireJsonContentType(req);
         if (optsRoute.limiter) optsRoute.limiter(clientIp(req));
         if (optsRoute.rawBody && Number(req.headers["content-length"]) > optsRoute.rawBody) throw new HttpError(413, "File too large.", "file_too_large");
-        const hasBody = method === "POST" || method === "PATCH";
+        const hasBody = method === "POST" || method === "PUT" || method === "PATCH";
         const raw = hasBody ? await readBody(req, optsRoute.rawBody) : Buffer.alloc(0);
         const body = hasBody && !optsRoute.rawBody ? parse(raw) : {};
         const user = optsRoute.auth ? await svc.userFromSession(bearer(req)) : null;

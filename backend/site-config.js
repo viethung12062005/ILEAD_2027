@@ -222,7 +222,7 @@ window.SITE = {
 
   /* Transfer content (fee policy, "Noi dung chuyen khoan"). Placeholders: {prefix} {label} {name} {lc} {function} {nation} {region}.
      Missing parts are left out. Matching ignores case, accents and punctuation. The Award Night has no format in the policy:
-     it uses the order code only. "Standard IDG Package" is the IDG tab spelling, the transfer tab says "Standard IDG"; both are accepted. */
+     it uses the order code only. Both policy documents spell the IDG label "Standard IDG"; the older "Standard IDG Package" is still accepted when matching. */
   transfer: {
     prefix: "ILEAD 2027",
     vn: "{prefix} {label} {name} {lc} {function}",
@@ -230,8 +230,8 @@ window.SITE = {
     lateVn: "{prefix} Late {label} {name} {lc} {function}",
     refundVn: "{prefix} {label} Refund {name} {lc} {function}",
     refundIdg: "{prefix} {label} Refund {name} {nation} {lc}",
-    labels: { early: "Early Bird", group3: "Group 3", ocip: "OCIP", full: "Full Delegate {region}", half: "Half Delegate {region}", idg: "Standard IDG Package", DISC25: "DISC25", DISC15: "DISC15" },
-    labelAliases: { idg: ["Standard IDG"] },
+    labels: { early: "Early Bird", group3: "Group 3", ocip: "OCIP", full: "Full Delegate {region}", half: "Half Delegate {region}", idg: "Standard IDG", DISC25: "DISC25", DISC15: "DISC15" },
+    labelAliases: { idg: ["Standard IDG Package"] },
     regionNames: { north: "North", south: "South" },
     qrMaxLength: 50
   },

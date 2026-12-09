@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { ts } from "./db.js";
 import { HttpError } from "./service.js";
 import { packageById } from "./catalog.js";
+import { checkFileName } from "./filename.js";
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024; // payment proof and the older ID photo kind
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // largest per-kind limit (ID card photos); the route reads at most this much
@@ -45,13 +46,21 @@ export function createUploads({ db, storage, svc, now }) {
   const need = () => { if (!storage) throw new HttpError(503, "File storage not configured.", "unconfigured"); return storage; };
 
   /* Customer side: the order's poll token (X-Order-Token) proves ownership, as for cancel and status. */
-  async function attach(code, pollToken, kind, buf, declaredType) {
+  async function attach(code, pollToken, kind, buf, declaredType, fileNameHeader) {
     const store = need();
     if (!Object.hasOwn(KINDS, kind)) throw new HttpError(400, "Unknown file kind.", "bad_request");
     const order = await svc.orderByPollToken(code, pollToken);
     /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
     const idg = packageById(order.package_id)?.delegateType === "idg";
     if (IDG_ONLY_KINDS.includes(kind) ? !idg : idg && /^id_(back|front_|back_)/.test(kind)) throw new HttpError(400, "This file kind is not used for your delegate type.", "kind_not_allowed");
+    let originalName = null;
+    if (fileNameHeader !== undefined) {
+      try { originalName = decodeURIComponent(fileNameHeader); } catch { throw new HttpError(400, "Invalid X-File-Name.", "bad_request"); }
+      if (originalName.length > 200 || /[\x00-\x1f\x7f]/.test(originalName)) throw new HttpError(400, "Invalid X-File-Name.", "bad_request");
+    }
+    const regRow = (await db.query("SELECT data_json FROM registrations WHERE order_code=$1", [order.code])).rows[0];
+    const data = regRow?.data_json ? JSON.parse(regRow.data_json) : {};
+    const { nameOk, expectedName } = checkFileName(kind, originalName, { name: order.name, delegateType: idg ? "idg" : "vn" }, data);
     if (!buf.length) throw new HttpError(400, "The file is empty.", "empty_file");
     const lim = LIMITS[kind];
     if (buf.length > lim.maxBytes) throw new HttpError(413, `File too large (${lim.maxBytes / 1048576} MB maximum).`, "file_too_large");
@@ -67,26 +76,26 @@ export function createUploads({ db, storage, svc, now }) {
     await store.put(key, buf, found.type);
     try {
       await db.query(
-        `INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,$3,$4,$5,$6,${ts(7)})`,
-        [id, order.code, kind, key, found.type, buf.length, now()]
+        `INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at, original_name, name_ok) VALUES ($1,$2,$3,$4,$5,$6,${ts(7)},$8,$9)`,
+        [id, order.code, kind, key, found.type, buf.length, now(), originalName, nameOk]
       );
     } catch (e) {
       await store.delete(key).catch(() => {});
       throw e;
     }
-    return { id, kind, contentType: found.type, size: buf.length };
+    return { id, kind, contentType: found.type, size: buf.length, nameOk, expectedName };
   }
 
   /* Admin side (the route checks admin auth first): metadata plus a short-lived signed link per file. */
-  async function listForAdmin(code) {
-    const store = need();
+  async function listForAdmin(code, withUrls = true) {
+    const store = withUrls ? need() : null;
     const c = String(code || "").toUpperCase();
     if (!(await db.query("SELECT 1 FROM orders WHERE code=$1", [c])).rows.length) throw new HttpError(404, "Order not found.", "not_found");
-    const rows = (await db.query("SELECT id, kind, object_key, content_type, size_bytes FROM order_files WHERE order_code=$1 ORDER BY created_at, id", [c])).rows;
-    const reg = (await db.query("SELECT o.name, r.data_json FROM orders o LEFT JOIN registrations r ON r.order_code=o.code WHERE o.code=$1", [c])).rows[0];
+    const rows = (await db.query("SELECT id, kind, object_key, content_type, size_bytes, original_name, name_ok FROM order_files WHERE order_code=$1 ORDER BY created_at, id", [c])).rows;
+    const reg = (await db.query("SELECT o.name, o.package_id, r.data_json FROM orders o LEFT JOIN registrations r ON r.order_code=o.code WHERE o.code=$1", [c])).rows[0];
     const data = reg?.data_json ? JSON.parse(reg.data_json) : {};
     const leadWho = [data.full_name || reg?.name, data.lc_oe_ig || data.entity || data.nation].filter(Boolean).join(" - ");
-    const idgOrder = Boolean(data.lc_oe_ig);
+    const idgOrder = packageById(reg?.package_id)?.delegateType === "idg";
     const IDG_LABEL = { id_front: "Identity card", passport: "Passport", portrait: "Portrait", newbie_letter: "Newbie letter" };
     const members = Array.isArray(data.members) ? data.members : [];
     const seen = {};
@@ -108,7 +117,8 @@ export function createUploads({ db, storage, svc, now }) {
       }
       return {
         id: r.id, kind: r.kind, contentType: r.content_type, size: r.size_bytes, downloadName,
-        url: await store.signedGetUrl(r.object_key, SIGNED_URL_TTL, downloadName), expiresInSeconds: SIGNED_URL_TTL
+        originalName: r.original_name, nameOk: r.name_ok, expectedName: checkFileName(r.kind, r.original_name, { name: reg?.name, delegateType: idgOrder ? "idg" : "vn" }, data).expectedName,
+        ...(store ? { url: await store.signedGetUrl(r.object_key, SIGNED_URL_TTL, downloadName), expiresInSeconds: SIGNED_URL_TTL } : {})
       };
     }));
   }

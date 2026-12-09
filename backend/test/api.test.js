@@ -681,8 +681,8 @@ test("transfer content follows the fee policy formats", () => {
   assert.equal(c("early", {}, "EARLYBIRD").content, "ILEAD 2027 Early Bird Nguyen Van A Hanoi OCP");
   assert.equal(c("ocip-south", {}, "OCIP").content, "ILEAD 2027 OCIP Nguyen Van A Hanoi OCP");
   assert.equal(c("group3").content, "ILEAD 2027 Group 3 Nguyen Van A Hanoi OCP");
-  assert.equal(c("idg").content, "ILEAD 2027 Standard IDG Package Nguyen Van A Vietnam");
-  assert.deepEqual(c("idg").keys.map((k) => k), [normalizeContent("ILEAD 2027 Standard IDG Package Nguyen Van A Vietnam"), normalizeContent("ILEAD 2027 Standard IDG Nguyen Van A Vietnam")]);
+  assert.equal(c("idg").content, "ILEAD 2027 Standard IDG Nguyen Van A Vietnam");
+  assert.deepEqual(c("idg").keys.map((k) => k), [normalizeContent("ILEAD 2027 Standard IDG Nguyen Van A Vietnam"), normalizeContent("ILEAD 2027 Standard IDG Package Nguyen Van A Vietnam")]);
   assert.equal(c("idg", {}, "DISC25").content, "ILEAD 2027 DISC25 Nguyen Van A Vietnam");
   assert.equal(c("idg", {}, "DISC15").content, "ILEAD 2027 DISC15 Nguyen Van A Vietnam");
   assert.equal(c("night"), null);
@@ -745,7 +745,7 @@ test("content matching: same content twice gets the order code appended; longest
 
 test("content matching: IDG formats (standard, DISC25, DISC15) and a late repeat payment", async () => {
   const std = (await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara", email: "sok@example.org" }))).json;
-  assert.equal(std.payment.transferContent, "ILEAD 2027 Standard IDG Package Sok Dara Cambodia");
+  assert.equal(std.payment.transferContent, "ILEAD 2027 Standard IDG Sok Dara Cambodia");
   // the transfer tab of the policy spells it "Standard IDG": accepted too
   assert.equal(std.order.orderCurrency, "VND"); assert.equal(std.order.amount, 6095000); assert.equal(std.order.chargeAmount, 6095000);
   assert.equal(std.payment.method, "bank"); assert.equal(std.payment.currency, "vnd"); assert.equal(std.payment.amount, 6095000);
@@ -846,7 +846,7 @@ test("IDG bank order: configured account is shown", async () => {
     const p = r.json.payment;
     assert.equal(p.detailsByEmail, false); assert.equal(p.beneficiary, "TEST HOLDER"); assert.equal(p.bank, "TEST BANK");
     assert.equal(p.accountNo, "000111");
-    assert.equal(p.transferContent, "ILEAD 2027 Standard IDG Package Sato Ken Japan");
+    assert.equal(p.transferContent, "ILEAD 2027 Standard IDG Sato Ken Japan");
     assert.equal(r.json.order.amount, 6095000);
     assert.match(aMailer.sent[0].text, /Account: 000111/);
   } finally { Object.assign(SITE.idg.account, saved); adminApp.server.close(); }
@@ -867,7 +867,7 @@ test("admin: disabled without ADMIN_TOKEN, refuses a wrong token, lists and conf
     const list = await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH);
     assert.equal(list.status, 200);
     const row = list.json.orders.find((o) => o.code === code);
-    assert.deepEqual([row.name, row.email, row.nation, row.amount, row.transferContent], ["Mai Lao", "bank5@example.org", "Laos", 6095000, "ILEAD 2027 Standard IDG Package Mai Lao Laos"]);
+    assert.deepEqual([row.name, row.email, row.nation, row.amount, row.transferContent], ["Mai Lao", "bank5@example.org", "Laos", 6095000, "ILEAD 2027 Standard IDG Mai Lao Laos"]);
     assert.ok(row.createdAt);
     aMailer.sent.length = 0;
     const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH);
