@@ -838,3 +838,7 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
 .idg-facts h3 { margin-bottom: 8px; }
 .idg .idg-steps li { white-space: nowrap; }
 @media (max-width: 560px) { .when-row { grid-template-columns: 1fr; } }
+
+.name-ok, .name-bad { display: block; margin-top: 4px; font-size: 0.85rem; line-height: 1.35; }
+.name-ok { color: #007a45; }
+.name-bad { color: #c2391f; font-weight: 600; }

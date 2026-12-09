@@ -3,6 +3,7 @@ import { ApiError, apiJson, apiUpload } from './api'
 import { Payment, SESSION_KEY, Submitting, sniffType, uploadMessage, type OrderInfo, type PaymentInfo, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
 import { Scene } from './ui'
 import { RegisterIdg } from './RegisterIdg'
+import { expectedIdName, idNameOk } from './fileName'
 
 /* Public Register page. Options, packages and rounds come from GET /api/registration/config. Every price shown is the server's:
    POST /api/quote on the Package and Review steps, and the order response after Register. The client never computes a price.
@@ -17,6 +18,7 @@ type Config = {
   uploads: { idPhoto: { maxFiles: number; maxBytes: number } }
   registrationOpen: boolean
   rounds: { id: string; name: string; label: string; open: boolean; packages: string[] }[]
+  bookletUrls?: { vn?: string; idg?: string }
 }
 type Voucher = { state: 'idle' | 'checking' | 'ok' | 'bad'; code: string; message: string }
 type Quote = {
@@ -313,6 +315,10 @@ function RegisterVn({ onIdg }: { onIdg: () => void }) {
           if (pkg?.tshirt !== false && !idg && !p.tshirt_size) put('tshirt_size', 'T-shirt size is required.')
           if (!idFiles.some((x) => x.person === i && x.side === 'front')) put('id_photos', idg ? 'Add a photo or scan of your passport photo page.' : 'Add a photo or scan of the front of your ID card.')
           else if (!idFiles.some((x) => x.person === i && x.side === 'back')) put('id_photos', idg ? 'Add a second photo or scan of your passport (any other page).' : 'Add a photo or scan of the back of your ID card.')
+          else if (!idg) {
+            const wrong = idFiles.find((x) => x.person === i && idNameOk(x.file.name, expectedIdName(p.full_name || '', p.entity || '', x.side)) === false)
+            if (wrong) put('id_photos', `Rename "${wrong.file.name}" to "${expectedIdName(p.full_name || '', p.entity || '', wrong.side)}" (keep the extension), then choose it again.`)
+          }
         }
       }
       if (s === 1 && group) {
@@ -464,7 +470,7 @@ function RegisterVn({ onIdg }: { onIdg: () => void }) {
     if (!item.file || !item.type) return false
     patchUpload(item.id, { state: 'sending', progress: 0, error: undefined })
     try {
-      await apiUpload(`/api/orders/${encodeURIComponent(s.code)}/files/${item.kind}`, item.file, item.type, { 'X-Order-Token': s.pollToken }, (p) => patchUpload(item.id, { progress: p }))
+      await apiUpload(`/api/orders/${encodeURIComponent(s.code)}/files/${item.kind}`, item.file, item.type, { 'X-Order-Token': s.pollToken, 'X-File-Name': encodeURIComponent(item.file.name.slice(0, 200)) }, (p) => patchUpload(item.id, { progress: p }))
       patchUpload(item.id, { state: 'done', progress: 1 })
       return true
     } catch (e) {
@@ -629,6 +635,7 @@ function RegisterVn({ onIdg }: { onIdg: () => void }) {
       <div className="form">
         <p className="full notice">Fill in this form in English. If you skip questions or write in another language, the OC may ask you to resubmit.</p>
         <p className="full">After you register, you pay at once by bank transfer and upload a proof. The OC F&amp;L team confirms your payment by hand after checking the bank statement, so confirmation is not instant.</p>
+        {!idg && cfg?.bookletUrls?.vn && <p className="full">Read the <a href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">ILEAD 2027 delegate booklet</a> before you register.</p>}
         <fieldset className="full delegate">
           <legend>Delegate type</legend>
           <label className="check-row"><input type="radio" name="delegate" checked={!idg} onChange={() => setShared('delegate', 'vn')} /> <span>Vietnam delegate (AIESEC in Vietnam)</span></label>
@@ -681,12 +688,18 @@ function RegisterVn({ onIdg }: { onIdg: () => void }) {
         <div className="full">
           <p className="label-like">{idg ? 'Passport photos' : 'ID card photos'}<Req /></p>
           <p className="hint">{idg ? 'The photo page and one more page' : 'Front and back'}, JPG, PNG or PDF, up to {Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB each. They are uploaded after you submit and are visible only to the OC.</p>
+          {!idg && <p className="hint">Name each file <strong>[Full name] - [LC/OE] - Front</strong> or <strong>Back</strong>, for example "{expectedIdName(value('full_name') || 'Nguyen Van A', value('entity') || 'Hanoi', 'front')}".</p>}
           <div className="upload-grid">
             {(['front', 'back'] as const).map((side) => (
               <label key={`${cur}-${side}`}>
                 <span>{sideLabel(side)}{group ? `, member ${cur + 1}` : ''}</span>
                 <input id={side === 'front' ? `f-${ek('id_photos', cur)}` : undefined} type="file" accept=".jpg,.jpeg,.png,.pdf" onChange={(e) => { void addId(side, e.target.files); e.target.value = '' }} aria-describedby={err('id_photos') ? `e-${ek('id_photos', cur)}` : undefined} aria-invalid={err('id_photos') ? true : undefined} />
                 {mine(side) && <span className="hint">{mine(side)?.file.name}</span>}
+                {!idg && mine(side) && (() => {
+                  const want = expectedIdName(value('full_name'), value('entity'), side)
+                  const ok = idNameOk(mine(side)!.file.name, want)
+                  return ok === null ? null : ok ? <span className="name-ok">File name is correct</span> : <span className="name-bad">Rename the file to "{want}"</span>
+                })()}
               </label>
             ))}
           </div>

@@ -26,6 +26,7 @@ const setToken = (t: string) => {
 class ApiError extends Error {
   status: number
   code: string
+  fields?: Record<string, string>
   constructor(status: number, code: string, message: string) {
     super(message)
     this.status = status
@@ -50,7 +51,7 @@ async function api<T>(method: string, path: string, body?: unknown, tokenOverrid
   } catch {
     throw new ApiError(0, 'network', 'Cannot reach the server. Check your connection and the API address above.')
   }
-  let data: { ok?: boolean; error?: unknown; code?: unknown } | null = null
+  let data: { ok?: boolean; error?: unknown; code?: unknown; fields?: Record<string, string> } | null = null
   try {
     data = await res.json()
   } catch {
@@ -66,7 +67,9 @@ async function api<T>(method: string, path: string, body?: unknown, tokenOverrid
   }
   const code = data && typeof data.code === 'string' ? data.code : 'error'
   const msg = data && typeof data.error === 'string' && data.error.length < 300 ? data.error : `Request failed (status ${res.status}).`
-  throw new ApiError(res.status, code, msg)
+  const failure = new ApiError(res.status, code, msg)
+  if (data && data.fields && typeof data.fields === 'object') failure.fields = data.fields
+  throw failure
 }
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong.')
@@ -88,7 +91,7 @@ type Order = {
   cancelledAt?: number | null
   adjustments?: { total: number; active: number; cancellations: number }
 }
-type OrderFile = { id: string | number; kind: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string }
+type OrderFile = { id: string | number; kind: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string; originalName?: string | null; nameOk?: boolean | null; expectedName?: string | null }
 type Voucher = {
   code: string
   label: string
@@ -251,6 +254,12 @@ function OrderFiles({ code }: { code: string }) {
               <span className="adm-help">
                 {f.contentType}, {Math.max(1, Math.round(f.size / 1024))} KB, link valid {Math.round(f.expiresInSeconds / 60)} min
               </span>
+              {f.nameOk === false && (
+                <p className="adm-msg adm-error">
+                  File name does not follow the format. Uploaded as "{f.originalName || 'unknown'}", expected "{f.expectedName}".
+                </p>
+              )}
+              {f.nameOk === true && <span className="adm-help"> File name OK.</span>}
             </li>
           ))}
         </ul>
@@ -605,6 +614,56 @@ function OrderRow({ o, isOpen, toggle, onChanged }: { o: Order; isOpen: boolean;
         </tr>
       )}
     </>
+  )
+}
+
+/* ---------- settings (booklet links) ---------- */
+function SettingsTab() {
+  const [vn, setVn] = useState('')
+  const [idg, setIdg] = useState('')
+  const [fieldErr, setFieldErr] = useState<Record<string, string>>({})
+  const [err, setErr] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    api<{ bookletUrlVn: string; bookletUrlIdg: string }>('GET', '/api/admin/settings').then(
+      (r) => { setVn(r.bookletUrlVn || ''); setIdg(r.bookletUrlIdg || ''); setLoaded(true) },
+      (x) => setErr(errText(x)),
+    )
+  }, [])
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true); setErr(''); setNote(''); setFieldErr({})
+    try {
+      const r = await api<{ bookletUrlVn: string; bookletUrlIdg: string }>('PUT', '/api/admin/settings', { bookletUrlVn: vn.trim(), bookletUrlIdg: idg.trim() })
+      setVn(r.bookletUrlVn || ''); setIdg(r.bookletUrlIdg || '')
+      setNote('Booklet links saved. The registration forms use them straight away.')
+    } catch (x) {
+      const f = (x as { fields?: Record<string, string> }).fields
+      if (f) setFieldErr(f)
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section aria-labelledby="adm-s-h">
+      <h2 id="adm-s-h" className="adm-h2">Settings</h2>
+      <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
+      {err && <Status kind="error">{err}</Status>}
+      <form className="adm-card" onSubmit={save} noValidate>
+        <h3 className="adm-h3">Booklet links</h3>
+        <p className="adm-help">Shown to delegates at the start of each registration form. Leave a field empty to hide the link (the international form then falls back to its default link).</p>
+        <Field id="set-vn" label="Vietnam delegates booklet link" error={fieldErr.bookletUrlVn} help="A full link that starts with https://">
+          <input id="set-vn" type="url" value={vn} onChange={(e) => setVn(e.target.value)} disabled={!loaded} aria-invalid={fieldErr.bookletUrlVn ? true : undefined} aria-describedby={`set-vn-d`} />
+        </Field>
+        <Field id="set-idg" label="International delegates (IDG) booklet link" error={fieldErr.bookletUrlIdg} help="A full link that starts with https://">
+          <input id="set-idg" type="url" value={idg} onChange={(e) => setIdg(e.target.value)} disabled={!loaded} aria-invalid={fieldErr.bookletUrlIdg ? true : undefined} aria-describedby={`set-idg-d`} />
+        </Field>
+        <button className="adm-btn adm-primary" disabled={busy || !loaded}>{busy ? 'Saving' : 'Save booklet links'}</button>
+      </form>
+    </section>
   )
 }
 
@@ -1646,7 +1705,7 @@ function AdjustmentsTab() {
 /* ---------- page ---------- */
 export function AdminPage() {
   const [authed, setAuthed] = useState(!!memoryToken)
-  const [view, setView] = useState<'orders' | 'vouchers' | 'adjustments'>('orders')
+  const [view, setView] = useState<'orders' | 'vouchers' | 'adjustments' | 'settings'>('orders')
   const [notice, setNotice] = useState('')
   useEffect(() => {
     document.title = 'Admin'
@@ -1683,6 +1742,9 @@ export function AdminPage() {
               <button type="button" className="adm-tab" aria-current={view === 'adjustments' ? 'page' : undefined} onClick={() => setView('adjustments')}>
                 Adjustments
               </button>
+              <button type="button" className="adm-tab" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setView('settings')}>
+                Settings
+              </button>
             </nav>
             <button type="button" className="adm-btn adm-small" onClick={signOut}>
               Sign out
@@ -1692,7 +1754,7 @@ export function AdminPage() {
       </header>
       <main className="adm-main">
         {notice && !authed && <Status kind="error">{notice}</Status>}
-        {!authed ? <SignIn onDone={() => { setNotice(''); setAuthed(true) }} /> : view === 'orders' ? <Orders /> : view === 'vouchers' ? <Vouchers /> : <AdjustmentsTab />}
+        {!authed ? <SignIn onDone={() => { setNotice(''); setAuthed(true) }} /> : view === 'orders' ? <Orders /> : view === 'vouchers' ? <Vouchers /> : view === 'settings' ? <SettingsTab /> : <AdjustmentsTab />}
       </main>
     </div>
   )
