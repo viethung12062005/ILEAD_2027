@@ -126,9 +126,6 @@ export function ForMe() {
             ))}
           </ul>
           <div className="actions start">
-            <a className="btn-primary" href="#/register">
-              Yes, that is me
-            </a>
             <a className="btn-ghost" href="#/faq">
               I still have a question
             </a>

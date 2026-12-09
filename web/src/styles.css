@@ -902,3 +902,17 @@ main:not(:has(.hero)) > :first-child > .scene:first-child { padding-top: calc(86
 .scene-lake { padding-bottom: clamp(96px, 11vw, 170px); }
 .scene-night { padding-block: clamp(72px, 8vw, 128px); }
 :root { --blend: clamp(40px, 5vw, 80px); }
+
+/* Art direction: coral is only a gradient (pink-peach to coral to gold), never a solid fill */
+:root { --grad-sunset: linear-gradient(100deg, #f6a6a0 0%, #e8754f 52%, #f2b544 100%); --peach: #ffd0bd; }
+.btn-primary { background: var(--grad-sunset); color: var(--color-night); text-shadow: none; }
+.btn-primary:hover { filter: brightness(1.06); }
+.eyebrow { display: inline-block; padding: 7px 18px; border-radius: 12px; background: var(--grad-sunset); color: #fff; text-shadow: 0 1px 3px rgb(8 31 51 / 0.45); letter-spacing: 0.14em; }
+.narrow:has(> .quote) .eyebrow { color: #fff; font-size: 14px; }
+.btn-ghost { border-color: var(--peach); color: #fff; font-weight: 700; }
+
+/* Body copy on the dark teal scenes: pure white, a touch heavier, with a soft shadow so it never washes out */
+.scene-water, .scene-dusk, .scene-market, .scene-night, .scene-sea { color: #fff; }
+.scene-water p, .scene-dusk p, .scene-market p, .scene-night p, .scene-sea p, .scene-water li { font-weight: 500; text-shadow: 0 1px 8px rgb(8 31 51 / 0.6); }
+.scene-water h3, .scene-dusk h3, .scene-market h3, .scene-night h3 { color: var(--peach); }
+.facts, .who { color: var(--peach); }
