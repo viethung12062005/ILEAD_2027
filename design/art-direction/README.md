@@ -7,5 +7,5 @@ Use these files as they are. Do not redraw, recolor or recreate the logo.
 - `elements/` ribbons, sun, terraces, boat, rocks, clouds, map (element-NN files are unnamed ribbons and clouds from slide 4)
 - `slides/` the deck pages rendered at 1600x900 for reference
 
-Palette: Deep Ocean #123F65, Vibrant Teal #1686A3, White #FFFFFF, Burnt Coral #E8754F, Golden Yellow #F2B544, Warm Ivory #F8E8D2.
+Palette: Deep Ocean #104A7A, Vibrant Blue #1F9BC7, White #FFFFFF, Warm Pink #EF8294 (replaced Burnt Coral in the updated deck), Golden Yellow #F2B544, Warm Ivory #F8E8D2.
 Fonts: Montserrat (primary), Lourena (secondary), Antique Book Cover (supporting, no Vietnamese glyphs).
