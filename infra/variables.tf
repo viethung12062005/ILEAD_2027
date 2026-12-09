@@ -1,0 +1,74 @@
+variable "project_id" {
+  type        = string
+  description = "Google Cloud project id to create (globally unique), for example ilead-2027-prod."
+}
+
+variable "billing_account" {
+  type        = string
+  description = "Billing account id, format XXXXXX-XXXXXX-XXXXXX (see `gcloud billing accounts list`)."
+}
+
+variable "region" {
+  type    = string
+  default = "asia-southeast1"
+}
+
+variable "image" {
+  type        = string
+  default     = ""
+  description = "Backend image. Empty on the first run; deploy.sh fills it after building."
+}
+
+variable "cloudflare_account_id" {
+  type = string
+}
+
+variable "pages_project_name" {
+  type    = string
+  default = "ilead-2027"
+}
+
+variable "r2_bucket_name" {
+  type    = string
+  default = "ilead-2027-uploads"
+}
+
+variable "custom_origins" {
+  type        = list(string)
+  default     = []
+  description = "Extra web origins allowed by CORS, for example [\"https://ileadvietnam.com\"]."
+}
+
+variable "site_url" {
+  type        = string
+  default     = ""
+  description = "Public site URL used in e-mails. Empty = the pages.dev address."
+}
+
+variable "mail_from" {
+  type    = string
+  default = ""
+}
+
+variable "idg_bank_name" {
+  type    = string
+  default = "Techcombank"
+}
+
+variable "budget_usd" {
+  type        = number
+  default     = 5
+  description = "Monthly budget alert in USD (warns by e-mail, does not stop anything). 0 = no budget."
+}
+
+variable "secrets" {
+  type        = map(string)
+  sensitive   = true
+  default     = {}
+  description = <<-EOT
+    Secret values stored in Secret Manager and mounted as environment variables. Empty values are skipped.
+    Needed: DATABASE_URL, BANK_ACCOUNT_NO, BANK_ACCOUNT_NAME, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, RESEND_API_KEY.
+    Optional: IDG_BANK_ACCOUNT_NO, IDG_BANK_BENEFICIARY, IDG_BANK_REFERENCE.
+    ADMIN_TOKEN and WEBHOOK_SECRET are generated when you do not set them.
+  EOT
+}
