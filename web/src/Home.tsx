@@ -1,5 +1,5 @@
 import { Backdrop, Panorama, Rail, VIETNAM } from './scenery'
-import { Days, WhyAndWho } from './story'
+import { Days, ForMe, PaveTheWay, Quote, Reasons, Waves, Welcome, scrollToId } from './story'
 import { Art, Photo, Scene, asset } from './ui'
 
 export function Home() {
@@ -8,6 +8,8 @@ export function Home() {
       <section className="scene hero">
         <div className="rays" aria-hidden="true" />
         <Art name="sun" className="hero-sun" style={{ left: '50%', top: '30%', width: 'min(30vw, 420px)' }} speed={-0.25} />
+        <Art name="clouds" className="cloud" style={{ left: 0, top: '12%', width: 'clamp(320px, 48vw, 760px)' }} />
+        <Art name="clouds" className="cloud slow" style={{ left: 0, top: '46%', width: 'clamp(260px, 38vw, 600px)' }} flip />
         <Art name="mist" style={{ left: '-6%', top: '20%', width: '40vw' }} speed={-0.1} />
         <Art name="mist" style={{ right: '-8%', top: '44%', width: '34vw' }} speed={-0.06} flip />
         <Art name="karst-a" style={{ left: '-2%', top: '48%', width: '13vw' }} speed={-0.12} />
@@ -18,50 +20,28 @@ export function Home() {
         <Art name="terrace-left" style={{ right: '-5%', bottom: '-8%', width: '34vw' }} speed={0.08} />
         <Art name="ribbon-c" className="drift ribbon-top" style={{ right: '-3%', top: '13%', width: 'clamp(150px, 27vw, 460px)' }} speed={-0.3} />
         <Art name="ribbon-a" className="drift slow ribbon-low" style={{ left: '-3%', bottom: '7%', width: 'clamp(160px, 28vw, 480px)' }} speed={0.12} />
+        <div className="vignette" aria-hidden="true" />
 
         <div className="hero-copy">
           <h1>
             <img src={asset('art/wordmark.svg')} alt="The Silk Roads, ILEAD 2027" />
           </h1>
           <p className="theme">Pave the Way – Enable Real Changemakers</p>
-          <p className="when">
-            27 – 31 January 2027 <span aria-hidden="true">·</span> TAM CHUC, HA NAM, VIETNAM
-          </p>
+          <p className="when">27 – 31 January 2027</p>
           <div className="actions">
-            <a className="btn-primary" href="#/register">
-              Register
-            </a>
-            <a className="link" href="#/about">
-              Start the journey
-            </a>
+            <button type="button" className="link" onClick={() => scrollToId('welcome')}>
+              Start your journey
+            </button>
           </div>
         </div>
       </section>
 
-      <Scene
-        tone="water"
-        art={
-          <>
-            <Art name="caravan" style={{ right: '-2%', bottom: '2%', width: '46vw' }} speed={0.06} />
-            <Art name="mist" style={{ left: '4%', top: '8%', width: '30vw' }} speed={0.05} />
-          </>
-        }
-      >
-        <div className="narrow reveal">
-          <p className="eyebrow">About ILEAD</p>
-          <h2>Begin on different paths, move towards a shared future.</h2>
-          <p>
-            Five days for 200+ delegates to reconnect with AIESECers from every local committee, meet people from across the country
-            and beyond, and share the experiences that brought us here. No matter where our journeys began, there is still so much we can build
-            together.
-          </p>
-          <a className="link" href="#/about">
-            Why join ILEAD
-          </a>
-        </div>
-      </Scene>
-
-      <WhyAndWho />
+      <Waves />
+      <Welcome />
+      <Quote />
+      <Reasons />
+      <ForMe />
+      <PaveTheWay />
 
       <Scene
         tone="lake"
@@ -74,9 +54,6 @@ export function Home() {
       >
         <Panorama name="s1b" alt="A wooden boat crossing Tam Chuc lake at dusk, limestone peaks behind" title="Where the mist meets the lake">
           <p>Khach Xa, Tam Chuc, Ha Nam. About 60 km from Hanoi, among limestone peaks that rise out of still water.</p>
-          <a className="link" href="#/venue">
-            See the venue
-          </a>
         </Panorama>
       </Scene>
 
@@ -96,9 +73,6 @@ export function Home() {
             <p className="eyebrow">Vietnam</p>
             <h2>Meet the country before our paths meet</h2>
             <p>Mountains, rivers, old streets and the weeks before Tet, when the whole country gets ready to come home.</p>
-            <a className="link" href="#/vietnam">
-              Discover Vietnam
-            </a>
           </div>
           <Photo name="hk" alt="Turtle Tower on Hoan Kiem Lake in Hanoi" tilt={-2.5} className="large" />
         </div>
@@ -110,9 +84,6 @@ export function Home() {
           <p className="eyebrow">Store</p>
           <h2>Carry a piece of the road home</h2>
           <p>The ILEAD 2027 merchandise store is being stocked. It opens soon.</p>
-          <a className="link" href="#/store">
-            Peek at the store
-          </a>
         </div>
       </Scene>
 
@@ -133,9 +104,6 @@ export function Home() {
           <div className="actions">
             <a className="btn-primary" href="#/register">
               Register
-            </a>
-            <a className="link" href="#/fees">
-              Fees and policies
             </a>
           </div>
         </div>

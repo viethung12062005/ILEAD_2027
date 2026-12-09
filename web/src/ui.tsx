@@ -106,14 +106,14 @@ export function Header({ route }: { route: string }) {
         Menu
       </button>
       <nav className={open ? 'is-open' : ''} aria-label="Main">
+        <a className="btn-primary nav-register" href="#/register">
+          Register
+        </a>
         {NAV.map(([key, label]) => (
           <a key={key} href={`#/${key}`} aria-current={route === key ? 'page' : undefined}>
             {label}
           </a>
         ))}
-        <a className="btn-quiet" href="#/register">
-          Register
-        </a>
       </nav>
     </header>
   )
