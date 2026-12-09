@@ -5,6 +5,8 @@ import { createDb } from "./db.js";
 import { createMailer } from "./mail.js";
 import { createService, HttpError, isProdEnv, normEmail } from "./service.js";
 import { SITE } from "./catalog.js";
+import { createStorage } from "./storage.js";
+import { createUploads, MAX_FILE_BYTES } from "./uploads.js";
 import {
   verifyPayosWebhook,
   parsePayosWebhook,
@@ -98,8 +100,13 @@ export function createApp(opts = {}) {
     .filter(Boolean);
   const trustProxy = String(env.TRUST_PROXY || "").toLowerCase() === "true";
 
+  /* Private file storage: R2 when configured, an in-memory fake outside production, none (uploads answer 503) in production without R2. */
+  const storage = opts.storage !== undefined ? opts.storage : createStorage(env, { prod });
+  const uploads = createUploads({ db, storage, svc, now });
+
   const limitOrder = createRateLimiter(Number(env.ORDER_RATE_LIMIT || 30), 600000, now);
   const limitLookup = createRateLimiter(Number(env.LOOKUP_RATE_LIMIT || 120), 600000, now);
+  const limitUpload = createRateLimiter(Number(env.UPLOAD_RATE_LIMIT || 30), 600000, now);
   const limitAuthIp = createRateLimiter(Number(env.AUTH_IP_RATE_LIMIT || 30), 600000, now);
 
   const clientIp = (req) => {
@@ -119,13 +126,13 @@ export function createApp(opts = {}) {
     }
   };
 
-  const readBody = (req) => new Promise((resolve, reject) => {
+  const readBody = (req, max = MAX_BODY) => new Promise((resolve, reject) => {
     const chunks = [];
     let n = 0;
     let tooLarge = false;
     req.on("data", (c) => {
       n += c.length;
-      if (n > MAX_BODY) {
+      if (n > max) {
         if (!tooLarge) { tooLarge = true; req.pause(); reject(new HttpError(413, "Request too large.")); }
         return;
       }
@@ -157,7 +164,7 @@ export function createApp(opts = {}) {
     if (!crypto.timingSafeEqual(sha256(given), sha256(adminToken))) throw new HttpError(401, "Invalid admin token.", "unauthorized");
   };
 
-  /* Route entries: [method, regex, { auth, jsonOnly, limiter }, handler] */
+  /* Route entries: [method, regex, { auth, jsonOnly, limiter, rawBody (max bytes; body is not parsed) }, handler] */
   const routes = [
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
     ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots(), voucherSlots: await svc.voucherSlots() })],
@@ -181,6 +188,15 @@ export function createApp(opts = {}) {
       requireAdmin(req);
       return { ok: true, order: await svc.confirmManual(m[1]) };
     }],
+    ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files$/, { limiter: limitAdmin }, async ({ req, m }) => {
+      requireAdmin(req);
+      return { ok: true, files: await uploads.listForAdmin(m[1]) };
+    }],
+    /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the order is yours. kind = id_photo | payment_proof. */
+    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/files\/([a-z_]+)$/, { rawBody: MAX_FILE_BYTES, limiter: limitUpload }, async ({ req, m, raw }) => ({
+      ok: true,
+      file: await uploads.attach(m[1], req.headers["x-order-token"], m[2], raw, req.headers["content-type"])
+    })],
     ["POST", /^\/api\/orders\/lookup$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({
       ok: true,
       order: await svc.lookupOrder(body?.code, body?.email)
@@ -282,8 +298,9 @@ export function createApp(opts = {}) {
         // Pre-body checks: enforce Content-Type and rate limit BEFORE buffering body.
         if (optsRoute.jsonOnly) requireJsonContentType(req);
         if (optsRoute.limiter) optsRoute.limiter(clientIp(req));
-        const raw = method === "POST" ? await readBody(req) : Buffer.alloc(0);
-        const body = method === "POST" ? parse(raw) : {};
+        if (optsRoute.rawBody && Number(req.headers["content-length"]) > optsRoute.rawBody) throw new HttpError(413, "File too large (5 MB maximum).", "file_too_large");
+        const raw = method === "POST" ? await readBody(req, optsRoute.rawBody) : Buffer.alloc(0);
+        const body = method === "POST" && !optsRoute.rawBody ? parse(raw) : {};
         const user = optsRoute.auth ? await svc.userFromSession(bearer(req)) : null;
         return json(res, 200, await handler({ req, url, m, raw, body, user }));
       }

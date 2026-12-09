@@ -30,6 +30,8 @@ Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recor
 | GET | `/api/slots` | Remaining promo slots |
 | POST | `/api/orders` | `{kind:"merch"\|"registration", paymentMethod:"vietqr"\|"card", customer, items\|registration}` |
 | GET | `/api/orders/:code?email=` | Guest lookup + live polling status + check-in QR once `PAID` |
+| POST | `/api/orders/:code/files/:kind` | Upload `id_photo` or `payment_proof`. Raw body, `Content-Type` = the file's type, `X-Order-Token` = the order's poll token. 5 MB max, jpeg/png/webp (PDF too for `payment_proof`), checked by magic bytes |
+| GET | `/api/admin/orders/:code/files` | Admin only (`ADMIN_TOKEN`): file list with 5-minute signed links |
 | POST | `/api/auth/request`, `/api/auth/verify` | Passwordless sign-in |
 | GET | `/api/me` | `Authorization: Bearer <session>` |
 | POST | `/api/payments/webhook/payos` | payOS HMAC-SHA256 webhook |
@@ -54,3 +56,5 @@ Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recor
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | — | Required for live international Card + Stripe Link |
 | `STRIPE_CURRENCY` | `usd` | `usd` or `vnd` |
 | `USD_VND_RATE` | `25000` | VND-to-USD conversion rate when `STRIPE_CURRENCY=usd` |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | — | Cloudflare R2 storage for uploads; all four or none. With none set, non-production uses an in-memory fake (files lost on restart) and production answers 503 on upload routes. The bucket stays private: only admins get signed links (max 15 min) |
+| `UPLOAD_RATE_LIMIT` | `30` | Uploads per IP per 10 minutes |

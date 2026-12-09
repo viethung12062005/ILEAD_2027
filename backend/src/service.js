@@ -871,5 +871,5 @@ export function createService({
     return Object.fromEntries((await db.query("SELECT deal_id, total - sold AS slots_left FROM deal_slots")).rows.map((r) => [r.deal_id, r.slots_left]));
   }
 
-  return { createOrder, lookupOrder, pollOrderStatus, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual };
+  return { createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual };
 }

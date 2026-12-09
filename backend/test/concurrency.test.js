@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
-import { runMigrations, createDb } from "../src/db.js";
+import fs from "node:fs/promises";
+import { runMigrations, createDb, MIGRATIONS_DIR } from "../src/db.js";
 import { openDbForTest, makeDbForTest, closeTestDbs, TEST_DATABASE_URL } from "./helpers.js";
 
 const N = 20;
@@ -68,7 +69,8 @@ test("migrations: two processes starting on an empty schema apply each file exac
   const p2 = createDb({ connectionString: TEST_DATABASE_URL, schema: fresh.schema });
   try {
     const [r1, r2] = await Promise.all([p1.migrate(), p2.migrate()]);
-    assert.equal(r1.length + r2.length, 1); // one applied 001_init.sql, the other found it done
+    const files = (await fs.readdir(MIGRATIONS_DIR)).filter((f) => /^\d+_.+\.sql$/.test(f));
+    assert.equal(r1.length + r2.length, files.length); // each file applied once in total: the other process found it done
   } finally { await p1.close(); await p2.close(); }
 });
 
