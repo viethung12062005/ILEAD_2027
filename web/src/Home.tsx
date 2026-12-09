@@ -8,8 +8,8 @@ export function Home() {
       <section className="scene hero">
         <div className="rays" aria-hidden="true" />
         <Art name="sun" className="hero-sun" style={{ left: '50%', top: '30%', width: 'min(30vw, 420px)' }} speed={-0.25} />
-        <Art name="clouds" className="cloud" style={{ left: 0, top: '12%', width: 'clamp(320px, 48vw, 760px)' }} />
-        <Art name="clouds" className="cloud slow" style={{ left: 0, top: '46%', width: 'clamp(260px, 38vw, 600px)' }} flip />
+        <Art name="cloud-a" className="cloud" style={{ left: 0, top: '12%', width: 'clamp(320px, 48vw, 760px)' }} />
+        <Art name="cloud-b" className="cloud slow" style={{ left: 0, top: '46%', width: 'clamp(260px, 38vw, 600px)' }} flip />
         <Art name="mist" style={{ left: '-6%', top: '20%', width: '40vw' }} speed={-0.1} />
         <Art name="mist" style={{ right: '-8%', top: '44%', width: '34vw' }} speed={-0.06} flip />
         <Art name="karst-a" style={{ left: '-2%', top: '48%', width: '13vw' }} speed={-0.12} />
@@ -68,13 +68,18 @@ export function Home() {
           </>
         }
       >
-        <div className="split reverse">
-          <div className="reveal">
+        <div className="viet">
+          <div className="viet-copy reveal">
             <p className="eyebrow">Vietnam</p>
             <h2>Meet the country before our paths meet</h2>
             <p>Mountains, rivers, old streets and the weeks before Tet, when the whole country gets ready to come home.</p>
           </div>
-          <Photo name="hk" alt="Turtle Tower on Hoan Kiem Lake in Hanoi" tilt={-2.5} className="large" />
+          <div className="viet-frame">
+            <img className="viet-cloud vc-a drift" src={asset('art/cloud-c.webp')} alt="" aria-hidden="true" />
+            <img className="viet-cloud vc-b drift slow" src={asset('art/cloud-f.webp')} alt="" aria-hidden="true" />
+            <img className="viet-cloud vc-c drift" src={asset('art/cloud-e.webp')} alt="" aria-hidden="true" />
+            <Photo name="hk" alt="Turtle Tower on Hoan Kiem Lake in Hanoi" tilt={0} className="arch" />
+          </div>
         </div>
         <Rail title="Places along the road" places={VIETNAM} />
       </Scene>
