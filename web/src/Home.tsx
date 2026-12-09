@@ -100,7 +100,6 @@ export function Home() {
         <div className="center reveal">
           <p className="eyebrow">Join us</p>
           <h2>The road ahead is ours to build</h2>
-          <p>International delegates: USD 230, paid by VISA. Fees for delegates from Vietnam follow the registration rounds.</p>
           <div className="actions">
             <a className="btn-primary" href="#/register">
               Register
