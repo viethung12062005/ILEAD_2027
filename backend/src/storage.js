@@ -22,8 +22,13 @@ export function createR2Storage({ accountId, accessKeyId, secretAccessKey, bucke
     async delete(key) {
       await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     },
-    signedGetUrl(key, ttlSeconds = 300) {
-      return getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: clampTtl(ttlSeconds) });
+    /* downloadName (optional) becomes the file name the browser saves under, through Content-Disposition on the signed response. */
+    signedGetUrl(key, ttlSeconds = 300, downloadName = null) {
+      const cmd = new GetObjectCommand({
+        Bucket: bucket, Key: key,
+        ...(downloadName ? { ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}` } : {})
+      });
+      return getSignedUrl(s3, cmd, { expiresIn: clampTtl(ttlSeconds) });
     }
   };
 }
@@ -36,7 +41,7 @@ export function createMemoryStorage({ now = () => Date.now() } = {}) {
     objects,
     async put(key, body, contentType) { objects.set(key, { body: Buffer.from(body), contentType }); },
     async delete(key) { objects.delete(key); },
-    async signedGetUrl(key, ttlSeconds = 300) {
+    async signedGetUrl(key, ttlSeconds = 300, _downloadName = null) {
       if (!objects.has(key)) throw new Error("No such object.");
       return `memory://uploads/${key}?expires=${now() + clampTtl(ttlSeconds) * 1000}`;
     }

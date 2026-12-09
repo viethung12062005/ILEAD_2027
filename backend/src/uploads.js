@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import { ts } from "./db.js";
 import { HttpError } from "./service.js";
 
-export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_FILE_BYTES = 5 * 1024 * 1024; // payment proof and the older ID photo kind
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // largest per-kind limit (ID card photos); the route reads at most this much
 export const MAX_FILES_PER_KIND = 3;
 export const SIGNED_URL_TTL = 300; // seconds
 
@@ -14,7 +15,19 @@ const SIGNATURES = [
   { type: "application/pdf", ext: "pdf", test: (b) => b.length > 5 && b.toString("latin1", 0, 5) === "%PDF-" }
 ];
 const IMAGES = ["image/jpeg", "image/png", "image/webp"];
-export const KINDS = { id_photo: IMAGES, payment_proof: [...IMAGES, "application/pdf"] };
+export const KINDS = {
+  id_photo: IMAGES,
+  payment_proof: [...IMAGES, "application/pdf"],
+  /* National ID card, front and back (design/REGISTRATION.md): JPG, PNG or PDF, up to 5 files of 10 MB each per side. */
+  id_front: ["image/jpeg", "image/png", "application/pdf"],
+  id_back: ["image/jpeg", "image/png", "application/pdf"]
+};
+export const LIMITS = {
+  id_photo: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
+  payment_proof: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
+  id_front: { maxBytes: 10 * 1024 * 1024, maxFiles: 5 },
+  id_back: { maxBytes: 10 * 1024 * 1024, maxFiles: 5 }
+};
 
 export function detectType(buf) {
   return SIGNATURES.find((s) => s.test(buf)) || null;
@@ -29,14 +42,15 @@ export function createUploads({ db, storage, svc, now }) {
     if (!Object.hasOwn(KINDS, kind)) throw new HttpError(400, "Unknown file kind.", "bad_request");
     const order = await svc.orderByPollToken(code, pollToken);
     if (!buf.length) throw new HttpError(400, "The file is empty.", "empty_file");
-    if (buf.length > MAX_FILE_BYTES) throw new HttpError(413, "File too large (5 MB maximum).", "file_too_large");
+    const lim = LIMITS[kind];
+    if (buf.length > lim.maxBytes) throw new HttpError(413, `File too large (${lim.maxBytes / 1048576} MB maximum).`, "file_too_large");
     const found = detectType(buf);
     if (!found || !KINDS[kind].includes(found.type)) throw new HttpError(415, "Unsupported file type.", "unsupported_media_type");
     if (String(declaredType || "").split(";")[0].trim().toLowerCase() !== found.type) {
       throw new HttpError(415, "File content does not match its Content-Type.", "type_mismatch");
     }
     const n = (await db.query("SELECT count(*)::int AS n FROM order_files WHERE order_code=$1 AND kind=$2", [order.code, kind])).rows[0].n;
-    if (n >= MAX_FILES_PER_KIND) throw new HttpError(409, "Too many files for this order.", "too_many_files");
+    if (n >= lim.maxFiles) throw new HttpError(409, "Too many files for this order.", "too_many_files");
     const id = crypto.randomBytes(12).toString("hex");
     const key = `uploads/${crypto.randomBytes(24).toString("hex")}.${found.ext}`; // random: no user-supplied name ever reaches the key
     await store.put(key, buf, found.type);
@@ -58,10 +72,24 @@ export function createUploads({ db, storage, svc, now }) {
     const c = String(code || "").toUpperCase();
     if (!(await db.query("SELECT 1 FROM orders WHERE code=$1", [c])).rows.length) throw new HttpError(404, "Order not found.", "not_found");
     const rows = (await db.query("SELECT id, kind, object_key, content_type, size_bytes FROM order_files WHERE order_code=$1 ORDER BY created_at, id", [c])).rows;
-    return Promise.all(rows.map(async (r) => ({
-      id: r.id, kind: r.kind, contentType: r.content_type, size: r.size_bytes,
-      url: await store.signedGetUrl(r.object_key, SIGNED_URL_TTL), expiresInSeconds: SIGNED_URL_TTL
-    })));
+    const reg = (await db.query("SELECT o.name, r.data_json FROM orders o LEFT JOIN registrations r ON r.order_code=o.code WHERE o.code=$1", [c])).rows[0];
+    const data = reg?.data_json ? JSON.parse(reg.data_json) : {};
+    const who = [data.full_name || reg?.name, data.entity || data.nation].filter(Boolean).join(" - ");
+    const seen = {};
+    return Promise.all(rows.map(async (r) => {
+      /* Download name by the rule "[full name] - [LC/OE] - Front/Back" (a counter when a side has several files). Built from stored data, never from the upload. */
+      let downloadName = null;
+      if (r.kind === "id_front" || r.kind === "id_back") {
+        const side = r.kind === "id_front" ? "Front" : "Back";
+        const i = (seen[r.kind] = (seen[r.kind] || 0) + 1);
+        const ext = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" }[r.content_type] || "bin";
+        downloadName = `${[who, side].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim()}${i > 1 ? ` (${i})` : ""}.${ext}`;
+      }
+      return {
+        id: r.id, kind: r.kind, contentType: r.content_type, size: r.size_bytes, downloadName,
+        url: await store.signedGetUrl(r.object_key, SIGNED_URL_TTL, downloadName), expiresInSeconds: SIGNED_URL_TTL
+      };
+    }));
   }
 
   return { attach, listForAdmin };

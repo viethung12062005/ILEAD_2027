@@ -135,3 +135,17 @@ Suggestions only (the OC can type any amount). Values are in `site-config.js` (`
 | `USD_VND_RATE` | `25000` | VND-to-USD conversion rate when `STRIPE_CURRENCY=usd` |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | — | Cloudflare R2 storage for uploads; all four or none. With none set, non-production uses an in-memory fake (files lost on restart) and production answers 503 on upload routes. The bucket stays private: only admins get signed links (max 15 min) |
 | `UPLOAD_RATE_LIMIT` | `30` | Uploads per IP per 10 minutes |
+
+## Registration form (v2)
+
+The website sends `registration.form = "v2"` with `POST /api/orders` (`kind: "registration"`). Without `form` the older minimal payload is still accepted.
+
+- `GET /api/registration/config` (public): option lists (functions, roles, expected roles, genders, rooms, T-shirt sizes, LCs/OEs, south LCs), packages, halves, hold days, upload limits and round status. Prices here are for display only; every order is priced again on the server.
+- Required with v2: `date_of_birth`, `gender` (+ `gender_other` for "Other"), `phone`, `id_number`, `social_link`, `function`, `role`, `expected_role`, `tshirt_size` (when the package has a T-shirt), `entity` (Vietnam) or `nation` (IDG), `why_attend`, `contribution`, `agenda_expectation`, `tribe_expectation`, `food_preference`, `medical` ("N/A" if none), `room_arrangement`, `emergency_contact`, `night_expectation`, `consent: true`, `ack_english: true`. Optional: `night_suggestion`, `message`. Text answers are trimmed to 2000 characters. The server stamps `consent_at`.
+- Errors: 400 `validation_failed` with `fields: { field: message }`; 409 `duplicate_email` / `duplicate_id_number` (case-insensitive, ignoring spaces, dots and dashes in the ID; cancelled or expired orders free them); a non-empty `website` field (honeypot) is refused with 400. Order creation is rate limited per IP.
+- Region: the package id must match the LC (`full` for north, `full-south` for Danang, HCMC, FHCMC, HCME, HCMS, Cantho), otherwise `fields.package`.
+- `GET /api/orders/:code/payment` and `GET /api/orders/:code/registration` (header `X-Order-Token`): the payment block of an unpaid bank order and the owner's own answers.
+- `GET /api/admin/orders/:code/registration` (admin): the answers, read-only. Answers are never logged.
+- `GET /api/admin/orders/export.csv?stage=all|<stage>[&full=1]` (admin): CSV (UTF-8 with BOM), cells that start with `= + - @` are prefixed with `'`. ID number, date of birth, emergency contact and medical notes only with `full=1`.
+- Files `POST /api/orders/:code/files/:kind`: `id_front` and `id_back` (JPG, PNG, PDF; 10 MB each; 5 files per kind), `payment_proof` and `id_photo` (5 MB, 3 files). Admin downloads of `id_front`/`id_back` are named `<full name> - <LC/OE or nation> - Front|Back`.
+- Migration `007_id_card_files.sql` widens the `order_files.kind` check. No new environment variables.

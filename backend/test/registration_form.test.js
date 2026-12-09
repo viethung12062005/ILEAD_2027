@@ -1,0 +1,208 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createApp } from "../src/server.js";
+import { createMailer } from "../src/mail.js";
+import { createMemoryStorage } from "../src/storage.js";
+import { SITE } from "../src/catalog.js";
+import { openDbForTest, closeTestDbs } from "./helpers.js";
+
+/* Registration form v2: required fields, option lists, duplicates, consent timestamp, honeypot, ID card photos, owner/admin reads, CSV export. */
+SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
+const NOW = Date.parse("2026-12-17T10:00:00+07:00");
+const ADMIN = "admin-token-for-tests";
+const AUTH = { Authorization: `Bearer ${ADMIN}` };
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 2)]);
+const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(64, 4)]);
+const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP"), Buffer.alloc(32, 3)]);
+let app, base, storage, n = 0;
+
+before(async () => {
+  storage = createMemoryStorage();
+  app = createApp({
+    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", PAYMENT_MODE: "manual", BANK_ACCOUNT_NO: "0000000000", BANK_ACCOUNT_NAME: "TEST ACCOUNT",
+      ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000", ADMIN_RATE_LIMIT: "1000", UPLOAD_RATE_LIMIT: "1000" },
+    db: await openDbForTest(), mailer: createMailer(), now: () => NOW, roundsNow: () => NOW, storage
+  });
+  await new Promise((r) => app.server.listen(0, r));
+  base = `http://127.0.0.1:${app.server.address().port}`;
+});
+after(async () => { app.server.close(); await closeTestDbs(); });
+
+const call = async (method, path, body, headers = {}) => {
+  const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text();
+  let j = null; try { j = JSON.parse(text); } catch { /* csv */ }
+  return { status: r.status, json: j, text, headers: r.headers };
+};
+const upload = async (code, token, kind, buf, type) => {
+  const r = await fetch(`${base}/api/orders/${code}/files/${kind}`, { method: "POST", headers: { "Content-Type": type, "X-Order-Token": token }, body: buf });
+  return { status: r.status, json: await r.json() };
+};
+
+const answers = (over = {}) => ({
+  form: "v2", package: "full", entity: "Hanoi", date_of_birth: "2003-05-17", gender: "Female", id_number: `0010${String(++n).padStart(8, "0")}`,
+  social_link: "https://facebook.com/someone", function: "iGV", role: "Team Member", expected_role: "Team Leader", tshirt_size: "M",
+  why_attend: "To learn.", contribution: "Plan for the next term.", agenda_expectation: "Good sessions.", tribe_expectation: "Meet people.",
+  food_preference: "None", medical: "N/A", room_arrangement: "No preference", emergency_contact: "A Parent - 0900000000 - Mother",
+  night_expectation: "Fun.", consent: true, ack_english: true, ...over
+});
+const place = (reg = {}, cust = {}, extra = {}) => call("POST", "/api/orders", {
+  kind: "registration", customer: { name: `Form Person ${n + 1}`, email: `form${n + 1}@example.org`, phone: "0900000000", ...cust }, registration: answers(reg), ...extra
+});
+
+test("public config serves the option lists, packages and rounds", async () => {
+  const r = await call("GET", "/api/registration/config");
+  assert.equal(r.status, 200);
+  assert.ok(r.json.form.functions.includes("LC/OE President"));
+  assert.ok(r.json.form.expectedRoles.includes("Outgoing member"));
+  assert.equal(r.json.form.expectedTerm, "Summer 26.27");
+  assert.deepEqual(r.json.form.rooms.length, 3);
+  assert.ok(r.json.form.tshirtSizes.includes("3XL"));
+  assert.ok(r.json.packages.some((p) => p.id === "full-south"));
+  assert.ok(Array.isArray(r.json.rounds) && r.json.uploads.idPhoto.maxFiles === 5);
+});
+
+test("a complete form is accepted, stored, and the consent is time-stamped by the server", async () => {
+  const r = await place();
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const mine = await call("GET", `/api/orders/${r.json.order.code}/registration`, null, { "X-Order-Token": r.json.pollToken });
+  assert.equal(mine.status, 200);
+  const d = mine.json.registration;
+  assert.equal(d.consent, true);
+  assert.equal(d.consent_at, new Date(NOW).toISOString());
+  assert.equal(d.function, "iGV");
+  assert.equal(d.medical, "N/A");
+  assert.equal(d.room_arrangement, "No preference");
+  const other = await call("GET", `/api/orders/${r.json.order.code}/registration`, null, { "X-Order-Token": "0".repeat(64) });
+  assert.equal(other.status, 404);
+});
+
+test("required fields are reported by name and nothing is created", async () => {
+  const r = await place({ medical: "", night_expectation: " ", id_number: "", consent: false, ack_english: false, gender: "Other", function: "Boss", expected_role: "King", room_arrangement: "x", social_link: "nope", date_of_birth: "1850-01-01" });
+  assert.equal(r.status, 400);
+  assert.equal(r.json.code, "validation_failed");
+  for (const k of ["medical", "night_expectation", "id_number", "consent", "ack_english", "gender_other", "function", "expected_role", "room_arrangement", "social_link", "date_of_birth"]) {
+    assert.ok(r.json.fields[k], `field ${k}`);
+  }
+  assert.ok(!JSON.stringify(r.json).includes("0010")); // no personal data echoed back
+});
+
+test("optional answers may be empty; long text is trimmed to the limit", async () => {
+  const r = await place({ organizing_expectation: "", night_suggestion: "", message: "", why_attend: "  " + "x".repeat(2500) + "  " });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const d = (await call("GET", `/api/admin/orders/${r.json.order.code}/registration`, null, AUTH)).json.registration;
+  assert.equal(d.why_attend.length, 2000);
+});
+
+test("package must match the region of the LC; IDG needs a nation", async () => {
+  const south = await place({ entity: "Danang", package: "full" });
+  assert.equal(south.status, 400);
+  assert.ok(south.json.fields.package);
+  assert.equal((await place({ entity: "Danang", package: "full-south" })).status, 200);
+  const idg = await place({ package: "idg", nation: "", entity: "", tshirt_size: undefined }, {}, { paymentMethod: "bank" });
+  assert.equal(idg.status, 400);
+  assert.ok(idg.json.fields.nation);
+  const ok = await place({ package: "idg", nation: "Laos", entity: "", tshirt_size: undefined }, {}, { paymentMethod: "bank" });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+});
+
+test("duplicates: same e-mail or ID number, ignoring case and spacing, among live orders only", async () => {
+  const a = await place({ id_number: "AB 123-456" }, { email: "Dup.One@example.org" });
+  assert.equal(a.status, 200, JSON.stringify(a.json));
+  const sameMail = await place({}, { email: "dup.one@EXAMPLE.org" });
+  assert.equal(sameMail.status, 409);
+  assert.equal(sameMail.json.code, "duplicate_email");
+  const sameId = await place({ id_number: "ab123456" }, { email: "dup.two@example.org" });
+  assert.equal(sameId.status, 409);
+  assert.equal(sameId.json.code, "duplicate_id_number");
+  assert.ok(!JSON.stringify(sameId.json).toLowerCase().includes("ab123456"));
+  // after the first order is cancelled the e-mail and the ID are free again
+  assert.equal((await call("POST", `/api/orders/${a.json.order.code}/cancel`, null, { "X-Order-Token": a.json.pollToken })).status, 200);
+  assert.equal((await place({ id_number: "ab123456" }, { email: "dup.two@example.org" })).status, 200);
+});
+
+test("duplicate check is atomic under parallel submissions", async () => {
+  const idn = "PAR0000111";
+  const res = await Promise.all([1, 2, 3, 4].map((i) => place({ id_number: idn }, { email: `par${i}@example.org` })));
+  assert.equal(res.filter((x) => x.status === 200).length, 1);
+  assert.equal(res.filter((x) => x.json.code === "duplicate_id_number").length, 3);
+});
+
+test("honeypot: a filled hidden field is refused", async () => {
+  const r = await place({}, {}, { website: "http://spam.example" });
+  assert.equal(r.status, 400);
+  assert.equal((await place({}, {}, { website: "" })).status, 200);
+});
+
+test("the old minimal payload (no form marker) still works", async () => {
+  const r = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Legacy", email: "legacy-form@example.org" }, registration: { package: "full", entity: "Hanoi", role: "Member" } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+});
+
+test("ID card photos: front and back, up to 5 files, 10 MB, JPG/PNG/PDF; admin gets the rename rule", async () => {
+  const o = await place({ entity: "NEU" }, { name: "Phan Trung Hieu", email: "idphotos@example.org" });
+  const { code } = o.json.order, token = o.json.pollToken;
+  assert.equal((await upload(code, token, "id_front", JPEG, "image/jpeg")).status, 200);
+  assert.equal((await upload(code, token, "id_back", PDF, "application/pdf")).status, 200);
+  assert.equal((await upload(code, token, "id_back", PNG, "image/png")).status, 200);
+  assert.equal((await upload(code, token, "id_front", WEBP, "image/webp")).status, 415);
+  assert.equal((await upload(code, token, "id_front", PNG, "image/jpeg")).json.code, "type_mismatch");
+  for (let i = 0; i < 4; i++) assert.equal((await upload(code, token, "id_front", JPEG, "image/jpeg")).status, 200);
+  assert.equal((await upload(code, token, "id_front", JPEG, "image/jpeg")).json.code, "too_many_files");
+  // 10 MB is allowed for ID photos, one byte more is not
+  const exact = Buffer.concat([JPEG, Buffer.alloc(10 * 1024 * 1024 - JPEG.length)]);
+  assert.equal((await upload(code, token, "id_back", exact, "image/jpeg")).status, 200);
+  assert.equal((await upload(code, token, "id_back", Buffer.concat([exact, Buffer.from([1])]), "image/jpeg")).status, 413);
+  assert.equal((await upload(code, "0".repeat(64), "id_back", JPEG, "image/jpeg")).status, 404);
+  const list = await call("GET", `/api/admin/orders/${code}/files`, null, AUTH);
+  assert.equal(list.status, 200);
+  const names = list.json.files.map((f) => f.downloadName).filter(Boolean);
+  assert.equal(new Set(names).size, names.length); // a counter keeps same-side names apart
+  assert.ok(names.some((x) => x === "Phan Trung Hieu - NEU - Front.jpg"));
+  const backs = names.filter((x) => x.startsWith("Phan Trung Hieu - NEU - Back"));
+  assert.equal(backs.length, 3);
+  assert.ok(backs.some((x) => /^Phan Trung Hieu - NEU - Back\.(pdf|png|jpg)$/.test(x)));
+  assert.ok(backs.some((x) => /^Phan Trung Hieu - NEU - Back \(2\)\./.test(x)));
+  assert.equal((await call("GET", `/api/admin/orders/${code}/files`)).status, 401);
+});
+
+test("payment details can be read again with the poll token", async () => {
+  const o = await place();
+  const p = await call("GET", `/api/orders/${o.json.order.code}/payment`, null, { "X-Order-Token": o.json.pollToken });
+  assert.equal(p.status, 200);
+  assert.equal(p.json.payment.amount, o.json.payment.amount);
+  assert.equal(p.json.payment.transferContent, o.json.payment.transferContent);
+  assert.equal((await call("GET", `/api/orders/${o.json.order.code}/payment`, null, { "X-Order-Token": "1".repeat(64) })).status, 404);
+});
+
+test("admin answers need the admin token", async () => {
+  const o = await place();
+  assert.equal((await call("GET", `/api/admin/orders/${o.json.order.code}/registration`)).status, 401);
+  const r = await call("GET", `/api/admin/orders/${o.json.order.code}/registration`, null, AUTH);
+  assert.equal(r.json.registration.why_attend, "To learn.");
+  assert.equal((await call("GET", "/api/admin/orders/ILDNOPE0000/registration", null, AUTH)).status, 404);
+});
+
+test("CSV export: admin only, injection-safe, sensitive columns only with full=1", async () => {
+  const o = await place({ id_number: "CSVID777777", medical: "Asthma", food_preference: "=HYPERLINK(\"x\")", entity: "Hanoi" }, { name: "@Sum, Test", email: "csv.person@example.org" });
+  assert.equal(o.status, 200, JSON.stringify(o.json));
+  assert.equal((await call("GET", "/api/admin/orders/export.csv")).status, 401);
+  const r = await call("GET", "/api/admin/orders/export.csv", null, AUTH);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("content-type"), /^text\/csv/);
+  assert.match(r.headers.get("content-disposition"), /attachment/);
+  const head = r.text.replace(/^﻿/, "").split("\r\n")[0];
+  assert.ok(head.startsWith("order_code,stage,"));
+  assert.ok(!head.includes("id_number") && !head.includes("medical"));
+  assert.ok(!r.text.includes("CSVID777777") && !r.text.includes("Asthma"));
+  assert.ok(r.text.includes(`"'@Sum, Test"`) || r.text.includes("'@Sum, Test"));
+  assert.ok(r.text.includes(`"'=HYPERLINK(""x"")"`));
+  assert.ok(!/(^|,)=HYPERLINK/m.test(r.text));
+  const full = await call("GET", "/api/admin/orders/export.csv?full=1", null, AUTH);
+  assert.ok(full.text.includes("CSVID777777") && full.text.includes("Asthma"));
+  assert.ok(full.text.split("\r\n")[0].includes("id_number"));
+  const filtered = await call("GET", "/api/admin/orders/export.csv?stage=paid", null, AUTH);
+  assert.ok(!filtered.text.includes(o.json.order.code));
+  assert.equal((await call("GET", "/api/admin/orders/export.csv?stage=nope", null, AUTH)).status, 400);
+});

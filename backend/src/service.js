@@ -11,7 +11,7 @@ import {
 } from "./payments.js";
 
 export class HttpError extends Error {
-  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
+  constructor(status, message, code, fields) { super(message); this.status = status; this.code = code; if (fields) this.fields = fields; }
 }
 const bad = (m) => new HttpError(400, m, "bad_request");
 
@@ -26,8 +26,50 @@ const REG_FIELDS = [
   "consent", "full_name", "date_of_birth", "gender", "phone", "email", "social_link",
   "entity", "role", "tshirt_size", "package", "why_attend", "contribution",
   "food_preference", "arrival", "departure", "vat_invoice", "vat_information", "message",
-  "half", "voucher_code", "group_code", "nation"
+  "half", "voucher_code", "group_code", "nation",
+  /* Registration form v2 (design/REGISTRATION.md) */
+  "form", "ack_english", "gender_other", "id_number", "function", "expected_role", "agenda_expectation", "tribe_expectation",
+  "organizing_expectation", "medical", "room_arrangement", "emergency_contact", "night_expectation", "night_suggestion"
 ];
+
+/* Full registration form (form: "v2", sent by the website): required fields, option lists from SITE.registrationForm.
+   The older minimal payload (no "form") is still accepted, so integrations and tests that predate the form keep working. */
+const FORM = SITE.registrationForm || {};
+const expectedRoleList = () => [...(FORM.roles || []), ...(FORM.expectedRoleExtra || [])];
+const normId = (v) => String(v || "").replace(/[\s.-]/g, "").toLowerCase();
+const isSouthEntity = (e) => (FORM.southEntities || []).some((x) => x.toLowerCase() === String(e || "").trim().toLowerCase());
+function validateRegistrationForm(d, pkg, customer) {
+  const f = {};
+  const req = (k, label) => { if (!String(d[k] ?? "").trim()) f[k] = `${label} is required.`; };
+  const oneOf = (k, list, label) => { if (!d[k]) f[k] = `${label} is required.`; else if (!list.includes(d[k])) f[k] = `Choose a valid ${label.toLowerCase()}.`; };
+  if (!String(customer.name || "").trim()) f.full_name = "Full name is required.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date_of_birth || "")) f.date_of_birth = "Enter your date of birth.";
+  else {
+    const t = Date.parse(d.date_of_birth + "T00:00:00Z"), y = new Date().getUTCFullYear();
+    const yr = new Date(t).getUTCFullYear();
+    if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== d.date_of_birth || yr < y - 100 || yr > y - 14) f.date_of_birth = "Enter a valid date of birth.";
+  }
+  oneOf("gender", FORM.genders || [], "Gender");
+  if (d.gender === "Other") req("gender_other", "Please describe your gender");
+  if (!/^\+?[0-9 ().-]{7,20}$/.test(String(customer.phone || d.phone || ""))) f.phone = "Enter a valid phone number.";
+  if (!/^[A-Za-z0-9][A-Za-z0-9 .-]{3,29}$/.test(String(d.id_number || ""))) f.id_number = "Enter your national ID number (4 to 30 letters or digits).";
+  if (!/^https?:\/\/[^\s]{4,}$/i.test(String(d.social_link || ""))) f.social_link = "Enter the link to your Facebook profile (starting with https://).";
+  oneOf("function", FORM.functions || [], "Function");
+  oneOf("role", FORM.roles || [], "Role");
+  oneOf("expected_role", expectedRoleList(), "Expected role");
+  if (pkg.tshirt) oneOf("tshirt_size", FORM.tshirtSizes || [], "T-shirt size");
+  if (pkg.delegateType === "idg") req("nation", "Nation");
+  else oneOf("entity", SITE.entities || [], "LC / OE");
+  for (const [k, l] of [["why_attend", "This answer"], ["contribution", "This answer"], ["agenda_expectation", "This answer"], ["tribe_expectation", "This answer"],
+    ["food_preference", "Food preference"], ["medical", "Medical conditions (write N/A if none)"], ["night_expectation", "This answer"], ["emergency_contact", "Emergency contact"]]) req(k, l);
+  oneOf("room_arrangement", FORM.rooms || [], "Room arrangement");
+  if (d.consent !== true) f.consent = "You need to accept the consent notice.";
+  if (d.ack_english !== true) f.ack_english = "Please confirm that you filled in the form in English.";
+  if (pkg.delegateType !== "idg" && (pkg.region === "north" || pkg.region === "south") && d.entity && (pkg.region === "south") !== isSouthEntity(d.entity) && d.entity !== "International entity") {
+    f.package = "This package does not match the region of your LC. Choose the package for your region.";
+  }
+  if (Object.keys(f).length) throw new HttpError(400, "Please correct the highlighted fields.", "validation_failed", f);
+}
 
 function sanitizeRegistration(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("Invalid registration payload.");
@@ -549,9 +591,22 @@ export function createService({
     if (!name) throw bad("Name is required.");
     if (!["merch", "registration"].includes(kind)) throw bad("Unknown order kind.");
     if (kind === "registration" && !SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
+    /* Honeypot: a hidden field that people never fill in. Bots that do get the same plain refusal as any bad request. */
+    if (typeof body?.website === "string" && body.website.trim()) throw bad("Invalid request.");
 
     await expireStale();
     const cleanReg = kind === "registration" ? sanitizeRegistration(body.registration) : null;
+    const fullForm = Boolean(cleanReg && cleanReg.form === "v2");
+    if (cleanReg) delete cleanReg.form;
+    if (fullForm) {
+      const p0 = packageById(cleanReg.package);
+      if (p0) validateRegistrationForm(cleanReg, p0, { name, phone: c.phone });
+      cleanReg.form = "v2";
+      cleanReg.consent_at = new Date(now()).toISOString();
+      cleanReg.full_name = name;
+      cleanReg.email = email;
+      if (c.phone) cleanReg.phone = String(c.phone).trim().slice(0, 30);
+    }
     /* Vouchers never stack: an order carries at most one code. A second, different code (top-level voucherCode next to
        registration.voucher_code, or several codes in one field) is refused, never summed. */
     if (cleanReg) {
@@ -563,7 +618,7 @@ export function createService({
     }
     const { amount, lines, pkg, voucher } = kind === "merch" ? priceMerch(body.items) : await priceRegistration(cleanReg);
     const transfer = pkg
-      ? buildTransferContent({ pkg, voucherCode: voucher?.code, name, lc: cleanReg.entity, fn: cleanReg.role, nation: cleanReg.nation })
+      ? buildTransferContent({ pkg, voucherCode: voucher?.code, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation })
       : null;
 
     let provider, providerCurrency, providerAmount, initProviderRef = null;
@@ -626,6 +681,20 @@ export function createService({
       /* The old SQLite writer lock made these read-then-write checks safe. Here they are serialised per e-mail (pending-order
          limits) and, for policy transfer content, across all orders. Always taken in this order, so no deadlock.
          The slot claims themselves do not rely on these locks: each is one conditional UPDATE. */
+      if (fullForm && !pkg.standalone) {
+        /* Duplicate registrations (same e-mail or same national ID number, ignoring case, spaces, dots and dashes) among live orders.
+           Locks are taken in sorted order; the messages never repeat the data. */
+        const idKey = normId(cleanReg.id_number);
+        for (const k of [`ilead:reg-email:${email}`, `ilead:reg-id:${idKey}`].sort()) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [k]);
+        const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW')";
+        if (await one(q, `SELECT 1 FROM orders o WHERE ${live} AND lower(o.email)=$1 LIMIT 1`, [email])) {
+          throw new HttpError(409, "A registration with this e-mail already exists.", "duplicate_email");
+        }
+        if (await one(q, `SELECT 1 FROM registrations r JOIN orders o ON o.code=r.order_code WHERE ${live}
+             AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [idKey])) {
+          throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
+        }
+      }
       if (hasDeal || voucher) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:order-email:${email}`]);
       if (transfer) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:transfer-content"]);
       if (pkg?.groupSize && cleanReg.group_code) {
@@ -731,6 +800,83 @@ export function createService({
       console.error("[mail_error]", mailErr?.message || mailErr);
     }
     return { order: publicOrder(updated), payment: pay, pollToken };
+  }
+
+  /* ---------- registration form: public config, owner and admin reads, export ---------- */
+  /* Option lists, packages and rounds for the website. Prices are for display only; every order is priced again on the server. */
+  function registrationConfig() {
+    const rf = SITE.registrationForm || {};
+    return {
+      form: {
+        functions: rf.functions || [], roles: rf.roles || [], expectedRoles: expectedRoleList(), expectedTerm: rf.expectedTerm || "",
+        genders: rf.genders || [], rooms: rf.rooms || [], tshirtSizes: rf.tshirtSizes || [], entities: SITE.entities || [],
+        southEntities: rf.southEntities || [], maxTextLength: rf.maxTextLength || 2000
+      },
+      packages: SITE.packages.map((p) => ({
+        id: p.id, base: p.base, name: p.name, region: p.region, price: p.price, currency: p.currency, note: p.note, needsVoucher: p.needsVoucher,
+        halfChoice: p.halfChoice, groupSize: p.groupSize, tshirt: p.tshirt, standalone: p.standalone, delegateType: p.delegateType, rounds: p.rounds
+      })),
+      halves: SITE.halves.map((h) => ({ id: h.id, name: h.name, dates: h.dates })),
+      hold: { idgDays: Number(SITE.idg.bankHoldDays) || 7, domesticDays: Number(SITE.idg.bankHoldDays) || 7 },
+      uploads: { idPhoto: { kinds: ["id_front", "id_back"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
+        paymentProof: { maxBytes: 5 * 1024 * 1024, types: ["image/jpeg", "image/png", "image/webp", "application/pdf"] } },
+      ...roundsStatus()
+    };
+  }
+
+  /* Payment block of a still unpaid order, rebuilt for the owner (poll token) so a refreshed page can show it again. */
+  async function paymentDetails(code, pollToken) {
+    const o = await orderByPollToken(code, pollToken);
+    if (o.status !== "PENDING" || o.payment_method !== "bank") return { payment: null, order: publicOrder(o) };
+    const pkg = orderPkg(o);
+    const pay = isIdgPkg(pkg) ? idgBankPayment(o) : staticVietQrPayment(o, "manual", env);
+    pay.orderCurrency = pkgCurrency(pkg);
+    if (pkg) pay.amount = toMajor(o.amount, pkg);
+    return { payment: pay, order: publicOrder(o) };
+  }
+
+  /* The answers of one registration. Owner: poll token. Admin: the route checks the admin token first. Never logged. */
+  async function registrationData(code) {
+    const r = await one(db, "SELECT data_json FROM registrations WHERE order_code=$1", [String(code || "").toUpperCase()]);
+    return r ? JSON.parse(r.data_json) : null;
+  }
+  async function registrationForOwner(code, pollToken) {
+    const o = await orderByPollToken(code, pollToken);
+    return { code: o.code, registration: await registrationData(o.code) };
+  }
+  async function registrationForAdmin(code) {
+    const c = String(code || "").toUpperCase();
+    if (!(await one(db, "SELECT 1 AS x FROM orders WHERE code=$1", [c]))) throw new HttpError(404, "Order not found.", "not_found");
+    return { code: c, registration: await registrationData(c) };
+  }
+
+  /* CSV for the organisers. Cells that a spreadsheet could read as a formula start with a quote. ID number, date of birth, emergency
+     contact and medical conditions are included only with full=true. */
+  const csvCell = (v) => {
+    let t = v == null ? "" : String(v);
+    if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  async function exportCsv({ stage = "all", full = false } = {}) {
+    await expireStale();
+    if (stage !== "all" && !Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
+    const where = stage === "all" ? "TRUE" : ADMIN_STAGES[stage];
+    const rows = (await db.query(`${SELECT_ORDER} WHERE kind='registration' AND ${where} ORDER BY created_at ASC`)).rows;
+    const cols = ["order_code", "stage", "created_at", "paid_at", "host_submitted_at", "package", "voucher", "amount_vnd", "name", "email", "phone", "entity", "nation",
+      "function", "role", "expected_role", "gender", "tshirt_size", "half", "food_preference", "room_arrangement", "facebook", "consent_at"];
+    const fullCols = ["date_of_birth", "id_number", "emergency_contact", "medical"];
+    const out = [(full ? [...cols, ...fullCols] : cols).join(",")];
+    for (const o of rows) {
+      const d = (await registrationData(o.code)) || {};
+      const gender = d.gender === "Other" && d.gender_other ? `Other: ${d.gender_other}` : d.gender;
+      const iso = (v) => (v == null || v === "" ? "" : new Date(Number(v)).toISOString());
+      const cells = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), iso(o.host_submitted_at), o.package_id, o.voucher_code, o.amount, o.name, o.email, o.phone || d.phone,
+        d.entity, d.nation, d.function || d.role, d.function ? d.role : "", d.expected_role, gender, d.tshirt_size, o.half_choice, d.food_preference, d.room_arrangement,
+        d.social_link, d.consent_at];
+      if (full) cells.push(d.date_of_birth, d.id_number, d.emergency_contact, d.medical);
+      out.push(cells.map((x) => csvCell(x instanceof Date ? x.toISOString() : x)).join(","));
+    }
+    return out.join("\r\n") + "\r\n";
   }
 
   async function lookupOrder(code, email) {
@@ -1110,5 +1256,5 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted };
+  return { ...adjustments, createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv };
 }

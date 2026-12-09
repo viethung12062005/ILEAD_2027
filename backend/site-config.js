@@ -97,6 +97,20 @@ window.SITE = {
     ]
   },
 
+  /* Registration form option lists (design/REGISTRATION.md). Served by GET /api/registration/config; the website never hard-codes them.
+     southEntities: local committees whose delegates pay the "south" package price (every other committee pays the north price). */
+  registrationForm: {
+    southEntities: ["Danang", "HCMC", "FHCMC", "HCME", "HCMS", "Cantho"],
+    functions: ["YE", "iGV", "EwA", "ER", "F&L", "iGTa", "iGTe", "oGTa", "oGV", "TM", "LC/OE President"],
+    roles: ["MC Team", "LC/OE President", "LC/OE Vice President", "Team Leader", "Team Member", "EST/AST", "Alumni", "Newbie (less than 3 months)"],
+    expectedTerm: "Summer 26.27",
+    expectedRoleExtra: ["Outgoing member"],
+    genders: ["Male", "Female", "Other"],
+    rooms: ["Stay with my LE members", "Stay with other LE members", "No preference"],
+    tshirtSizes: ["XS", "S", "M", "L", "XL", "2XL", "3XL"],
+    maxTextLength: 2000
+  },
+
   sizes: ["S", "M", "L", "XL", "2XL"],
   products: [
     { id: "tshirt",   name: "Standard T-shirt", price: 150000, type: "sizes",  blurb: "Official conference tee." },

@@ -6,7 +6,7 @@ import { createMailer } from "./mail.js";
 import { createService, HttpError, isProdEnv, normEmail } from "./service.js";
 import { SITE } from "./catalog.js";
 import { createStorage } from "./storage.js";
-import { createUploads, MAX_FILE_BYTES } from "./uploads.js";
+import { createUploads, MAX_UPLOAD_BYTES } from "./uploads.js";
 import {
   verifyPayosWebhook,
   parsePayosWebhook,
@@ -179,6 +179,7 @@ export function createApp(opts = {}) {
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
     ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots(), voucherSlots: await svc.voucherSlots() })],
     ["GET", /^\/api\/rounds$/, { limiter: limitLookup }, async () => ({ ok: true, ...svc.roundsStatus() })],
+    ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup }, async () => ({ ok: true, ...svc.registrationConfig() })],
     ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...(await svc.validateVoucher(body)) })],
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, m }) => ({
       ok: true,
@@ -247,12 +248,27 @@ export function createApp(opts = {}) {
       requireAdmin(req);
       return { ok: true, adjustment: await svc.markAdjustmentNotified(m[1], body) };
     }],
+    ["GET", /^\/api\/admin\/orders\/export\.csv$/, { limiter: limitAdmin }, async ({ req, url }) => {
+      requireAdmin(req);
+      const csv = await svc.exportCsv({ stage: url.searchParams.get("stage") || "all", full: url.searchParams.get("full") === "1" });
+      return { __csv: csv, filename: url.searchParams.get("full") === "1" ? "ilead-registrations-full.csv" : "ilead-registrations.csv" };
+    }],
+    ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/registration$/, { limiter: limitAdmin }, async ({ req, m }) => {
+      requireAdmin(req);
+      return { ok: true, ...(await svc.registrationForAdmin(m[1])) };
+    }],
+    ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/registration$/, { limiter: limitLookup }, async ({ req, m }) => ({
+      ok: true, ...(await svc.registrationForOwner(m[1], req.headers["x-order-token"]))
+    })],
+    ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/payment$/, { limiter: limitLookup }, async ({ req, m }) => ({
+      ok: true, ...(await svc.paymentDetails(m[1], req.headers["x-order-token"]))
+    })],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files$/, { limiter: limitAdmin }, async ({ req, m }) => {
       requireAdmin(req);
       return { ok: true, files: await uploads.listForAdmin(m[1]) };
     }],
-    /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the order is yours. kind = id_photo | payment_proof. */
-    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/files\/([a-z_]+)$/, { rawBody: MAX_FILE_BYTES, limiter: limitUpload }, async ({ req, m, raw }) => ({
+    /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the order is yours. kind = id_front | id_back | id_photo | payment_proof. */
+    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/files\/([a-z_]+)$/, { rawBody: MAX_UPLOAD_BYTES, limiter: limitUpload }, async ({ req, m, raw }) => ({
       ok: true,
       file: await uploads.attach(m[1], req.headers["x-order-token"], m[2], raw, req.headers["content-type"])
     })],
@@ -357,16 +373,21 @@ export function createApp(opts = {}) {
         // Pre-body checks: enforce Content-Type and rate limit BEFORE buffering body.
         if (optsRoute.jsonOnly) requireJsonContentType(req);
         if (optsRoute.limiter) optsRoute.limiter(clientIp(req));
-        if (optsRoute.rawBody && Number(req.headers["content-length"]) > optsRoute.rawBody) throw new HttpError(413, "File too large (5 MB maximum).", "file_too_large");
+        if (optsRoute.rawBody && Number(req.headers["content-length"]) > optsRoute.rawBody) throw new HttpError(413, "File too large.", "file_too_large");
         const hasBody = method === "POST" || method === "PATCH";
         const raw = hasBody ? await readBody(req, optsRoute.rawBody) : Buffer.alloc(0);
         const body = hasBody && !optsRoute.rawBody ? parse(raw) : {};
         const user = optsRoute.auth ? await svc.userFromSession(bearer(req)) : null;
-        return json(res, optsRoute.status || 200, await handler({ req, url, m, raw, body, user }));
+        const result = await handler({ req, url, m, raw, body, user });
+        if (result && typeof result.__csv === "string") {
+          res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${result.filename}"` });
+          return res.end("\ufeff" + result.__csv);
+        }
+        return json(res, optsRoute.status || 200, result);
       }
       json(res, 404, { ok: false, error: "Not found." });
     } catch (e) {
-      if (e instanceof HttpError) return json(res, e.status, { ok: false, error: e.message, code: e.code });
+      if (e instanceof HttpError) return json(res, e.status, { ok: false, error: e.message, code: e.code, ...(e.fields ? { fields: e.fields } : {}) });
       console.error("[error]", e?.message || "internal_error");
       json(res, 500, { ok: false, error: "Something went wrong." });
     }
