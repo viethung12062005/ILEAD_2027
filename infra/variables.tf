@@ -55,10 +55,16 @@ variable "idg_bank_name" {
   default = "Techcombank"
 }
 
-variable "budget_usd" {
+variable "budget_units" {
   type        = number
-  default     = 5
-  description = "Monthly budget alert in USD (warns by e-mail, does not stop anything). 0 = no budget."
+  default     = 130000
+  description = "Monthly alert threshold in the billing account currency (0 disables). 130000 is about 5 USD when the account is in VND."
+}
+
+variable "budget_currency" {
+  type        = string
+  default     = "VND"
+  description = "Must equal the billing account currency (VND for Vietnam accounts)."
 }
 
 variable "secrets" {

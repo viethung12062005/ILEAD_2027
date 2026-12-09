@@ -114,6 +114,7 @@ resource "google_project_iam_member" "deployer" {
     "roles/storage.admin",
     "roles/iam.serviceAccountUser",
     "roles/serviceusage.serviceUsageConsumer",
+    "roles/logging.viewer", # gcloud builds submit streams the build log
   ])
   project = google_project.this.project_id
   role    = each.value
@@ -209,13 +210,13 @@ resource "google_cloud_run_v2_service_iam_member" "public" {
 # ---------- Budget alert ----------
 resource "google_billing_budget" "this" {
   provider        = google.quota
-  count           = var.budget_usd > 0 ? 1 : 0
+  count           = var.budget_units > 0 ? 1 : 0
   billing_account = var.billing_account
   display_name    = "ilead-monthly"
   amount {
     specified_amount {
-      currency_code = "USD"
-      units         = tostring(var.budget_usd)
+      currency_code = var.budget_currency
+      units         = tostring(var.budget_units)
     }
   }
   threshold_rules { threshold_percent = 0.5 }
