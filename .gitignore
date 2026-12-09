@@ -1,0 +1,6 @@
+assets/
+.claude/
+__pycache__/
+.env
+.env.*
+!.env.example
