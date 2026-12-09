@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Backdrop, Panorama,Rail, TAM_CHUC, VIETNAM } from './scenery'
 import { Art, Photo, Scene } from './ui'
 
@@ -343,120 +343,7 @@ export function Fees() {
   )
 }
 
-const STEPS = ['Details', 'Voucher', 'Pay']
-const LCS = ['Hanoi', 'FHN', 'NEU', 'Danang', 'HCMC', 'FHCMC', 'HCME', 'HCMS', 'Cantho', 'International entity']
-const ROLES = ['MC Team', 'LC/OE President', 'LC/OE Vice President', 'Team Leader', 'Team Member', 'EST/AST', 'Alumni', 'Newbie (less than 3 months)']
-
-const Select = ({ label, options }: { label: string; options: string[] }) => (
-  <label>
-    {label}
-    <select required defaultValue="">
-      <option value="" disabled>
-        Choose
-      </option>
-      {options.map((o) => (
-        <option key={o}>{o}</option>
-      ))}
-    </select>
-  </label>
-)
-
-export function Register() {
-  const [step, setStep] = useState(0)
-  const [code, setCode] = useState('')
-  const [voucher, setVoucher] = useState('')
-  const next = (e: FormEvent) => {
-    e.preventDefault()
-    setStep((s) => Math.min(s + 1, 2))
-    window.scrollTo(0, 0)
-  }
-  const apply = () => {
-    const c = code.trim().toUpperCase()
-    setVoucher(c === 'SAMPLE15' ? 'applied' : c === 'SAMPLEFULL' ? 'full' : 'invalid')
-  }
-  const price = voucher === 'applied' ? 5180750 : 6095000
-  return (
-    <Scene tone="lake">
-      <div className="register">
-        <h1>Register</h1>
-        <p className="notice">Preview only: nothing you type here is sent or saved.</p>
-        <ol className="steps">
-          {STEPS.map((name, i) => (
-            <li key={name} className={i <= step ? 'on' : ''} aria-current={i === step ? 'step' : undefined}>
-              {i + 1}. {name}
-            </li>
-          ))}
-        </ol>
-        <form className="card" onSubmit={next}>
-          <div className="form" hidden={step !== 0}>
-            {step === 0 && (
-              <>
-                <label className="full">
-                  Full name
-                  <input required autoComplete="name" />
-                </label>
-                <label>
-                  Email
-                  <input type="email" required autoComplete="email" />
-                </label>
-                <label>
-                  Phone number
-                  <input type="tel" required autoComplete="tel" />
-                </label>
-                <Select label="LC / OE" options={LCS} />
-                <Select label="Current role" options={ROLES} />
-                <Select label="Expected role, Summer 26.27" options={[...ROLES, 'Outgoing member']} />
-                <Select label="T-shirt size" options={['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL']} />
-                <label className="full">
-                  <span>
-                    <input type="checkbox" required className="check" /> I agree that my data is used for AIESEC internal purposes and that
-                    event photos may be used for ILEAD.
-                  </span>
-                </label>
-              </>
-            )}
-          </div>
-          {step === 1 && (
-            <div className="form">
-              <label className="full">
-                Voucher code (optional)
-                <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Try SAMPLE15 or SAMPLEFULL" />
-              </label>
-              <button type="button" className="btn-outline" onClick={apply}>
-                Apply
-              </button>
-              <p className="full" aria-live="polite">
-                {voucher === 'applied' && 'Sample voucher applied: 15% off.'}
-                {voucher === 'full' && 'This voucher has no slots left. The regular price applies.'}
-                {voucher === 'invalid' && 'We do not recognise this code. Check it and try again.'}
-              </p>
-              <p className="full">
-                International delegate total: <strong>{price.toLocaleString('en-US')} VND</strong>
-              </p>
-            </div>
-          )}
-          {step === 2 && (
-            <div>
-              <h3>Payment opens with registration</h3>
-              <p>International delegates pay in VND by bank transfer within 7 days of the confirmation email. Delegates from Vietnam pay by VietQR transfer and upload the payment proof.</p>
-            </div>
-          )}
-          <div className="form-nav">
-            <button type="button" className="link-btn" onClick={() => setStep(step - 1)} hidden={step === 0}>
-              Back
-            </button>
-            <span />
-            {step < 2 && (
-              <button type="submit" className="btn-primary">
-                Continue
-              </button>
-            )}
-          </div>
-        </form>
-      </div>
-    </Scene>
-  )
-}
+export { Register } from './Register'
 
 export function FaqPage() {
   return (

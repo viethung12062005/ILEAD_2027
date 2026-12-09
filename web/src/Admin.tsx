@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { API_ORIGIN } from './api'
 
 /* Internal admin page for OC F&L / OC Delegation. Reached only by #/admin, not linked anywhere.
    The admin token lives in memory and sessionStorage only. It is never put in a URL, a log or an error message. */
 
-const API_ORIGIN: string = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') ?? (import.meta.env.DEV ? 'http://localhost:8787' : '')
 const TOKEN_KEY = 'ilead_admin_token'
 const NAME_KEY = 'ilead_admin_by'
 
@@ -88,7 +88,7 @@ type Order = {
   cancelledAt?: number | null
   adjustments?: { total: number; active: number; cancellations: number }
 }
-type OrderFile = { id: string | number; kind: string; contentType: string; size: number; url: string; expiresInSeconds: number }
+type OrderFile = { id: string | number; kind: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string }
 type Voucher = {
   code: string
   label: string
@@ -245,7 +245,8 @@ function OrderFiles({ code }: { code: string }) {
           {files.map((f) => (
             <li key={f.id}>
               <a href={f.url} target="_blank" rel="noopener noreferrer">
-                {f.kind.replace('_', ' ')} (opens in a new tab)
+                {f.kind === 'id_front' ? 'ID card, front' : f.kind === 'id_back' ? 'ID card, back' : f.kind.replace('_', ' ')}
+                {f.downloadName ? `: ${f.downloadName}` : ''} (opens in a new tab)
               </a>{' '}
               <span className="adm-help">
                 {f.contentType}, {Math.max(1, Math.round(f.size / 1024))} KB, link valid {Math.round(f.expiresInSeconds / 60)} min
@@ -257,6 +258,96 @@ function OrderFiles({ code }: { code: string }) {
       <button type="button" className="adm-btn adm-small" onClick={load} disabled={busy}>
         {busy ? 'Refreshing' : 'Refresh links'}
       </button>
+    </div>
+  )
+}
+
+
+/* Registration answers, read-only. Loaded only when the admin opens the section; never logged. */
+const ANSWER_LABELS: [string, string][] = [
+  ['date_of_birth', 'Date of birth'], ['gender', 'Gender'], ['gender_other', 'Gender (own words)'], ['id_number', 'National ID number'], ['social_link', 'Facebook link'],
+  ['function', 'Function'], ['role', 'Role'], ['expected_role', 'Expected role'], ['why_attend', 'Why attend'], ['contribution', 'Contribution'],
+  ['agenda_expectation', 'Agenda expectations'], ['tribe_expectation', 'Tribe expectations'], ['food_preference', 'Food preference'], ['medical', 'Medical conditions'],
+  ['room_arrangement', 'Room arrangement'], ['emergency_contact', 'Emergency contact'], ['night_expectation', 'Night expectations'], ['night_suggestion', 'Night suggestion'],
+  ['message', 'Message to the OC'], ['consent_at', 'Consent recorded at'],
+]
+function OrderAnswers({ code }: { code: string }) {
+  const [data, setData] = useState<Record<string, string> | null | undefined>(undefined)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await api<{ registration: Record<string, string> | null }>('GET', `/api/admin/orders/${encodeURIComponent(code)}/registration`)
+      setData(r.registration)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="adm-files">
+      <h3 className="adm-h3">Registration answers</h3>
+      {err && <Status kind="error">{err}</Status>}
+      {data === undefined && (
+        <button type="button" className="adm-btn adm-small" onClick={load} disabled={busy}>
+          {busy ? 'Loading' : 'Show answers'}
+        </button>
+      )}
+      {data === null && <p className="adm-help">No answers stored for this order.</p>}
+      {data && (
+        <dl className="adm-dl">
+          {ANSWER_LABELS.filter(([k]) => data[k]).map(([k, l]) => (
+            <Fragment key={k}>
+              <dt>{l}</dt>
+              <dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{String(data[k])}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
+    </div>
+  )
+}
+
+function CsvDownload() {
+  const [full, setFull] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const run = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const res = await fetch(`${API_ORIGIN}/api/admin/orders/export.csv?stage=all${full ? '&full=1' : ''}`, { headers: { Authorization: `Bearer ${memoryToken}` }, cache: 'no-store' })
+      if (res.status === 401) {
+        onUnauthorized()
+        throw new ApiError(401, 'unauthorized', 'Wrong token.')
+      }
+      if (!res.ok) throw new ApiError(res.status, 'error', `Export failed (status ${res.status}).`)
+      const url = URL.createObjectURL(await res.blob())
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'ilead-2027-registrations.csv'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="adm-actions">
+      <button type="button" className="adm-btn" onClick={run} disabled={busy}>
+        {busy ? 'Preparing CSV' : 'Download CSV'}
+      </button>
+      <label className="adm-check">
+        <input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} /> Include ID number, date of birth, emergency contact and medical notes
+      </label>
+      {err && <Status kind="error">{err}</Status>}
     </div>
   )
 }
@@ -400,6 +491,7 @@ function Orders() {
       <h2 id="adm-orders-h" className="adm-h2">
         Orders
       </h2>
+      <CsvDownload />
       <div role="tablist" aria-label="Order stage" className="adm-tabs">
         {STAGES.map(([id, label], i) => (
           <button
@@ -506,6 +598,7 @@ function OrderRow({ o, isOpen, toggle, onChanged }: { o: Order; isOpen: boolean;
               {o.adjustments && o.adjustments.total > 0 ? `. Adjustments: ${o.adjustments.active} active of ${o.adjustments.total}` : ''}
             </p>
             <OrderFiles code={o.code} />
+            <OrderAnswers code={o.code} />
             <OrderActions order={o} onChanged={onChanged} />
             <OrderAdjustments code={o.code} />
           </td>
