@@ -32,7 +32,12 @@ window.SITE = {
      Shown only on the payment step. The QR carries the exact order amount (VND, VAT inclusive) and the transfer content.
      The transfer content follows the fee policy formats (see "transfer" below). The order code (ILD + 8 characters) is shown
      next to it and is the first matching key of the webhook; the payment is otherwise matched by amount plus normalized content. */
-  bank: { bankCode: "TCB", accountNo: "19033180497079", accountName: "CTY TNHH XH AIESEC VIET NAM", template: "qr_only" },
+  /* Only the public parts live here. The account number and account name are secrets of the deployment: the backend reads them from
+     BANK_ACCOUNT_NO and BANK_ACCOUNT_NAME (BANK_CODE may override bankCode). See backend/.env.example. */
+  bank: { bankCode: "TCB", template: "qr_only" },
+
+  /* Local committees offered by the registration form's "LC / OE" field (web/src/Pages.tsx). The admin voucher API only accepts these names in a voucher's entities. */
+  entities: ["Hanoi", "FHN", "NEU", "Danang", "HCMC", "FHCMC", "HCME", "HCMS", "Cantho", "International entity"],
 
   /* International delegates (IDG): 6,095,000 VND (VAT inclusive), paid in VND by bank transfer within 7 days of the confirmation e-mail.
      Paid by transfer to a personal Techcombank account; the account block is filled in by the finance team (empty in the repo).
@@ -134,7 +139,8 @@ window.SITE = {
   ],
 
   /* Vouchers, applied at registration (field "voucherCode"). The server recomputes the price; the browser never decides it.
-     This list is the source of truth: codes, quotas and validity are re-synced to the database at every start (the used count is kept).
+     This list is only a SEED: at start, codes that do not exist in the database are inserted. A row that exists is never overwritten
+     (the admin API edits win, the used count is kept). Manage vouchers through /api/admin/vouchers.
        code          upper case, matched ignoring case and spaces
        type          "unlock"  = lets the buyer take a package that needs a voucher, at the package price
                      "percent" = percent off the package price (field percent)

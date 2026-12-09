@@ -15,7 +15,8 @@ import {
   verifyStripeWebhook,
   parseStripeWebhook,
   parseUsdVndRate,
-  safeHttpsUrl
+  safeHttpsUrl,
+  bankDetails
 } from "./payments.js";
 
 const MAX_BODY = 256 * 1024;
@@ -63,12 +64,20 @@ function validateProductionConfig(env) {
   }
 }
 
+/* The conference bank account is a deployment secret. Required in production and whenever PAYMENT_MODE=manual.
+   The message names the variables only, never their values. */
+function assertBankConfig(env) {
+  const missing = ["BANK_ACCOUNT_NO", "BANK_ACCOUNT_NAME"].filter((k) => !String(env[k] || "").trim());
+  if (missing.length) throw new Error(`Bank account not configured: set ${missing.join(" and ")} (see backend/.env.example).`);
+}
+
 export function createApp(opts = {}) {
   const env = opts.env ?? process.env;
   const prod = isProdEnv(env);
   const isTest = env.NODE_ENV === "test";
   const now = opts.now ?? (() => Date.now());
   if (prod) validateProductionConfig(env);
+  if (prod || String(env.PAYMENT_MODE || "").toLowerCase() === "manual") assertBankConfig(env);
 
   const secret = env.WEBHOOK_SECRET || (prod ? "" : "dev-webhook-secret");
   if (prod && !opts.mailer && (!env.RESEND_API_KEY || !env.MAIL_FROM)) {
@@ -189,6 +198,22 @@ export function createApp(opts = {}) {
       requireAdmin(req);
       return { ok: true, vouchers: await svc.listVouchers() };
     }],
+    ["GET", /^\/api\/admin\/voucher-options$/, { limiter: limitAdmin }, async ({ req }) => {
+      requireAdmin(req);
+      return { ok: true, ...svc.voucherOptions() };
+    }],
+    ["POST", /^\/api\/admin\/vouchers$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => {
+      requireAdmin(req);
+      return { ok: true, voucher: await svc.createVoucher(body) };
+    }],
+    ["POST", /^\/api\/admin\/vouchers\/bulk$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => {
+      requireAdmin(req);
+      return { ok: true, ...(await svc.createVouchersBulk(body)) };
+    }],
+    ["PATCH", /^\/api\/admin\/vouchers\/([A-Za-z0-9_-]{1,40})$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      requireAdmin(req);
+      return { ok: true, voucher: await svc.updateVoucher(m[1], body) };
+    }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       requireAdmin(req);
       return { ok: true, order: await svc.confirmManual(m[1], body?.by) };
@@ -249,7 +274,7 @@ export function createApp(opts = {}) {
     ["POST", /^\/api\/payments\/webhook\/sepay$/, {}, async ({ req, body }) => {
       if (!env.SEPAY_API_KEY) throw new HttpError(503, "SePay webhook not configured.", "unconfigured");
       if (!verifySepayWebhook(req.headers.authorization, env.SEPAY_API_KEY)) throw new HttpError(401, "Bad API key.", "bad_signature");
-      const expectedAccount = String(env.SEPAY_ACCOUNT_NO || SITE.bank.accountNo || "").trim();
+      const expectedAccount = String(env.SEPAY_ACCOUNT_NO || bankDetails(env).accountNo || "").trim();
       const parsed = parseSepayWebhook(body, expectedAccount);
       if (parsed.invalid) throw new HttpError(400, "Invalid SePay payload.", "bad_request");
       if (parsed.ignored) return { ok: true, success: true, ignored: true };
@@ -290,7 +315,7 @@ export function createApp(opts = {}) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Vary", "Origin");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Order-Token, X-Admin-Token");
-      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
@@ -308,10 +333,11 @@ export function createApp(opts = {}) {
         if (optsRoute.jsonOnly) requireJsonContentType(req);
         if (optsRoute.limiter) optsRoute.limiter(clientIp(req));
         if (optsRoute.rawBody && Number(req.headers["content-length"]) > optsRoute.rawBody) throw new HttpError(413, "File too large (5 MB maximum).", "file_too_large");
-        const raw = method === "POST" ? await readBody(req, optsRoute.rawBody) : Buffer.alloc(0);
-        const body = method === "POST" && !optsRoute.rawBody ? parse(raw) : {};
+        const hasBody = method === "POST" || method === "PATCH";
+        const raw = hasBody ? await readBody(req, optsRoute.rawBody) : Buffer.alloc(0);
+        const body = hasBody && !optsRoute.rawBody ? parse(raw) : {};
         const user = optsRoute.auth ? await svc.userFromSession(bearer(req)) : null;
-        return json(res, 200, await handler({ req, url, m, raw, body, user }));
+        return json(res, optsRoute.status || 200, await handler({ req, url, m, raw, body, user }));
       }
       json(res, 404, { ok: false, error: "Not found." });
     } catch (e) {

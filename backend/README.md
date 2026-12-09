@@ -8,6 +8,7 @@ npm ci
 npm run db:up     # Postgres 17 in Docker on 127.0.0.1:5433 (user/password ilead, data in tmpfs)
 npm test          # runs against TEST_DATABASE_URL; each app gets its own throw-away schema
 npm run db:down
+cp .env.example .env   # placeholders only; .env is gitignored. Put the real bank account and tokens only there
 DATABASE_URL=postgres://ilead:ilead@localhost:5433/ilead_test npm run dev   # http://localhost:8787
 ```
 
@@ -36,9 +37,9 @@ Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as
 
 ## Supported Payment Gateways (used when `PAYMENT_MODE` is unset)
 
-1. **Domestic Vietnam — VietQR to the conference account (set in `site-config.js`):**
+1. **Domestic Vietnam — VietQR to the conference account (`BANK_ACCOUNT_NO` and `BANK_ACCOUNT_NAME` from the environment, `BANK_CODE` optional; never in the repo):**
    - **payOS** (`POST /api/payments/webhook/payos`): Dynamic VietQR + checkout link, webhook verified via **HMAC-SHA256** (`PAYOS_CHECKSUM_KEY`).
-   - **SePay** (`POST /api/payments/webhook/sepay`): Direct bank transfer webhook verified via `Authorization: Apikey <SEPAY_API_KEY>`, `transferType === "in"`, and destination account match (`SEPAY_ACCOUNT_NO`).
+   - **SePay** (`POST /api/payments/webhook/sepay`): Direct bank transfer webhook verified via `Authorization: Apikey <SEPAY_API_KEY>`, `transferType === "in"`, and destination account match (`SEPAY_ACCOUNT_NO`, default `BANK_ACCOUNT_NO`).
 2. **International Delegates (IDG), VND by bank transfer:** orders use `paymentMethod: "bank"`, stay PENDING until the finance team confirms the transfer (see the manual flow above, needs `ADMIN_TOKEN`), and are held 7 days. See `docs/api-register-contract.md` section 8. Stripe Checkout code (`POST /api/payments/webhook/stripe`, `STRIPE_*` variables) is kept but switched off for IDG (`SITE.idg.methods.card` is false); it still charges Vietnam packages by card in USD.
 3. **Local Dev Simulator (`NODE_ENV !== "production"` only):**
    - `POST /api/dev/simulate-payment` and `POST /api/payments/webhook/mock` are completely disabled in production.
@@ -57,7 +58,11 @@ Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as
 | POST | `/api/admin/orders/:code/host-submitted` | Admin only. Paid registrations only: 409 `not_paid` before confirm, 409 `already_host_submitted` on repeat |
 | GET | `/api/admin/orders/:code/files` | Admin only (`ADMIN_TOKEN`): file list with 5-minute signed links |
 | POST | `/api/vouchers/validate` | `{code, package, region?, delegateType?, entity?}`. `entity` is the delegate's LC (the form's `entity` field); a voucher with an `entities` list answers `voucher_wrong_entity` when it is missing or not listed. `slotsLeft` is the voucher's remaining slots (null = unlimited) |
-| GET | `/api/admin/vouchers` | Admin only (`ADMIN_TOKEN`, same rate limit): per configured voucher `code`, `label`, `entities` (null = any), `quota`, `used`, `left` (null = unlimited). Use it to follow the OCIP slots per LC |
+| GET | `/api/admin/vouchers` | Admin only (`ADMIN_TOKEN`, same rate limit, `Cache-Control: no-store`): `{ ok, vouchers:[{ code, label, type, percent, price, appliesTo, delegateTypes, regions, entities, quota, used, left, validFrom, validUntil, active, updatedAt (ISO), updatedBy }] }` |
+| POST | `/api/admin/vouchers` | Admin only. Body = one voucher (camelCase, optional `by`). 201 `{ ok, voucher }`; 409 `voucher_exists`; 400 `<field>: message` |
+| PATCH | `/api/admin/vouchers/:code` | Admin only. Partial update of any field except `code` and `used`. 409 `quota_below_used`, 404 unknown. Deactivate with `{ "active": false }` (there is no delete) |
+| POST | `/api/admin/vouchers/bulk` | Admin only. `{ vouchers:[...] }`, max 200, all or nothing in one transaction. 201 `{ ok, created }` |
+| GET | `/api/admin/voucher-options` | Admin only: `{ ok, packages:[{ id, name, delegateType, needsVoucher }], entities:[...], types:["unlock","percent","price"] }` to build the admin form |
 | POST | `/api/auth/request`, `/api/auth/verify` | Passwordless sign-in |
 | GET | `/api/me` | `Authorization: Bearer <session>` |
 | POST | `/api/payments/webhook/payos` | payOS HMAC-SHA256 webhook |
@@ -65,9 +70,17 @@ Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as
 | POST | `/api/payments/webhook/stripe` | Stripe `Stripe-Signature` HMAC-SHA256 webhook |
 | POST | `/api/dev/simulate-payment` | Non-production only |
 
-## OCIP slots per LC
+## Vouchers (database, managed by the admin API)
 
-OCIP is not a role. Each local committee (LC) gets a fixed number of OCIP slots by giving it its own voucher in `site-config.js` (`vouchers`): one voucher per LC with its own `code` and `quota`, `appliesTo: ["ocip"]` and `entities: ["<LC name exactly as in the form's entity field>"]`. The owner fills in the real codes and numbers; the repo sets none (a commented example is next to the vouchers list). A voucher with `entities` is refused (409 `voucher_wrong_entity`) for any other LC, so one LC cannot use another's code. Entity matching ignores case and extra spaces. The slot is claimed atomically with the order and given back when the order is cancelled, expires or fails gateway start; a paid order keeps it. The generic `OCIP` voucher is unchanged. Quotas and codes are re-synced at every start.
+The `vouchers` table is the source of truth. `SITE.vouchers` in `site-config.js` is only a seed: at start, codes that do not exist yet are inserted; a row that exists is never overwritten (admin edits win, `used` is kept). Edit vouchers through the admin API above.
+
+Fields: `code` (3 to 40 of A-Z 0-9 `_` `-`, upper-cased), `label`, `type` (`unlock` lets the buyer take a package that needs a voucher at the package price; `percent` takes 1 to 100 percent off; `price` sets a fixed price `{north,south}` or `{all}` in VND), `appliesTo` (package base ids, VN and IDG alike, from `voucher-options`), `delegateTypes` (`vn` and/or `idg`), `regions` (null or north/south), `entities` (optional on every kind: null = any LC; otherwise only those local committees, names from the registration form's list, else 409 `voucher_wrong_entity`), `quota` (null = unlimited), `validFrom` / `validUntil` (inclusive dates, Vietnam time), `active`.
+
+Kinds in practice: Early Bird (`unlock`, `appliesTo: ["early"]`, global), OCIP (`unlock`, `appliesTo: ["ocip"]`, usually one voucher per LC with its own quota and `entities: ["<that LC>"]`; OCIP is extra support for each LC's delegation leader, nothing more), and plain discounts for Vietnam delegates (`delegateTypes: ["vn"]`) or IDG (`["idg"]`) with `percent` or `price`. Percent and price work on every Vietnam package, Group of 3 included (the discount applies to that package's price for the delegate's region; the group member checks are unchanged). Matching ignores case and extra spaces for codes and LC names.
+
+Stacking: vouchers never stack. An order carries at most one voucher (one campaign per order). Sending a second, different code (top-level `voucherCode` next to `registration.voucher_code`, or several codes in one field) is refused with 400 `voucher_single`, never summed.
+
+Quota: a slot is claimed atomically with the order and given back when the order is cancelled, expires or fails gateway start; a paid order keeps it. When the quota is used up, the order with that code is refused (409 `voucher_exhausted`) and nothing is charged; the buyer can register again without the code at the regular price of the open round (a package that needs a voucher, such as Early Bird or OCIP, cannot be bought without one). The server does not switch to the regular price by itself. An inactive voucher answers like a code that does not exist.
 
 ## Configuration (Environment Variables)
 
@@ -83,7 +96,10 @@ OCIP is not a role. Each local committee (LC) gets a fixed number of OCIP slots 
 | `PAYMENT_MODE` | — | `manual`: manual transfer, proof and admin confirmation for everyone (see above). No gateway needed, also in production |
 | `PAYMENT_PROVIDER` | auto | Optional override: `payos`, `sepay`, or `mock` |
 | `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` | — | Required for live payOS dynamic VietQR & webhook |
-| `SEPAY_API_KEY`, `SEPAY_ACCOUNT_NO` | the account in `site-config.js` | Required for live SePay webhook |
+| `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | — | The conference bank account. Required in production and when `PAYMENT_MODE=manual`: startup is refused (the message names the variables, never values) when missing. Development and test fall back to an obviously fake account. `BANK_CODE` (default `TCB`) is optional |
+| `IDG_BANK_BENEFICIARY`, `IDG_BANK_NAME`, `IDG_BANK_ACCOUNT_NO`, `IDG_BANK_REFERENCE` | — | Optional IDG transfer block. While the account number is empty, IDG delegates are told the details arrive by e-mail |
+| `SEPAY_API_KEY`, `SEPAY_ACCOUNT_NO` | `BANK_ACCOUNT_NO` | Required for live SePay webhook |
+| `ADMIN_TOKEN`, `ADMIN_RATE_LIMIT` | — / `60` | Admin API token (unset = 404) and requests per IP per 10 minutes |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | — | Required for live international Card + Stripe Link |
 | `STRIPE_CURRENCY` | `usd` | `usd` or `vnd` |
 | `USD_VND_RATE` | `25000` | VND-to-USD conversion rate when `STRIPE_CURRENCY=usd` |

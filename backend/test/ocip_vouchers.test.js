@@ -116,7 +116,9 @@ test("admin vouchers endpoint: auth and numbers", async () => {
   assert.equal((await order("OCIP-TB", LC_B)).status, 200);
   const r2 = await api("GET", "/api/admin/vouchers", null, { Authorization: `Bearer ${ADMIN}` });
   const by = Object.fromEntries(r2.json.vouchers.map((v) => [v.code, v]));
-  assert.deepEqual(by["OCIP-TB"], { code: "OCIP-TB", label: "OCIP-TB", entities: [LC_B], quota: 1, used: 1, left: 0 });
+  const tb = by["OCIP-TB"];
+  assert.deepEqual({ code: tb.code, label: tb.label, entities: tb.entities, quota: tb.quota, used: tb.used, left: tb.left }, { code: "OCIP-TB", label: "OCIP-TB", entities: [LC_B], quota: 1, used: 1, left: 0 });
+  assert.equal(tb.type, "unlock"); assert.deepEqual(tb.appliesTo, ["ocip"]);
   assert.equal(by["OCIP"].quota, null); assert.equal(by["OCIP"].left, null); assert.equal(by["OCIP"].entities, null);
   assert.equal(by["OCIP-TC"].left, 0);
 });

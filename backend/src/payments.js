@@ -132,7 +132,7 @@ export async function createPayosCheckout(order, env, fetchImpl = fetch) {
     throw new Error("payOS response signature invalid.");
   }
   const d = json.data;
-  const b = SITE.bank;
+  const b = bankDetails(env);
   const bankId = String(d.bin || b.bankCode);
   const accountNo = String(d.accountNumber || b.accountNo);
   const accountName = String(d.accountName || b.accountName);
@@ -346,8 +346,21 @@ export function buildDynamicVietQr({ bankCode, bin, accountNo, amount, addInfo }
 
 /* ==================== Static VietQR fallback (SePay / local mock) ==================== */
 
+/* Domestic conference account. Code, template: public (config). Number and name: secrets, read from BANK_ACCOUNT_NO and
+   BANK_ACCOUNT_NAME; only development and test fall back to an obviously fake account. */
+export function bankDetails(env = {}) {
+  const b = SITE.bank || {};
+  const dev = env.NODE_ENV === "development" || env.NODE_ENV === "test";
+  return {
+    bankCode: String(env.BANK_CODE || b.bankCode || "TCB").trim(),
+    template: b.template || "qr_only",
+    accountNo: String(env.BANK_ACCOUNT_NO || (dev ? "0000000000" : "")).trim(),
+    accountName: String(env.BANK_ACCOUNT_NAME || (dev ? "TEST ACCOUNT" : "")).trim()
+  };
+}
+
 export function staticVietQrPayment(order, provider = "mock", env = {}) {
-  const b = SITE.bank;
+  const b = bankDetails(env);
   const accountNo = String((provider === "sepay" && env.SEPAY_ACCOUNT_NO) || b.accountNo).trim();
   const bin = BANK_BINS[String(b.bankCode || "").toUpperCase()] || b.bankCode;
   /* Policy format content (name, LC, function); the order code when the package has no format. */

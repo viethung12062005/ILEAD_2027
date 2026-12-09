@@ -6,7 +6,7 @@ const row = async (db, sql, params = []) => (await db.query(sql, params)).rows[0
 const allRows = async (db, sql, params = []) => (await db.query(sql, params)).rows;
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
-import { signPayos, signStripe, buildDynamicVietQr, crc16Ccitt, vndToUsdCents } from "../src/payments.js";
+import { signPayos, signStripe, buildDynamicVietQr, crc16Ccitt, vndToUsdCents, bankDetails } from "../src/payments.js";
 
 // Fees come from the site config, never hard-coded: the full delegate package (north) and its USD card charge.
 const FULL_PRICE = SITE.packages.find((p) => p.id === "full").price;
@@ -31,7 +31,7 @@ before(async () => {
       PAYMENT_PROVIDER: "mock",
       PAYOS_CHECKSUM_KEY: PAYOS_KEY,
       SEPAY_API_KEY: SEPAY_KEY,
-      SEPAY_ACCOUNT_NO: "19133180497081",
+      SEPAY_ACCOUNT_NO: "0000000002",
       STRIPE_WEBHOOK_SECRET: STRIPE_WH_SECRET,
       ORDER_RATE_LIMIT: "200",
       LOOKUP_RATE_LIMIT: "200",
@@ -191,7 +191,7 @@ test("payOS: matches provider_ref first, blocks memo hijack, verifies HMAC-SHA25
   let seq = 1000;
   const fakeFetch = async (_url, init) => {
     const reqBody = JSON.parse(init.body);
-    const data = { orderCode: reqBody.orderCode, checkoutUrl: `https://pay.payos.vn/web/${++seq}`, accountNumber: "19133180497081", accountName: "ILEAD", description: reqBody.description };
+    const data = { orderCode: reqBody.orderCode, checkoutUrl: `https://pay.payos.vn/web/${++seq}`, accountNumber: "0000000002", accountName: "ILEAD", description: reqBody.description };
     return { ok: true, status: 200, json: async () => ({ code: "00", data, signature: signPayos(data, PAYOS_KEY) }) };
   };
   const pApp = createApp({
@@ -241,7 +241,7 @@ test("payOS: matches provider_ref first, blocks memo hijack, verifies HMAC-SHA25
 
 test("SePay: verifies Apikey, TCB account, transferType=in, returns {success:true}, and blocks cross-provider spoofing", async () => {
   const spApp = createApp({
-    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "sepay", SEPAY_API_KEY: SEPAY_KEY, SEPAY_ACCOUNT_NO: "19133180497081" },
+    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "sepay", SEPAY_API_KEY: SEPAY_KEY, SEPAY_ACCOUNT_NO: "0000000002" },
     db: await openDb(), mailer: createMailer(), now: () => clock
   });
   await new Promise((r) => spApp.server.listen(0, r));
@@ -255,15 +255,15 @@ test("SePay: verifies Apikey, TCB account, transferType=in, returns {success:tru
     assert.equal(o.provider, "sepay");
 
     // Wrong / missing key -> 401
-    assert.equal((await spApi("POST", "/api/payments/webhook/sepay", { id: 1, transferType: "in", accountNumber: "19133180497081", transferAmount: o.amount, content: o.code })).status, 401);
+    assert.equal((await spApi("POST", "/api/payments/webhook/sepay", { id: 1, transferType: "in", accountNumber: "0000000002", transferAmount: o.amount, content: o.code })).status, 401);
     // Outgoing ignored
-    assert.equal((await spApi("POST", "/api/payments/webhook/sepay", { id: 2, transferType: "out", accountNumber: "19133180497081", transferAmount: o.amount, content: o.code }, { Authorization: `Apikey ${SEPAY_KEY}` })).json.ignored, true);
+    assert.equal((await spApi("POST", "/api/payments/webhook/sepay", { id: 2, transferType: "out", accountNumber: "0000000002", transferAmount: o.amount, content: o.code }, { Authorization: `Apikey ${SEPAY_KEY}` })).json.ignored, true);
     // Wrong account ignored
     assert.equal((await spApi("POST", "/api/payments/webhook/sepay", { id: 3, transferType: "in", accountNumber: "9999999999", transferAmount: o.amount, content: o.code }, { Authorization: `Apikey ${SEPAY_KEY}` })).json.ignored, true);
 
     // Valid incoming TCB transfer confirms SePay order and returns { success: true }
     const ok = await spApi("POST", "/api/payments/webhook/sepay", {
-      id: 4001, transferType: "in", accountNumber: "19133180497081", transferAmount: o.amount, content: `TCB ${o.code}`
+      id: 4001, transferType: "in", accountNumber: "0000000002", transferAmount: o.amount, content: `TCB ${o.code}`
     }, { Authorization: `Apikey ${SEPAY_KEY}` });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.success, true);
@@ -273,7 +273,7 @@ test("SePay: verifies Apikey, TCB account, transferType=in, returns {success:tru
     // Cross-provider spoofing: SePay transfer mentioning a card/mock order MUST NOT mutate that order
     const cardOrder = (await spApi("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "card@example.org", { paymentMethod: "card" }))).json.order;
     const cross = await spApi("POST", "/api/payments/webhook/sepay", {
-      id: 4002, transferType: "in", accountNumber: "19133180497081", transferAmount: cardOrder.amount, content: cardOrder.code
+      id: 4002, transferType: "in", accountNumber: "0000000002", transferAmount: cardOrder.amount, content: cardOrder.code
     }, { Authorization: `Apikey ${SEPAY_KEY}` });
     assert.equal(cross.json.result, "PROVIDER_MISMATCH");
     assert.equal((await spApi("GET", `/api/orders/${cardOrder.code}?email=card@example.org`)).json.order.status, "PENDING");
@@ -355,6 +355,7 @@ test("fail-closed production config: rejects unset NODE_ENV, incomplete keys, HT
   const pApp = createApp({
     env: {
       NODE_ENV: "production",
+      BANK_ACCOUNT_NO: "0000000001", BANK_ACCOUNT_NAME: "TEST ACCOUNT",
       SEPAY_API_KEY: SEPAY_KEY,
       STRIPE_SECRET_KEY: "sk_live_test",
       STRIPE_WEBHOOK_SECRET: STRIPE_WH_SECRET,
@@ -439,13 +440,13 @@ test("Dynamic VietQR payload uses EMVCo 010212 (amount locked), TCB BIN 970407, 
   assert.equal(p.amountLocked, true);
   assert.equal(p.bin, "970407");
   assert.ok(p.qrCode.startsWith("000201010212"), "must use Dynamic QR (010212) to lock amount");
-  assert.ok(p.qrCode.includes("970407") && p.qrCode.includes(SITE.bank.accountNo));
+  assert.ok(p.qrCode.includes("970407") && p.qrCode.includes(bankDetails({ NODE_ENV: "test" }).accountNo));
   assert.ok(p.qrCode.includes("5406150000"), "must embed exact Tag 54 amount");
   assert.ok(p.qrCode.includes(r.json.order.code));
   const withoutCrc = p.qrCode.slice(0, -4);
   assert.equal(p.qrCode.slice(-4), crc16Ccitt(withoutCrc));
   // Verify standalone builder matches
-  assert.equal(buildDynamicVietQr({ bankCode: "TCB", accountNo: SITE.bank.accountNo, amount: 150000, addInfo: r.json.order.code }), p.qrCode);
+  assert.equal(buildDynamicVietQr({ bankCode: "TCB", accountNo: bankDetails({ NODE_ENV: "test" }).accountNo, amount: 150000, addInfo: r.json.order.code }), p.qrCode);
 });
 
 /* ==================== Rounds, vouchers, Half, Award Night, Group 3, transfer content ==================== */
@@ -462,8 +463,8 @@ const pkgOf = (id) => SITE.packages.find((p) => p.id === id);
 const at = (iso) => { ruleClock = Date.parse(iso); };
 
 test("config: fee policy prices, bank account and seeded vouchers", async () => {
-  assert.equal(SITE.bank.accountNo, "19033180497079");
-  assert.equal(SITE.bank.accountName, "CTY TNHH XH AIESEC VIET NAM");
+  assert.equal(SITE.bank.bankCode, "TCB");
+  assert.equal(SITE.bank.accountNo, undefined); assert.equal(SITE.bank.accountName, undefined); // account details come from the environment only
   assert.equal(SITE.idg.account.accountNo, ""); assert.equal(SITE.idg.account.cardNumber, undefined); // no real account in the repo
   assert.equal(SITE.idg.methods.bank, true); assert.equal(SITE.idg.methods.card, false);
   assert.deepEqual(
@@ -804,7 +805,7 @@ async function startAdminApp(env = {}) {
   aMailer = { sent: [], async send(m) { this.sent.push(m); } };
   aClock = clock;
   adminApp = createApp({
-    env: { NODE_ENV: "test", ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "200", LOOKUP_RATE_LIMIT: "200", ...env },
+    env: { NODE_ENV: "test", ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "200", LOOKUP_RATE_LIMIT: "200", BANK_ACCOUNT_NO: "0000000001", BANK_ACCOUNT_NAME: "TEST ACCOUNT", ...env },
     db: await openDb(), mailer: aMailer, now: () => aClock, roundsNow: () => ruleClock
   });
   await new Promise((r) => adminApp.server.listen(0, r));
@@ -1078,7 +1079,7 @@ test("manual mode: admin routes are 404 without ADMIN_TOKEN and 401 with a wrong
 
 test("production with PAYMENT_MODE=manual starts without a gateway and takes registrations (no gateway_unconfigured)", async () => {
   const pApp = createApp({
-    env: { NODE_ENV: "production", PAYMENT_MODE: "manual", SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn", ORDER_RATE_LIMIT: "200" },
+    env: { NODE_ENV: "production", PAYMENT_MODE: "manual", BANK_ACCOUNT_NO: "0000000001", BANK_ACCOUNT_NAME: "TEST ACCOUNT", SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn", ORDER_RATE_LIMIT: "200" },
     db: await openDb(), mailer: { sent: [], async send(m) { this.sent.push(m); } }, now: () => clock, roundsNow: () => ruleClock, storage: null
   });
   await new Promise((r) => pApp.server.listen(0, r));
