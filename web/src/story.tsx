@@ -29,15 +29,36 @@ const LETTER = [
   'The road ahead is ours to build. See you at ILEAD 2027!',
 ]
 
+const THEME = 'PAVE THE WAY – Enable Real Changemakers'
+
+const withTheme = (text: string) => {
+  const at = text.indexOf(THEME)
+  if (at < 0) return text
+  return (
+    <>
+      {text.slice(0, at)}
+      <strong>{THEME}</strong>
+      {text.slice(at + THEME.length)}
+    </>
+  )
+}
+
 export function Welcome() {
   return (
     <Scene id="welcome" tone="letter">
-      <article className="letter reveal">
-        <h2>Hey AIESEC!</h2>
-        {LETTER.map((text) => (
-          <p key={text}>{text}</p>
-        ))}
-      </article>
+      <div className="letter-stage">
+        <article className="letter reveal">
+          <h2>Hey AIESEC!</h2>
+          {LETTER.map((text) => (
+            <p key={text}>{withTheme(text)}</p>
+          ))}
+        </article>
+        <div className="letter-mark reveal" aria-hidden="true">
+          <img className="mark-star" src={asset('art/logo-star.webp')} alt="" />
+          <img className="mark-word" src={asset('art/logo-wordmark.webp')} alt="" />
+          <p>27 – 31 January 2027</p>
+        </div>
+      </div>
     </Scene>
   )
 }
