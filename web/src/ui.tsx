@@ -100,7 +100,7 @@ export function Header({ route }: { route: string }) {
   return (
     <header className={`header ${solid || open ? 'is-solid' : ''}`}>
       <a className="brand" href="#/" aria-label="ILEAD 2027 home">
-        <img src={asset('art/star.webp')} alt="" />
+        <img src={asset('art/logo-star.webp')} alt="" />
       </a>
       <button className="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         Menu
