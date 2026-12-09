@@ -265,9 +265,13 @@ test("quote: IDG, with and without a voucher, equals the order amount", async ()
   assert.equal(q.status, 200, JSON.stringify(q.json));
   assert.equal(q.json.currency, "VND");
   const idg = (voucher, over = {}) => {
-    const { full_name, email, phone, ...rest } = person({ entity: undefined, tshirt_size: undefined });
+    const { full_name, email, phone, ...rest } = person({ entity: undefined, tshirt_size: "M", id_number: undefined });
     return call("POST", "/api/orders", { kind: "registration", paymentMethod: "bank", customer: { name: full_name, email, phone },
-      registration: { form: "v2", consent: true, ack_english: true, package: "idg", ...rest, nation: "Laos", ...over, ...(voucher ? { voucher_code: voucher } : {}) } });
+      registration: { ...rest, form: "v2", consent: true, ack_english: true, package: "idg", first_name: "Ida", surname: `Test${n}`, social_platform: "Facebook",
+        aiesec_country: "Laos", citizenship: "Lao", lc_oe_ig: "Vientiane", commission: "iGT", role: "Junior", join_fully: "yes", transport_support: "N/A",
+        needs_visa: "No", needs_invitation_letter: "No", visa_apply_place: "N/A", organizing_expectation: "Good.", accompany_preference: "Anyone",
+        room_arrangement: "I don't have any preference", arrive_date: "2027-01-26", arrive_time: "10:00", leave_date: "2027-01-31", leave_time: "18:00",
+        ...over, ...(voucher ? { voucher_code: voucher } : {}) } });
   };
   const o = await idg();
   assert.equal(o.status, 200, JSON.stringify(o.json));
@@ -278,9 +282,8 @@ test("quote: IDG, with and without a voucher, equals the order amount", async ()
   const od = await idg("DISC15");
   assert.equal(od.status, 200, JSON.stringify(od.json));
   assert.equal(od.json.order.amount, qd.json.amount);
-  // IDG: nation is required, entity and T-shirt are not, the ID / passport number still is
-  assert.equal((await idg(undefined, { nation: "" })).status, 400);
-  assert.equal((await idg(undefined, { id_number: "" })).status, 400);
+  // IDG: the AIESEC country is required; there is no ID or passport number any more
+  assert.equal((await idg(undefined, { aiesec_country: "" })).status, 400);
 });
 
 /* ---------- required-ness audit ---------- */

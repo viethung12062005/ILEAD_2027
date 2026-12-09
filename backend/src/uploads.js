@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { ts } from "./db.js";
 import { HttpError } from "./service.js";
+import { packageById } from "./catalog.js";
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024; // payment proof and the older ID photo kind
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // largest per-kind limit (ID card photos); the route reads at most this much
@@ -24,6 +25,9 @@ export const KINDS = {
 };
 /* Group of 3: the ID card photos of members 2 and 3 (member 1 uses id_front / id_back). */
 for (const n of [2, 3]) for (const side of ["front", "back"]) KINDS[`id_${side}_${n}`] = KINDS.id_front;
+/* International delegates (IDG form): passport, namecard portrait and the Newbie confirmation letter. The identity card photo is id_front (one file). */
+for (const k of ["passport", "portrait", "newbie_letter"]) KINDS[k] = KINDS.id_front;
+export const IDG_ONLY_KINDS = ["passport", "portrait", "newbie_letter"];
 export const LIMITS = {
   id_photo: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
   payment_proof: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
@@ -31,6 +35,7 @@ export const LIMITS = {
   id_back: { maxBytes: 10 * 1024 * 1024, maxFiles: 5 }
 };
 for (const n of [2, 3]) for (const side of ["front", "back"]) LIMITS[`id_${side}_${n}`] = LIMITS.id_front;
+for (const k of IDG_ONLY_KINDS) LIMITS[k] = { maxBytes: 10 * 1024 * 1024, maxFiles: 3 };
 
 export function detectType(buf) {
   return SIGNATURES.find((s) => s.test(buf)) || null;
@@ -44,6 +49,9 @@ export function createUploads({ db, storage, svc, now }) {
     const store = need();
     if (!Object.hasOwn(KINDS, kind)) throw new HttpError(400, "Unknown file kind.", "bad_request");
     const order = await svc.orderByPollToken(code, pollToken);
+    /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
+    const idg = packageById(order.package_id)?.delegateType === "idg";
+    if (IDG_ONLY_KINDS.includes(kind) ? !idg : idg && /^id_(back|front_|back_)/.test(kind)) throw new HttpError(400, "This file kind is not used for your delegate type.", "kind_not_allowed");
     if (!buf.length) throw new HttpError(400, "The file is empty.", "empty_file");
     const lim = LIMITS[kind];
     if (buf.length > lim.maxBytes) throw new HttpError(413, `File too large (${lim.maxBytes / 1048576} MB maximum).`, "file_too_large");
@@ -77,14 +85,20 @@ export function createUploads({ db, storage, svc, now }) {
     const rows = (await db.query("SELECT id, kind, object_key, content_type, size_bytes FROM order_files WHERE order_code=$1 ORDER BY created_at, id", [c])).rows;
     const reg = (await db.query("SELECT o.name, r.data_json FROM orders o LEFT JOIN registrations r ON r.order_code=o.code WHERE o.code=$1", [c])).rows[0];
     const data = reg?.data_json ? JSON.parse(reg.data_json) : {};
-    const leadWho = [data.full_name || reg?.name, data.entity || data.nation].filter(Boolean).join(" - ");
+    const leadWho = [data.full_name || reg?.name, data.lc_oe_ig || data.entity || data.nation].filter(Boolean).join(" - ");
+    const idgOrder = Boolean(data.lc_oe_ig);
+    const IDG_LABEL = { id_front: "Identity card", passport: "Passport", portrait: "Portrait", newbie_letter: "Newbie letter" };
     const members = Array.isArray(data.members) ? data.members : [];
     const seen = {};
     return Promise.all(rows.map(async (r) => {
       /* Download name by the rule "[full name] - [LC/OE] - Front/Back" (a counter when a side has several files). Built from stored data, never from the upload. */
       let downloadName = null;
       const km = /^id_(front|back)(?:_([23]))?$/.exec(r.kind);
-      if (km) {
+      if (idgOrder && IDG_LABEL[r.kind]) {
+        const i = (seen[r.kind] = (seen[r.kind] || 0) + 1);
+        const ext = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" }[r.content_type] || "bin";
+        downloadName = `${[leadWho, IDG_LABEL[r.kind]].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim()}${i > 1 ? ` (${i})` : ""}.${ext}`;
+      } else if (km) {
         const side = km[1] === "front" ? "Front" : "Back";
         const person = km[2] ? members[Number(km[2]) - 2] : null;
         const who = km[2] ? [person?.full_name || `Member ${km[2]}`, person?.entity || person?.nation].filter(Boolean).join(" - ") : leadWho;

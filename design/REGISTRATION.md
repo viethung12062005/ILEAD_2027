@@ -46,3 +46,25 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 - Exact package list and prices per round for Delegate VN vs IDG discount slots.
 - Whether the mascot art is allowed (use ILEAD-style illustration instead).
 - Contacts on the Fee Policy include personal phone numbers; do not publish without OC approval.
+
+## IDG form (international delegates)
+
+Mirrors the IDG registration Google Form, adapted to ILEAD 2027. Event name, dates, nights, city, deadline and the two links come from the backend config (`registrationConfig().idgForm`); nothing is hard-coded in the web. The Vietnam wizard is unchanged. No group of 3 for IDG.
+
+Pages, in order (R = required, O = optional):
+1. Intro (text): greeting, short description, sign-off, and an info block: Timeline, Location, International Delegate Booklet (link), International Delegate Fee Policy (link), Deadline for IDG registration. A row is hidden when its value is empty.
+2. Registration Form Notice: English acknowledgement (R, `ack_english`); Consent Notice (R, `consent`, server stamps `consent_at`).
+3. I. Personal Information: first name R, surname R, date of birth R, gender R (Male or Female), social media platform R (Facebook, Instagram, Whatsapp, Other + text), social media link R, identity card photo R (file `id_front`), passport photo R (file `passport`), phone R, e-mail R, AIESEC country R, country of citizenship R, LC/OE/IG R, function R, role R, commission R, Newbie confirmation letter (file `newbie_letter`, R only when role is Newbie), portrait photo for the namecard R (file `portrait`), T-shirt size R.
+4. II. Moving sensing: join the whole event R (Yes, or Other with a reason), transport support R ("N/A" allowed).
+5. III. Registration: why attend R, contribution in the next 6 months R, agenda expectations R.
+6. IV. Organizing preference: needs visa R (Yes/No), needs invitation letter R (Yes/No), where to apply for the visa R ("N/A" allowed), organizing expectations R, food preference R, medical conditions R ("N/A" allowed), room arrangement R (3 options), tribe activities R, who to accompany R, emergency contact R, arrival date and time R, departure date and time R (after arrival), night activity expectations R, night activity suggestions O.
+7. V. Closing: "Do you have anything to say to the OC Team?" O (stored as `message`). No image.
+8. Review, Submit, then payment (IDG may pay later, as in the Vietnam flow).
+
+Arrival and departure are entered in Vietnam time, GMT+7, and stored as entered: no time zone conversion. `arrive_date` + `arrive_time` give `arrive_at` ("YYYY-MM-DDTHH:MM"), same for `leave_at`. The form shows the note "Vietnam time, GMT+7".
+
+Stored fields (inside `registrations.data_json`, no new columns): `first_name`, `surname`, `full_name` (= first + surname, set by the server), `date_of_birth`, `gender`, `social_platform`, `social_platform_other`, `social_link`, `phone`, `email`, `aiesec_country`, `nation` (= aiesec_country, used in the transfer content), `citizenship`, `lc_oe_ig`, `function`, `role`, `commission`, `newbie_letter` ("yes" when a letter is uploaded), `tshirt_size`, `join_fully` (yes | other), `join_fully_reason`, `transport_support`, `why_attend`, `contribution`, `agenda_expectation`, `needs_visa`, `needs_invitation_letter`, `visa_apply_place`, `organizing_expectation`, `food_preference`, `medical`, `room_arrangement`, `tribe_expectation`, `accompany_preference`, `emergency_contact`, `arrive_date`, `arrive_time`, `arrive_at`, `leave_date`, `leave_time`, `leave_at`, `arrival_city` (config snapshot at order time), `night_expectation`, `night_suggestion`, `message`, `consent`, `consent_at`, `ack_english`.
+
+IDG has no ID or passport number: `id_number` is not asked or stored, and the duplicate check for IDG uses the e-mail only. Option lists are in `SITE.registrationForm.idg`. The booklet and fee policy links are TODO placeholders (example.com) until the owner sets `IDG_BOOKLET_URL` and `IDG_FEE_POLICY_URL`.
+
+Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file), `passport`, `portrait`, `newbie_letter`. IDG does not use `id_back` or the member kinds; Vietnam orders cannot use `passport`, `portrait` or `newbie_letter` (400 `kind_not_allowed`). Admin download names: `[full name] - [LC/OE/IG] - Identity card | Passport | Portrait | Newbie letter`.

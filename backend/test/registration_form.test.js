@@ -100,11 +100,10 @@ test("package must match the region of the LC; IDG needs a nation", async () => 
   assert.equal(south.status, 400);
   assert.ok(south.json.fields.package);
   assert.equal((await place({ entity: "Danang", package: "full-south" })).status, 200);
-  const idg = await place({ package: "idg", nation: "", entity: "", tshirt_size: undefined }, {}, { paymentMethod: "bank" });
+  /* IDG has its own form (see idg_form.test.js): the Vietnam answers are not enough for it */
+  const idg = await place({ package: "idg", nation: "Laos", entity: "", tshirt_size: undefined }, {}, { paymentMethod: "bank" });
   assert.equal(idg.status, 400);
-  assert.ok(idg.json.fields.nation);
-  const ok = await place({ package: "idg", nation: "Laos", entity: "", tshirt_size: undefined }, {}, { paymentMethod: "bank" });
-  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.ok(idg.json.fields.aiesec_country && idg.json.fields.first_name);
 });
 
 test("duplicates: same e-mail or ID number, ignoring case and spacing, among live orders only", async () => {

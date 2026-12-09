@@ -29,7 +29,11 @@ const REG_FIELDS = [
   "half", "voucher_code", "group_code", "nation",
   /* Registration form v2 (design/REGISTRATION.md) */
   "form", "ack_english", "gender_other", "id_number", "function", "expected_role", "agenda_expectation", "tribe_expectation",
-  "organizing_expectation", "medical", "room_arrangement", "emergency_contact", "night_expectation", "night_suggestion"
+  "organizing_expectation", "medical", "room_arrangement", "emergency_contact", "night_expectation", "night_suggestion",
+  /* International delegate (IDG) form, design/REGISTRATION.md "IDG form" */
+  "first_name", "surname", "social_platform", "social_platform_other", "aiesec_country", "citizenship", "lc_oe_ig", "commission", "newbie_letter",
+  "join_fully", "join_fully_reason", "transport_support", "needs_visa", "needs_invitation_letter", "visa_apply_place", "accompany_preference",
+  "arrive_date", "arrive_time", "leave_date", "leave_time"
 ];
 /* Answers that describe one person; each extra member of a group carries them (same rules as the lead). */
 const MEMBER_FIELDS = REG_FIELDS.filter((k) => !["package", "voucher_code", "group_code", "form", "half", "vat_invoice", "vat_information", "message"].includes(k));
@@ -40,17 +44,22 @@ const FORM = SITE.registrationForm || {};
 const expectedRoleList = () => [...(FORM.roles || []), ...(FORM.expectedRoleExtra || [])];
 const normId = (v) => String(v || "").replace(/[\s.-]/g, "").toLowerCase();
 const isSouthEntity = (e) => (FORM.southEntities || []).some((x) => x.toLowerCase() === String(e || "").trim().toLowerCase());
+const validDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "") && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
+const validTime = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || "");
+function dobError(v) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v || "")) return "Enter your date of birth.";
+  const t = Date.parse(v + "T00:00:00Z"), y = new Date().getUTCFullYear();
+  const yr = new Date(t).getUTCFullYear();
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== v || yr < y - 100 || yr > y - 14) return "Enter a valid date of birth.";
+  return "";
+}
 function formErrors(d, pkg, customer) {
   const f = {};
   const req = (k, label) => { if (!String(d[k] ?? "").trim()) f[k] = `${label} is required.`; };
   const oneOf = (k, list, label) => { if (!d[k]) f[k] = `${label} is required.`; else if (!list.includes(d[k])) f[k] = `Choose a valid ${label.toLowerCase()}.`; };
   if (!String(customer.name || "").trim()) f.full_name = "Full name is required.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date_of_birth || "")) f.date_of_birth = "Enter your date of birth.";
-  else {
-    const t = Date.parse(d.date_of_birth + "T00:00:00Z"), y = new Date().getUTCFullYear();
-    const yr = new Date(t).getUTCFullYear();
-    if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== d.date_of_birth || yr < y - 100 || yr > y - 14) f.date_of_birth = "Enter a valid date of birth.";
-  }
+  const dobMsg = dobError(d.date_of_birth);
+  if (dobMsg) f.date_of_birth = dobMsg;
   oneOf("gender", FORM.genders || [], "Gender");
   if (d.gender === "Other") req("gender_other", "Please describe your gender");
   if (!/^\+?[0-9 ().-]{7,20}$/.test(String(customer.phone || d.phone || ""))) f.phone = "Enter a valid phone number.";
@@ -72,8 +81,49 @@ function formErrors(d, pkg, customer) {
   }
   return f;
 }
+
+/* International delegates (IDG): the form mirrors the IDG Google Form (design/REGISTRATION.md, "IDG form"). Option lists come from
+   SITE.registrationForm.idg. The photos are uploaded after the order exists, so the only file rule checked here is the Newbie letter:
+   the delegate declares it (field newbie_letter = "yes") and the admin file list shows what really arrived. */
+const IDG_FORM = FORM.idg || {};
+const isNewbie = (role) => String(role || "") === (IDG_FORM.newbieRole || "Newbie");
+function idgErrors(d, customer) {
+  const f = {};
+  const req = (k, label) => { if (!String(d[k] ?? "").trim()) f[k] = `${label} is required.`; };
+  const oneOf = (k, list, label) => { if (!d[k]) f[k] = `${label} is required.`; else if (!list.includes(d[k])) f[k] = `Choose a valid ${label.toLowerCase()}.`; };
+  req("first_name", "First name"); req("surname", "Surname");
+  const dm = dobError(d.date_of_birth); if (dm) f.date_of_birth = dm;
+  oneOf("gender", IDG_FORM.genders || ["Male", "Female"], "Gender");
+  oneOf("social_platform", IDG_FORM.socialPlatforms || [], "Social media platform");
+  if (d.social_platform === "Other") req("social_platform_other", "The platform name");
+  req("social_link", "Social media link");
+  if (!/^\+?[0-9 ().-]{7,20}$/.test(String(customer.phone || d.phone || ""))) f.phone = "Enter a valid phone number.";
+  req("aiesec_country", "AIESEC country"); req("citizenship", "Country of citizenship"); req("lc_oe_ig", "Your LC/OE/IG");
+  oneOf("function", IDG_FORM.functions || [], "Function");
+  oneOf("role", IDG_FORM.roles || [], "Role");
+  oneOf("commission", IDG_FORM.commissions || [], "Commission");
+  if (isNewbie(d.role) && d.newbie_letter !== "yes") f.newbie_letter = "Upload the confirmation letter from your VP or your probation result (required for a Newbie).";
+  oneOf("tshirt_size", IDG_FORM.tshirtSizes || FORM.tshirtSizes || [], "T-shirt size");
+  oneOf("join_fully", ["yes", "other"], "This answer");
+  if (d.join_fully === "other") req("join_fully_reason", "The reason");
+  req("transport_support", "This answer");
+  for (const k of ["why_attend", "contribution", "agenda_expectation"]) req(k, "This answer");
+  oneOf("needs_visa", ["Yes", "No"], "This answer"); oneOf("needs_invitation_letter", ["Yes", "No"], "This answer");
+  req("visa_apply_place", "This answer");
+  for (const [k, l] of [["organizing_expectation", "This answer"], ["food_preference", "Food preference"], ["medical", "Medical conditions (write N/A if none)"],
+    ["tribe_expectation", "This answer"], ["accompany_preference", "This answer"], ["emergency_contact", "Emergency contact"], ["night_expectation", "This answer"]]) req(k, l);
+  oneOf("room_arrangement", IDG_FORM.rooms || [], "Room arrangement");
+  for (const w of ["arrive", "leave"]) {
+    if (!validDate(d[`${w}_date`])) f[`${w}_date`] = "Enter a valid date.";
+    if (!validTime(d[`${w}_time`])) f[`${w}_time`] = "Enter a valid time (HH:MM).";
+  }
+  if (!f.arrive_date && !f.arrive_time && !f.leave_date && !f.leave_time && `${d.leave_date}T${d.leave_time}` <= `${d.arrive_date}T${d.arrive_time}`) f.leave_date = "Your departure must be after your arrival.";
+  if (d.consent !== true) f.consent = "You need to accept the consent notice.";
+  if (d.ack_english !== true) f.ack_english = "Please confirm that you filled in the form in English.";
+  return f;
+}
 function validateRegistrationForm(d, pkg, customer, extra = {}) {
-  const f = { ...formErrors(d, pkg, customer), ...extra };
+  const f = { ...(pkg.delegateType === "idg" ? idgErrors(d, customer) : formErrors(d, pkg, customer)), ...extra };
   if (Object.keys(f).length) throw new HttpError(400, "Please correct the highlighted fields.", "validation_failed", f);
 }
 
@@ -644,7 +694,7 @@ export function createService({
     if (await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND lower(om.email)=$1 LIMIT 1`, [email])) {
       throw new HttpError(409, "A registration with this e-mail already exists.", "duplicate_email");
     }
-    if (await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [idKey])) {
+    if (idKey && await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [idKey])) {
       throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
     }
   }
@@ -654,7 +704,8 @@ export function createService({
     const paymentMethod = String(body?.paymentMethod || "vietqr").toLowerCase();
     if (!["vietqr", "card", "bank"].includes(paymentMethod)) throw bad("Invalid payment method.");
     const c = body?.customer || {};
-    const email = normEmail(c.email), name = String(c.name || "").trim().slice(0, 120);
+    const email = normEmail(c.email);
+    let name = String(c.name || "").trim().slice(0, 120);
     if (!EMAIL_RE.test(email)) throw bad("A valid e-mail is required.");
     if (!name) throw bad("Name is required.");
     if (!["merch", "registration"].includes(kind)) throw bad("Unknown order kind.");
@@ -668,6 +719,19 @@ export function createService({
     if (cleanReg) delete cleanReg.form;
     const p0 = fullForm ? packageById(cleanReg.package) : null;
     const groupOrder = Boolean(fullForm && p0 && p0.groupSize === GROUP_SIZE);
+    if (fullForm && p0?.delegateType === "idg") {
+      /* IDG: the name is first name + surname, the AIESEC country is the "nation" used in the transfer content, the arrival city is a
+         snapshot of the config, and nothing of the Vietnam-only form (members, ID number) is kept. Times are stored as entered (no time zone). */
+      delete cleanReg.members; delete cleanReg.id_number;
+      const fn = [cleanReg.first_name, cleanReg.surname].filter(Boolean).join(" ").slice(0, 120);
+      if (fn) { name = fn; c.name = fn; }
+      cleanReg.nation = cleanReg.aiesec_country;
+      cleanReg.arrival_city = IDG_FORM.arrivalCity || "";
+      cleanReg.arrive_at = `${cleanReg.arrive_date}T${cleanReg.arrive_time}`;
+      cleanReg.leave_at = `${cleanReg.leave_date}T${cleanReg.leave_time}`;
+      if (cleanReg.social_platform !== "Other") delete cleanReg.social_platform_other;
+      if (cleanReg.join_fully !== "other") delete cleanReg.join_fully_reason;
+    }
     if (fullForm) {
       let extra = {};
       if (groupOrder) {
@@ -769,14 +833,15 @@ export function createService({
         /* Duplicate registrations (same e-mail or same national ID number, ignoring case, spaces, dots and dashes) among live orders.
            Locks are taken in sorted order; the messages never repeat the data. */
         const idKey = normId(cleanReg.id_number);
-        const lockKeys = [`ilead:reg-email:${email}`, `ilead:reg-id:${idKey}`];
+        const lockKeys = [`ilead:reg-email:${email}`];
+        if (idKey) lockKeys.push(`ilead:reg-id:${idKey}`); // IDG has no ID number: only the e-mail is checked
         if (groupOrder) for (const m of cleanReg.members) lockKeys.push(`ilead:reg-email:${m.email}`, `ilead:reg-id:${normId(m.id_number)}`);
         for (const k of [...new Set(lockKeys)].sort()) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [k]);
         const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW')";
         if (await one(q, `SELECT 1 FROM orders o WHERE ${live} AND lower(o.email)=$1 LIMIT 1`, [email])) {
           throw new HttpError(409, "A registration with this e-mail already exists.", "duplicate_email");
         }
-        if (await one(q, `SELECT 1 FROM registrations r JOIN orders o ON o.code=r.order_code WHERE ${live}
+        if (idKey && await one(q, `SELECT 1 FROM registrations r JOIN orders o ON o.code=r.order_code WHERE ${live}
              AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [idKey])) {
           throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
         }
@@ -925,6 +990,16 @@ export function createService({
         genders: rf.genders || [], rooms: rf.rooms || [], tshirtSizes: rf.tshirtSizes || [], entities: SITE.entities || [],
         southEntities: rf.southEntities || [], maxTextLength: rf.maxTextLength || 2000
       },
+      /* IDG form (design/REGISTRATION.md). Links: TODO placeholders unless IDG_BOOKLET_URL / IDG_FEE_POLICY_URL are set. */
+      idgForm: {
+        genders: IDG_FORM.genders || [], socialPlatforms: IDG_FORM.socialPlatforms || [], functions: IDG_FORM.functions || [], roles: IDG_FORM.roles || [],
+        commissions: IDG_FORM.commissions || [], tshirtSizes: IDG_FORM.tshirtSizes || rf.tshirtSizes || [], rooms: IDG_FORM.rooms || [],
+        newbieRole: IDG_FORM.newbieRole || "Newbie", arrivalCity: IDG_FORM.arrivalCity || "", timezoneNote: "Vietnam time, GMT+7",
+        event: { name: SITE.event?.name || "", dates: SITE.event?.dates || "", nights: SITE.event?.nights || "", venue: SITE.event?.venue || "" },
+        location: IDG_FORM.location || IDG_FORM.arrivalCity || "", intro: IDG_FORM.intro || [], signoff: IDG_FORM.signoff || [],
+        deadline: SITE.idg?.deadline || SITE.idg?.registration || "",
+        bookletUrl: env.IDG_BOOKLET_URL || IDG_FORM.bookletUrl || "", feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || ""
+      },
       packages: SITE.packages.map((p) => ({
         id: p.id, base: p.base, name: p.name, region: p.region, price: p.price, currency: p.currency, note: p.note, needsVoucher: p.needsVoucher,
         halfChoice: p.halfChoice, groupSize: p.groupSize, tshirt: p.tshirt, standalone: p.standalone, delegateType: p.delegateType, rounds: p.rounds
@@ -932,7 +1007,8 @@ export function createService({
       halves: SITE.halves.map((h) => ({ id: h.id, name: h.name, dates: h.dates })),
       hold: { idgDays: Number(SITE.idg.bankHoldDays) || 7, domesticDays: Number(SITE.idg.bankHoldDays) || 7 },
       group: { size: GROUP_SIZE, memberFileKinds: { 2: ["id_front_2", "id_back_2"], 3: ["id_front_3", "id_back_3"] } },
-      uploads: { idPhoto: { kinds: ["id_front", "id_back"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
+      uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
+        idPhoto: { kinds: ["id_front", "id_back"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
         paymentProof: { maxBytes: 5 * 1024 * 1024, types: ["image/jpeg", "image/png", "image/webp", "application/pdf"] } },
       ...roundsStatus()
     };
@@ -977,9 +1053,15 @@ export function createService({
     const where = stage === "all" ? "TRUE" : ADMIN_STAGES[stage];
     const rows = (await db.query(`${SELECT_ORDER} WHERE kind='registration' AND ${where} ORDER BY created_at ASC`)).rows;
     const cols = ["order_code", "stage", "created_at", "paid_at", "host_submitted_at", "package", "voucher", "amount_vnd", "name", "email", "phone", "entity", "nation",
-      "function", "role", "expected_role", "gender", "tshirt_size", "half", "food_preference", "room_arrangement", "facebook", "consent_at", "group_code", "member_no"];
+      "function", "role", "expected_role", "gender", "tshirt_size", "half", "food_preference", "room_arrangement", "facebook", "consent_at"];
+    const tailCols = ["group_code", "member_no"]; // member_no stays the last column of the plain export
+    /* IDG answers. Visa answers and the itinerary (Vietnam time, GMT+7, as entered) are sensitive: only with full=1. */
+    const idgCols = ["social_platform", "aiesec_country", "citizenship", "lc_oe_ig", "commission", "join_fully", "join_fully_reason", "arrival_city"];
+    const idgFullCols = ["needs_visa", "needs_invitation_letter", "visa_apply_place", "arrive_at", "leave_at"];
+    const idgCells = (d) => idgCols.map((k) => (k === "social_platform" && d.social_platform === "Other" && d.social_platform_other ? `Other: ${d.social_platform_other}` : d[k]));
+    const idgFullCells = (d) => idgFullCols.map((k) => d[k]);
     const fullCols = ["date_of_birth", "id_number", "emergency_contact", "medical"];
-    const out = [(full ? [...cols, ...fullCols] : cols).join(",")];
+    const out = [(full ? [...cols, ...idgCols, ...tailCols, ...fullCols, ...idgFullCols] : [...cols, ...idgCols, ...tailCols]).join(",")];
     const iso = (v) => (v == null || v === "" ? "" : new Date(Number(v)).toISOString());
     const genderOf = (d) => (d.gender === "Other" && d.gender_other ? `Other: ${d.gender_other}` : d.gender);
     for (const o of rows) {
@@ -987,15 +1069,15 @@ export function createService({
       const grp = Array.isArray(d.members) && d.members.length > 0;
       const cells = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), iso(o.host_submitted_at), o.package_id, o.voucher_code, o.amount, o.name, o.email, o.phone || d.phone,
         d.entity, d.nation, d.function || d.role, d.function ? d.role : "", d.expected_role, genderOf(d), d.tshirt_size, o.half_choice, d.food_preference, d.room_arrangement,
-        d.social_link, d.consent_at, d.group_code, grp ? 1 : ""];
-      if (full) cells.push(d.date_of_birth, d.id_number, d.emergency_contact, d.medical);
+        d.social_link, d.consent_at, ...idgCells(d), d.group_code, grp ? 1 : ""];
+      if (full) cells.push(d.date_of_birth, d.id_number, d.emergency_contact, d.medical, ...idgFullCells(d));
       out.push(cells.map((x) => csvCell(x instanceof Date ? x.toISOString() : x)).join(","));
       /* A group is one order and one amount: the other members follow as extra rows, with no amount of their own. */
       if (grp) d.members.forEach((m, i) => {
         const mc = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), iso(o.host_submitted_at), o.package_id, "", "", m.full_name, m.email, m.phone,
           m.entity, m.nation, m.function || m.role, m.function ? m.role : "", m.expected_role, genderOf(m), m.tshirt_size, "", m.food_preference, m.room_arrangement,
-          m.social_link, d.consent_at, d.group_code, i + 2];
-        if (full) mc.push(m.date_of_birth, m.id_number, m.emergency_contact, m.medical);
+          m.social_link, d.consent_at, ...idgCells({}), d.group_code, i + 2];
+        if (full) mc.push(m.date_of_birth, m.id_number, m.emergency_contact, m.medical, ...idgFullCells({}));
         out.push(mc.map(csvCell).join(","));
       });
     }

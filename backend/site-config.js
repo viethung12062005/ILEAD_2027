@@ -47,6 +47,7 @@ window.SITE = {
     feeVnd: 6095000,
     method: "Paid in VND by bank transfer (Techcombank account)",
     registration: "12 to 31 December 2026",
+    deadline: "31 December 2026",
     cancelFreeUntil: "within 1 day after registration",
     noCancelAfter: "3 January 2027",
     /* Late payment fine for IDG, in VND. */
@@ -108,7 +109,32 @@ window.SITE = {
     genders: ["Male", "Female", "Other"],
     rooms: ["Stay with my LE members", "Stay with other LE members", "No preference"],
     tshirtSizes: ["XS", "S", "M", "L", "XL", "2XL", "3XL"],
-    maxTextLength: 2000
+    maxTextLength: 2000,
+    /* International delegate form (design/REGISTRATION.md, "IDG form"). The option lists mirror the IDG Google Form.
+       TODO (owner): bookletUrl and feePolicyUrl are PLACEHOLDERS. Set the real links with the env vars IDG_BOOKLET_URL and IDG_FEE_POLICY_URL. */
+    idg: {
+      genders: ["Male", "Female"],
+      socialPlatforms: ["Facebook", "Instagram", "Whatsapp", "Other"],
+      functions: ["YE", "iGV", "EwA", "ER", "F&L", "iGTa", "iGTe", "oGTa", "oGV", "TM", "LC/OE President", "Other"],
+      roles: ["LCP", "LCVP", "Team Leader", "NST", "Senior", "Junior", "Newbie", "MC team", "Other"],
+      newbieRole: "Newbie",
+      commissions: ["iGV", "iGT", "YEwA", "ER", "F&L", "oGTa", "oGV", "TM", "President Commission"],
+      tshirtSizes: ["XS", "S", "M", "L", "XL", "2XL", "3XL"],
+      rooms: ["I prefer to stay with Vietnamese AIESEC-ers", "I prefer to stay with other International Delegates", "I don't have any preference"],
+      /* TO CONFIRM with the organising committee: the city international delegates arrive in. */
+      arrivalCity: "Hanoi",
+      location: "Hanoi",
+      /* Intro page of the IDG form. The info block (timeline, location, deadline) is built from event.dates, event.nights, idg.deadline and the values here. */
+      intro: [
+        "Warmest greetings from the Conference Organizing Committee of ILEAD 2027!",
+        "ILEAD 2027 is the annual national conference of AIESEC in Vietnam, bringing together members and international delegates from different countries to connect, learn, and grow together. As one of the most anticipated conferences of the term, ILEAD serves as a platform for cultural exchange, leadership development, and meaningful collaboration, empowering delegates to prepare for the exciting journey ahead.",
+        "We are truly delighted to welcome you as an International Delegate to this conference. Your participation will not only enrich the diversity of perspectives within ILEAD 2027 but also create valuable opportunities for cross-cultural learning and connection among AIESECers across Vietnam and beyond.",
+        "We sincerely hope that ILEAD 2027 will be a memorable experience filled with inspiration, friendships, and impactful moments. Thank you for your interest, and we look forward to meeting you soon!"
+      ],
+      signoff: ["With warm regards,", "Conference Organizing Committee of ILEAD 2027"],
+      bookletUrl: "https://example.com/ilead-2027-idg-booklet",
+      feePolicyUrl: "https://example.com/ilead-2027-idg-fee-policy"
+    }
   },
 
   sizes: ["S", "M", "L", "XL", "2XL"],

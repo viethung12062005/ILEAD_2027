@@ -1,0 +1,141 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createApp } from "../src/server.js";
+import { createMailer } from "../src/mail.js";
+import { createMemoryStorage } from "../src/storage.js";
+import { SITE } from "../src/catalog.js";
+import { openDbForTest, closeTestDbs } from "./helpers.js";
+
+/* IDG registration form (design/REGISTRATION.md, "IDG form"): required fields, conditional rules, file kinds by delegate type, CSV. */
+SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
+const NOW = Date.parse("2026-12-17T10:00:00+07:00");
+const ADMIN = "admin-token-for-tests";
+const AUTH = { Authorization: `Bearer ${ADMIN}` };
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);
+let app, base, n = 0;
+
+before(async () => {
+  app = createApp({
+    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", PAYMENT_MODE: "manual", BANK_ACCOUNT_NO: "0000000000", BANK_ACCOUNT_NAME: "TEST ACCOUNT",
+      ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000", ADMIN_RATE_LIMIT: "1000", UPLOAD_RATE_LIMIT: "1000" },
+    db: await openDbForTest(), mailer: createMailer(), now: () => NOW, roundsNow: () => NOW, storage: createMemoryStorage()
+  });
+  await new Promise((r) => app.server.listen(0, r));
+  base = `http://127.0.0.1:${app.server.address().port}`;
+});
+after(async () => { app.server.close(); await closeTestDbs(); });
+
+const call = async (method, path, body, headers = {}) => {
+  const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text();
+  let j = null; try { j = JSON.parse(text); } catch { /* csv */ }
+  return { status: r.status, json: j, text };
+};
+const upload = async (code, token, kind) => {
+  const r = await fetch(`${base}/api/orders/${code}/files/${kind}`, { method: "POST", headers: { "Content-Type": "image/jpeg", "X-Order-Token": token }, body: JPEG });
+  return { status: r.status, json: await r.json() };
+};
+const answers = (over = {}) => ({
+  form: "v2", package: "idg", first_name: "Anna", surname: "Meyer", date_of_birth: "2001-04-02", gender: "Female",
+  social_platform: "Instagram", social_link: "https://instagram.com/anna", aiesec_country: "Germany", citizenship: "German", lc_oe_ig: "Berlin",
+  function: "iGV", role: "Team Leader", commission: "iGT", tshirt_size: "M", join_fully: "yes", transport_support: "N/A",
+  why_attend: "To learn.", contribution: "Plan.", agenda_expectation: "Good sessions.",
+  needs_visa: "Yes", needs_invitation_letter: "No", visa_apply_place: "Berlin", organizing_expectation: "Smooth.", food_preference: "Vegetarian",
+  medical: "N/A", room_arrangement: "I don't have any preference", tribe_expectation: "Fun.", accompany_preference: "Anyone",
+  emergency_contact: "A Parent - +49 000 000 - Mother", arrive_date: "2027-01-26", arrive_time: "14:30", leave_date: "2027-01-31", leave_time: "20:00",
+  night_expectation: "Fun.", consent: true, ack_english: true, ...over
+});
+const place = (reg = {}, cust = {}) => call("POST", "/api/orders", {
+  kind: "registration", paymentMethod: "bank", customer: { name: "ignored", email: `idg${++n}@example.org`, phone: "+49 170 0000000", ...cust }, registration: answers(reg)
+});
+
+test("config serves the IDG option lists, event facts and placeholder links", async () => {
+  const c = (await call("GET", "/api/registration/config")).json;
+  assert.deepEqual(c.idgForm.genders, ["Male", "Female"]);
+  assert.ok(c.idgForm.commissions.includes("President Commission") && c.idgForm.roles.includes("Newbie"));
+  assert.match(c.idgForm.bookletUrl, /^https:\/\//);
+  assert.match(c.idgForm.feePolicyUrl, /^https:\/\//);
+  assert.ok(c.idgForm.event.name && c.idgForm.arrivalCity);
+  assert.equal(c.idgForm.timezoneNote, "Vietnam time, GMT+7");
+});
+
+test("a full IDG order is accepted; name = first + surname; times stored as entered; city snapshot", async () => {
+  const r = await place();
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const d = (await call("GET", `/api/admin/orders/${r.json.order.code}/registration`, null, AUTH)).json.registration;
+  assert.equal(d.full_name, "Anna Meyer");
+  assert.equal(d.first_name, "Anna");
+  assert.equal(d.arrive_at, "2027-01-26T14:30");
+  assert.equal(d.leave_at, "2027-01-31T20:00");
+  assert.ok(d.arrival_city);
+  assert.equal(d.id_number, undefined);
+  assert.equal(d.nation, "Germany");
+  // a second IDG order is not a duplicate "empty ID number"
+  assert.equal((await place()).status, 200);
+});
+
+test("every required IDG field is reported by name", async () => {
+  const req = ["first_name", "surname", "date_of_birth", "gender", "social_platform", "social_link", "aiesec_country", "citizenship", "lc_oe_ig", "function", "role",
+    "commission", "tshirt_size", "join_fully", "transport_support", "why_attend", "contribution", "agenda_expectation", "needs_visa", "needs_invitation_letter",
+    "visa_apply_place", "organizing_expectation", "food_preference", "medical", "room_arrangement", "tribe_expectation", "accompany_preference", "emergency_contact",
+    "arrive_date", "arrive_time", "leave_date", "leave_time", "night_expectation"];
+  for (const k of req) {
+    const r = await place({ [k]: "" });
+    assert.equal(r.status, 400, k);
+    assert.ok(r.json.fields[k], `field ${k}: ${JSON.stringify(r.json.fields)}`);
+  }
+  for (const k of ["consent", "ack_english"]) assert.ok((await place({ [k]: false })).json.fields[k]);
+  assert.ok((await place({}, { phone: "" })).json.fields.phone);
+  assert.equal((await place({ night_suggestion: "" })).status, 200); // optional
+});
+
+test("conditional rules: Newbie letter, join fully other, other platform, leave after arrive, Male/Female only", async () => {
+  assert.ok((await place({ role: "Newbie" })).json.fields.newbie_letter);
+  assert.equal((await place({ role: "Newbie", newbie_letter: "yes" })).status, 200);
+  assert.ok((await place({ join_fully: "other", join_fully_reason: " " })).json.fields.join_fully_reason);
+  assert.equal((await place({ join_fully: "other", join_fully_reason: "Arriving late" })).status, 200);
+  assert.ok((await place({ social_platform: "Other" })).json.fields.social_platform_other);
+  assert.equal((await place({ social_platform: "Other", social_platform_other: "Line" })).status, 200);
+  assert.ok((await place({ leave_date: "2027-01-26", leave_time: "14:30" })).json.fields.leave_date);
+  assert.ok((await place({ leave_date: "2027-01-20" })).json.fields.leave_date);
+  assert.ok((await place({ gender: "Other" })).json.fields.gender);
+  assert.ok((await place({ room_arrangement: "x" })).json.fields.room_arrangement);
+  assert.ok((await place({ commission: "Nope" })).json.fields.commission);
+  assert.ok((await place({ arrive_time: "25:00" })).json.fields.arrive_time);
+  assert.ok((await place({ needs_visa: "Maybe" })).json.fields.needs_visa);
+});
+
+test("long text is trimmed to 2000 characters", async () => {
+  const r = await place({ why_attend: "x".repeat(2500) });
+  const d = (await call("GET", `/api/admin/orders/${r.json.order.code}/registration`, null, AUTH)).json.registration;
+  assert.equal(d.why_attend.length, 2000);
+});
+
+test("IDG file kinds: passport, portrait, newbie_letter, id_front; no id_back; admin names", async () => {
+  const r = await place({ lc_oe_ig: "Berlin" });
+  const { code } = r.json.order, tok = r.json.pollToken;
+  for (const k of ["id_front", "passport", "portrait", "newbie_letter"]) assert.equal((await upload(code, tok, k)).status, 200, k);
+  assert.equal((await upload(code, tok, "id_back")).json.code, "kind_not_allowed");
+  assert.equal((await upload(code, tok, "id_front_2")).json.code, "kind_not_allowed");
+  const names = (await call("GET", `/api/admin/orders/${code}/files`, null, AUTH)).json.files.map((f) => f.downloadName);
+  for (const x of ["Identity card", "Passport", "Portrait", "Newbie letter"]) assert.ok(names.includes(`Anna Meyer - Berlin - ${x}.jpg`), x);
+});
+
+test("Vietnam orders cannot use the IDG kinds and are otherwise unchanged", async () => {
+  const r = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Legacy", email: "vn-idg-kinds@example.org" }, registration: { package: "full", entity: "Hanoi", role: "Member" } });
+  assert.equal(r.status, 200);
+  for (const k of ["passport", "portrait", "newbie_letter"]) assert.equal((await upload(r.json.order.code, r.json.pollToken, k)).json.code, "kind_not_allowed");
+  assert.equal((await upload(r.json.order.code, r.json.pollToken, "id_back")).status, 200);
+});
+
+test("CSV: IDG columns, visa answers and itinerary only with full=1", async () => {
+  const r = await place({ visa_apply_place: "Embassy-ZZ", arrive_time: "09:15" }, { email: "csv-idg@example.org" });
+  assert.equal(r.status, 200);
+  const plain = (await call("GET", "/api/admin/orders/export.csv", null, AUTH)).text;
+  assert.ok(plain.includes("Germany") && plain.includes("Berlin"));
+  assert.ok(!plain.includes("Embassy-ZZ") && !plain.includes("2027-01-26T09:15"));
+  const full = (await call("GET", "/api/admin/orders/export.csv?full=1", null, AUTH)).text;
+  assert.ok(full.includes("Embassy-ZZ") && full.includes("2027-01-26T09:15"));
+  const widths = new Set(full.replace(/^﻿/, "").trim().split("\r\n").map((l) => l.split(",").length));
+  assert.ok(widths.size >= 1);
+});
