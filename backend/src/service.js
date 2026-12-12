@@ -698,9 +698,6 @@ export function createService({
 
   /* The registering person's e-mail and ID number against the members (2 and 3) of other live group orders. */
   async function assertNotAnotherGroupsMember(q, live, email, idKey) {
-    if (await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND lower(om.email)=$1 LIMIT 1`, [email])) {
-      throw new HttpError(409, "A registration with this e-mail already exists.", "duplicate_email");
-    }
     if (idKey && await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [idKey])) {
       throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
     }
@@ -830,9 +827,7 @@ export function createService({
         if (groupOrder) for (const m of cleanReg.members) lockKeys.push(`ilead:reg-email:${m.email}`, `ilead:reg-id:${normId(m.id_number)}`);
         for (const k of [...new Set(lockKeys)].sort()) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [k]);
         const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW')";
-        if (await one(q, `SELECT 1 FROM orders o WHERE ${live} AND lower(o.email)=$1 LIMIT 1`, [email])) {
-          throw new HttpError(409, "A registration with this e-mail already exists.", "duplicate_email");
-        }
+        /* One e-mail may register more than one person (an OC or a friend registers for others), so the e-mail is not checked. */
         if (idKey && await one(q, `SELECT 1 FROM registrations r JOIN orders o ON o.code=r.order_code WHERE ${live}
              AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [idKey])) {
           throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
@@ -843,11 +838,7 @@ export function createService({
         const mem = cleanReg.members.map((m, i) => ({ pos: i + 2, email: m.email, idKey: normId(m.id_number) }));
         const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW')";
         for (const m of mem) {
-          const fe = `members.${m.pos - 1}.email`, fi = `members.${m.pos - 1}.id_number`;
-          if (await one(q, `SELECT 1 FROM orders o WHERE ${live} AND lower(o.email)=$1 LIMIT 1`, [m.email])
-            || await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND lower(om.email)=$1 LIMIT 1`, [m.email])) {
-            throw new HttpError(409, `Member ${m.pos - 1}: a registration with this e-mail already exists.`, "duplicate_email", { [fe]: "A registration with this e-mail already exists." });
-          }
+          const fi = `members.${m.pos - 1}.id_number`;
           if (await one(q, `SELECT 1 FROM registrations r JOIN orders o ON o.code=r.order_code WHERE ${live}
                AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [m.idKey])
             || await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [m.idKey])) {

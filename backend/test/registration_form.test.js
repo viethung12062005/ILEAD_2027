@@ -106,12 +106,11 @@ test("package must match the region of the LC; IDG needs a nation", async () => 
   assert.ok(idg.json.fields.aiesec_country && idg.json.fields.first_name);
 });
 
-test("duplicates: same e-mail or ID number, ignoring case and spacing, among live orders only", async () => {
+test("duplicates: the same ID number is refused (the e-mail may repeat), ignoring case and spacing, among live orders only", async () => {
   const a = await place({ id_number: "AB 123-456" }, { email: "Dup.One@example.org" });
   assert.equal(a.status, 200, JSON.stringify(a.json));
   const sameMail = await place({}, { email: "dup.one@EXAMPLE.org" });
-  assert.equal(sameMail.status, 409);
-  assert.equal(sameMail.json.code, "duplicate_email");
+  assert.equal(sameMail.status, 200, JSON.stringify(sameMail.json)); // the same e-mail may register another person
   const sameId = await place({ id_number: "ab123456" }, { email: "dup.two@example.org" });
   assert.equal(sameId.status, 409);
   assert.equal(sameId.json.code, "duplicate_id_number");
