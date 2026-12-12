@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { ApiError, apiJson, apiUpload } from './api'
 import { loadRegionConfig } from './region'
 import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
-import { Scene } from './ui'
+import { Art, Scene } from './ui'
+import { DatePicker } from './DatePicker'
 
 /* International delegate (IDG) registration. It mirrors the IDG Google Form page by page:
-   Welcome, Notice, I Personal information, II Moving sensing, III Registration, IV Organizing preference, V Closing, then Review, Payment (information only) and Registration received.
+   Welcome, Notice, I Personal information, II Moving sensing, III Registration, IV Organizing preference, V Closing, then Payment (information only) and Registration received.
    The page never shows a QR, a bank account or a payment proof upload: the OC reviews the form and e-mails a QR code for the exact order.
    Options, dates, location and links come from GET /api/registration/config (idgForm). The price is the server's (POST /api/quote). */
 
@@ -28,14 +29,13 @@ type Voucher = { state: 'idle' | 'checking' | 'ok' | 'bad'; code: string; messag
 type Quote = { state: 'idle' | 'loading' | 'ok' | 'error'; message: string; amount?: number; base?: number; discount?: number; voucher?: string }
 type Picked = { file: File; type: string }
 
-const STEPS = ['Welcome', 'Notice', 'Personal', 'Moving', 'Registration', 'Organizing', 'Closing', 'Review', 'Payment']
-const TITLES = ['Welcome', 'Registration form notice', 'I. Personal information', 'II. Moving sensing', 'III. Registration', 'IV. Organizing preference', 'V. Closing', 'Review your registration', 'Payment']
-const REVIEW = 7
-const PAY = 8
-const DONE = 9
+const STEPS = ['Welcome', 'Notice', 'Personal Information', 'Moving', 'Registration', 'Organizing', 'Closing', 'Payment']
+const TITLES = ['Welcome', 'Registration form notice', 'I. Personal Information', 'II. Moving sensing', 'III. Registration', 'IV. Organizing preference', 'V. Closing', 'Payment']
+const PAY = 7
+const DONE = 8
 const DRAFT_KEY = 'ilead27.idg.draft'
-/* Kept on this device while typing. Dates of birth, phone, medical notes, emergency contact and files are never kept. */
-const DRAFT_FIELDS = ['first_name', 'surname', 'gender', 'social_platform', 'social_platform_other', 'social_link', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size', 'join_fully', 'join_fully_reason', 'transport_support', 'why_attend', 'contribution', 'agenda_expectation', 'needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'night_expectation', 'night_suggestion', 'message']
+/* Every typed answer is kept on this device while typing, date of birth, phone and medical notes included, together with the step and the two ticks. Files are never kept. */
+const DRAFT_FIELDS = ['first_name', 'surname', 'date_of_birth', 'phone', 'medical', 'emergency_contact', 'gender', 'social_platform', 'social_platform_other', 'social_link', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size', 'join_fully', 'join_fully_reason', 'transport_support', 'why_attend', 'contribution', 'agenda_expectation', 'needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'night_expectation', 'night_suggestion', 'message', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time']
 
 const LABELS: Record<string, string> = {
   first_name: 'First name', surname: 'Surname', date_of_birth: 'Date of birth', gender: 'Gender', social_platform: 'Social platform', social_platform_other: 'Social platform name', social_link: 'Social account link',
@@ -53,7 +53,7 @@ const STEP_OF: Record<string, number> = {
   join_fully: 3, join_fully_reason: 3, transport_support: 3,
   why_attend: 4, contribution: 4, agenda_expectation: 4,
   needs_visa: 5, needs_invitation_letter: 5, visa_apply_place: 5, organizing_expectation: 5, food_preference: 5, medical: 5, room_arrangement: 5, tribe_expectation: 5, accompany_preference: 5, emergency_contact: 5,
-  arrive_date: 5, arrive_time: 5, leave_date: 5, leave_time: 5, night_expectation: 5, night_suggestion: 5, message: 6, voucher: REVIEW, package: REVIEW, name: 2,
+  arrive_date: 5, arrive_time: 5, leave_date: 5, leave_time: 5, night_expectation: 5, night_suggestion: 5, message: 6, voucher: 6, package: 6, name: 2,
 }
 const REQUIRED: Record<number, string[]> = {
   2: ['first_name', 'surname', 'date_of_birth', 'gender', 'social_platform', 'social_link', 'phone', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size'],
@@ -94,15 +94,22 @@ const money = (n: number, cur: string) => `${n.toLocaleString('en-US')} ${cur}`
 const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
 const todayIso = () => new Date().toISOString().slice(0, 10)
 
-function loadDraft(): F {
-  const d: F = {}
+function loadDraft(): { v: F; step: number; ack: boolean; consent: boolean } {
+  const v: F = {}
+  let step = 0
+  let ack = false
+  let consent = false
   try {
     const j = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}')
-    for (const k of DRAFT_FIELDS) if (typeof j[k] === 'string') d[k] = j[k]
+    for (const k of DRAFT_FIELDS) if (typeof j[k] === 'string') v[k] = j[k]
+    /* Resume where the person stopped, but never onto the Payment step: the order is always sent from Payment. */
+    if (Number.isInteger(j.step) && j.step > 0) step = Math.min(j.step, PAY - 1)
+    ack = j.ack === true
+    consent = j.consent === true
   } catch {
     /* an unreadable draft is ignored */
   }
-  return d
+  return { v, step, ack, consent }
 }
 function loadSession(): Session | null {
   try {
@@ -126,9 +133,10 @@ export function RegisterIdg() {
   const [cfg, setCfg] = useState<Config | null>(null)
   const [cfgErr, setCfgErr] = useState(false)
   const [session, setSession] = useState<Session | null>(loadSession)
-  const [v, setV] = useState<F>(loadDraft)
-  const [ack, setAck] = useState(false)
-  const [consent, setConsent] = useState(false)
+  const initial = useRef(loadDraft()).current
+  const [v, setV] = useState<F>(initial.v)
+  const [ack, setAck] = useState(initial.ack)
+  const [consent, setConsent] = useState(initial.consent)
   const [honeypot, setHoneypot] = useState('')
   const [picked, setPicked] = useState<Record<string, Picked>>({})
   const [errors, setErrors] = useState<F>({})
@@ -137,7 +145,7 @@ export function RegisterIdg() {
   const [voucherInput, setVoucherInput] = useState('')
   const [quote, setQuote] = useState<Quote>({ state: 'idle', message: '' })
   const [phase, setPhase] = useState<'form' | 'submitting'>(() => (session?.plan?.some((p) => !p.done) ? 'submitting' : 'form'))
-  const [step, setStep] = useState(session ? (session.plan?.some((p) => !p.done) ? PAY : DONE) : 0)
+  const [step, setStep] = useState(session ? (session.plan?.some((p) => !p.done) ? PAY : DONE) : initial.step)
   const [creating, setCreating] = useState(false)
   const [uploads, setUploads] = useState<PendingFile[]>(() =>
     (loadSession()?.plan ?? []).map((p): PendingFile => ({ ...p, state: p.done ? 'done' : 'missing', progress: p.done ? 1 : 0 })),
@@ -155,14 +163,14 @@ export function RegisterIdg() {
   }, [])
   useEffect(() => {
     if (session) return
-    const d: F = {}
+    const d: Record<string, unknown> = { step: Math.min(step, PAY - 1), ack, consent }
     for (const k of DRAFT_FIELDS) if (v[k]) d[k] = v[k]
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify(d))
     } catch {
       /* the draft is optional */
     }
-  }, [v, session])
+  }, [v, session, step, ack, consent])
   useEffect(() => {
     heading.current?.focus()
   }, [step, phase])
@@ -196,7 +204,7 @@ export function RegisterIdg() {
   const removeVoucher = () => { seq.current++; setVoucher({ state: 'idle', code: '', message: '' }); setVoucherInput('') }
   const voucherCode = voucher.state === 'ok' ? voucher.code : ''
   useEffect(() => {
-    if (phase !== 'form' || (step !== REVIEW && step !== PAY) || !cfg || voucher.state === 'checking' || voucher.state === 'bad') return
+    if (phase !== 'form' || (step !== 6 && step !== PAY) || !cfg || voucher.state === 'checking' || voucher.state === 'bad') return
     const my = ++quoteSeq.current
     setQuote((q) => ({ ...q, state: 'loading', message: '' }))
     apiJson<{ amount: number; basePerPerson: number; discountPerPerson: number; voucher: { code: string } | null }>('POST', '/api/quote', { registration: { form: 'v2', package: 'idg' }, voucherCode: voucherCode || undefined })
@@ -229,8 +237,8 @@ export function RegisterIdg() {
       const l = `${val('leave_date')}T${val('leave_time') || '00:00'}`
       if (l <= a) e.leave_date = 'Your departure must be after your arrival.'
     }
-    if (s === REVIEW && voucher.state === 'checking') e.voucher = 'Wait for the voucher check to finish.'
-    if (s === REVIEW && voucher.state === 'bad') e.voucher = 'Fix or remove the voucher before you register.'
+    if (s === 6 && voucher.state === 'checking') e.voucher = 'Wait for the voucher check to finish.'
+    if (s === 6 && voucher.state === 'bad') e.voucher = 'Fix or remove the voucher before you register.'
     return e
   }
   const fail = (e: F, goStep?: number) => {
@@ -258,7 +266,7 @@ export function RegisterIdg() {
 
   const submit = async () => {
     if (submitting.current || !cfg || !f) return
-    for (const s of [1, 2, 3, 4, 5, 6, REVIEW]) {
+    for (const s of [1, 2, 3, 4, 5, 6]) {
       const e = check(s)
       if (Object.keys(e).length) return fail(e, s)
     }
@@ -308,11 +316,11 @@ export function RegisterIdg() {
     if (e.status === 0) return setFormError(e.message)
     const m: F = {}
     if (e.fields) for (const [k, x] of Object.entries(e.fields)) m[k === 'name' ? 'first_name' : k] = e.status === 409 && ERR_BY_CODE[e.code] ? ERR_BY_CODE[e.code] : String(x)
-    if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map((k) => STEP_OF[k] ?? REVIEW)))
+    if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map((k) => STEP_OF[k] ?? 6)))
     const msg = ERR_BY_CODE[e.code] || e.message
     if (e.status === 409 || e.status === 400) {
       const key = e.code === 'duplicate_email' ? 'email' : e.code.startsWith('voucher_') ? 'voucher' : 'package'
-      return fail({ [key]: msg }, STEP_OF[key] ?? REVIEW)
+      return fail({ [key]: msg }, STEP_OF[key] ?? 6)
     }
     setFormError(msg)
   }
@@ -386,7 +394,9 @@ export function RegisterIdg() {
     <label className={o.full ? 'full' : undefined}>
       <span>{o.label ?? LABELS[k]}{o.optional ? ' (optional)' : <Req />}</span>
       {o.hint && <span className="hint">{o.hint}</span>}
-      <input {...ctl(k)} type={o.type ?? 'text'} min={o.min} max={o.max} required={!o.optional} autoComplete={o.auto ?? 'off'} value={val(k)} onChange={(e) => set(k, e.target.value)} />
+      {o.type === 'date'
+        ? <DatePicker id={`f-${k}`} label={o.label ?? LABELS[k]} value={val(k)} onChange={(v) => set(k, v)} min={o.min} max={o.max} invalid={!!errors[k]} describedBy={errors[k] ? `e-${k}` : undefined} />
+        : <input {...ctl(k)} type={o.type ?? 'text'} min={o.min} max={o.max} required={!o.optional} autoComplete={o.auto ?? 'off'} value={val(k)} onChange={(e) => set(k, e.target.value)} />}
       {errMsg(k)}
     </label>
   )
@@ -428,8 +438,12 @@ export function RegisterIdg() {
       <label className="full" key={kind}>
         <span>{label}{optional ? ' (optional)' : <Req />}</span>
         <span className="hint">{hint} JPG, PNG or PDF, up to {mb} MB.</span>
-        <input id={`f-${key}`} type="file" accept=".jpg,.jpeg,.png,.pdf" onChange={(e) => { void choose(kind, e.target.files); e.target.value = '' }} aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} />
-        {picked[kind] && <span className="hint">{picked[kind].file.name}</span>}
+        {/* The native control is invisible on top of this row: it is reset after each pick and would always say "No file chosen". */}
+        <span className={`file-pick${picked[kind] ? ' has-file' : ''}`}>
+          <input id={`f-${key}`} type="file" accept=".jpg,.jpeg,.png,.pdf" onChange={(e) => { void choose(kind, e.target.files); e.target.value = '' }} aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} />
+          <span className="file-btn" aria-hidden="true">{picked[kind] ? 'Replace' : 'Choose file'}</span>
+          <span className="file-name">{picked[kind] ? picked[kind].file.name : 'No file chosen yet'}</span>
+        </span>
         {errMsg(key)}
       </label>
     )
@@ -442,22 +456,8 @@ export function RegisterIdg() {
   if (step === 0 && f)
     body = (
       <div className="form">
-        <div className="full idg-facts">
-          <h3>{f.event.name}</h3>
-          <dl className="summary">
-            <div><dt>Timeline</dt><dd>{f.event.dates} ({f.event.nights})</dd></div>
-            <div><dt>Location</dt><dd>{f.location}</dd></div>
-            <div><dt>Registration deadline</dt><dd>{f.deadline} ({f.timezoneNote})</dd></div>
-            {pkg && <div><dt>Fee</dt><dd>{money(pkg.price, pkg.currency)}</dd></div>}
-            {f.bookletUrl && <div><dt>Delegate booklet</dt><dd><a href={f.bookletUrl} target="_blank" rel="noreferrer">Open the booklet</a></dd></div>}
-            {f.feePolicyUrl && <div><dt>Fee policy</dt><dd><a href={f.feePolicyUrl} target="_blank" rel="noreferrer">Read the fee policy</a></dd></div>}
-          </dl>
-        </div>
         {f.intro.map((p, i) => <p className="full" key={i}>{p}</p>)}
         {f.signoff.length > 0 && <p className="full"><em>{f.signoff.join(' ')}</em></p>}
-        {pkg?.note && <p className="full hint block">{pkg.note}</p>}
-        <p className="full notice">You do not pay on this website. The OC team reviews your form first. If it passes, we e-mail you a confirmation with a QR code for your exact order, and you pay within {cfg?.payment?.dueDaysAfterEmail ?? 7} days after receiving that e-mail.</p>
-        <p className="full hint">Your answers are saved as a draft on this device while you type. Dates of birth, phones, medical notes, emergency contacts and files are not saved.</p>
       </div>
     )
   if (step === 1)
@@ -485,7 +485,7 @@ export function RegisterIdg() {
         {text('surname', { auto: 'family-name', hint: 'For example: Nguyen' })}
         {text('date_of_birth', { type: 'date', auto: 'bday', min: '1920-01-01', max: todayIso() })}
         {pick('gender', f.genders, { hint: 'Used for room allocation.' })}
-        {pick('social_platform', f.socialPlatforms, { hint: 'Your delegate group will be on the platform you choose.' })}
+        {pick('social_platform', f.socialPlatforms)}
         {val('social_platform') === 'Other' && text('social_platform_other')}
         {text('social_link', { full: true, hint: 'Paste the link to your profile.' })}
         {file('id_front', FILE_KINDS[0].label, FILE_KINDS[0].hint)}
@@ -515,9 +515,10 @@ export function RegisterIdg() {
   if (step === 4 && f)
     body = (
       <div className="form">
+        <h3 className="full form-section">Registration</h3>
         {long('why_attend', { label: `Why do you want to attend ${f.event.name}?` })}
         {long('contribution', { label: `How do you think ${f.event.name} can contribute to your success in the next 6 months and/or your future plan?` })}
-        {long('agenda_expectation', { label: `What are your current expectations towards the ${f.event.name} agenda?`, hint: 'In terms of sessions you want to hear, mood, flow and activities during sessions.' })}
+        {long('agenda_expectation', { label: `What are your current expectations towards ${f.event.name} agenda?`, hint: 'In terms of sessions you want to hear, mood, flow, activities during sessions,...' })}
       </div>
     )
   if (step === 5 && f)
@@ -526,9 +527,10 @@ export function RegisterIdg() {
         {radios('needs_visa', yesNo, { label: 'Do you need a visa to enter Vietnam?' })}
         {radios('needs_invitation_letter', yesNo, { label: 'Do you need an invitation letter from the organizing team?' })}
         {text('visa_apply_place', { full: true, label: 'Where do you plan to apply for your visa?', hint: 'A city or an embassy. Write N/A if you do not need a visa.' })}
-        {long('organizing_expectation', { label: `What are your current expectations towards ${f.event.name} organizing?`, hint: 'In terms of venue, transportation, delegation process, agenda, content and welcome mood, especially what you expect from the organizing team.' })}
-        {text('food_preference', { full: true, hint: 'Allergies, what you prefer to eat, or anything you do not like (too spicy, vegetarian and so on).' })}
-        {text('medical', { full: true, label: 'Medical conditions', hint: 'Tell us about any health problems we should take notice of. If you have none, type N/A. Shared only with the organizing team.' })}
+        <h3 className="full form-section">Organizing preference</h3>
+        {long('organizing_expectation', { label: `What are your current expectations towards ${f.event.name} organizing?`, hint: `In terms of venue, transportation, delegation process, agenda, organizing, content, welcome mood, especially your expectation about OC service when you join ${f.event.name} with us!` })}
+        {text('food_preference', { full: true, label: 'Food preference', hint: 'If you are allergic to certain foods, what kind of food you prefer to eat, how much for each meal, or any kinds of food you particularly do not like (too spicy, vegetarian,..), let us know!' })}
+        {text('medical', { full: true, label: 'Medical conditions', hint: 'Please let us know if you have any health problems that we should take notice of! If you don\'t have any medical problems, please type "N/A". Shared only with the organizing team.' })}
         {radios('room_arrangement', f.rooms.map((x) => ({ value: x, label: x })), { label: `Do you have any preference for room arrangement at ${f.event.name}?` })}
         {long('tribe_expectation', { label: `What are your expectations for tribe activities at ${f.event.name}?`, hint: 'A tribe is a group of delegates from different entities formed into a team, with cross-entity and networking goals. There are tribe activities and challenges you can do together during the conference.' })}
         {radios('accompany_preference', [{ value: 'Accompany Vietnamese AIESEC members', label: 'I would like to travel with Vietnamese AIESEC members' }, { value: 'Accompany other international delegates', label: 'I would like to travel with other international delegates' }, { value: 'No preference', label: 'No preference' }], { label: 'Would you like to be accompanied by Vietnamese AIESEC members or by other international delegates?' })}
@@ -556,49 +558,8 @@ export function RegisterIdg() {
   if (step === 6)
     body = (
       <div className="form">
-        <p className="full">Almost there. One last, friendly question before you review your answers.</p>
+        <p className="full">Almost there. One last, friendly question.</p>
         {long('message', { label: 'Do you have anything to say to the organizing team?', hint: 'You can ask us questions, raise concerns or give suggestions for a better experience, or tell us how you feel right now.', optional: true })}
-      </div>
-    )
-  if (step === REVIEW && f) {
-    const row = (label: string, x: string, to: number) => <div key={label}><dt>{label}</dt><dd>{x || 'Not provided'} <button type="button" className="link-btn" onClick={() => go(to)} aria-label={`Edit ${label}`}>Edit</button></dd></div>
-    body = (
-      <div>
-        <dl className="summary review">
-          {row('Name', `${val('first_name')} ${val('surname')}`.trim(), 2)}
-          {row('Date of birth', val('date_of_birth'), 2)}
-          {row('Gender', val('gender'), 2)}
-          {row('Social platform', val('social_platform') === 'Other' ? `Other: ${val('social_platform_other')}` : val('social_platform'), 2)}
-          {row('Social account link', val('social_link'), 2)}
-          {row('Phone number', val('phone'), 2)}
-          {row('Email', val('email'), 2)}
-          {row('AIESEC country', val('aiesec_country'), 2)}
-          {row('Citizenship', val('citizenship'), 2)}
-          {row('LC / OE / IG', val('lc_oe_ig'), 2)}
-          {row('Function, role', `${val('function')}, ${val('role')}`, 2)}
-          {row('Commission', val('commission'), 2)}
-          {row('T-shirt size', val('tshirt_size'), 2)}
-          {row('Files', Object.keys(picked).map((k) => LABELS[`file_${k}`]).join(', '), 2)}
-          {row('Joining the whole conference', val('join_fully') === 'other' ? `Other: ${val('join_fully_reason')}` : val('join_fully') === 'yes' ? 'Yes' : '', 3)}
-          {row('Transport support', val('transport_support'), 3)}
-          {row('Why you attend', val('why_attend'), 4)}
-          {row('Contribution', val('contribution'), 4)}
-          {row('Agenda expectations', val('agenda_expectation'), 4)}
-          {row('Visa, invitation letter', `${val('needs_visa')}, ${val('needs_invitation_letter')}`, 5)}
-          {row('Visa application place', val('visa_apply_place'), 5)}
-          {row('Organizing expectations', val('organizing_expectation'), 5)}
-          {row('Food preference', val('food_preference'), 5)}
-          {row('Medical conditions', val('medical'), 5)}
-          {row('Room arrangement', val('room_arrangement'), 5)}
-          {row('Tribe activities', val('tribe_expectation'), 5)}
-          {row('Travelling with', val('accompany_preference'), 5)}
-          {row('Emergency contact', val('emergency_contact'), 5)}
-          {row('Arrival', stamp('arrive_date', 'arrive_time'), 5)}
-          {row('Departure', stamp('leave_date', 'leave_time'), 5)}
-          {row('Night activities', val('night_expectation'), 5)}
-          {row('Night suggestions', val('night_suggestion'), 5)}
-          {row('Message to the organizing team', val('message'), 6)}
-        </dl>
         <div className="full voucher">
           <label htmlFor="f-voucher-in">Discount code (optional)</label>
           <div className="voucher-row">
@@ -612,21 +573,8 @@ export function RegisterIdg() {
           </p>
           {errors.voucher && <span className="field-err" id="e-voucher">{errors.voucher}</span>}
         </div>
-        <div className="full price-box" aria-live="polite">
-          {quote.state === 'error' && <p className="field-err">{quote.message}</p>}
-          {quote.amount != null && pkg && (
-            <dl className="summary">
-              <div><dt>Fee</dt><dd>{money(quote.base ?? quote.amount, pkg.currency)}</dd></div>
-              {(quote.discount ?? 0) > 0 && <div><dt>Voucher {quote.voucher ?? ''}</dt><dd>-{money(quote.discount ?? 0, pkg.currency)}</dd></div>}
-              <div className="total"><dt>To pay</dt><dd>{money(quote.amount, pkg.currency)}</dd></div>
-            </dl>
-          )}
-          <p className="hint">This is the fee for international delegates. A discount applies only if you enter a valid code. The OC team confirms the final amount in the e-mail it sends after reviewing your form.</p>
-        </div>
-        <p className="hint">The next step explains how payment works. You do not pay on this website.</p>
       </div>
     )
-  }
   if (step === PAY && phase === 'form')
     body = (
       <div>
@@ -641,7 +589,7 @@ export function RegisterIdg() {
 
   const showNav = step < DONE && phase === 'form'
   return (
-    <Scene tone="lake">
+    <Scene tone="lake" art={<Art name="ribbon-d" className="drift reg-ribbon" style={{ right: '-7%', top: '34%', width: '26vw' }} speed={0.08} />}>
       <div className="register idg">
         <h1>Register</h1>
         <p className="notice">International delegates: fill in the form in English. You do not pay on this website: the OC team reviews your form and e-mails you a QR code if it passes.</p>

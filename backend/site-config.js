@@ -128,7 +128,7 @@ window.SITE = {
     expectedTerm: "Summer 26.27",
     expectedRoleExtra: ["Outgoing member"],
     genders: ["Male", "Female", "Other"],
-    rooms: ["Stay with my LE members", "Stay with other LE members", "No preference"],
+    rooms: ["Stay with my LC members", "Stay with other LC members", "No preference"],
     tshirtSizes: ["XS", "S", "M", "L", "XL", "2XL", "3XL"],
     maxTextLength: 2000,
     /* International delegate form (design/REGISTRATION.md, "IDG form"). The option lists mirror the IDG Google Form.
