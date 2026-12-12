@@ -100,6 +100,12 @@ export const useRoute = () => {
     // A key seen earlier in this tab goes back into the address of whatever page was opened (a typed address, the home button).
     const here = window.location.pathname + window.location.search + window.location.hash
     if (withAudience(here) !== here) window.history.replaceState(null, '', withAudience(here))
+    // A typed or pasted address of any page (`/register`, `/ilead`, `/store`...) opens the home page instead, keeping `?as=`; pages are reached from the menu and buttons. The admin page is left alone.
+    const { pathname } = window.location
+    if (pathname !== '/' && !/^\/admin(\/|$)/.test(pathname)) {
+      window.history.replaceState(null, '', '/' + window.location.search)
+      setRoute(parse()[0])
+    }
     // Older links such as `/#/venue` or `#faq` become clean paths.
     const { hash, search } = window.location
     if (hash) {
