@@ -1843,3 +1843,26 @@ main:has(#hosting) + .footer::before {
 
 /* A hint under a label would push its control lower than the neighbour's. Controls sit right under the label text, hints go below the control. */
 .form label:not(.check-row) > .hint { order: 1; margin-top: -2px; }
+
+/* What happens next: numbered steps, then the deadlines in their own box, then the warning */
+.pay h3 { margin-top: 28px; }
+.next-steps { list-style: none; padding: 0; margin: 14px 0 20px; display: grid; gap: 0; counter-reset: step; }
+.next-steps li { position: relative; counter-increment: step; padding: 0 0 18px 52px; margin: 0; min-height: 36px; font-size: 1rem; line-height: 1.6; display: flex; align-items: center; }
+.next-steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 36px; height: 36px; border-radius: 50%; background: var(--color-ocean); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 15px; }
+.next-steps li:not(:last-child)::after { content: ''; position: absolute; left: 17px; top: 38px; bottom: 2px; width: 2px; background: rgb(18 63 101 / 0.18); }
+.next-steps li:last-child { padding-bottom: 0; }
+.next-steps .next-email { font-size: 1rem; }
+.next-steps .next-email strong { font-weight: 700; }
+.pay-terms { margin: 4px 0 16px; padding: 16px 20px; border-radius: 16px; background: rgb(18 63 101 / 0.06); display: grid; gap: 6px; }
+.pay-terms ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.pay-terms li { padding-left: 18px; position: relative; }
+.pay-terms li::before { content: ''; position: absolute; left: 0; top: 0.7em; width: 7px; height: 7px; border-radius: 50%; background: var(--color-teal); }
+.pay-terms p { margin: 0; }
+.pay-terms p + p { margin-top: 0; }
+.pay-warning { border: 0; border-left: 5px solid var(--color-coral); background: rgb(239 130 148 / 0.14); border-radius: 12px; padding: 14px 18px; margin-top: 18px; color: var(--color-ocean); }
+
+.pay-rows .pay-single dd { font-size: 1.6rem; font-weight: 800; }
+.pay-rows .pay-single dt { align-self: center; }
+
+.pay-terms .policy-link { font-weight: 700; color: var(--color-ocean); text-decoration: underline; text-underline-offset: 3px; }
+.pay-terms .policy-link::after { content: ' \2197'; }

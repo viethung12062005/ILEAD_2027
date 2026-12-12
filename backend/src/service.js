@@ -997,12 +997,14 @@ export function createService({
         },
         packages,
         /* Information-only payment step: no bank, QR or account is ever sent. IDG pays after the OC review, using the confirmation e-mail. */
-        payment: { dueDaysAfterEmail: Number(SITE.idg.bankHoldDays) || 7, lateFineVnd: SITE.idg.lateFineVnd, lateFineUsdApprox: SITE.idg.lateFineUsdApprox || 0, feeVnd: SITE.idg.feeVnd },
+        payment: { dueDaysAfterEmail: Number(SITE.idg.bankHoldDays) || 7, lateFineVnd: SITE.idg.lateFineVnd, lateFineUsdApprox: SITE.idg.lateFineUsdApprox || 0, feeVnd: SITE.idg.feeVnd, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || "" },
         uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] }},
         ...roundsStatus("intl")
       };
     }
     if (audience === "vn") {
+      /* A delegate sees the deadline of the round that is open now, not the other rounds. */
+      const openNow = SITE.registrationOpen ? SITE.openRoundIds(ruleNow()) : [];
       return {
         region: "vn",
         bookletUrls: { vn: settings.bookletUrlVn },
@@ -1014,7 +1016,7 @@ export function createService({
         packages,
         halves: SITE.halves.map((h) => ({ id: h.id, name: h.name, dates: h.dates })),
         /* Information-only payment step: deadlines per round (Delegation Fee Policy) and the late fine. No bank, QR or account is ever sent. */
-        payment: { feeDeadlines: ((SITE.feeDeadlines || {}).rounds || []).map((r) => ({ id: r.id, name: r.name, roundIds: r.roundIds, deadline: r.deadline, label: r.label })), lateFineVnd: (SITE.feeDeadlines || {}).lateFineVnd || 0 },
+        payment: { feeDeadlines: ((SITE.feeDeadlines || {}).rounds || []).map((r) => ({ id: r.id, name: r.name, roundIds: r.roundIds, deadline: r.deadline, label: r.label, open: (r.roundIds || []).some((id) => openNow.includes(id)) })), lateFineVnd: (SITE.feeDeadlines || {}).lateFineVnd || 0, feePolicyUrl: SITE.feePolicyUrlVn || "" },
         group: { size: GROUP_SIZE, memberFileKinds: { 2: ["id_front_2", "id_back_2"], 3: ["id_front_3", "id_back_3"] } },
         uploads: { idPhoto: { kinds: ["id_front", "id_back"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] }},
         ...roundsStatus("vn")

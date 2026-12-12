@@ -1,5 +1,6 @@
 {
   "vn": {
+    "feePolicyUrl": "https://example.com/vietnam-delegation-fee-policy",
     "prices": {
       "full": {
         "north": 1000000,
@@ -157,7 +158,8 @@
     "transferLabels": {
       "TIER1": "TIER1",
       "TIER2": "TIER2"
-    }
+    },
+    "feePolicyUrl": "https://example.com/idg-delegation-fee-policy"
   },
   "cancellationKeepPercent": 40
 }
