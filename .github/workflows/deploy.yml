@@ -65,8 +65,9 @@ jobs:
     environment:
       name: staging
       url: ${{ vars.SITE_URL }}
+    # Only the tag is passed on. The full image path contains the project id, which is a secret, and GitHub drops any job output that contains a secret.
     outputs:
-      image: ${{ steps.build.outputs.image }}
+      tag: ${{ steps.build.outputs.tag }}
     env:
       PROJECT: ${{ secrets.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION }}
@@ -87,9 +88,11 @@ jobs:
       - name: Build backend image
         id: build
         run: |
-          IMAGE="$REGION-docker.pkg.dev/$PROJECT/ilead/backend:${GITHUB_SHA::8}"
+          TAG="${GITHUB_SHA::8}"
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT/ilead/backend:$TAG"
           gcloud builds submit backend --project "$PROJECT" --tag "$IMAGE" --quiet
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       # Terraform owns the environment variables and secrets, so only the image is passed.
       - name: Deploy backend to Cloud Run
         env:
@@ -160,7 +163,7 @@ jobs:
       CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
       PAGES_PROJECT: ${{ vars.PAGES_PROJECT }}
       SITE: ${{ vars.SITE_URL }}
-      IMAGE: ${{ needs.staging.outputs.image }}
+      IMAGE_TAG: ${{ needs.staging.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -174,7 +177,8 @@ jobs:
       # Promote the image that was built and tested in the staging job (no rebuild).
       - name: Promote backend image to Cloud Run
         run: |
-          test -n "$IMAGE"
+          test -n "$IMAGE_TAG"
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT/ilead/backend:$IMAGE_TAG"
           gcloud run deploy "$CLOUD_RUN_SERVICE" --project "$PROJECT" --region "$REGION" --image "$IMAGE" --quiet
 
       - name: Build web
@@ -220,7 +224,7 @@ jobs:
         run: |
           {
             echo "### Production deployed"
-            echo "- Image tag: \`${IMAGE##*:}\`"
+            echo "- Image tag: \`$IMAGE_TAG\`"
             echo "- Backend service: \`$CLOUD_RUN_SERVICE\`"
             echo "- Site: $SITE"
             echo "- Registration open: ${{ vars.REGISTRATION_OPEN || 'false' }}"
