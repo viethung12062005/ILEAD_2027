@@ -36,7 +36,7 @@ function devRegionHeaders(): Record<string, string> {
    delegates. The page does not know which is which: it keeps the key for the tab (so moving between pages does not lose it) and sends it
    as X-Audience. Only the Pages Function can tell what the key means, and it then uses that audience instead of the visitor's country,
    so an international delegate who is in Vietnam gets the international form. Without a key, or with a wrong one, the country decides. */
-const AUDIENCE_KEY = /^[A-Za-z0-9_-]{12,64}$/
+const AUDIENCE_KEY = /^[A-Za-z0-9_-]{3,32}$/
 
 function audienceHeaders(): Record<string, string> {
   try {

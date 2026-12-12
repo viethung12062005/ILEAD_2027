@@ -16,7 +16,7 @@ type Env = {
 
 /* Equal strings, compared without stopping at the first difference. An unset key never matches. */
 function same(given: string, key?: string): boolean {
-  if (!key || key.length < 12 || given.length !== key.length) return false
+  if (!key || key.length < 3 || given.length !== key.length) return false
   let diff = 0
   for (let i = 0; i < key.length; i++) diff |= given.charCodeAt(i) ^ key.charCodeAt(i)
   return diff === 0
