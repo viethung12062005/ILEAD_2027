@@ -338,8 +338,8 @@ function VietnamMap() {
           </div>
         )
       })}
-      <p className="vn-isles" style={{ left: `${px(1020)}%`, top: `${py(600)}%` }}><small>Quần đảo</small>Hoàng Sa</p>
-      <p className="vn-isles" style={{ left: `${px(900)}%`, top: `${py(1670)}%` }}><small>Quần đảo</small>Trường Sa</p>
+      <p className="vn-isles" style={{ left: `${px(1020)}%`, top: `${py(600)}%` }}>Hoang Sa<small>Archipelago</small></p>
+      <p className="vn-isles" style={{ left: `${px(1235)}%`, top: `${py(1400)}%` }}>Truong Sa<small>Archipelago</small></p>
     </div>
   )
 }

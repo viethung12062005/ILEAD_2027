@@ -1688,7 +1688,7 @@ body { font-size: clamp(15px, min(11.75px + 0.365vw, 2.05svh), 22px); }
 .vn-lc { position: absolute; margin: 0; transform: translate(0, -50%); font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-size: clamp(10px, 0.95vw, 14px); font-weight: 500; color: #d94f78; white-space: nowrap; }
 .vn-lc span { font-size: 0.9em; margin-right: 0.25em; }
 .vn-isles { position: absolute; margin: 0; transform: translate(0, -50%); font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-weight: 800; font-size: clamp(12px, 1.3vw, 19px); line-height: 1; text-transform: uppercase; color: #1f77b4; white-space: nowrap; }
-.vn-isles small { display: block; font-size: 0.55em; letter-spacing: 0.12em; margin-bottom: 2px; }
+.vn-isles small { display: block; font-size: 0.55em; letter-spacing: 0.12em; margin-top: 3px; }
 .vn-map svg .vn-lead { stroke: #ef8294; stroke-width: 4; stroke-dasharray: 2 12; stroke-linecap: round; }
 .vn-city { font-size: clamp(12px, 1.25vw, 19px); }
 
@@ -2130,3 +2130,4 @@ ol.symbols .sym-copy p:last-child { font-family: 'Plus Jakarta Sans', 'Montserra
 @media (max-width: 860px) {
   .footer .footer-contact { flex-direction: column; gap: 4px; }
 }
+.vn-isles { z-index: 3; }
