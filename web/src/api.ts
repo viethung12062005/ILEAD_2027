@@ -38,16 +38,22 @@ function devRegionHeaders(): Record<string, string> {
    so an international delegate who is in Vietnam gets the international form. Without a key, or with a wrong one, the country decides. */
 const AUDIENCE_KEY = /^[A-Za-z0-9_-]{3,32}$/
 
-function audienceHeaders(): Record<string, string> {
+/** The audience key of this tab, or '' : taken from `?as=` when the address has one, otherwise from what the tab kept earlier. */
+export function audienceKey(): string {
   try {
     const asked = new URLSearchParams(location.search).get('as') || ''
     if (AUDIENCE_KEY.test(asked)) sessionStorage.setItem('ilead27.audience', asked)
     const r = sessionStorage.getItem('ilead27.audience')
-    if (r && AUDIENCE_KEY.test(r)) return { 'X-Audience': r }
+    if (r && AUDIENCE_KEY.test(r)) return r
   } catch {
     /* storage blocked: the country decides */
   }
-  return {}
+  return ''
+}
+
+function audienceHeaders(): Record<string, string> {
+  const k = audienceKey()
+  return k ? { 'X-Audience': k } : {}
 }
 
 const regionHeaders = (): Record<string, string> => ({ ...audienceHeaders(), ...devRegionHeaders() })
