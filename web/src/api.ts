@@ -32,17 +32,18 @@ function devRegionHeaders(): Record<string, string> {
   return {}
 }
 
-/* Audience links, all builds: `?as=vn` (Vietnam delegates) or `?as=idg` (international delegates) is read from the page address, kept for
-   the tab so that moving between pages does not lose it, and sent as X-Audience. The Pages Function then uses it instead of the visitor's
-   country, which is how an international delegate who happens to be in Vietnam gets the international form. Without the parameter the
-   country decides, as before. */
+/* Audience links, all builds: the page address carries a secret key, `?as=<key>`, one for Vietnam delegates and one for international
+   delegates. The page does not know which is which: it keeps the key for the tab (so moving between pages does not lose it) and sends it
+   as X-Audience. Only the Pages Function can tell what the key means, and it then uses that audience instead of the visitor's country,
+   so an international delegate who is in Vietnam gets the international form. Without a key, or with a wrong one, the country decides. */
+const AUDIENCE_KEY = /^[A-Za-z0-9_-]{12,64}$/
+
 function audienceHeaders(): Record<string, string> {
   try {
-    const asked = (new URLSearchParams(location.search).get('as') || '').toLowerCase()
-    const a = asked === 'vn' ? 'vn' : asked === 'idg' || asked === 'intl' ? 'idg' : ''
-    if (a) sessionStorage.setItem('ilead27.audience', a)
+    const asked = new URLSearchParams(location.search).get('as') || ''
+    if (AUDIENCE_KEY.test(asked)) sessionStorage.setItem('ilead27.audience', asked)
     const r = sessionStorage.getItem('ilead27.audience')
-    if (r === 'vn' || r === 'idg') return { 'X-Audience': r }
+    if (r && AUDIENCE_KEY.test(r)) return { 'X-Audience': r }
   } catch {
     /* storage blocked: the country decides */
   }
