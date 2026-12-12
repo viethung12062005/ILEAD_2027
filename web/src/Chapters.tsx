@@ -594,7 +594,7 @@ export function Ilead() {
         <Venue />
       </Part>
       <Part id="theme">
-        <Tba title="Theme" />
+        <Theme />
       </Part>
       <Part id="events">
         <Tba title="Events & Agenda" />

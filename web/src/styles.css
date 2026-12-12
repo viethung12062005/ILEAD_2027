@@ -1974,3 +1974,51 @@ main:has(#hosting) + .footer::before {
 #fees .fee-sheet li { font-size: clamp(15px, 1.25vw, 17px); }
 #fees .fee-tabs button small { font-size: 12px; }
 #fees .fee-tabs button span { font-size: 15px; font-weight: 600; }
+
+/* Phones: the timeline is one tidy list (name left, dates right) instead of a 2-column grid with an orphan tile */
+@media (max-width: 640px) {
+  #fees .fee-tabs { grid-template-columns: 1fr; gap: 8px; margin-bottom: 28px; }
+  #fees .fee-tabs button { min-height: 0; align-content: center; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 13px 16px; border-radius: 14px; }
+  #fees .fee-tabs button small { font-size: 12px; }
+  #fees .fee-tabs button span { font-size: 14px; text-align: right; }
+  #fees .fee-tiles { grid-template-columns: 1fr; }
+  #fees .fee-tile { padding: 18px 16px; }
+  #fees .fee-due { font-size: 18px; }
+  #fees .fee-sheet { padding: 20px 18px; }
+}
+
+/* One Included panel per package, so it sits right under its own prices */
+#fees .fee-group .fee-sheet { margin-top: 18px; }
+#fees .fee-sheet h4 { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: 22px; color: var(--color-gold); margin: 0 0 10px; }
+#fees .fee-sheet h4 + ul + h4 { margin-top: 22px; }
+
+/* Theme: three symbols as three rows, the artwork large on one side and the words on the other, alternating */
+ol.symbols { display: grid; gap: clamp(36px, 6vw, 88px); grid-template-columns: 1fr; list-style: none; padding: 0; margin: clamp(32px, 5vw, 64px) auto 0; max-width: 1100px; text-align: left; }
+ol.symbols li { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; gap: clamp(24px, 4vw, 64px); text-align: left; }
+ol.symbols li:nth-child(even) .sym-art { order: 2; }
+ol.symbols .sym-art img { height: auto; width: 100%; max-height: 380px; object-fit: contain; margin: 0; filter: drop-shadow(0 18px 28px rgb(8 31 51 / 0.35)); }
+ol.symbols .sym-no { display: block; font-family: 'Lourena', Georgia, serif; font-size: clamp(34px, 4vw, 52px); line-height: 1; color: var(--color-gold); opacity: 0.85; margin-bottom: 10px; }
+ol.symbols h3 { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(32px, 3.6vw, 48px); line-height: 1.1; margin: 0 0 12px; color: var(--color-ivory); }
+ol.symbols .idea { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-weight: 700; font-size: clamp(18px, 1.7vw, 22px); line-height: 1.4; color: var(--color-gold); margin: 0 0 14px; }
+ol.symbols .sym-copy p:last-child { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-size: clamp(16px, 1.3vw, 18px); line-height: 1.65; margin: 0; }
+@media (max-width: 760px) {
+  ol.symbols li { grid-template-columns: 1fr; gap: 14px; }
+  ol.symbols li:nth-child(even) .sym-art { order: 0; }
+  ol.symbols .sym-art img { max-height: 220px; }
+}
+
+/* One round only (IDG): a quiet line, not a full-width box that pretends to be a choice */
+#fees .fee-window { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 0 0 clamp(20px, 3vw, 32px); font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+#fees .fee-window span { font-size: 13px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-pink, #f08aa3); }
+#fees .fee-window b { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(24px, 2.6vw, 34px); line-height: 1.15; color: var(--color-gold); }
+#fees .fee-tabs[hidden] { display: none; }
+
+/* One round (IDG): the key dates as two tiles that match the price tiles below */
+#fees .fee-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 0 0 clamp(26px, 4vw, 44px); font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+#fees .fee-facts > div { display: grid; gap: 6px; align-content: center; text-align: center; padding: clamp(18px, 2.4vw, 28px) 22px; border-radius: 18px; border: 1px solid rgb(244 177 70 / 0.45); background: rgb(11 52 78 / 0.55); }
+#fees .fee-facts small { font-size: 13px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-pink, #f08aa3); }
+#fees .fee-facts strong { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(26px, 3vw, 38px); line-height: 1.15; color: var(--color-gold); }
+#fees .fee-facts span { font-size: 15px; line-height: 1.5; color: var(--color-ivory); opacity: 0.92; }
+
+/* Fee Policy intro: a calm one-size-down line under the big title */
+#fees .page-head p:not(.eyebrow) { font-size: clamp(15px, 1.2vw, 18px); line-height: 1.6; max-width: 36em; }

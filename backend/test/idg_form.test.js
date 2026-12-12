@@ -51,7 +51,7 @@ const place = (reg = {}, cust = {}) => call("POST", "/api/orders", {
 
 test("config serves the IDG option lists, event facts and placeholder links", async () => {
   const c = (await call("GET", "/api/registration/config", null, { "X-Region": "intl" })).json;
-  assert.deepEqual(c.idgForm.genders, ["Male", "Female"]);
+  assert.deepEqual(c.idgForm.genders, ["Male", "Female", "Prefer not to say"]);
   assert.ok(c.idgForm.commissions.includes("President Commission") && c.idgForm.roles.includes("Newbie"));
   assert.match(c.idgForm.bookletUrl, /^https:\/\//);
   assert.match(c.idgForm.feePolicyUrl, /^https:\/\//);

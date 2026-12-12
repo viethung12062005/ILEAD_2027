@@ -128,14 +128,14 @@ window.SITE = {
     roles: ["MC Team", "LC/OE President", "LC/OE Vice President", "Team Leader", "Team Member", "EST/AST", "Alumni", "Newbie (less than 3 months)"],
     expectedTerm: "Summer 26.27",
     expectedRoleExtra: ["Outgoing member"],
-    genders: ["Male", "Female", "Other"],
+    genders: ["Male", "Female", "Other", "Prefer not to say"],
     rooms: ["Stay with my LC members", "Stay with other LC members", "No preference"],
     tshirtSizes: ["XS", "S", "M", "L", "XL", "2XL", "3XL"],
     maxTextLength: 2000,
     /* International delegate form (design/REGISTRATION.md, "IDG form"). The option lists mirror the IDG Google Form.
        TODO (owner): bookletUrl and feePolicyUrl are PLACEHOLDERS. Set the real links with the env vars IDG_BOOKLET_URL and IDG_FEE_POLICY_URL. */
     idg: {
-      genders: ["Male", "Female"],
+      genders: ["Male", "Female", "Prefer not to say"],
       socialPlatforms: ["Facebook", "Instagram", "Whatsapp", "Other"],
       functions: ["YE", "iGV", "EwA", "ER", "F&L", "iGTa", "iGTe", "oGTa", "oGV", "TM", "LC/OE President", "Other"],
       roles: ["LCP", "LCVP", "Team Leader", "NST", "Senior", "Junior", "Newbie", "MC team", "Other"],
