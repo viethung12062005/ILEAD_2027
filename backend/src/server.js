@@ -3,8 +3,10 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createDb } from "./db.js";
 import { createMailer } from "./mail.js";
+import { pay2sState, pay2sConfig, verifyPay2sIpn, parsePay2sIpn } from "./pay2s.js";
 import { createService, HttpError, isProdEnv, normEmail } from "./service.js";
-import { SITE } from "./catalog.js";
+import { SITE, PRIVATE_CONFIG_PRESENT } from "./catalog.js";
+import { resolveRegion, validateRegionConfig } from "./region.js";
 import { createStorage } from "./storage.js";
 import { createUploads, MAX_UPLOAD_BYTES } from "./uploads.js";
 import {
@@ -34,7 +36,7 @@ function createRateLimiter(limit, windowMs, now) {
   };
 }
 
-function validateProductionConfig(env) {
+export function validateProductionConfig(env) {
   const forced = String(env.PAYMENT_PROVIDER || "").toLowerCase();
   const anyPayos = Boolean(env.PAYOS_CLIENT_ID || env.PAYOS_API_KEY || env.PAYOS_CHECKSUM_KEY || forced === "payos");
   const fullPayos = Boolean(env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY);
@@ -49,10 +51,17 @@ function validateProductionConfig(env) {
   if (anyStripe && !fullStripe) {
     throw new Error("Incomplete Stripe configuration: both STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are required.");
   }
-  const manualPay = String(env.PAYMENT_MODE || "").toLowerCase() === "manual";
-  if (!manualPay && !fullPayos && !env.SEPAY_API_KEY && !fullStripe) {
-    throw new Error("At least one complete real payment gateway (payOS, SePay, or Stripe) must be configured in production.");
+  /* Pay2S: if any PAY2S_* variable is set, every required one must be set and well-formed (no half-configured gateway). */
+  const anyPay2s = Object.keys(env).some((k) => k.startsWith("PAY2S_") && String(env[k] ?? "").trim());
+  if (anyPay2s) {
+    const required = ["PAY2S_PARTNER_CODE", "PAY2S_ACCESS_KEY", "PAY2S_SECRET_KEY", "PAY2S_BANK_ID", "PAY2S_IPN_URL"];
+    const missing = required.filter((k) => !String(env[k] || "").trim());
+    if (!String(env.PAY2S_ACCOUNT_NO || env.BANK_ACCOUNT_NO || "").trim()) missing.push("PAY2S_ACCOUNT_NO");
+    if (missing.length) throw new Error(`Incomplete Pay2S configuration: set ${missing.join(", ")}.`);
+    try { pay2sConfig(env); } catch (e) { throw new Error(`Invalid Pay2S configuration: ${e.message}`); }
   }
+  /* Registration orders never touch a gateway (the OC reviews the form first and e-mails the QR), so no gateway
+     or bank variable is required to start. A gateway that is configured must still be complete (checked above). */
   if (fullStripe && String(env.STRIPE_CURRENCY || "usd").toLowerCase() === "usd") {
     parseUsdVndRate(env.USD_VND_RATE);
   }
@@ -62,13 +71,11 @@ function validateProductionConfig(env) {
   if (!String(env.ALLOWED_ORIGINS || "").trim()) {
     throw new Error("ALLOWED_ORIGINS must be explicitly set in production.");
   }
-}
-
-/* The conference bank account is a deployment secret. Required in production and whenever PAYMENT_MODE=manual.
-   The message names the variables only, never their values. */
-function assertBankConfig(env) {
-  const missing = ["BANK_ACCOUNT_NO", "BANK_ACCOUNT_NAME"].filter((k) => !String(env[k] || "").trim());
-  if (missing.length) throw new Error(`Bank account not configured: set ${missing.join(" and ")} (see backend/.env.example).`);
+  validateRegionConfig(env);
+  /* Fail closed: without the private pricing config the site would serve the fake placeholder fees. */
+  if (!PRIVATE_CONFIG_PRESENT) {
+    throw new Error("The private pricing config is required in production: set PRIVATE_CONFIG_JSON (see backend/private-config.example.json).");
+  }
 }
 
 export function createApp(opts = {}) {
@@ -77,10 +84,10 @@ export function createApp(opts = {}) {
   const isTest = env.NODE_ENV === "test";
   const now = opts.now ?? (() => Date.now());
   if (prod) validateProductionConfig(env);
-  if (prod || String(env.PAYMENT_MODE || "").toLowerCase() === "manual") assertBankConfig(env);
 
   const secret = env.WEBHOOK_SECRET || (prod ? "" : "dev-webhook-secret");
-  if (prod && !opts.mailer && (!env.RESEND_API_KEY || !env.MAIL_FROM)) {
+  const mailDisabled = String(env.MAIL_DISABLED || "").toLowerCase() === "true";
+  if (prod && !opts.mailer && !mailDisabled && (!env.RESEND_API_KEY || !env.MAIL_FROM)) {
     throw new Error("Production mailer required: set RESEND_API_KEY and MAIL_FROM.");
   }
   /* opts.db: an already opened database (tests). Otherwise a pool on DATABASE_URL; ready resolves once migrations ran and the seed is in. */
@@ -92,7 +99,8 @@ export function createApp(opts = {}) {
     log: !prod && !isTest,
     resendApiKey: env.RESEND_API_KEY || "",
     from: env.MAIL_FROM || "",
-    fetchImpl: opts.fetchImpl ?? fetch
+    fetchImpl: opts.fetchImpl ?? fetch,
+    disabled: mailDisabled
   });
   const svc = createService({
     db,
@@ -114,10 +122,18 @@ export function createApp(opts = {}) {
   const storage = opts.storage !== undefined ? opts.storage : createStorage(env, { prod });
   const uploads = createUploads({ db, storage, svc, now });
 
-  const limitOrder = createRateLimiter(Number(env.ORDER_RATE_LIMIT || 30), 600000, now);
-  const limitLookup = createRateLimiter(Number(env.LOOKUP_RATE_LIMIT || 120), 600000, now);
-  const limitUpload = createRateLimiter(Number(env.UPLOAD_RATE_LIMIT || 30), 600000, now);
-  const limitAuthIp = createRateLimiter(Number(env.AUTH_IP_RATE_LIMIT || 30), 600000, now);
+  /* Audience split: routes with `region: true` need a verified audience (vn | intl); null answers 403 region_required. */
+  const requireRegion = (req) => {
+    const region = resolveRegion(req, env, now());
+    if (!region) throw new HttpError(403, "region_required", "region_required");
+    return region;
+  };
+
+  const limitOrder = createRateLimiter(Number(env.ORDER_RATE_LIMIT || 30), 10 * 60 * 1000, now);
+  const limitLookup = createRateLimiter(Number(env.LOOKUP_RATE_LIMIT || 120), 10 * 60 * 1000, now);
+  const limitUpload = createRateLimiter(Number(env.UPLOAD_RATE_LIMIT || 30), 10 * 60 * 1000, now);
+  const limitPay2sIpn = createRateLimiter(Number(env.PAY2S_IPN_RATE_LIMIT || 120), 10 * 60 * 1000, now);
+  const limitAuthIp = createRateLimiter(Number(env.AUTH_IP_RATE_LIMIT || 30), 10 * 60 * 1000, now);
 
   const clientIp = (req) => {
     if (trustProxy) {
@@ -164,7 +180,7 @@ export function createApp(opts = {}) {
   };
 
   /* Admin endpoints: ADMIN_TOKEN env, constant-time compare (hashed to equal length); disabled (404) while it is unset. */
-  const limitAdmin = createRateLimiter(Number(env.ADMIN_RATE_LIMIT || 60), 600000, now);
+  const limitAdmin = createRateLimiter(Number(env.ADMIN_RATE_LIMIT || 60), 10 * 60 * 1000, now);
   const adminToken = String(env.ADMIN_TOKEN || "");
   const sha256 = (v) => crypto.createHash("sha256").update(String(v)).digest();
   const requireAdmin = (req) => {
@@ -178,19 +194,19 @@ export function createApp(opts = {}) {
   const routes = [
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
     ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots(), voucherSlots: await svc.voucherSlots() })],
-    ["GET", /^\/api\/rounds$/, { limiter: limitLookup }, async () => ({ ok: true, ...svc.roundsStatus() })],
-    ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup }, async () => ({ ok: true, ...(await svc.registrationConfig()) })],
-    ["POST", /^\/api\/quote$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...(await svc.quote(body)) })],
-    ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({ ok: true, ...(await svc.validateVoucher(body)) })],
+    ["GET", /^\/api\/rounds$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...svc.roundsStatus(region) })],
+    ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...(await svc.registrationConfig(region)) })],
+    ["POST", /^\/api\/quote$/, { jsonOnly: true, limiter: limitLookup, region: true }, async ({ body, region }) => ({ ok: true, ...(await svc.quote(body, region)) })],
+    ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup, region: true }, async ({ body, region }) => ({ ok: true, ...(await svc.validateVoucher(body, region)) })],
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, m }) => ({
       ok: true,
       order: await svc.cancelOrder(m[1], req.headers["x-order-token"])
     })],
-    ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitOrder }, async ({ body, user }) => {
+    ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitOrder, region: true }, async ({ body, user, region }) => {
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) {
         throw new HttpError(403, "E-mail does not match your account.", "forbidden");
       }
-      return { ok: true, ...(await svc.createOrder(body)) };
+      return { ok: true, ...(await svc.createOrder(body, region)) };
     }],
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       requireAdmin(req);
@@ -331,6 +347,20 @@ export function createApp(opts = {}) {
       const r = await svc.applyPayment("sepay", parsed);
       return { ...r, success: true }; // SePay expects { success: true }
     }],
+    /* Pay2S IPN: signature first (no DB access before it passes), 200 {"success":true} only after the durable write. */
+    ["POST", /^\/api\/payments\/webhook\/pay2s$/, { limiter: limitPay2sIpn }, async ({ body }) => {
+      if (pay2sState(env) !== "on") throw new HttpError(503, "Pay2S webhook not configured.", "unconfigured");
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "Invalid Pay2S payload.", "bad_request");
+      const v = verifyPay2sIpn(body, env);
+      if (!v.ok) {
+        if (v.reason === "bad_request") throw new HttpError(400, "Invalid Pay2S payload.", "bad_request");
+        return { __status: 401, ok: false, error: "bad_signature" };
+      }
+      const parsed = parsePay2sIpn(body);
+      if (!parsed || parsed.cancelled) return { success: true };
+      await svc.applyPayment("pay2s", parsed); // a throw here becomes 500, so Pay2S retries
+      return { success: true };
+    }],
     ["POST", /^\/api\/payments\/webhook\/stripe$/, {}, async ({ req, raw, body }) => {
       if (!env.STRIPE_WEBHOOK_SECRET) throw new HttpError(503, "Stripe webhook not configured.", "unconfigured");
       if (!verifyStripeWebhook(raw, req.headers["stripe-signature"], env.STRIPE_WEBHOOK_SECRET, now())) {
@@ -364,7 +394,7 @@ export function createApp(opts = {}) {
     if (origin && origins.includes(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Order-Token, X-Admin-Token, X-File-Name");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Order-Token, X-Admin-Token, X-File-Name" + (env.NODE_ENV === "development" ? ", X-Region, X-Dev-Region" : ""));
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS");
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -382,16 +412,18 @@ export function createApp(opts = {}) {
         // Pre-body checks: enforce Content-Type and rate limit BEFORE buffering body.
         if (optsRoute.jsonOnly) requireJsonContentType(req);
         if (optsRoute.limiter) optsRoute.limiter(clientIp(req));
+        const region = optsRoute.region ? requireRegion(req) : null;
         if (optsRoute.rawBody && Number(req.headers["content-length"]) > optsRoute.rawBody) throw new HttpError(413, "File too large.", "file_too_large");
         const hasBody = method === "POST" || method === "PUT" || method === "PATCH";
         const raw = hasBody ? await readBody(req, optsRoute.rawBody) : Buffer.alloc(0);
         const body = hasBody && !optsRoute.rawBody ? parse(raw) : {};
         const user = optsRoute.auth ? await svc.userFromSession(bearer(req)) : null;
-        const result = await handler({ req, url, m, raw, body, user });
+        const result = await handler({ req, url, m, raw, body, user, region });
         if (result && typeof result.__csv === "string") {
           res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${result.filename}"` });
           return res.end("\ufeff" + result.__csv);
         }
+        if (result && result.__status) { const { __status, ...rest } = result; return json(res, __status, rest); }
         return json(res, optsRoute.status || 200, result);
       }
       json(res, 404, { ok: false, error: "Not found." });

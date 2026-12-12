@@ -42,14 +42,14 @@ test(`${N} parallel claims on a 1-slot deal: exactly one wins, the rest are clea
 });
 
 test(`${N} parallel claims on a 1-slot voucher: exactly one wins, the rest are cleanly sold out`, async () => {
-  await app.db.query("UPDATE vouchers SET quota=1, used=0 WHERE code='DISC25'");
+  await app.db.query("UPDATE vouchers SET quota=1, used=0 WHERE code='IDGTIER1'");
   const rs = await Promise.all(Array.from({ length: N }, (_, i) =>
-    post({ kind: "registration", customer: { name: "V", email: `vc${i}@example.org` }, registration: { package: "idg", nation: "Vietnam", voucher_code: "DISC25" } })));
+    post({ kind: "registration", customer: { name: "V", email: `vc${i}@example.org` }, registration: { package: "idg", nation: "Vietnam", voucher_code: "IDGTIER1" } })));
   assert.equal(rs.filter((r) => r.status === 200).length, 1);
   const lost = rs.filter((r) => r.status !== 200);
   assert.equal(lost.length, N - 1);
   for (const r of lost) { assert.equal(r.status, 409); assert.equal(r.json.code, "voucher_exhausted"); }
-  assert.equal((await app.db.query("SELECT used FROM vouchers WHERE code='DISC25'")).rows[0].used, 1);
+  assert.equal((await app.db.query("SELECT used FROM vouchers WHERE code='IDGTIER1'")).rows[0].used, 1);
 });
 
 test("migrations: running them again is a no-op, also from two callers at once", async () => {

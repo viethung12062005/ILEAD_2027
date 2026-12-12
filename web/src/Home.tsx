@@ -1,35 +1,41 @@
-import { Backdrop, Panorama, Rail, VIETNAM } from './scenery'
-import { Days, ForMe, PaveTheWay, Quote, Reasons, Waves, Welcome, scrollToId } from './story'
-import { Art, Photo, Scene, asset } from './ui'
+import { ForMe, Reasons, Waves, Welcome, scrollToId } from './story'
+import { Art, asset } from './ui'
 
 export function Home() {
   return (
     <>
       <section className="scene hero">
-        <div className="rays" aria-hidden="true" />
-        <Art name="sun" className="hero-sun" style={{ left: '50%', top: '30%', width: 'min(30vw, 420px)' }} speed={-0.25} />
-        <Art name="clouds" className="cloud" style={{ left: 0, top: '12%', width: 'clamp(320px, 48vw, 760px)' }} />
-        <Art name="clouds" className="cloud slow" style={{ left: 0, top: '46%', width: 'clamp(260px, 38vw, 600px)' }} flip />
-        <Art name="mist" style={{ left: '-6%', top: '20%', width: '40vw' }} speed={-0.1} />
-        <Art name="mist" style={{ right: '-8%', top: '44%', width: '34vw' }} speed={-0.06} flip />
-        <Art name="karst-a" style={{ left: '-2%', top: '48%', width: '13vw' }} speed={-0.12} />
-        <Art name="karst-b" style={{ right: '8%', top: '62%', width: '9vw' }} speed={-0.16} />
-        <Art name="boat" className="bob far" style={{ left: '12%', top: '59%', width: '10vw' }} />
-        <Art name="boat" className="bob slow far" style={{ right: '1%', top: '52%', width: '12vw' }} flip />
-        <Art name="terrace-left" style={{ left: '-5%', bottom: '-6%', width: '36vw' }} speed={0.08} flip />
-        <Art name="terrace-left" style={{ right: '-5%', bottom: '-8%', width: '34vw' }} speed={0.08} />
-        <Art name="ribbon-c" className="drift ribbon-top" style={{ right: '-3%', top: '13%', width: 'clamp(150px, 27vw, 460px)' }} speed={-0.3} />
-        <Art name="ribbon-a" className="drift slow ribbon-low" style={{ left: '-3%', bottom: '7%', width: 'clamp(160px, 28vw, 480px)' }} speed={0.12} />
+        <div className="hero-stage" aria-hidden="true">
+          <div className="rays" aria-hidden="true" />
+          <div className="horizon" aria-hidden="true" />
+          <Art name="sun" className="hero-sun" style={{ left: '50%', top: 'calc(30% - 1.55cqw)', width: '25cqw' }} speed={-0.25} />
+          <Art name="clouds-drift" className="cloud" style={{ left: 0, top: '13%', width: '30cqw' }} />
+          <Art name="clouds-drift" className="cloud slow" style={{ left: 0, top: '27%', width: '19cqw' }} flip />
+          <Art name="clouds-drift" className="cloud mid" style={{ left: 0, top: '20%', width: '24cqw' }} flip />
+          <Art name="mist" style={{ left: '-6%', top: '20%', width: '40cqw' }} speed={-0.1} />
+          <Art name="mist" style={{ right: '-8%', top: '44%', width: '34cqw' }} speed={-0.06} flip />
+          <Art name="karst-a" style={{ left: '-2%', top: '48%', width: '13cqw' }} speed={-0.12} />
+          <Art name="karst-b" style={{ right: '8%', top: '62%', width: '9cqw' }} speed={-0.16} />
+          <Art name="karst-b" className="isle" style={{ left: '15%', top: '51.5%', width: '4.6cqw', opacity: 0.75, filter: 'saturate(0.7)' }} />
+          <Art name="boat" className="bob far" style={{ left: '19%', top: '64%', width: '9cqw' }} />
+          <Art name="boat" className="bob slow far" style={{ right: '18%', top: '60%', width: '10cqw' }} flip />
+          <Art name="boat" className="bob slow far" style={{ right: '9%', top: '51.5%', width: '5cqw', opacity: 0.8, filter: 'saturate(0.75)' }} flip />
+          <Art name="terrace-left" style={{ left: '-5%', bottom: '-6%', width: '36cqw' }} speed={0.08} flip />
+          <Art name="terrace-left" style={{ right: '-5%', bottom: '-8%', width: '34cqw' }} speed={0.08} />
+          <Art name="ribbon-c" className="drift ribbon-top" style={{ right: '-3%', top: '13%', width: '23cqw' }} speed={-0.3} />
+          <Art name="ribbon-a" className="drift slow ribbon-low" style={{ left: '-3%', bottom: '7%', width: '24cqw' }} speed={0.12} />
+        </div>
         <div className="vignette" aria-hidden="true" />
 
         <div className="hero-copy">
           <h1>
-            <img src={asset('art/wordmark.svg')} alt="The Silk Roads, ILEAD 2027" />
+            <img className="hero-wordmark" src={asset('art/pave-the-way.webp')} alt="Pave the Way" />
+            <span className="hero-event">ILEAD 2027</span>
           </h1>
-          <p className="theme">Pave the Way – Enable Real Changemakers</p>
+          <p className="theme">Enable Real Changemakers</p>
           <p className="when">27 – 31 January 2027</p>
           <div className="actions">
-            <button type="button" className="link" onClick={() => scrollToId('welcome')}>
+            <button type="button" className="btn-primary hero-cta" onClick={() => scrollToId('welcome')}>
               Start your journey
             </button>
           </div>
@@ -38,76 +44,8 @@ export function Home() {
 
       <Waves />
       <Welcome />
-      <Quote />
       <Reasons />
       <ForMe />
-      <PaveTheWay />
-
-      <Scene
-        tone="lake"
-        art={
-          <>
-            <Backdrop name="lake-dawn" />
-            <Art name="pagoda" className="skyline pagoda" style={{ left: '17%', bottom: 0, width: '66%' }} />
-          </>
-        }
-      >
-        <Panorama name="s1b" alt="A wooden boat crossing Tam Chuc lake at dusk, limestone peaks behind" title="Where the mist meets the lake">
-          <p>Khach Xa, Tam Chuc, Ha Nam. About 60 km from Hanoi, among limestone peaks that rise out of still water.</p>
-        </Panorama>
-      </Scene>
-
-      <Days />
-
-      <Scene
-        tone="dusk"
-        art={
-          <>
-            <Art name="old-town" className="skyline" style={{ left: 0, bottom: 0, width: '100%' }} />
-            <Art name="ribbon-b" className="drift" style={{ right: '4%', top: '9%', width: '28vw' }} speed={0.1} />
-          </>
-        }
-      >
-        <div className="split reverse">
-          <div className="reveal">
-            <p className="eyebrow">Vietnam</p>
-            <h2>Meet the country before our paths meet</h2>
-            <p>Mountains, rivers, old streets and the weeks before Tet, when the whole country gets ready to come home.</p>
-          </div>
-          <Photo name="hk" alt="Turtle Tower on Hoan Kiem Lake in Hanoi" tilt={-2.5} className="large" />
-        </div>
-        <Rail title="Places along the road" places={VIETNAM} />
-      </Scene>
-
-      <Scene tone="market" art={<Art name="market" className="skyline" style={{ left: 0, bottom: 0, width: '100%' }} />}>
-        <div className="narrow reveal">
-          <p className="eyebrow">Store</p>
-          <h2>Carry a piece of the road home</h2>
-          <p>The ILEAD 2027 merchandise store is being stocked. It opens soon.</p>
-        </div>
-      </Scene>
-
-      <Scene
-        tone="night"
-        art={
-          <>
-            <Art name="stars" style={{ left: 0, top: 0, width: '100%' }} speed={0.04} />
-            <Art name="moon" style={{ left: '2%', top: '4%', width: 'clamp(150px, 24vw, 360px)' }} speed={0.1} />
-            <Art name="ribbon-c" className="drift slow" style={{ right: '-4%', bottom: '4%', width: '30vw' }} speed={0.08} />
-          </>
-        }
-      >
-        <div className="center reveal">
-          <p className="eyebrow">Join us</p>
-          <h2>The road ahead is ours to build</h2>
-          <p>International delegates: USD 230, paid by VISA. Fees for delegates from Vietnam follow the registration rounds.</p>
-          <div className="actions">
-            <a className="btn-primary" href="#/register">
-              Register
-            </a>
-          </div>
-        </div>
-      </Scene>
     </>
   )
 }

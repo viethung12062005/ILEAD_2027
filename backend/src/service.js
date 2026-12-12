@@ -182,9 +182,6 @@ export function createService({
     return now();
   };
   const prod = isProdEnv(env);
-  /* PAYMENT_MODE=manual, or production with no payOS / SePay gateway configured: transfers are reconciled by hand. */
-  const manualMode = String(env.PAYMENT_MODE || "").toLowerCase() === "manual"
-    || (prod && !(env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY) && !env.SEPAY_API_KEY);
   const tx = (fn) => db.tx(fn);
   const SELECT_ORDER = `SELECT ${ORDER_COLS} FROM orders`;
   /* First row of a statement on the pool or on a transaction client. */
@@ -224,24 +221,21 @@ export function createService({
     return { amount, lines };
   }
   /* ---------- rounds ---------- */
-  function nextOpening(pkg, t) {
-    const future = SITE.rounds.filter((r) => pkg.rounds.includes(r.id) && SITE.dayStart(r.from) > t).sort((a, b) => SITE.dayStart(a.from) - SITE.dayStart(b.from))[0];
-    return future ? ` It opens in ${future.name} (${future.label}).` : " Sales of this package are over.";
-  }
   function assertPackageOpen(pkg) {
     if (!SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
     const t = ruleNow();
     if (!SITE.packageOnSale(pkg, t)) {
-      throw new HttpError(409, `${pkg.name} is not open for registration today.${nextOpening(pkg, t)}`, "round_closed");
+      throw new HttpError(409, `${pkg.name} is not open for registration at the moment.`, "round_closed");
     }
   }
-  function roundsStatus() {
+  function roundsStatus(audience) {
     const t = ruleNow(), open = SITE.registrationOpen ? SITE.openRoundIds(t) : [];
+    const mine = (id) => { const p = packageById(id); return !audience || (p && pkgAudience(p) === audience); };
     return {
       serverTime: new Date(now()).toISOString(), rulesTime: new Date(t).toISOString(), registrationOpen: !!SITE.registrationOpen,
-      rounds: SITE.rounds.map((r) => ({ id: r.id, name: r.name, from: r.from, to: r.to, label: r.label, open: open.includes(r.id), packages: r.packages })),
-      idgMethods: { bank: !!(SITE.idg.methods || {}).bank, card: false },
-      openPackages: SITE.packages.filter((p) => SITE.registrationOpen && SITE.packageOnSale(p, t)).map((p) => p.id)
+      rounds: SITE.rounds.map((r) => ({ id: r.id, name: r.name, from: r.from, to: r.to, label: r.label, open: open.includes(r.id), packages: audience ? (r.packages || []).filter(mine) : r.packages })).filter((r) => !audience || (r.packages || []).length),
+      ...(audience === "vn" ? {} : { idgMethods: { bank: !!(SITE.idg.methods || {}).bank, card: false } }),
+      openPackages: SITE.packages.filter((p) => (!audience || pkgAudience(p) === audience) && SITE.registrationOpen && SITE.packageOnSale(p, t)).map((p) => p.id)
     };
   }
 
@@ -253,6 +247,11 @@ export function createService({
   const priceMinorOf = (pkg) => (pkg.priceMinor != null ? pkg.priceMinor : pkg.price);
   const toMajor = (minor, pkg) => Math.round(minor) / pkgMinor(pkg);
   const isIdgPkg = (pkg) => !!pkg && pkg.delegateType === "idg";
+  /* Audience split: IDG packages belong to "intl", every other package to "vn". A request for the other audience's package is refused. */
+  const pkgAudience = (pkg) => (isIdgPkg(pkg) ? "intl" : "vn");
+  const assertAudience = (pkg, audience) => {
+    if (audience && pkg && pkgAudience(pkg) !== audience) throw new HttpError(403, "region_mismatch", "region_mismatch");
+  };
   const fmtMoney = (minor, pkg) => pkgCurrency(pkg) === "USD" ? `USD ${toMajor(minor, pkg).toFixed(2)}` : `${minor} VND`;
 
   /* ---------- vouchers ---------- */
@@ -308,9 +307,10 @@ export function createService({
     };
   }
 
-  async function validateVoucher(body) {
+  async function validateVoucher(body, audience) {
     const pkg = resolvePackage(String(body?.package || ""), body?.region);
     if (!pkg) throw bad("Choose a valid package.");
+    assertAudience(pkg, audience);
     const r = await evaluateVoucher(body?.code, pkg, body?.delegateType ? String(body.delegateType).toLowerCase() : undefined, body?.entity);
     if (!r.valid) return { valid: false, reason: r.reason, message: r.message, package: pkg.id };
     return {
@@ -541,7 +541,6 @@ export function createService({
 
     let amount = priceMinorOf(pkg), voucher = null; // minor units
     const code = normVoucher(data.voucher_code);
-    if (pkg.needsVoucher && !code) throw new HttpError(400, `${pkg.name} needs a voucher code.`, "voucher_required");
     if (code) {
       const r = await evaluateVoucher(code, pkg, undefined, data.entity);
       if (!r.valid) throw new HttpError(409, r.message, r.reason);
@@ -568,10 +567,11 @@ export function createService({
   /* Public price quote: the same pricing code as createOrder (priceRegistration), without creating anything or taking a slot.
      Send the registration the way an order would carry it: { registration: { package, form: "v2", voucher_code, entity, half }, voucherCode }.
      A Group of 3 is priced as a group only with form "v2" (exactly like the order). */
-  async function quote(body) {
+  async function quote(body, audience) {
     const reg = sanitizeRegistration(body?.registration);
     const p0 = packageById(reg.package);
     if (!p0) throw bad("Choose a valid package.");
+    assertAudience(p0, audience);
     const group = reg.form === "v2" && p0.groupSize === GROUP_SIZE;
     delete reg.form;
     mergeVoucherInput(body || {}, reg);
@@ -633,7 +633,7 @@ export function createService({
     return String(o.status).toLowerCase();
   };
   const orderPkg = (o) => (o.package_id ? packageById(o.package_id) : null);
-  const publicOrder = (o, { includeCheckIn = false } = {}) => ({
+  const publicOrder = (o, { includeCheckIn = false, admin = false } = {}) => ({
     code: o.code,
     kind: o.kind,
     name: o.name,
@@ -645,7 +645,7 @@ export function createService({
     packageId: o.package_id || null,
     voucherCode: o.voucher_code || null,
     half: o.half_choice || null,
-    transferContent: (o.payment_method === "card" || o.provider === "payos") ? null : (o.transfer_content || o.code),
+    transferContent: (o.payment_method === "card" || o.provider === "payos" || (o.kind === "registration" && !admin)) ? null : (o.transfer_content || o.code),
     paymentMethod: o.payment_method || "vietqr",
     provider: o.provider || "mock",
     currency: o.provider_currency || "vnd",
@@ -664,31 +664,6 @@ export function createService({
       : null
   });
 
-  /* IDG transfer block (VND, to a personal Techcombank account). Empty account values (not yet filled in config)
-     switch detailsByEmail on: the order is still created. */
-  function idgBankPayment(order) {
-    /* Optional deploy-time values (finance team): IDG_BANK_BENEFICIARY, IDG_BANK_NAME, IDG_BANK_ACCOUNT_NO, IDG_BANK_REFERENCE. */
-    const a = { ...(SITE.idg.account || {}) };
-    for (const [k, e] of [["beneficiary", "IDG_BANK_BENEFICIARY"], ["bank", "IDG_BANK_NAME"], ["accountNo", "IDG_BANK_ACCOUNT_NO"], ["reference", "IDG_BANK_REFERENCE"]]) {
-      if (env[e]) a[k] = String(env[e]).trim();
-    }
-    const detailsByEmail = !a.accountNo;
-    return {
-      provider: order.provider, method: "bank", currency: "vnd", chargeAmount: order.provider_amount, amount: order.amount,
-      beneficiary: a.beneficiary || "", accountName: a.beneficiary || "", bank: a.bank || "", accountNo: a.accountNo || "", reference: a.reference || "",
-      detailsByEmail,
-      message: detailsByEmail ? "Payment details will be sent by e-mail." : "",
-      transferContent: order.transfer_content || order.code, orderCode: order.code, qrCode: null, qrUrl: null, checkoutUrl: null,
-      holdDays: Number(SITE.idg.bankHoldDays) || 7, expiresAt: order.expires_at
-    };
-  }
-  function bankMailLine(p) {
-    if (p.detailsByEmail) return `Payment details will be sent by e-mail. Transfer content: ${p.transferContent}`;
-    const rows = [["Beneficiary", p.beneficiary], ["Bank", p.bank], ["Account", p.accountNo], ["Reference", p.reference]]
-      .filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n");
-    return `Pay in VND by transfer:\n${rows}\nTransfer content: ${p.transferContent}`;
-  }
-
   /* The registering person's e-mail and ID number against the members (2 and 3) of other live group orders. */
   async function assertNotAnotherGroupsMember(q, live, email, idKey) {
     if (await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND lower(om.email)=$1 LIMIT 1`, [email])) {
@@ -699,7 +674,7 @@ export function createService({
     }
   }
 
-  async function createOrder(body) {
+  async function createOrder(body, audience) {
     const kind = body?.kind;
     const paymentMethod = String(body?.paymentMethod || "vietqr").toLowerCase();
     if (!["vietqr", "card", "bank"].includes(paymentMethod)) throw bad("Invalid payment method.");
@@ -715,6 +690,7 @@ export function createService({
 
     await expireStale();
     const cleanReg = kind === "registration" ? sanitizeRegistration(body.registration) : null;
+    if (cleanReg) assertAudience(packageById(cleanReg.package), audience);
     const fullForm = Boolean(cleanReg && cleanReg.form === "v2");
     if (cleanReg) delete cleanReg.form;
     const p0 = fullForm ? packageById(cleanReg.package) : null;
@@ -774,33 +750,17 @@ export function createService({
     const hasSepay = Boolean(env.SEPAY_API_KEY);
     const hasStripe = Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
 
-    const idg = isIdgPkg(pkg);
-    /* Manual mode: the delegate pays the conference account, uploads a proof, and an admin confirms. Registrations only; merch is unchanged. */
-    const manual = kind === "registration" && manualMode;
+    /* Registrations (Vietnam and IDG) never start a payment: the order waits PENDING for the OC to review the form. After approval the OC
+       e-mails a QR code for the exact order (admin approval action, not built yet). No gateway, bank or Pay2S setting is read here. */
+    const review = kind === "registration";
     let storedMethod = paymentMethod;
-    if (manual && !idg && paymentMethod === "card") throw new HttpError(409, "Card payment is not available. Pay by bank transfer.", "card_unavailable");
-    if (manual && !idg) {
-      storedMethod = "bank";
+    if (review) {
+      storedMethod = "bank"; // keeps the admin confirm flow (manual confirmation of a received transfer)
       provider = "manual";
       providerCurrency = "vnd";
       providerAmount = amount;
-    } else if (!idg && paymentMethod === "bank") throw new HttpError(409, "Bank transfer is only for international delegates.", "bank_idg_only");
-    const idgMethods = SITE.idg.methods || {};
-    if (idg) {
-      /* IDG is priced in VND and pays by transfer ("bank"): the order waits for a manual confirmation. There is no card (Stripe) path. */
-      if (paymentMethod === "bank") {
-        if (!idgMethods.bank) throw new HttpError(409, "Bank transfer is not available.", "idg_bank_off");
-        provider = "manual";
-      } else if (paymentMethod === "vietqr") {
-        provider = vietqrProvider();
-        if (prod || provider !== "mock") throw new HttpError(409, "International delegates pay by bank transfer in VND (paymentMethod \"bank\").", "idg_bank_only");
-      } else {
-        throw new HttpError(409, "International delegates pay by bank transfer in VND (paymentMethod \"bank\").", "idg_bank_only");
-      }
-      providerCurrency = "vnd";
-      providerAmount = amount;
-    } else if (manual) {
-      /* already set above */
+    } else if (paymentMethod === "bank") {
+      throw new HttpError(409, "Bank transfer is only for registrations.", "bank_idg_only");
     } else if (paymentMethod === "vietqr") {
       provider = vietqrProvider();
       if (prod && provider === "mock") throw new HttpError(503, "VietQR payment gateway is not configured.", "gateway_unconfigured");
@@ -819,7 +779,7 @@ export function createService({
     }
 
     // Stripe requires >= 30 min session TTL (we set 31 min); hold DB order for 35 min so webhooks arrive before expiry.
-    const ttlMin = storedMethod === "bank" ? Math.round((Number(SITE.idg.bankHoldDays) || 7) * 1440)
+    const ttlMin = review ? Math.round((Number(SITE.reviewHoldDays) || 60) * 1440)
       : paymentMethod === "card" ? Math.max(orderTtlMin, 35) : orderTtlMin;
     const t = now();
     const hasDeal = lines.some((l) => l.deal);
@@ -928,13 +888,24 @@ export function createService({
       return one(q, `${SELECT_ORDER} WHERE code=$1`, [code]);
     });
 
+    const NEXT = "Thank you. The OC team will review your registration form. If it passes, you will receive an e-mail with a QR code for your exact order. Do not transfer any money before you receive that e-mail.";
+    if (review) {
+      const updated = await one(db, `${SELECT_ORDER} WHERE code=$1`, [order.code]);
+      try {
+        await mailer.send({
+          to: email,
+          subject: `We received your ILEAD 2027 registration ${order.code}`,
+          text: `Hi ${name},\n\nWe received your registration ${order.code} (${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`} for the type you chose).\nThe OC team now reviews your form and confirms whether Early Bird or OCIP applies. If it passes, you will receive another e-mail with a QR code for your exact order, the final amount and the payment deadline.\nDo not transfer any money before you receive that e-mail.\n`
+        });
+      } catch (mailErr) {
+        console.error("[mail_error]", mailErr?.message || mailErr);
+      }
+      return { order: publicOrder(updated), pollToken, next: NEXT };
+    }
+
     let pay;
     try {
-      if (idg && (paymentMethod === "vietqr" || paymentMethod === "bank")) {
-        pay = idgBankPayment(order);
-      } else if (manual) {
-        pay = staticVietQrPayment(order, "manual", env);
-      } else if (paymentMethod === "vietqr") {
+      if (paymentMethod === "vietqr") {
         if (provider === "payos" && hasPayos) {
           pay = await createPayosCheckout(order, env, fetchImpl);
         } else {
@@ -963,16 +934,15 @@ export function createService({
     }
 
     pay.orderCurrency = pkgCurrency(pkg);
-    if (pkg) pay.amount = toMajor(order.amount, pkg);
     const updated = await one(db, `${SELECT_ORDER} WHERE code=$1`, [order.code]);
     const payLine = paymentMethod === "card"
       ? (pay.checkoutUrl ? `Complete payment by Card / Link: ${pay.checkoutUrl}` : `Order ${order.code} (card demo mode).`)
-      : (idg && paymentMethod === "bank" ? bankMailLine(pay) : `Transfer to ${pay.bank} ${pay.accountNo} (${pay.accountName}) with this exact content: ${pay.transferContent}`);
+      : `Transfer to ${pay.bank} ${pay.accountNo} (${pay.accountName}) with this exact content: ${pay.transferContent}`;
     try {
       await mailer.send({
         to: email,
         subject: `Your ILEAD 2027 order ${order.code}`,
-        text: `Hi ${name},\n\nOrder ${order.code}: ${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`}.\n${payLine}\n${storedMethod === "bank" ? `This order is held for ${SITE.idg.bankHoldDays || 7} days and is confirmed by our team once your transfer is received. After paying, upload your payment proof on the order page.` : `This order is held for ${ttlMin} minutes and will be confirmed automatically once paid.`}\nTrack it: ${siteUrl}/#orders\n`
+        text: `Hi ${name},\n\nOrder ${order.code}: ${order.amount} VND.\n${payLine}\nThis order is held for ${ttlMin} minutes and will be confirmed automatically once paid.\nTrack it: ${siteUrl}/#orders\n`
       });
     } catch (mailErr) {
       console.error("[mail_error]", mailErr?.message || mailErr);
@@ -1003,49 +973,61 @@ export function createService({
     });
     return getSettings();
   }
-  async function registrationConfig() {
+  /* Per audience: "vn" gets the Vietnam wizard config, "intl" the IDG form config. The other audience's form, packages, prices and policy links are never included. */
+  async function registrationConfig(audience) {
     const settings = await getSettings();
     const rf = SITE.registrationForm || {};
-    return {
-      bookletUrls: { vn: settings.bookletUrlVn, idg: settings.bookletUrlIdg },
-      form: {
-        functions: rf.functions || [], roles: rf.roles || [], expectedRoles: expectedRoleList(), expectedTerm: rf.expectedTerm || "",
-        genders: rf.genders || [], rooms: rf.rooms || [], tshirtSizes: rf.tshirtSizes || [], entities: SITE.entities || [],
-        southEntities: rf.southEntities || [], maxTextLength: rf.maxTextLength || 2000
-      },
-      /* IDG form (design/REGISTRATION.md). Links: TODO placeholders unless IDG_BOOKLET_URL / IDG_FEE_POLICY_URL are set. */
-      idgForm: {
-        genders: IDG_FORM.genders || [], socialPlatforms: IDG_FORM.socialPlatforms || [], functions: IDG_FORM.functions || [], roles: IDG_FORM.roles || [],
-        commissions: IDG_FORM.commissions || [], tshirtSizes: IDG_FORM.tshirtSizes || rf.tshirtSizes || [], rooms: IDG_FORM.rooms || [],
-        newbieRole: IDG_FORM.newbieRole || "Newbie", arrivalCity: IDG_FORM.arrivalCity || "", timezoneNote: "Vietnam time, GMT+7",
-        event: { name: SITE.event?.name || "", dates: SITE.event?.dates || "", nights: SITE.event?.nights || "", venue: SITE.event?.venue || "" },
-        location: IDG_FORM.location || IDG_FORM.arrivalCity || "", intro: IDG_FORM.intro || [], signoff: IDG_FORM.signoff || [],
-        deadline: SITE.idg?.deadline || SITE.idg?.registration || "",
-        bookletUrl: settings.bookletUrlIdg, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || ""
-      },
-      packages: SITE.packages.map((p) => ({
-        id: p.id, base: p.base, name: p.name, region: p.region, price: p.price, currency: p.currency, note: p.note, needsVoucher: p.needsVoucher,
-        halfChoice: p.halfChoice, groupSize: p.groupSize, tshirt: p.tshirt, standalone: p.standalone, delegateType: p.delegateType, rounds: p.rounds
-      })),
-      halves: SITE.halves.map((h) => ({ id: h.id, name: h.name, dates: h.dates })),
-      hold: { idgDays: Number(SITE.idg.bankHoldDays) || 7, domesticDays: Number(SITE.idg.bankHoldDays) || 7 },
-      group: { size: GROUP_SIZE, memberFileKinds: { 2: ["id_front_2", "id_back_2"], 3: ["id_front_3", "id_back_3"] } },
-      uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
-        idPhoto: { kinds: ["id_front", "id_back"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
-        paymentProof: { maxBytes: 5 * 1024 * 1024, types: ["image/jpeg", "image/png", "image/webp", "application/pdf"] } },
-      ...roundsStatus()
-    };
+    const packages = SITE.packages.filter((p) => !audience || pkgAudience(p) === audience).map((p) => ({
+      id: p.id, base: p.base, name: p.name, region: p.region, price: p.price, currency: p.currency, note: p.note, needsVoucher: p.needsVoucher,
+      halfChoice: p.halfChoice, groupSize: p.groupSize, tshirt: p.tshirt, standalone: p.standalone, delegateType: p.delegateType, rounds: p.rounds
+    }));
+    if (audience === "intl") {
+      return {
+        region: "intl",
+        bookletUrls: { idg: settings.bookletUrlIdg },
+        /* IDG form (design/REGISTRATION.md). Links: TODO placeholders unless IDG_BOOKLET_URL / IDG_FEE_POLICY_URL are set. */
+        idgForm: {
+          genders: IDG_FORM.genders || [], socialPlatforms: IDG_FORM.socialPlatforms || [], functions: IDG_FORM.functions || [], roles: IDG_FORM.roles || [],
+          commissions: IDG_FORM.commissions || [], tshirtSizes: IDG_FORM.tshirtSizes || rf.tshirtSizes || [], rooms: IDG_FORM.rooms || [],
+          newbieRole: IDG_FORM.newbieRole || "Newbie", arrivalCity: IDG_FORM.arrivalCity || "", timezoneNote: "Vietnam time, GMT+7",
+          event: { name: SITE.event?.name || "", dates: SITE.event?.dates || "", nights: SITE.event?.nights || "", venue: SITE.event?.venue || "" },
+          location: IDG_FORM.location || IDG_FORM.arrivalCity || "", intro: IDG_FORM.intro || [], signoff: IDG_FORM.signoff || [],
+          deadline: SITE.idg?.deadline || SITE.idg?.registration || "",
+          bookletUrl: settings.bookletUrlIdg, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || ""
+        },
+        packages,
+        /* Information-only payment step: no bank, QR or account is ever sent. IDG pays after the OC review, using the confirmation e-mail. */
+        payment: { dueDaysAfterEmail: Number(SITE.idg.bankHoldDays) || 7, lateFineVnd: SITE.idg.lateFineVnd, lateFineUsdApprox: SITE.idg.lateFineUsdApprox || 0, feeVnd: SITE.idg.feeVnd },
+        uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] }},
+        ...roundsStatus("intl")
+      };
+    }
+    if (audience === "vn") {
+      return {
+        region: "vn",
+        bookletUrls: { vn: settings.bookletUrlVn },
+        form: {
+          functions: rf.functions || [], roles: rf.roles || [], expectedRoles: expectedRoleList(), expectedTerm: rf.expectedTerm || "",
+          genders: rf.genders || [], rooms: rf.rooms || [], tshirtSizes: rf.tshirtSizes || [], entities: SITE.entities || [],
+          southEntities: rf.southEntities || [], maxTextLength: rf.maxTextLength || 2000
+        },
+        packages,
+        halves: SITE.halves.map((h) => ({ id: h.id, name: h.name, dates: h.dates })),
+        /* Information-only payment step: deadlines per round (Delegation Fee Policy) and the late fine. No bank, QR or account is ever sent. */
+        payment: { feeDeadlines: ((SITE.feeDeadlines || {}).rounds || []).map((r) => ({ id: r.id, name: r.name, roundIds: r.roundIds, deadline: r.deadline, label: r.label })), lateFineVnd: (SITE.feeDeadlines || {}).lateFineVnd || 0 },
+        group: { size: GROUP_SIZE, memberFileKinds: { 2: ["id_front_2", "id_back_2"], 3: ["id_front_3", "id_back_3"] } },
+        uploads: { idPhoto: { kinds: ["id_front", "id_back"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] }},
+        ...roundsStatus("vn")
+      };
+    }
+    throw new HttpError(403, "region_required", "region_required");
   }
 
-  /* Payment block of a still unpaid order, rebuilt for the owner (poll token) so a refreshed page can show it again. */
+  /* Kept for the old web route GET /api/orders/:code/payment. Payment details (QR, bank account, transfer content) are never
+     returned by a public endpoint: the OC e-mails the QR after the registration form is approved. */
   async function paymentDetails(code, pollToken) {
     const o = await orderByPollToken(code, pollToken);
-    if (o.status !== "PENDING" || o.payment_method !== "bank") return { payment: null, order: publicOrder(o) };
-    const pkg = orderPkg(o);
-    const pay = isIdgPkg(pkg) ? idgBankPayment(o) : staticVietQrPayment(o, "manual", env);
-    pay.orderCurrency = pkgCurrency(pkg);
-    if (pkg) pay.amount = toMajor(o.amount, pkg);
-    return { payment: pay, order: publicOrder(o) };
+    return { payment: null, order: publicOrder(o) };
   }
 
   /* The answers of one registration. Owner: poll token. Admin: the route checks the admin token first. Never logged. */
@@ -1349,11 +1331,11 @@ export function createService({
   async function requestLogin(emailRaw) {
     const email = normEmail(emailRaw);
     if (!EMAIL_RE.test(email)) throw bad("A valid e-mail is required.");
-    const t = now(), recent = (attempts.get(email) || []).filter((x) => t - x < 600000);
+    const t = now(), recent = (attempts.get(email) || []).filter((x) => t - x < 10 * 60 * 1000);
     if (recent.length >= 5) throw new HttpError(429, "Too many requests. Try again in a few minutes.", "rate_limited");
     attempts.set(email, [...recent, t]);
     if (attempts.size > 5000) {
-      for (const [k, v] of attempts) if (!v.some((x) => t - x < 600000)) attempts.delete(k);
+      for (const [k, v] of attempts) if (!v.some((x) => t - x < 10 * 60 * 1000)) attempts.delete(k);
     }
     const token = crypto.randomBytes(32).toString("hex");
     await db.query(`INSERT INTO magic_links (token_hash,email,expires_at) VALUES ($1,$2,${ts(3)})`, [sha(token), email, t + 15 * 60000]);
@@ -1391,7 +1373,7 @@ export function createService({
   async function me(email) {
     await expireStale();
     const orders = (await db.query(`${SELECT_ORDER} WHERE email=$1 ORDER BY created_at DESC`, [email])).rows
-      .map((o) => publicOrder(o, { includeCheckIn: true }));
+      .map((o) => publicOrder(o, { includeCheckIn: true, admin: true }));
     // Prioritize PAID registrations so an attacker's unpaid PENDING/EXPIRED order never shadows a paid registration.
     const reg = await one(db,
       `SELECT r.order_code, r.data_json FROM registrations r
@@ -1462,7 +1444,7 @@ export function createService({
     } catch (mailErr) {
       console.error("[mail_error]", mailErr?.message || mailErr);
     }
-    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]));
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]), { admin: true });
   }
 
   /* After confirming, the OC registers the delegate on the AIESEC host platform and marks it here. Set once. */
@@ -1474,7 +1456,7 @@ export function createService({
       if (o.host_submitted_at) throw new HttpError(409, "This order is already marked as submitted to the host.", "already_host_submitted");
       await q.query(`UPDATE orders SET host_submitted_at=${ts(1)} WHERE code=$2`, [now(), o.code]);
     });
-    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code).toUpperCase()]));
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code).toUpperCase()]), { admin: true });
   }
 
   async function slots() {

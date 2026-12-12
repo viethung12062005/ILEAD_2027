@@ -31,19 +31,10 @@ export type Place ={ photo: string; name: string; note: string }
 /** Tall landscape cards in a sideways rail. Colour clears on hover or focus. */
 export function Rail({ title, places }: { title: string; places: Place[] }) {
   const list = useRef<HTMLUListElement>(null)
-  const move = (direction: number) => list.current?.scrollBy({ left: direction * 320, behavior: 'smooth' })
   return (
     <div className="rail reveal">
       <div className="rail-head">
         <h2>{title}</h2>
-        <div>
-          <button type="button" onClick={() => move(-1)} aria-label="Previous places">
-            ←
-          </button>
-          <button type="button" onClick={() => move(1)} aria-label="Next places">
-            →
-          </button>
-        </div>
       </div>
       <ul ref={list}>
         {places.map((place) => (
@@ -63,7 +54,6 @@ export const TAM_CHUC: Place[] = [
   { photo: 'tc2', name: 'The great courtyard', note: 'Halls climbing the hillside' },
   { photo: 'tc3', name: 'After dark', note: 'Golden roofs, blue sky' },
   { photo: 's1a', name: 'From above', note: 'Low cloud over still water' },
-  { photo: 'tc1', name: 'The long axis', note: 'From the lake to the peaks' },
 ]
 
 export const VIETNAM: Place[] = [

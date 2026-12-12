@@ -1,5 +1,5 @@
 // Home page chapters. Copy follows the organisers' "Overview" document.
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Art, Photo, Scene, asset } from './ui'
 
 export const scrollToId = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
@@ -21,41 +21,105 @@ export function Waves() {
 
 const LETTER = [
   'Have you ever wondered how far a single journey can take you?',
-  'For generations, the story of Vietnam has been shaped by generations of people who have journeyed before us. From the mountains to the open sea, along winding rivers and through villages that hold generations of memories, people have found their way forward, carrying with them stories, hopes and the spirit of those who came before us.',
-  'Today, we find ourselves on a journey of our own.',
-  'ILEAD 2027 brings together more than 200 AIESECers and international delegates for five days of learning, sharing and connecting beyond borders. We believe that when young people get to experience different cultures, meet people with different perspectives and step outside what they know, they begin to see the world differently. And through these experiences, we can build stronger connections, greater understanding and a future where people from different backgrounds can live and grow together. This is what this year’s theme PAVE THE WAY – Enable Real Changemakers is about: creating opportunities for young people to make meaningful connections across cultures and become part of something bigger than themselves.',
-  'Over these five days, we hope you will find more than new knowledge or another set of plans to bring back to your team. You might discover a different perspective through a conversation with someone you have just met, find reassurance in a story that sounds a little too familiar, or finally see how the work you do every day connects to something much bigger. Because every great journey needs people who are willing to make the first move, people who keep the connections alive, and people who believe that the road ahead is worth building together.',
-  'As we come together to celebrate how far we have travelled, may ILEAD 2027 be where you find your place in the bigger picture, and the belief to pave the way forward.',
+  'For generations, the story of Vietnam has been shaped by people who journeyed before us, from the mountains to the open sea, carrying their stories, hopes and spirit forward. Today, we find ourselves on a journey of our own.',
+  'ILEAD 2027 brings together delegates from AIESEC in Vietnam and other AIESEC entities around the world for five days of learning, sharing, and connecting across borders. Under this year’s theme, PAVE THE WAY – Enable Real Changemakers, we step outside what we know, meet different perspectives and build a future where people from different backgrounds can grow together.',
   'The road ahead is ours to build. See you at ILEAD 2027!',
 ]
 
-export function Welcome() {
-  return (
-    <Scene id="welcome" tone="letter">
-      <article className="letter reveal">
-        <h2>Hey AIESEC!</h2>
-        {LETTER.map((text) => (
-          <p key={text}>{text}</p>
-        ))}
-      </article>
-    </Scene>
-  )
-}
+export type Stat = { value: number; suffix: string; label: string; note: string }
 
 const QUOTE = 'Begin on different paths, move towards a shared future.'
 
-export function Quote() {
+export const STATS: Stat[] = [
+  { value: 200, suffix: '+', label: 'Delegates', note: 'AIESEC in Vietnam and other entities' },
+  { value: 5, suffix: '', label: 'Days', note: '27 – 31 January 2027' },
+  { value: 4, suffix: '+', label: 'Events', note: 'Special events across the five days' },
+]
+
+/** Counts up to `value` once it scrolls into view; shows the final number when motion is reduced. */
+export function CountUp({ value, suffix, group = false }: { value: number; suffix: string; group?: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setN(value)
+      return
+    }
+    let frame = 0
+    let done = false
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        cancelAnimationFrame(frame)
+        if (!entry.isIntersecting) {
+          if (entry.boundingClientRect.top > 0) {
+            done = false
+            setN(0)
+          }
+          return
+        }
+        if (done) {
+          setN(value)
+          return
+        }
+        const start = performance.now()
+        const tick = (now: number) => {
+          const t = Math.min(Math.max((now - start) / 1600, 0), 1)
+          setN(Math.round(value * (1 - Math.pow(1 - t, 3))))
+          if (t < 1) frame = requestAnimationFrame(tick)
+          else done = true
+        }
+        frame = requestAnimationFrame(tick)
+      },
+      { threshold: 0.6 },
+    )
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [value])
+  return (
+    <span ref={ref}>
+      {group ? n.toLocaleString('en-US') : n}
+      {suffix}
+    </span>
+  )
+}
+
+export function StatGrid({ stats }: { stats: Stat[] }) {
+  return (
+    <div className="stats">
+      {stats.map((stat, i) => (
+        <div key={stat.label} className="stat reveal" style={{ '--d': i } as CSSProperties}>
+          <p className="stat-value">
+            <CountUp value={stat.value} suffix={stat.suffix} />
+          </p>
+          <p className="stat-label">{stat.label}</p>
+          <p className="stat-note">{stat.note}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** The welcome letter and the conference facts, shown side by side. */
+export function Welcome() {
   return (
     <Scene
-      tone="water"
+      id="welcome"
+      tone="letter"
       art={
         <>
-          <Art name="caravan" style={{ right: '-2%', bottom: '2%', width: '60vw' }} speed={0.06} />
-          <Art name="mist" style={{ left: '4%', top: '8%', width: '30vw' }} speed={0.05} />
+          <Art name="clouds-drift" className="cloud" style={{ left: 0, top: '4%', width: 'clamp(220px, 30vw, 480px)' }} />
+          <Art name="ribbon-b" className="drift" style={{ right: '-4%', top: '10%', width: '24vw' }} speed={0.08} />
+          <Art name="star" className="welcome-star" style={{ left: '3%', top: '46%', width: 'clamp(54px, 6vw, 96px)' }} speed={-0.1} />
+          <Art name="caravan" style={{ right: '-2%', bottom: '2%', width: '52vw' }} speed={0.06} />
         </>
       }
     >
-      <div className="narrow reveal">
+      <div className="welcome-head reveal">
         <p className="eyebrow">ILEAD 2027</p>
         <h2 className="quote">
           {QUOTE.split(' ').map((word, i) => (
@@ -64,32 +128,40 @@ export function Quote() {
             </span>
           ))}
         </h2>
-        <p>
-          Five days to reconnect with all AIESECers from every local committee, meet people from across the country and share the experiences
-          that have brought us here. Because no matter where our journeys began, there’s still so much we can build together.
-        </p>
-        <p className="facts">
-          27 – 31 January 2027 · National Conference of AIESEC in Vietnam
-          <br />
-          200+ AIESECers and international delegates
-        </p>
+      </div>
+      <div className="welcome-grid">
+        <article className="letter reveal">
+          <h3>Hey AIESEC!</h3>
+          {LETTER.map((text) => (
+            <p key={text}>
+              {text.split('PAVE THE WAY – Enable Real Changemakers').flatMap((part, i) => (i ? [<strong key={i}>PAVE THE WAY – Enable Real Changemakers</strong>, part] : [part]))}
+            </p>
+          ))}
+        </article>
+        <StatGrid stats={STATS} />
       </div>
     </Scene>
   )
 }
 
 const ELIGIBLE = [
-  'A current member of the National Team (MC Team, Supporting Team, Chairs, or National Partners)',
-  'A current member of a Local Committee (EBs, Team Leaders, or Team Members)',
+  'A current member of the National Team',
+  'A current member of a Local Committee',
   'An outgoing member after Winter Phase 26.27',
   'An international delegate from another AIESEC entity who is eager to learn and create something bigger together',
 ]
 
 export function ForMe() {
   return (
-    <Scene tone="water" art={<Art name="ribbon-b" className="drift" style={{ right: '-3%', top: '4%', width: '26vw' }} speed={0.08} />}>
-      <div className="split">
-        <div className="reveal">
+    <Scene tone="water" art={
+        <>
+          <Art name="clouds-drift" className="cloud" style={{ right: 0, top: '3%', width: 'clamp(220px, 30vw, 480px)' }} />
+          <Art name="caravan" style={{ right: '-2%', bottom: '0', width: '44vw' }} speed={0.06} />
+        </>
+      }
+    >
+      <div className="split split-for-me">
+        <div className="reveal for-me">
           <p className="eyebrow">Who it is for</p>
           <h2>Is ILEAD for me?</h2>
           <p>You don’t have to be at a certain point in your AIESEC journey to be part of this conference. Honestly, who does?</p>
@@ -105,15 +177,12 @@ export function ForMe() {
             ))}
           </ul>
           <div className="actions start">
-            <a className="btn-primary" href="#/register">
+            <a className="btn-primary" href="/about">
               Yes, that is me
-            </a>
-            <a className="btn-ghost" href="#/faq">
-              I still have a question
             </a>
           </div>
         </div>
-        <Photo name="tl" alt="The Khue Van pavilion gate at the Temple of Literature in Hanoi" tilt={2} />
+        <Photo name="hanoi-opera-house" alt="The Hanoi Opera House with motorbikes passing in the evening light" tilt={2} className="wide" />
       </div>
     </Scene>
   )
@@ -122,11 +191,7 @@ export function ForMe() {
 const REASONS = [
   [
     'Learn from experiences, not just presentations.',
-    'At ILEAD, learning goes beyond just listening to our facilitators passively. Meet people who have been through different leadership journeys, hear the lessons behind their successes and setbacks, and discover perspectives you may not find in your own Local Committee.',
-  ],
-  [
-    'Bring real challenges to the table.',
-    'Every AIESEC journey comes with its own set of challenges. Whether it’s keeping your team motivated, finding new ways to reach your goals, or figuring out what to do when things don’t go as planned, ILEAD 2027 creates space for you to share these experiences, learn from how others approach them and find ideas you can actually put into practice.',
+    'At ILEAD, learning goes beyond just listening to our facilitators passively. Meet people who have been through different leadership journeys, bring your own team’s challenges to the table and find ideas you can actually put into practice. And not everything worth remembering happens in a session: from cultural exchanges to celebration nights, make friends beyond your comfort circle and create memories that stay with you long after the conference.',
   ],
   [
     'Experience the diversity of AIESEC in Vietnam.',
@@ -140,11 +205,9 @@ const REASONS = [
     'Give recognition to where it belongs.',
     'Behind every achievement are people who put all of their efforts in the work they do without any recognition. ILEAD is a moment to celebrate the efforts, milestones and stories of our members and Local Committees, and to appreciate the people who continue to pave the way for the next generation.',
   ],
-  [
-    'Make room for the moments in between.',
-    'Not everything worth remembering happens in a session. From cultural exchanges and conference activities to random conversations and celebration nights, ILEAD is a chance to make friends beyond your comfort circle, experience different cultures and create memories that stay with you long after the conference.',
-  ],
 ]
+
+const REASON_PHOTOS: (string | null)[] = ['reason-1', 'reason-2', 'reason-3', 'reason-4']
 
 const SIDES: Record<number, string> = { 0: 'is-front', 1: 'is-next', [REASONS.length - 1]: 'is-prev' }
 
@@ -155,32 +218,49 @@ export function Reasons() {
 
   useEffect(() => {
     if (held || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const timer = window.setTimeout(() => setActive((active + 1) % REASONS.length), 8000)
+    const timer = window.setTimeout(() => setActive((active + 1) % REASONS.length), 3000)
     return () => window.clearTimeout(timer)
   }, [active, held])
 
+  useEffect(() => {
+    if (!held) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight') go(active + 1)
+      else if (e.key === 'ArrowLeft') go(active - 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [held, active])
+
   return (
-    <Scene tone="water">
+    <Scene id="reasons" tone="water">
       <div className="reveal">
         <p className="eyebrow">Why join</p>
-        <h2>Six reasons to say YES I DO to ILEAD 2027</h2>
+        <h2>Four reasons to say YES I DO to ILEAD 2027</h2>
       </div>
       <div className="reveal">
         <div
           className="carousel"
           aria-roledescription="carousel"
-          onMouseEnter={() => setHeld(true)}
-          onMouseLeave={() => setHeld(false)}
-          onFocus={() => setHeld(true)}
+          tabIndex={0}
+          onPointerEnter={(e) => e.pointerType === 'mouse' && setHeld(true)}
+          onPointerLeave={(e) => e.pointerType === 'mouse' && setHeld(false)}
+          onFocus={(e) => e.currentTarget.matches(':focus-visible') && setHeld(true)}
           onBlur={() => setHeld(false)}
         >
           {REASONS.map(([title, text], i) => (
-            <article key={title} className={`slide ${SIDES[(i - active + REASONS.length) % REASONS.length] ?? ''}`} aria-hidden={i !== active}>
+            <article key={title} className={`slide ${SIDES[(i - active + REASONS.length) % REASONS.length] ?? ''}`} aria-hidden={i !== active} onClick={() => i !== active && go(i)}>
               {/* Replace with a consented photo of a past delegate. */}
-              <div className="slide-photo">
-                <img src={asset('art/star.webp')} alt="" />
-                <span>Delegate photo {i + 1}</span>
-              </div>
+              {REASON_PHOTOS[i] ? (
+                <div className="slide-photo has-photo">
+                  <img src={asset(`photos/${REASON_PHOTOS[i]}.webp`)} alt="" />
+                </div>
+              ) : (
+                <div className="slide-photo">
+                  <img src={asset('art/star.webp')} alt="" />
+                  <span>Delegate photo {i + 1}</span>
+                </div>
+              )}
               <h3>
                 {i + 1}. {title}
               </h3>
@@ -189,21 +269,10 @@ export function Reasons() {
           ))}
         </div>
         <div className="carousel-nav">
-          <button type="button" className="arrow" aria-label="Previous reason" onClick={() => go(active - 1)}>
-            ‹
-          </button>
           {REASONS.map(([title], i) => (
             <button key={title} type="button" className="dot" aria-label={`Reason ${i + 1}`} aria-current={i === active} onClick={() => go(i)} />
           ))}
-          <button type="button" className="arrow" aria-label="Next reason" onClick={() => go(active + 1)}>
-            ›
-          </button>
         </div>
-      </div>
-      <div className="actions">
-        <button type="button" className="btn-ghost" onClick={() => scrollToId('days')}>
-          Show me the 5 days agenda
-        </button>
       </div>
     </Scene>
   )
@@ -245,13 +314,11 @@ const TAKE_HOME = [
   ],
 ]
 
-export function PaveTheWay() {
+export function Symbols() {
   return (
     <Scene tone="water">
       <div className="center reveal">
-        <h2>Pave the way</h2>
-        <p className="theme">Enable real changemakers.</p>
-        <p className="eyebrow">Three symbols, three ideas</p>
+        <h2>Three symbols, three ideas</h2>
       </div>
       <ul className="symbols">
         {SYMBOLS.map(([art, name, idea, text]) => (
@@ -263,6 +330,13 @@ export function PaveTheWay() {
           </li>
         ))}
       </ul>
+    </Scene>
+  )
+}
+
+export function TakeHome() {
+  return (
+    <Scene tone="dusk">
       <h3 className="center reveal take-title">What you will take home</h3>
       <ul className="take">
         {TAKE_HOME.map(([title, text]) => (

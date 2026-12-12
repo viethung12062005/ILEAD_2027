@@ -6,7 +6,7 @@ import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
 /* Vouchers that discount: percent, amount (new) and price. For each one, on a Vietnam package and on IDG, the validated price,
-   the order amount and every amount shown for the payment must be the same figure, and the transfer content follows the policy. */
+   the order amount and the stored amounts must be the same figure (no payment payload is sent), and the transfer content follows the policy. */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
 const ADMIN = "admin-token-for-tests";
@@ -42,7 +42,7 @@ const CASES = [
   { pkg: "full", dt: "vn", code: "T-AMT-VN", rec: { type: "amount", amountOff: 300000 }, final: pkgPrice("full") - 300000 },
   { pkg: "full", dt: "vn", code: "T-PRC-VN", rec: { type: "price", price: { all: 2000000 } }, final: 2000000 },
   { pkg: "idg", dt: "idg", code: "T-PCT-IDG", rec: { type: "percent", percent: 20 }, final: Math.round(pkgPrice("idg") * 0.8) },
-  { pkg: "idg", dt: "idg", code: "T-AMT-IDG", rec: { type: "amount", amountOff: 500000 }, final: pkgPrice("idg") - 500000 },
+  { pkg: "idg", dt: "idg", code: "T-AMT-IDG", rec: { type: "amount", amountOff: 300000 }, final: pkgPrice("idg") - 300000 },
   { pkg: "idg", dt: "idg", code: "T-PRC-IDG", rec: { type: "price", price: { all: 5000000 } }, final: 5000000 }
 ];
 
@@ -63,27 +63,25 @@ for (const c of CASES) {
     const who = `Tester ${c.code}`; // unique name: two pending orders with the same policy content get the order code appended
     const o = await place(c.pkg, c.code, { name: who });
     assert.equal(o.status, 200, JSON.stringify(o.json));
-    const { order, payment } = o.json;
+    const { order } = o.json;
+    assert.equal(o.json.payment, undefined); // no payment payload at registration: the OC e-mails the QR after review
     assert.equal(order.amount, c.final); assert.equal(order.chargeAmount, c.final); assert.equal(order.voucherCode, c.code);
-    assert.equal(payment.amount, c.final); assert.equal(payment.chargeAmount, c.final); assert.equal(payment.currency, "vnd");
-    if (c.pkg === "full") assert.match(payment.qrUrl, new RegExp(`[?&]amount=${c.final}&`)); // the QR itself carries the discounted amount
-    if (c.pkg === "full") assert.ok(payment.qrCode.includes(String(c.final)));
+    assert.equal(order.transferContent, null);
     const row = (await app.db.query("SELECT amount, provider_amount, transfer_content FROM orders WHERE code=$1", [order.code])).rows[0];
     assert.equal(Number(row.amount), c.final); assert.equal(Number(row.provider_amount), c.final);
 
-    // transfer content: policy format with the package label; the voucher code only where the policy has a label for it (IDG DISC25 / DISC15)
-    assert.equal(payment.transferContent, row.transfer_content);
-    assert.equal(payment.transferContent, order.transferContent);
+    // stored transfer content (used by the admin and the e-mailed QR): policy format with the package label
     const expect = c.pkg === "idg" ? `ILEAD 2027 Standard IDG ${who} Laos` : `ILEAD 2027 Full Delegate North ${who} Test LC Member`;
-    assert.equal(payment.transferContent, expect);
+    assert.equal(row.transfer_content, expect);
   });
 }
 
-test("IDG DISC25 keeps its voucher code in the transfer content and the discounted amount on the payment", async () => {
-  const o = await place("idg", "DISC25");
+test("IDG IDGTIER1 keeps its voucher code in the transfer content and the discounted amount on the payment", async () => {
+  const o = await place("idg", "IDGTIER1");
   assert.equal(o.status, 200);
-  assert.equal(o.json.order.amount, Math.round(pkgPrice("idg") * 0.75)); assert.equal(o.json.payment.chargeAmount, o.json.order.amount);
-  assert.equal(o.json.payment.transferContent, "ILEAD 2027 DISC25 Test Person Laos");
+  assert.equal(o.json.order.amount, Math.round(pkgPrice("idg") * 0.8)); assert.equal(o.json.payment, undefined);
+  const row = (await app.db.query("SELECT transfer_content FROM orders WHERE code=$1", [o.json.order.code])).rows[0];
+  assert.equal(row.transfer_content, "ILEAD 2027 IDGTIER1 Test Person Laos");
 });
 
 test("amount voucher: strict validation, patch, bulk, list and options", async () => {

@@ -16,6 +16,22 @@ export class ApiError extends Error {
   }
 }
 
+/* Local preview of both audiences, development builds only. `?as=vn` or `?as=intl` is read once, kept for the tab, and sent as
+   X-Dev-Region (the Pages Function) and X-Region (a backend run directly with NODE_ENV=development). The whole block is removed from production builds. */
+function devRegionHeaders(): Record<string, string> {
+  if (import.meta.env.DEV) {
+    try {
+      const asked = new URLSearchParams(location.search).get('as')
+      if (asked === 'vn' || asked === 'intl') sessionStorage.setItem('ilead27.devRegion', asked)
+      const r = sessionStorage.getItem('ilead27.devRegion')
+      if (r === 'vn' || r === 'intl') return { 'X-Dev-Region': r, 'X-Region': r }
+    } catch {
+      /* storage blocked: no override */
+    }
+  }
+  return {}
+}
+
 const NETWORK = 'Cannot reach the server. Check your connection and try again.'
 
 function toError(status: number, data: { error?: unknown; code?: unknown; fields?: unknown } | null): ApiError {
@@ -35,7 +51,7 @@ export async function apiJson<T>(method: string, path: string, body?: unknown, h
   try {
     res = await fetch(`${API_ORIGIN}${path}`, {
       method,
-      headers: { ...headers, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { ...devRegionHeaders(), ...headers, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       cache: 'no-store',
     })
@@ -58,7 +74,7 @@ export function apiUpload<T>(path: string, file: Blob, contentType: string, head
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API_ORIGIN}${path}`)
     xhr.setRequestHeader('Content-Type', contentType)
-    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
+    for (const [k, v] of Object.entries({ ...devRegionHeaders(), ...headers })) xhr.setRequestHeader(k, v)
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total)
     }

@@ -166,12 +166,12 @@ test("ID card photos: front and back, up to 5 files, 10 MB, JPG/PNG/PDF; admin g
   assert.equal((await call("GET", `/api/admin/orders/${code}/files`)).status, 401);
 });
 
-test("payment details can be read again with the poll token", async () => {
+test("payment details never show a QR or bank block; the token still gates the route", async () => {
   const o = await place();
+  assert.equal(o.json.payment, undefined);
   const p = await call("GET", `/api/orders/${o.json.order.code}/payment`, null, { "X-Order-Token": o.json.pollToken });
   assert.equal(p.status, 200);
-  assert.equal(p.json.payment.amount, o.json.payment.amount);
-  assert.equal(p.json.payment.transferContent, o.json.payment.transferContent);
+  assert.equal(p.json.payment, null);
   assert.equal((await call("GET", `/api/orders/${o.json.order.code}/payment`, null, { "X-Order-Token": "1".repeat(64) })).status, 404);
 });
 

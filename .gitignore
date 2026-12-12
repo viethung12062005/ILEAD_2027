@@ -4,3 +4,16 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# bank pages saved for analysis (contain account data)
+techcombank*.html
+line.html
+
+# bank reader local env
+tools/bank-reader/.venv/
+
+# wrangler local state
+.wrangler/
+
+# private pricing config (real fees and fee policy)
+backend/private-config.json

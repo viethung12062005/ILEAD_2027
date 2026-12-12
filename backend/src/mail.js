@@ -3,11 +3,15 @@ import fs from "node:fs/promises";
 
 const MAIL_TIMEOUT_MS = 10000;
 
-export function createMailer({ file = null, log = false, resendApiKey = "", from = "", fetchImpl = fetch } = {}) {
+export function createMailer({ file = null, log = false, resendApiKey = "", from = "", fetchImpl = fetch, disabled = false } = {}) {
   const sent = [];
   return {
     sent,
     async send(msg) {
+      if (disabled) {
+        console.log(`[mail disabled] ${String(msg?.subject || "")}`);
+        return;
+      }
       const rec = { at: new Date().toISOString(), to: msg.to, subject: msg.subject, text: msg.text };
       sent.push(rec);
       if (resendApiKey) {

@@ -2,16 +2,15 @@ import { StrictMode, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AdminPage } from './Admin'
 import { Home } from './Home'
-import { About, FaqPage, Fees, Register, Store, Venue, Vietnam } from './Pages'
-import { Footer, Header, useMotion, useRoute } from './ui'
+import { About, Ilead } from './Chapters'
+import { FaqPage, Register, Store } from './Pages'
+import { Footer, Header, NextStep, useMotion, useRoute } from './ui'
 import './styles.css'
 
 const PAGES: Record<string, ComponentType> = {
   about: About,
-  venue: Venue,
-  vietnam: Vietnam,
+  ilead: Ilead,
   store: Store,
-  fees: Fees,
   register: Register,
   faq: FaqPage,
 }
@@ -26,6 +25,7 @@ function App() {
       <Header route={route} />
       <main key={route}>
         <Page />
+        <NextStep route={route} />
       </main>
       <Footer />
     </>

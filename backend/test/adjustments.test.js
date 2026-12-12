@@ -72,22 +72,22 @@ test("auth: 404 without ADMIN_TOKEN configured, 401 with a wrong token, no-store
 test("late fine can be recorded twice; suggestion kept when the amount is overridden", async () => {
   const { code } = await paidOrder();
   const s = (await list(code)).json.suggestions;
-  assert.equal(s.lateFine.amount, 500000);
-  assert.equal(s.lateFine.merchAmount, 100000);
-  const a = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "late_fine", amount: 500000, reason: "Paid 2 days late", by: "oc1" });
+  assert.equal(s.lateFine.amount, 400000);
+  assert.equal(s.lateFine.merchAmount, 150000);
+  const a = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "late_fine", amount: 400000, reason: "Paid 2 days late", by: "oc1" });
   assert.equal(a.status, 201, JSON.stringify(a.json));
   assert.equal(a.json.adjustment.status, "recorded");
-  assert.equal(a.json.adjustment.suggestedAmount, 500000);
-  const b = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "late_fine", amount: 600000, reason: "Second fine incl. merchandise" });
+  assert.equal(a.json.adjustment.suggestedAmount, 400000);
+  const b = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "late_fine", amount: 777000, reason: "Second fine incl. merchandise" });
   assert.equal(b.status, 201);
   const l = (await list(code)).json.adjustments;
   assert.equal(l.length, 2);
   assert.equal(l[0].createdBy, "oc1");
   assert.equal(l[1].createdBy, "admin");
-  const p = await admin("PATCH", `/api/admin/adjustments/${a.json.adjustment.id}`, { amount: 400000, status: "collected" });
+  const p = await admin("PATCH", `/api/admin/adjustments/${a.json.adjustment.id}`, { amount: 333000, status: "collected" });
   assert.equal(p.status, 200);
-  assert.equal(p.json.adjustment.amount, 400000);
-  assert.equal(p.json.adjustment.suggestedAmount, 500000);
+  assert.equal(p.json.adjustment.amount, 333000);
+  assert.equal(p.json.adjustment.suggestedAmount, 400000);
   assert.equal(p.json.adjustment.status, "collected");
   assert.equal(p.json.adjustment.reason, "Paid 2 days late");
 });
@@ -96,32 +96,32 @@ test("IDG late fine suggestion comes from the config", async () => {
   const { code } = await paidOrder("idg");
   const s = (await list(code)).json.suggestions;
   assert.equal(s.lateFine.amount, SITE.idg.lateFineVnd);
-  assert.equal(s.cancellation.cutoff, new Date("2027-01-03T23:59:59+07:00").toISOString());
+  assert.equal(s.cancellation.cutoff, new Date("2027-01-05T23:59:59+07:00").toISOString());
 });
 
 test("cancellation tiers (free, half, full_fee) for a domestic and an IDG order", async () => {
   const dom = await paidOrder();
   const idg = await paidOrder("idg");
   const at = async (o, iso) => { rulesClock = Date.parse(iso); try { return (await list(o.code)).json.suggestions.cancellation; } finally { rulesClock = NOW; } };
-  /* Domestic, Round 1 (last registration day 20/12/2026): free until the end of 21/12, 50% until 20/01/2027 22:00, then 100%. */
+  /* Domestic, Round 1 (last registration day 20/12/2026): free until the end of 21/12, 40% until 15/01/2027 22:00, then 100%. */
   let c = await at(dom, "2026-12-21T23:59:00+07:00");
   assert.equal(c.tier, "free"); assert.equal(c.feePercent, 0); assert.equal(c.refundAmount, dom.amount); assert.equal(c.paidAmount, dom.amount);
   assert.equal(c.freeUntil, new Date("2026-12-21T23:59:59+07:00").toISOString());
-  assert.equal(c.cutoff, new Date("2027-01-20T22:00:00+07:00").toISOString());
+  assert.equal(c.cutoff, new Date("2027-01-15T22:00:00+07:00").toISOString());
   c = await at(dom, "2026-12-22T00:30:00+07:00");
-  assert.equal(c.tier, "half"); assert.equal(c.feePercent, 50); assert.equal(c.refundAmount, Math.round(dom.amount / 2));
-  c = await at(dom, "2027-01-20T21:59:00+07:00");
+  assert.equal(c.tier, "half"); assert.equal(c.feePercent, 40); assert.equal(c.refundAmount, Math.round(dom.amount * 0.6));
+  c = await at(dom, "2027-01-15T21:59:00+07:00");
   assert.equal(c.tier, "half");
-  c = await at(dom, "2027-01-20T22:00:01+07:00");
+  c = await at(dom, "2027-01-15T22:00:01+07:00");
   assert.equal(c.tier, "full_fee"); assert.equal(c.feePercent, 100); assert.equal(c.refundAmount, 0); assert.equal(c.paidAmount, dom.amount);
-  /* IDG (window ends 31/12/2026): free until the end of 01/01/2027, 50% until the end of 03/01/2027, then 100%. */
+  /* IDG (window ends 31/12/2026): free until the end of 01/01/2027, 40% until the end of 05/01/2027, then 100%. */
   c = await at(idg, "2027-01-01T23:00:00+07:00");
   assert.equal(c.tier, "free"); assert.equal(c.refundAmount, idg.amount);
   c = await at(idg, "2027-01-02T10:00:00+07:00");
-  assert.equal(c.tier, "half"); assert.equal(c.refundAmount, Math.round(idg.amount / 2));
-  c = await at(idg, "2027-01-03T23:59:00+07:00");
+  assert.equal(c.tier, "half"); assert.equal(c.refundAmount, Math.round(idg.amount * 0.6));
+  c = await at(idg, "2027-01-05T23:59:00+07:00");
   assert.equal(c.tier, "half");
-  c = await at(idg, "2027-01-04T00:00:01+07:00");
+  c = await at(idg, "2027-01-06T00:00:01+07:00");
   assert.equal(c.tier, "full_fee"); assert.equal(c.refundAmount, 0);
   /* Unpaid order: no guess. */
   const un = await place("full");
@@ -138,7 +138,7 @@ test("cancellation tiers (free, half, full_fee) for a domestic and an IDG order"
   const code = dom.code;
   const r1 = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation", amount: 1000, reason: "Withdrew", by: "oc2" });
   assert.equal(r1.status, 201, JSON.stringify(r1.json));
-  assert.equal(r1.json.adjustment.suggestedAmount, Math.round(amount / 2));
+  assert.equal(r1.json.adjustment.suggestedAmount, Math.round(amount * 0.6));
   assert.equal(r1.json.adjustment.amount, 1000);
   assert.equal(r1.json.slotReleased, false);
   const r2 = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation", amount: 1, reason: "Again" });
@@ -253,7 +253,7 @@ test("validation", async () => {
 
 test("notified flag and the overview with filters", async () => {
   const { code } = await paidOrder();
-  const a = (await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "late_fine", amount: 500000, reason: "Late" })).json.adjustment;
+  const a = (await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "late_fine", amount: 400000, reason: "Late" })).json.adjustment;
   assert.equal(a.notifiedAt, null);
   let all = (await admin("GET", "/api/admin/adjustments?kind=late_fine&notified=false")).json.adjustments;
   const mine = all.find((x) => x.id === a.id);

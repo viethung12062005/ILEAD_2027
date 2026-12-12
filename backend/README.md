@@ -1,6 +1,6 @@
 # ILEAD 2027 Backend
 
-Node service (Node 24+) on PostgreSQL 17 (`pg`). Handles server-priced orders, manual payment confirmation by the organising committee (transfer, proof upload, admin confirm), optional payment webhooks, passwordless sign-in, and delegate check-in QR.
+Node service (Node 24+) on PostgreSQL 17 (`pg`). Handles server-priced orders, form review by the organising committee (OC) before any payment, manual payment confirmation by the OC, optional payment webhooks, passwordless sign-in, and delegate check-in QR.
 
 ```bash
 cd backend
@@ -14,33 +14,59 @@ DATABASE_URL=postgres://ilead:ilead@localhost:5433/ilead_test npm run dev   # ht
 
 Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recorded in `schema_migrations`, and are safe to run twice or from two processes (`pg_advisory_lock`). Add a new numbered file for every schema change; never edit one that has shipped.
 
-## Manual payment flow (all delegates, domestic and IDG)
+## Manual payment flow (all delegates, domestic and IDG): review first, QR by e-mail after approval
 
-Set `PAYMENT_MODE=manual` (also applied in production when no payOS or SePay gateway is configured; production then starts without a gateway and never answers `gateway_unconfigured` for registrations). No gateway and no bank-email parsing.
+Product decision (2026-12-12): delegates do not pay on the website. The web shows no QR code, no bank account, no account name, no transfer content, no Pay2S link and no payment-proof upload, for Vietnam delegates and IDG alike. No public API response contains a bank account number or name. Registration needs no `BANK_*`, `PAY2S_*` or `PAYMENT_MODE` setting and never answers `gateway_unconfigured`.
 
-1. The delegate submits the registration (`POST /api/orders`). The order is created `PENDING` and the response carries the VietQR (exact amount and exact transfer content) plus `pollToken`. Domestic `vietqr`/`bank` orders are stored as `payment_method='bank'`, `provider='manual'`; IDG orders behave as before (bank, VND). Card is refused. Merch is unchanged.
-2. The delegate pays the conference account, then uploads the proof with `POST /api/orders/:code/files/payment_proof` (`X-Order-Token` = `pollToken`).
-3. The OC F&L team reconciles the bank statement, opens the proof (`GET /api/admin/orders/:code/files`) and confirms (`POST /api/admin/orders/:code/confirm`). The order becomes `PAID` and the delegate gets an e-mail (a mail failure never rolls the confirmation back).
+1. The delegate submits the registration (`POST /api/orders`). The order is created `PENDING` (`payment_method='bank'`, `provider='manual'`). No Pay2S collection is created. The response is `{ order, pollToken, next }`: the order code, `amount`, `currency`, and a neutral `next` message (the OC reviews the form, a QR e-mail follows only if it passes, do not transfer before). `paymentMethod` in the body is ignored for registrations. Merch orders are unchanged and still return a `payment` block.
+2. The OC reviews each form. If it passes, the OC sends the delegate an e-mail with a ready-made QR for the exact order. (The admin "approve" action that creates the Pay2S QR and sends this e-mail is the next piece of work; mail stays disabled until then. The Pay2S module `src/pay2s.js`, its webhook route and the bank config are kept for it.)
+3. The delegate pays using only that e-mail. The Pay2S IPN (or the OC, by hand) confirms: `POST /api/admin/orders/:code/confirm`. The order becomes `PAID` and the delegate gets an e-mail (a mail failure never rolls the confirmation back).
 4. The OC registers the delegate on the AIESEC host platform and marks it (`POST /api/admin/orders/:code/host-submitted`).
 
-Manual orders are held `SITE.idg.bankHoldDays` days (default 7). `expireStale` never expires a `PENDING` bank order that already has a payment proof: the admin decides. The customer can still cancel while it is `PENDING`.
+Early Bird and OCIP are requests, not quota-limited vouchers: anyone can pick them without a code and the OC confirms who gets that price during the review. A discount code stays optional (admin can still create `percent`, `amount` and `price` vouchers) and a code the delegate enters is validated as before.
+
+Open packages are one static list, `openPackages` in `site-config.js` (ids `full`, `half`, `early`, `ocip`, `group3`, `night`, `idg`). Now: `["early", "ocip", "idg"]`. Edit it by hand to open or close packages in waves: no dates, no round timers. The web "closed in this round" label and the server refusal (409 `round_closed` on `POST /api/orders` and `POST /api/quote`) both read it. `/api/registration/config` exposes the open ids as `openPackages`.
+
+Registrations wait `SITE.reviewHoldDays` (60) days for the OC review, then `expireStale` expires them and gives voucher slots back. `GET /api/registration/config` carries only the matching audience's payment facts (`payment.feeDeadlines`, `payment.lateFineVnd`, and for IDG also `payment.dueDaysAfterEmail`, `payment.lateFineUsdApprox`, `payment.feeVnd`). The values come from the private pricing config, never from this repository. `GET /api/orders/:code/payment` now answers `{ payment: null, order }`.
 
 Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as `stage` plus `proofSubmitted` on orders and admin rows:
 
 | Stage | Meaning |
 |---|---|
-| `awaiting_payment` | `PENDING`, no payment proof yet |
+| `awaiting_payment` | `PENDING` (waiting for the OC review or the payment) |
 | `proof_submitted` | `PENDING`, has a payment proof |
 | `paid` | `PAID` (confirmed), not yet submitted to the host |
 | `submitted_to_host` | `PAID` and `host_submitted_at` set |
 | `expired` / `review` | `EXPIRED` / `REVIEW` |
+
+## Private pricing config
+
+Fees, deadlines, discount tiers and the per-audience fee policy (Vietnam and IDG) are not in the repository: Vietnam delegates and IDG delegates must not learn each other's amounts or policy. `site-config.js` holds only placeholders. The real values are read at startup, in this order:
+
+1. env `PRIVATE_CONFIG_JSON` (the whole JSON as one string; on Cloud Run it comes from a secret),
+2. otherwise the gitignored file `backend/private-config.json` (or the path in `PRIVATE_CONFIG_FILE`).
+
+`backend/private-config.example.json` shows the shape with fake numbers. The content is never logged or put in an error message (an invalid file gives a generic error). With `NODE_ENV=production` and no private config the server refuses to start. `catalog.js` hands the parsed config to `site-config.js` as `window.PRIVATE`.
+
+Tests do not need the real file: `npm test` preloads `test/private-config.fixture.json` (fake round numbers) with `node --import ./test/private-env.js`. `test/private_config.test.js` checks that a Vietnam response never carries IDG amounts or policy text and the other way round, and that production fails closed.
+
+## Audience split
+
+Two audiences use the same API and must never see each other's prices or fee policy: `vn` (Vietnam delegates) and `intl` (IDG, international delegates). The Pages Function in front of `/api/*` strips any client-sent copies and adds `X-Region` (`vn|intl`), `X-Region-Ts` (unix seconds) and `X-Region-Sig` (lowercase hex HMAC-SHA256 of `"<region>.<ts>"` with `REGION_SECRET`). `src/region.js` `resolveRegion(req)` accepts a signature within 120 seconds and uses `crypto.timingSafeEqual`.
+
+- Production never honours an unsigned header. With `NODE_ENV` of `development` or `test`, a plain `X-Region` header and then `DEV_REGION` are accepted when there is no valid signature. In development the CORS preflight also allows `X-Region` and `X-Dev-Region`.
+- No audience: 403 `{ error: "region_required", code: "region_required" }` on `GET /api/registration/config`, `GET /api/rounds`, `POST /api/quote`, `POST /api/vouchers/validate` and `POST /api/orders`.
+- `GET /api/registration/config` returns `region` and only that audience's data: `vn` gets `form`, `halves`, `group`, Vietnam packages and uploads; `intl` gets `idgForm`, the IDG package, `hold.idgDays` and IDG uploads. `/api/rounds` and the `rounds` / `openPackages` fields are filtered the same way.
+- A quote, voucher check or order for a package of the other audience: 403 `region_mismatch`.
+- Exempt: `/api/health`, `/api/slots`, payment webhooks, admin endpoints (`ADMIN_TOKEN`) and routes addressed by an order (`X-Order-Token`, order code lookup).
 
 ## Supported Payment Gateways (used when `PAYMENT_MODE` is unset)
 
 1. **Domestic Vietnam — VietQR to the conference account (`BANK_ACCOUNT_NO` and `BANK_ACCOUNT_NAME` from the environment, `BANK_CODE` optional; never in the repo):**
    - **payOS** (`POST /api/payments/webhook/payos`): Dynamic VietQR + checkout link, webhook verified via **HMAC-SHA256** (`PAYOS_CHECKSUM_KEY`).
    - **SePay** (`POST /api/payments/webhook/sepay`): Direct bank transfer webhook verified via `Authorization: Apikey <SEPAY_API_KEY>`, `transferType === "in"`, and destination account match (`SEPAY_ACCOUNT_NO`, default `BANK_ACCOUNT_NO`).
-2. **International Delegates (IDG), VND by bank transfer:** orders use `paymentMethod: "bank"`, stay PENDING until the finance team confirms the transfer (see the manual flow above, needs `ADMIN_TOKEN`), and are held 7 days. See `docs/api-register-contract.md` section 8. Stripe Checkout code (`POST /api/payments/webhook/stripe`, `STRIPE_*` variables) is kept but switched off for IDG (`SITE.idg.methods.card` is false); it still charges Vietnam packages by card in USD.
+   - **Pay2S** (`POST /api/payments/webhook/pay2s`): Vietnam registrations paid with `vietqr`. The module can create a Pay2S "create collection" (HMAC-SHA256 signed; the unsigned reply is checked against our own order) but registration does not call it: the QR is created by the OC approval step and sent by e-mail only, never shown on the web. The signed IPN (`m2signature`, same secret) is the only thing that marks the order `PAID`; it is verified before any database access, answers 401 `{ok:false,error:"bad_signature"}` on a bad signature, and answers `{"success":true}` only after the payment is stored (a transient error answers 500 so Pay2S retries). Cancel and unknown notices are acknowledged without a change. Active when all of `PAY2S_PARTNER_CODE`, `PAY2S_ACCESS_KEY`, `PAY2S_SECRET_KEY`, `PAY2S_BANK_ID`, `PAY2S_ACCOUNT_NO` (or `BANK_ACCOUNT_NO`) and `PAY2S_IPN_URL` (https) are set; a partial set refuses to start in production. IDG delegates stay on the manual flow.
+2. **International Delegates (IDG), VND by bank transfer:** orders use `paymentMethod: "bank"`, stay PENDING until the finance team confirms the transfer (see the manual flow above, needs `ADMIN_TOKEN`), and are held for the number of days in the private pricing config. See `docs/api-register-contract.md` section 8. Stripe Checkout code (`POST /api/payments/webhook/stripe`, `STRIPE_*` variables) is kept but switched off for IDG (`SITE.idg.methods.card` is false); it still charges Vietnam packages by card in USD.
 3. **Local Dev Simulator (`NODE_ENV !== "production"` only):**
    - `POST /api/dev/simulate-payment` and `POST /api/payments/webhook/mock` are completely disabled in production.
 
@@ -50,7 +76,7 @@ Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as
 |---|---|---|
 | GET | `/api/health` | Health check |
 | GET | `/api/slots` | Remaining promo slots |
-| POST | `/api/orders` | `{kind:"merch"\|"registration", paymentMethod:"vietqr"\|"bank"\|"card", customer, items\|registration}`. Returns `order` (with `stage`, `proofSubmitted`), `payment` and `pollToken` |
+| POST | `/api/orders` | `{kind:"merch"\|"registration", paymentMethod (merch only), customer, items\|registration}`. Registration returns `{ order, pollToken, next }` with no `payment` block; merch returns `order`, `payment`, `pollToken` |
 | GET | `/api/orders/:code?email=` | Guest lookup + live polling status + check-in QR once `PAID` |
 | POST | `/api/orders/:code/files/:kind` | Upload `id_photo` or `payment_proof`. Raw body, `Content-Type` = the file's type, `X-Order-Token` = the order's poll token. 5 MB max, jpeg/png/webp (PDF too for `payment_proof`), checked by magic bytes |
 | GET | `/api/admin/orders?stage=` | Admin only (`ADMIN_TOKEN`): `awaiting_payment`, `proof_submitted` (default), `paid`, `submitted_to_host`, `expired`. Rows: `code`, `stage`, `proofSubmitted`, `transferContent`, `amount`, `packageId`, `voucherCode`, `name`, `email`, `createdAt`, `paidAt`, `hostSubmittedAt`, `cancelledAt`, `adjustments:{ total, active, cancellations }`. The older `?status=awaiting_confirmation` still lists every unpaid bank order |
@@ -74,6 +100,7 @@ Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as
 | GET | `/api/me` | `Authorization: Bearer <session>` |
 | POST | `/api/payments/webhook/payos` | payOS HMAC-SHA256 webhook |
 | POST | `/api/payments/webhook/sepay` | SePay Apikey webhook |
+| POST | `/api/payments/webhook/pay2s` | Pay2S IPN, `m2signature` HMAC-SHA256 over the documented field order; own per-IP rate limit (`PAY2S_IPN_RATE_LIMIT`, default 120 per 10 minutes) |
 | POST | `/api/payments/webhook/stripe` | Stripe `Stripe-Signature` HMAC-SHA256 webhook |
 | POST | `/api/dev/simulate-payment` | Non-production only |
 
@@ -109,8 +136,8 @@ User decision 2026-12-09: the system never charges a late fine and never refunds
 Every case is stored permanently in `order_adjustments` (migration `006_order_adjustments.sql`). Nothing is ever deleted: a mistake is voided (`status='voided'`, `void_reason`, amount unchanged). Columns: `id`, `order_code`, `kind` (`late_fine`, `cancellation`, `other`), `amount` (VND; refund for a cancellation, extra amount to collect for a late fine), `suggested_amount` (what the rules suggested, kept even when the OC overrides `amount`), `reason`, `status` (`recorded`, `collected`, `refunded`, `waived`, `voided`), `release_slot` (what the admin asked for), `slot_released` and `slot_release_note` (what really happened), `created_at/by`, `updated_at/by`, `notified_at`, `void_reason`. `orders` gets `cancelled_at`, `cancelled_by` (mirror the active cancellation) and `slots_released_at` (guards against releasing twice). A cancellation never changes `orders.status` and keeps all files.
 
 Suggestions only (the OC can type any amount). Values are in `site-config.js` (`adjustments`, `idg.lateFineVnd`):
-- Late fine: delegates in Vietnam 500,000 VND, plus 100,000 VND if merchandise is late too (the suggestion is 500,000 and shows the total); IDG 530,000 VND.
-- Cancellation tiers, from the paid amount and the registration round the order was placed in (the round that offers the package on the order's date): `free` until the end of the day after the round's last registration day (round `to` + 1 day; the config holds dates only, so end of day Vietnam time), refund = paid amount; `half` after that, fee 50 percent, refund = half of the paid amount rounded to whole VND, until the cutoff (domestic 20 January 2027 22:00, IDG 3 January 2027, end of that day); `full_fee` after the cutoff, refund 0. For IDG the round is the IDG window (ends 31 December 2026). If the order is not paid or its round cannot be found, `tier` is null with a `note` and no amount is guessed.
+- Late fine: the amount per audience (Vietnam with and without late merchandise, IDG) comes from the private pricing config; the suggestion shows the total.
+- Cancellation tiers, from the paid amount and the registration round the order was placed in (the round that offers the package on the order's date): `free` until the end of the day after the round's last registration day (round `to` + 1 day; the config holds dates only, so end of day Vietnam time), refund = paid amount; `half` after that, with the fee percentage from the private pricing config, refund rounded to whole VND, until the per-audience cutoff (also in the private pricing config); `full_fee` after the cutoff, refund 0. If the order is not paid or its round cannot be found, `tier` is null with a `note` and no amount is guessed.
 - Voucher slot on a cancellation: given back automatically only while the voucher still has effect (active and today <= `validUntil`, same clock and override as voucher validation). An expired or inactive voucher keeps its slot used, and the outcome is stored on the case (`released: voucher slot`, `voucher expired`, `voucher inactive`, `no voucher`, `already released` for an order that already expired, `release skipped by the admin`). `releaseSlot: false` in the body skips the release. Promo deal slots follow the same rule while the promotion window is open (`promo ended` otherwise). The release uses the same atomic code as cancel and expiry and happens at most once per order.
 
 ## Configuration (Environment Variables)
@@ -127,10 +154,18 @@ Suggestions only (the OC can type any amount). Values are in `site-config.js` (`
 | `PAYMENT_MODE` | — | `manual`: manual transfer, proof and admin confirmation for everyone (see above). No gateway needed, also in production |
 | `PAYMENT_PROVIDER` | auto | Optional override: `payos`, `sepay`, or `mock` |
 | `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` | — | Required for live payOS dynamic VietQR & webhook |
-| `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | — | The conference bank account. Required in production and when `PAYMENT_MODE=manual`: startup is refused (the message names the variables, never values) when missing. Development and test fall back to an obviously fake account. `BANK_CODE` (default `TCB`) is optional |
+| `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | — | The conference bank account, used by merch bank/VietQR and the Pay2S/SePay webhooks. Not required for registration, never in a public response. Development and test fall back to an obviously fake account. `BANK_CODE` (default `TCB`) is optional |
 | `IDG_BANK_BENEFICIARY`, `IDG_BANK_NAME`, `IDG_BANK_ACCOUNT_NO`, `IDG_BANK_REFERENCE` | — | Optional IDG transfer block. While the account number is empty, IDG delegates are told the details arrive by e-mail |
 | `SEPAY_API_KEY`, `SEPAY_ACCOUNT_NO` | `BANK_ACCOUNT_NO` | Required for live SePay webhook |
+| `PAY2S_PARTNER_CODE`, `PAY2S_ACCESS_KEY`, `PAY2S_SECRET_KEY` | — | Pay2S credentials (secrets: env only, never logged) |
+| `PAY2S_BANK_ID`, `PAY2S_ACCOUNT_NO` | — / `BANK_ACCOUNT_NO` | Receiving bank code (for example `TCB`) and account registered at Pay2S |
+| `PAY2S_IPN_URL` | — | Public https URL of `/api/payments/webhook/pay2s` that Pay2S calls |
+| `PAY2S_REDIRECT_URL` | `SITE_URL/#/register` | Where the Pay2S page sends the browser back (never trusted for payment) |
+| `PAY2S_API_URL` | `https://payment.pay2s.vn` | Must be an https `pay2s.vn` host (a local http stub is allowed outside production) |
+| `MAIL_DISABLED` | `false` | `true`: send no e-mail, log only the subject; production then needs no `RESEND_API_KEY` / `MAIL_FROM` |
 | `ADMIN_TOKEN`, `ADMIN_RATE_LIMIT` | — / `60` | Admin API token (unset = 404) and requests per IP per 10 minutes |
+| `REGION_SECRET` | required in production | HMAC key (at least 32 characters) shared with the Cloudflare Pages Function that signs `X-Region`. Production refuses to start without it. Terraform generates it (`terraform output -raw region_secret`). |
+| `DEV_REGION` | unset | `vn` or `intl`. Development and test only: the audience used when a request carries no valid signature and no plain `X-Region`. Ignored in production. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | — | Required for live international Card + Stripe Link |
 | `STRIPE_CURRENCY` | `usd` | `usd` or `vnd` |
 | `USD_VND_RATE` | `25000` | VND-to-USD conversion rate when `STRIPE_CURRENCY=usd` |
@@ -168,3 +203,12 @@ The website sends `registration.form = "v2"` with `POST /api/orders` (`kind: "re
 - Files `POST /api/orders/:code/files/:kind`: `id_front` and `id_back` (JPG, PNG, PDF; 10 MB each; 5 files per kind); for a group also `id_front_2`, `id_back_2`, `id_front_3`, `id_back_3` for members 2 and 3 (same limits), `payment_proof` and `id_photo` (5 MB, 3 files). Admin downloads of `id_front`/`id_back` are named `<full name> - <LC/OE or nation> - Front|Back` (members use their own name and LC/OE). The CSV export has `group_code` and `member_no` columns; a group has one row per person, the amount only on the lead row.
 - IDG form (kind = international, package `idg`): a different field set, validated by `idgErrors` (design/REGISTRATION.md, "IDG form"). Option lists, event facts, intro text and links are in `GET /api/registration/config` under `idgForm`. The booklet and fee policy links are **TODO placeholders** (`https://example.com/...` in `site-config.js`): set the real ones with the env vars `IDG_BOOKLET_URL` and `IDG_FEE_POLICY_URL`. Arrival and departure (`arrive_date`/`arrive_time`, `leave_date`/`leave_time`) are Vietnam time, GMT+7, stored as entered (`arrive_at`, `leave_at` are local strings, no conversion). IDG has no ID number, so duplicates are checked by e-mail only. Files: `id_front` (identity card), `passport`, `portrait`, `newbie_letter` (migration `009_idg_files.sql`); IDG-only kinds are refused for Vietnam orders and `id_back` and member kinds for IDG orders (400 `kind_not_allowed`). The CSV adds IDG columns; visa answers and the itinerary only with `full=1`.
 - Migration `007_id_card_files.sql` widens the `order_files.kind` check. Migration `008_group_members.sql` adds `order_members` and the member file kinds. No new environment variables.
+
+## Testing Pay2S locally
+
+1. Put the Pay2S demo (sandbox) keys from your Pay2S merchant page into `backend/.env` as `PAY2S_*` (placeholders are in `.env.example`; never commit real values). `NODE_ENV=development`, `PAYMENT_MODE` unset or `manual` (Pay2S wins for Vietnam `vietqr` orders when it is configured).
+2. Pay2S must reach your machine to send the IPN: expose the backend with a tunnel (for example `cloudflared tunnel --url http://127.0.0.1:8787`) and set `PAY2S_IPN_URL=https://<tunnel-host>/api/payments/webhook/pay2s`.
+3. Place a Vietnam registration with `paymentMethod: "vietqr"`; the response has `payment.provider = "pay2s"`, the QR and the transfer content.
+4. Without Pay2S, simulate the notice locally (signs with your env keys, refuses production and non-localhost targets unless `--allow-remote`):
+   `node scripts/pay2s-simulate-ipn.mjs <ORDER_CODE> <AMOUNT_VND> --memo <TRANSFER_CONTENT>`
+5. `npm test` covers the signature, create-collection checks, replay, wrong amount and tampering with a stub (no network).

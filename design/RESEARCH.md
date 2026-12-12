@@ -10,12 +10,12 @@ Compiled 2026-12-07 from the materials the user listed. Facts only; decisions ar
 
 ## 2. Fees (source: ILEAD 2027 Delegation Fee Policies doc)
 Rounds: Early Bird 12/12/2026; Round 1 and Group 3 16-20/12/2026; Round 2 23-27/12/2026; Extra Round 09-10/01/2027. Delegate pays OCP OCIP by 23h59 22/12 (EB, R1) or 29/12 (R2).
-- Full delegate: North 2,649,000 VND; other regions (HCM, Da Nang, Can Tho) 2,599,000. OCIP: 2,549,000 / 2,499,000.
-- Half delegate: North 1,449,000; other 1,399,000 (2 days 2 nights, no T-shirt, one-way transport).
+- Package prices (full, half, OCIP, per region): private pricing config, see `backend/README.md`.
+- Half delegate: 2 days 2 nights, no T-shirt, one-way transport. Price in the private pricing config.
 - Full includes: T-shirt and welcome kit, meals and stay 5d4n, Hanoi-venue transport. Not included: personal services, damages.
-- IDG: 5,300,000-5,830,000 VND ($200-$220), 15% discount 6 slots, 25% discount 3 slots; USD or VND only; USD adds $15 exchange fee; pay by transfer within 7 days of the confirmation email, or cash on arrival (upload flight proof within 10 days). Fee is "to be officially announced".
-- Late fee 500,000 VND (delegation) + 100,000 (merch); IDG 530,000 ($20). Cancellation: free within 1 day after round deadline, then 50%; none after 20/01 (IDG 03/01/2027), then 100%. Substitution possible after fee paid. Attending without paying is prohibited.
-- Bank: Techcombank, VND account name "VND-CTY TNHH XH AIESEC VIET NAM"; USD account exists. Transfer content formats per package are in the doc ("ILEAD 2027 Full Delegate North [Name] [LC] [Function]", DISC15 / DISC25 for IDG).
+- IDG: fee, discount tiers and slots, payment window: private pricing config. Payment in VND by transfer, or cash on arrival (upload flight proof within 10 days).
+- Late fees, cancellation tiers and cutoffs: private pricing config. Substitution possible after fee paid. Attending without paying is prohibited.
+- Bank details and transfer content formats per package are in the Fee Policy doc (not reproduced here); the account is configured through env vars.
 - Doc inconsistencies to confirm with OC F&L: cancellation dates written "2026" but mean 2027; half-delegate day labels say "January 29th, 2026".
 - Contacts: OC F&L (fee), OC Delegation (experience). Do not publish personal phone numbers on the site without OC approval.
 

@@ -10,7 +10,7 @@
     "dev": "NODE_ENV=development node --watch src/server.js",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
-    "test": "node --test --test-concurrency=1 test/*.test.js"
+    "test": "node --import ./test/private-env.js --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1187.0",

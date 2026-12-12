@@ -1,0 +1,4 @@
+# Copy to web/.dev.vars (gitignored) for local `wrangler pages dev`. Placeholders only.
+BACKEND_ORIGIN=http://127.0.0.1:8787
+REGION_SECRET=replace-with-a-long-random-string-shared-with-the-backend
+ALLOW_REGION_OVERRIDE=true

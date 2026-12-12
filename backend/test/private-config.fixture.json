@@ -1,0 +1,163 @@
+{
+  "vn": {
+    "prices": {
+      "full": {
+        "north": 3100000,
+        "south": 3050000
+      },
+      "half": {
+        "north": 1700000,
+        "south": 1650000
+      },
+      "early": {
+        "north": 2900000,
+        "south": 2850000
+      },
+      "ocip": {
+        "north": 2900000,
+        "south": 2850000
+      },
+      "group3": {
+        "north": 3020000,
+        "south": 2920000
+      },
+      "night": {
+        "all": 700000
+      }
+    },
+    "feeDeadlines": {
+      "rounds": [
+        {
+          "id": "earlybird",
+          "name": "Early Bird and Round 1",
+          "roundIds": [
+            "earlybird",
+            "round1"
+          ],
+          "deadline": "2026-12-25T23:59:00+07:00",
+          "label": "before 23:59 on 25 December 2026"
+        },
+        {
+          "id": "round2",
+          "name": "Round 2",
+          "roundIds": [
+            "round2"
+          ],
+          "deadline": "2026-12-30T23:59:00+07:00",
+          "label": "before 23:59 on 30 December 2026"
+        }
+      ],
+      "lateFineVnd": 400000
+    },
+    "paymentDeadlines": [
+      [
+        "Early Bird and Round 1",
+        "Delegate pays by 23:59 on 25 December 2026"
+      ],
+      [
+        "Round 2",
+        "Delegate pays by 23:59 on 30 December 2026"
+      ]
+    ],
+    "lateFine": {
+      "baseVnd": 400000,
+      "merchVnd": 150000
+    },
+    "cancellation": {
+      "cutoff": "2027-01-15T22:00:00+07:00"
+    },
+    "policy": {
+      "late": [
+        "Sample late fine for delegates in Vietnam: 400,000 VND plus 150,000 VND for merchandise, paid within 48 hours.",
+        "Sample rule: attending without a paid fee is not allowed."
+      ],
+      "cancellation": [
+        "Sample cancellation rule for delegates in Vietnam. The last day to cancel is 15 January 2027 at 22:00."
+      ],
+      "substitution": [
+        "Sample rule: a paid registration can be transferred to another delegate until 15 January 2027."
+      ],
+      "transfer": "Sample transfer policy for delegates in Vietnam."
+    },
+    "faq": [
+      [
+        "Can I swap with someone?",
+        "Sample answer for delegates in Vietnam: substitution until 15 January 2027."
+      ],
+      [
+        "Can I cancel?",
+        "Sample answer for delegates in Vietnam: the last day to cancel is 15 January 2027 at 22:00."
+      ]
+    ]
+  },
+  "idg": {
+    "feeVnd": 7000000,
+    "method": "Paid in VND by bank transfer (sample method)",
+    "registration": "12 to 31 December 2026",
+    "deadline": "28 December 2026",
+    "cancelFreeUntil": "within 2 days after registration",
+    "noCancelAfter": "5 January 2027",
+    "lateFineVnd": 450000,
+    "lateFineUsdApprox": 18,
+    "bankHoldDays": 9,
+    "accountBank": "",
+    "cancellation": {
+      "cutoff": "2027-01-05T23:59:59+07:00"
+    },
+    "policy": {
+      "late": [
+        "Sample late fine for international delegates: 450,000 VND.",
+        "Sample rule: attending without a paid fee is not allowed."
+      ],
+      "cancellation": [
+        "Sample cancellation rule for international delegates. The last day to cancel is 5 January 2027."
+      ],
+      "transfer": "Sample transfer policy for international delegates: payment is due within 9 days of the e-mail."
+    },
+    "faq": [
+      [
+        "Can I cancel?",
+        "Sample answer for international delegates: the last day to cancel is 5 January 2027."
+      ]
+    ],
+    "vouchers": [
+      {
+        "code": "IDGTIER1",
+        "label": "IDG tier 1 discount",
+        "type": "percent",
+        "percent": 20,
+        "appliesTo": [
+          "idg"
+        ],
+        "delegateTypes": [
+          "idg"
+        ],
+        "regions": null,
+        "quota": 4,
+        "validFrom": "2026-12-12",
+        "validUntil": "2026-12-31"
+      },
+      {
+        "code": "IDGTIER2",
+        "label": "IDG tier 2 discount",
+        "type": "percent",
+        "percent": 10,
+        "appliesTo": [
+          "idg"
+        ],
+        "delegateTypes": [
+          "idg"
+        ],
+        "regions": null,
+        "quota": 7,
+        "validFrom": "2026-12-12",
+        "validUntil": "2026-12-31"
+      }
+    ],
+    "transferLabels": {
+      "IDGTIER1": "IDGTIER1",
+      "IDGTIER2": "IDGTIER2"
+    }
+  },
+  "cancellationKeepPercent": 40
+}

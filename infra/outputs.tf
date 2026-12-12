@@ -40,3 +40,8 @@ output "db_password" {
   value     = random_password.db.result
   sensitive = true
 }
+
+output "region_secret" {
+  value     = random_password.region.result
+  sensitive = true
+}

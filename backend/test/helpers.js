@@ -1,6 +1,22 @@
+import "./private-env.js"; // the FAKE fixture pricing config, before the catalog loads (npm test also preloads it with --import)
 import crypto from "node:crypto";
 import pg from "pg";
 import { createDb } from "../src/db.js";
+import { SITE } from "../src/catalog.js";
+
+/* Most tests are not about which packages are open: default every package to open in the test process. Tests about the open list
+   (no_payment.test.js) set SITE.openPackages themselves. */
+SITE.openPackages = [...new Set(SITE.packages.map((p) => p.base))];
+
+/* Stand-in for the later OC approval step (not built yet): after a form passes review the OC e-mails a QR for the exact order and
+   the order is tied to a gateway. Tests of the payment webhook call this to make an order payable. */
+export async function armPayment(db, code, { provider = "pay2s", memo, method = "vietqr" } = {}) {
+  const r = await db.query("SELECT transfer_content FROM orders WHERE code=$1", [code]);
+  await db.query(
+    "UPDATE orders SET payment_method=$2, provider=$3, provider_ref=$4, transfer_content=$5, match_keys=CASE WHEN $6 THEN NULL ELSE match_keys END WHERE code=$1",
+    [code, method, provider, provider === "pay2s" ? code : null, memo || r.rows[0].transfer_content, provider === "pay2s"]
+  );
+}
 
 /* Tests run against a real Postgres (npm run db:up). Every app gets its own schema, so each test file / app starts clean and
    nothing leaks between them. */
@@ -35,4 +51,24 @@ export async function closeTestDbs() {
   } finally {
     await c.end();
   }
+}
+
+/* ---------- audience header shim ----------
+   The API needs a verified audience (X-Region) on price-related routes. Most tests are not about that, so every test process that
+   imports this file sends X-Region: vn by default, and intl for a request that carries the IDG package. A request that sets
+   x-region itself (or any header named in `noRegion`) is left alone. region.test.js uses `rawFetch` to send exactly what it wants. */
+export const rawFetch = globalThis.fetch;
+globalThis.fetch = (url, init = {}) => {
+  const headers = new Headers(init.headers || {});
+  if (!headers.has("x-region") && /\/api\//.test(String(url)) && !headers.has("x-no-region")) {
+    headers.set("x-region", typeof init.body === "string" && /"package"\s*:\s*"idg"/.test(init.body) ? "intl" : "vn");
+  }
+  headers.delete("x-no-region");
+  return rawFetch(url, { ...init, headers });
+};
+
+/* Headers a Cloudflare Pages Function would send: X-Region, X-Region-Ts (unix seconds) and the HMAC signature. */
+export function signedRegionHeaders(region, secret, atMs = Date.now()) {
+  const ts = String(Math.floor(atMs / 1000));
+  return { "X-Region": region, "X-Region-Ts": ts, "X-Region-Sig": crypto.createHmac("sha256", secret).update(`${region}.${ts}`).digest("hex") };
 }
