@@ -489,26 +489,41 @@ details p {
   display: flex;
   width: 100%;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   min-height: 48px;
-  padding: 10px 16px;
   border: 1.5px solid rgb(18 63 101 / 0.25);
   border-radius: 12px;
   background: #fff;
   color: var(--color-ocean);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
 }
-.form .date-btn.empty span {
+.form .date-btn input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 4px 10px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+  box-shadow: none;
+}
+.form .date-btn input::placeholder {
   color: rgb(18 63 101 / 0.5);
 }
-.form .date-btn[aria-invalid='true'] {
+.form .date-open {
+  display: grid;
+  width: 46px;
+  min-height: 44px;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.form .date-btn.bad {
   border-color: #b3261e;
 }
-.form .date-btn:focus-visible,
-.form .date-btn[aria-expanded='true'] {
+.form .date-btn:focus-within {
   outline: 3px solid var(--color-teal);
   outline-offset: 2px;
 }
@@ -1866,3 +1881,96 @@ main:has(#hosting) + .footer::before {
 
 .pay-terms .policy-link { font-weight: 700; color: var(--color-ocean); text-decoration: underline; text-underline-offset: 3px; }
 .pay-terms .policy-link::after { content: ' \2197'; }
+
+/* Register pages: the extra painted layers stay in the side margins, so they hide when the form column fills the screen */
+@media (max-width: 1100px) { .reg-deco { display: none; } }
+
+/* Fee Policy: a timeline of round tiles, one block per package with its price tiles, and one sheet for what a fee covers */
+.fee-h { font-size: clamp(26px, 2.6vw, 36px); margin-bottom: 18px; }
+.fee-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 36px; }
+.fee-tabs button { font: inherit; text-align: left; display: grid; gap: 4px; align-content: start; padding: 14px 16px; border-radius: 16px; border: 1.5px solid rgb(248 232 210 / 0.22); background: rgb(8 31 51 / 0.32); color: var(--color-ivory); cursor: pointer; min-height: 76px; }
+.fee-tabs small { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-coral); }
+.fee-tabs span { font-weight: 700; font-size: 15px; line-height: 1.3; }
+.fee-tabs button[data-state='closed'] { opacity: 0.55; }
+.fee-tabs button[data-state='open'] span { color: var(--color-gold); }
+.fee-tabs button[aria-selected='true'] { border-color: var(--color-gold); background: rgb(8 31 51 / 0.62); box-shadow: 0 0 0 1px var(--color-gold) inset; opacity: 1; }
+.fee-tabs button:focus-visible { outline: 3px solid var(--color-gold); outline-offset: 3px; }
+.fee-due { font-family: 'Lourena', Georgia, serif; font-size: clamp(22px, 2.4vw, 32px); line-height: 1.25; color: var(--color-gold); margin: 0 0 30px; text-wrap: balance; }
+.fee-due small { display: block; margin-top: 4px; font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-size: 14px; color: var(--color-ivory); opacity: 0.8; }
+.fee-group { margin-bottom: 30px; }
+.fee-group h3 { color: var(--color-gold); margin-bottom: 14px; }
+.fee-group .fine { margin-top: 10px; }
+.fee-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.fee-tile { display: grid; gap: 2px; justify-items: center; text-align: center; padding: 20px 18px; border-radius: 18px; border: 1.5px solid rgb(242 181 68 / 0.38); background: linear-gradient(160deg, rgb(8 31 51 / 0.5), rgb(22 134 163 / 0.28)); }
+.fee-tile small { font-size: 12px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.85; }
+.fee-tile strong { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(30px, 3.2vw, 44px); line-height: 1.15; color: var(--color-gold); }
+.fee-sheet { margin-top: 8px; padding: clamp(22px, 3vw, 34px); border-radius: 20px; background: rgb(8 31 51 / 0.55); border: 1px solid rgb(248 232 210 / 0.16); }
+.fee-sheet h3 { color: var(--color-gold); margin: 0 0 12px; }
+.fee-sheet h3 + ul + h3 { margin-top: 26px; }
+.fee-sheet ul { list-style: none; margin: 0; padding: 0; }
+.fee-sheet li { position: relative; padding: 10px 0 10px 30px; border-bottom: 1px solid rgb(248 232 210 / 0.12); font-size: 15px; line-height: 1.55; }
+.fee-sheet li:last-child { border-bottom: 0; }
+.fee-sheet li::before { content: '\2192'; position: absolute; left: 0; top: 10px; color: var(--color-coral); font-weight: 700; }
+.fee-link { margin-top: 32px; }
+
+/* Phones: the numbers and the map stack (map below the numbers). A later two-column rule had overridden the earlier one-column rule, pushing the map off screen. */
+@media (max-width: 860px) {
+  .aiesec-facts { grid-template-columns: minmax(0, 1fr); }
+  .aiesec-facts .vn-map { max-width: 420px; margin-inline: auto; }
+}
+
+/* Fee Policy rules: numbered steps with arrows, the cancellation table and the note panels */
+.fee-block { margin-top: clamp(44px, 6vw, 72px); }
+.fee-lead { margin: -6px 0 18px; opacity: 0.88; }
+.fee-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 44px; counter-reset: none; }
+.fee-steps li { position: relative; padding: 22px 20px 20px; border-radius: 18px; background: rgb(8 31 51 / 0.5); border: 1px solid rgb(248 232 210 / 0.16); }
+.fee-steps li:not(:last-child)::after { content: '\2192'; position: absolute; right: -34px; top: 50%; translate: 0 -50%; color: var(--color-coral); font-size: 22px; font-weight: 700; }
+.fee-no { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--color-gold); color: var(--color-night); font-weight: 800; margin-bottom: 12px; }
+.fee-steps h4 { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(20px, 1.8vw, 24px); line-height: 1.15; color: var(--color-gold); margin: 0 0 8px; }
+.fee-steps p { margin: 0; font-size: 14.5px; line-height: 1.55; }
+.fee-table { margin-top: 22px; border-radius: 18px; overflow: hidden; border: 1px solid rgb(248 232 210 / 0.16); background: rgb(8 31 51 / 0.5); }
+.fee-table [role='row'] { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; padding: 14px 20px; border-bottom: 1px solid rgb(248 232 210 / 0.1); font-size: 15px; }
+.fee-table [role='row']:last-child { border-bottom: 0; }
+.fee-table .fee-th { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-coral); background: rgb(8 31 51 / 0.4); }
+.fee-table [role='row'] span:last-child { text-align: right; font-weight: 700; }
+.fee-table .ok { color: #8fe3b5; }
+.fee-table .mid { color: var(--color-gold); }
+.fee-table .bad { color: var(--color-coral); }
+.fee-note { margin-top: 22px; padding: 20px 22px; border-radius: 18px; background: rgb(8 31 51 / 0.5); border-left: 4px solid var(--color-gold); }
+.fee-note h4 { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: 22px; color: var(--color-gold); margin: 0 0 8px; }
+.fee-note ul { margin: 0; padding-left: 1.1em; list-style: disc; display: grid; gap: 6px; font-size: 15px; line-height: 1.55; }
+@media (max-width: 860px) {
+  .fee-steps { grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .fee-steps li:not(:last-child)::after { content: '\2193'; right: auto; left: 50%; top: auto; bottom: -32px; translate: -50% 0; }
+  .fee-table [role='row'] { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .fee-table [role='row'] span:last-child { text-align: left; }
+  .fee-table .fee-th span:last-child { display: none; }
+}
+
+/* Fee Policy: the head and the body are one continuous water, so no seam where they meet, and a bigger title and intro */
+#fees .scene-water.page-head { background: linear-gradient(#0d2944, #12587c 55%, #12587c); }
+#fees .scene-water:not(.page-head) { background: linear-gradient(#12587c, #1686a3 40%, #12587c 70%, #0d2944); }
+#fees .page-head h1 { font-size: clamp(56px, 9vw, 136px); }
+#fees .page-head p:not(.eyebrow) { font-size: clamp(18px, 1.7vw, 24px); line-height: 1.55; max-width: 34em; }
+
+/* Fee Policy: Plus Jakarta Sans for the information, Lourena stays on the titles */
+#fees { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+#fees h1, #fees h2, #fees h3, #fees h4, #fees .fee-tile strong { font-family: 'Lourena', Georgia, serif; }
+#fees .fee-link { font-size: clamp(17px, 1.5vw, 21px); line-height: 1.6; opacity: 1; margin-top: clamp(40px, 5vw, 64px); }
+
+/* Fee Policy tabs: a round that has not started is shown but cannot be opened; the open one carries a small gold dot */
+.fee-tabs button:disabled { opacity: 0.5; cursor: not-allowed; }
+.fee-tabs button:disabled:hover { transform: none; }
+.fee-tabs button[data-state='open'] small::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--color-gold); vertical-align: 1px; }
+
+/* Fee Policy head follows Events & Agenda, which ends in #12587c, so it starts in the same blue instead of the dark night */
+#fees .scene-water.page-head { background: linear-gradient(#12587c, #1686a3 45%, #12587c); }
+
+/* Fee Policy type scale: Lourena only for titles and prices, Plus Jakarta Sans for every sentence, none under 14px */
+#fees .fee-due { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-weight: 700; font-size: clamp(18px, 1.7vw, 22px); line-height: 1.4; margin: 0 0 28px; }
+#fees .fee-due small { font-weight: 500; font-size: 15px; margin-top: 6px; }
+#fees .fee-group .fine { font-size: 15px; line-height: 1.55; opacity: 0.92; }
+#fees .fee-tile small { font-size: 13px; }
+#fees .fee-sheet li { font-size: clamp(15px, 1.25vw, 17px); }
+#fees .fee-tabs button small { font-size: 12px; }
+#fees .fee-tabs button span { font-size: 15px; font-weight: 600; }

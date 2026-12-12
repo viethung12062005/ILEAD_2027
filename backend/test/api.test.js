@@ -821,7 +821,7 @@ test("IDG order: VND amount, no payment payload, review message by e-mail, the s
     assert.equal(r.status, 200);
     const { order } = r.json;
     assert.equal(r.json.payment, undefined); assert.ok(r.json.next && r.json.pollToken);
-    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "awaiting_payment"); assert.equal(order.proofSubmitted, false);
+    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "in_review"); assert.equal(order.proofSubmitted, false);
     assert.equal(order.orderCurrency, "VND"); assert.equal(order.amount, 5600000); assert.equal(order.chargeAmount, 5600000);
     assert.equal(order.transferContent, null);
     assert.doesNotMatch(aMailer.sent[0].text, /USD|exchange fee|Account|Transfer to/i); assert.match(aMailer.sent[0].text, /5600000 VND/);
@@ -872,7 +872,7 @@ test("admin: disabled without ADMIN_TOKEN, refuses a wrong token, lists and conf
     assert.deepEqual([row.name, row.email, row.nation, row.amount, row.transferContent], ["Mai Lao", "bank5@example.org", "Laos", 7000000, "ILEAD 2027 Standard IDG Mai Lao Laos"]);
     assert.ok(row.createdAt);
     aMailer.sent.length = 0;
-    const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH);
+    const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, { override: true }, adminH);
     assert.equal(ok.status, 200); assert.equal(ok.json.order.status, "PAID");
     assert.match(aMailer.sent[0].subject, /Payment confirmed/); assert.match(aMailer.sent[0].text, /ILEAD27:/);
     const look = (await aApi("GET", `/api/orders/${code}?email=bank5@example.org`)).json.order;
@@ -977,7 +977,7 @@ test("a domestic registration is stored as bank/manual PENDING with the server p
     const { order, payment, pollToken, next } = await manualOrder("man1@example.org");
     assert.equal(payment, undefined); assert.match(next, /review/i);
     assert.equal(order.paymentMethod, "bank"); assert.equal(order.provider, "manual");
-    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "awaiting_payment"); assert.equal(order.proofSubmitted, false);
+    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "in_review"); assert.equal(order.proofSubmitted, false);
     assert.equal(order.amount, FULL_PRICE);
     assert.equal(order.transferContent, null);
     assert.equal(order.expiresAt - aClock, Number(SITE.reviewHoldDays) * 86400000);
@@ -1005,7 +1005,8 @@ test("manual mode: proof upload moves the order to proof_submitted; only proof o
     const byStage = async (s) => (await aApi("GET", `/api/admin/orders?stage=${s}`, null, adminH)).json.orders.map((o) => o.code);
     assert.ok((await byStage("proof_submitted")).includes(a.order.code));
     assert.ok(!(await byStage("proof_submitted")).includes(b.order.code));
-    assert.ok((await byStage("awaiting_payment")).includes(b.order.code));
+    assert.ok((await byStage("in_review")).includes(b.order.code));
+    assert.ok(!(await byStage("awaiting_payment")).includes(b.order.code));
     assert.deepEqual((await aApi("GET", "/api/admin/orders", null, adminH)).json.orders.map((o) => o.code).filter((c) => [a.order.code, b.order.code].includes(c)), [a.order.code]); // default stage
     const row = (await aApi("GET", "/api/admin/orders?stage=proof_submitted", null, adminH)).json.orders.find((o) => o.code === a.order.code);
     assert.deepEqual([row.proofSubmitted, row.amount, row.email, row.name, row.packageId], [true, FULL_PRICE, "man2a@example.org", "Anh Nguyen", "full"]);
@@ -1029,7 +1030,7 @@ test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate,
       assert.equal(await uploadProof(code, o.pollToken), 200);
       aMailer.sent.length = 0;
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, { by: "x".repeat(81) }, adminH)).status, 400);
-      const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, { by: "OC F&L Minh" }, adminH);
+      const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, { by: "OC F&L Minh", override: true }, adminH);
       assert.equal(ok.status, 200); assert.equal(ok.json.order.status, "PAID"); assert.equal(ok.json.order.stage, "paid");
       assert.equal(aMailer.sent.length, 1); assert.equal(aMailer.sent[0].to, email); assert.match(aMailer.sent[0].subject, /Payment confirmed/);
       assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM orders WHERE code=$1", [code])).confirmed_by, "OC F&L Minh");
@@ -1038,7 +1039,7 @@ test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate,
     }
     // a confirm without a body leaves confirmed_by empty
     const n = await manualOrder("man3c@example.org");
-    assert.equal((await aApi("POST", `/api/admin/orders/${n.order.code}/confirm`, {}, adminH)).status, 200);
+    assert.equal((await aApi("POST", `/api/admin/orders/${n.order.code}/confirm`, { override: true }, adminH)).status, 200);
     assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM orders WHERE code=$1", [n.order.code])).confirmed_by, null);
   } finally { adminApp.server.close(); }
 });
@@ -1051,7 +1052,7 @@ test("manual mode: host-submitted needs a paid registration and is set once", as
     assert.equal((await aApi("POST", path, {}, { Authorization: "Bearer wrong" })).status, 401);
     const early = await aApi("POST", path, {}, adminH);
     assert.equal(early.status, 409); assert.equal(early.json.code, "not_paid");
-    assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).status, 200);
+    assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, { override: true }, adminH)).status, 200);
     const ok = await aApi("POST", path, {}, adminH);
     assert.equal(ok.status, 200); assert.equal(ok.json.order.stage, "submitted_to_host"); assert.ok(ok.json.order.hostSubmittedAt);
     const again = await aApi("POST", path, {}, adminH);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { ApiError, apiJson, apiUpload } from './api'
 import { loadRegionConfig } from './region'
 import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
-import { Art, Scene } from './ui'
+import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 
 /* International delegate (IDG) registration. It mirrors the IDG Google Form page by page:
@@ -589,7 +589,7 @@ export function RegisterIdg() {
 
   const showNav = step < DONE && phase === 'form'
   return (
-    <Scene tone="lake" art={<Art name="ribbon-d" className="drift reg-ribbon" style={{ right: '-7%', top: '34%', width: '26vw' }} speed={0.08} />}>
+    <Scene tone="lake" art={<RegisterArt />}>
       <div className="register idg">
         <h1>Register</h1>
         <p className="notice">International delegates: fill in the form in English. You do not pay on this website: the OC team reviews your form and e-mails you a QR code if it passes.</p>

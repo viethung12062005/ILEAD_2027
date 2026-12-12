@@ -195,7 +195,8 @@ test("admin CSV lists the members of a group as extra rows without an amount of 
   const head = csv[0].split(",");
   const rows = csv.filter((l) => l.startsWith(r.json.order.code));
   assert.equal(rows.length, 3);
-  assert.equal(head[head.length - 1], "member_no");
+  assert.equal(head[head.length - 5], "member_no"); // the payment columns (paidMethod, dueAt, overdue, latePaid) follow it
+  assert.deepEqual(head.slice(-4), ["paidMethod", "dueAt", "overdue", "latePaid"]);
   assert.ok(rows[0].includes("Csv Lead") && rows[1].includes("Csv Two") && rows[2].includes("Csv Three"));
   assert.ok(rows[0].includes(String(PER * 3)));
   assert.ok(!rows[1].includes(String(PER * 3)));

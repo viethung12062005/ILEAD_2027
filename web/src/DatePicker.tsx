@@ -13,7 +13,19 @@ const parse = (s: string): { y: number; m: number; d: number } | null => {
   const x = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
   return x ? { y: +x[1], m: +x[2] - 1, d: +x[3] } : null
 }
-const show = (s: string) => { const p = parse(s); return p ? `${pad(p.d)} ${MONTHS[p.m].slice(0, 3)} ${p.y}` : '' }
+const show = (s: string) => { const p = parse(s); return p ? `${pad(p.d)}/${pad(p.m + 1)}/${p.y}` : '' }
+/** Keeps only digits and puts the slashes in while the person types: 12062005 becomes 12/06/2005. */
+const mask = (raw: string) => {
+  const d = raw.replace(/\D/g, '').slice(0, 8)
+  return d.length > 4 ? `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}` : d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d
+}
+/** dd/mm/yyyy to ISO, or '' when it is not a real calendar day. */
+const fromTyped = (t: string) => {
+  const x = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(t)
+  if (!x) return ''
+  const d = +x[1], m = +x[2] - 1, y = +x[3], c = new Date(y, m, d)
+  return c.getFullYear() === y && c.getMonth() === m && c.getDate() === d ? iso(y, m, d) : ''
+}
 
 export function DatePicker({ id, value, onChange, min, max, invalid, describedBy, label }: {
   id?: string
@@ -26,6 +38,7 @@ export function DatePicker({ id, value, onChange, min, max, invalid, describedBy
   label: string
 }) {
   const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState(show(value))
   const box = useRef<HTMLDivElement>(null)
   const today = todayIso()
   const lo = min || '1920-01-01'
@@ -38,6 +51,7 @@ export function DatePicker({ id, value, onChange, min, max, invalid, describedBy
   }, [value, today, lo, hi])
   const [view, setView] = useState({ y: start.y, m: start.m })
 
+  useEffect(() => { setTyped(show(value)) }, [value])
   useEffect(() => { if (open) setView({ y: start.y, m: start.m }) }, [open, start.y, start.m])
   useEffect(() => {
     if (!open) return
@@ -63,24 +77,35 @@ export function DatePicker({ id, value, onChange, min, max, invalid, describedBy
     setView({ y: t.getFullYear(), m: t.getMonth() })
   }
   const pickDay = (d: number) => { onChange(iso(view.y, view.m, d)); setOpen(false) }
+  const type = (raw: string) => {
+    const t = mask(raw)
+    setTyped(t)
+    const v = fromTyped(t)
+    onChange(v && v >= lo && v <= hi ? v : '')
+  }
+  const bad = invalid || (typed.length === 10 && !value)
 
   return (
     <div className="datepick" ref={box}>
-      <button
-        type="button"
-        id={id}
-        className={`date-btn${value ? '' : ' empty'}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-invalid={invalid ? true : undefined}
-        aria-describedby={describedBy}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <span>{value ? show(value) : 'Select a date'}</span>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" />
-        </svg>
-      </button>
+      <div className={`date-btn${bad ? ' bad' : ''}`}>
+        <input
+          id={id}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="dd/mm/yyyy"
+          maxLength={10}
+          value={typed}
+          aria-invalid={bad ? true : undefined}
+          aria-describedby={describedBy}
+          onChange={(e) => type(e.target.value)}
+        />
+        <button type="button" className="date-open" aria-label={`Open calendar for ${label}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" />
+          </svg>
+        </button>
+      </div>
       {open && (
         <div className="date-pop" role="dialog" aria-label={`Choose ${label}`}>
           <div className="date-head">
@@ -107,7 +132,7 @@ export function DatePicker({ id, value, onChange, min, max, invalid, describedBy
             ))}
           </div>
           <div className="date-foot">
-            <button type="button" onClick={() => { onChange(''); setOpen(false) }}>Clear</button>
+            <button type="button" onClick={() => { onChange(''); setTyped(''); setOpen(false) }}>Clear</button>
             {today >= lo && today <= hi && <button type="button" onClick={() => { onChange(today); setOpen(false) }}>Today</button>}
           </div>
         </div>

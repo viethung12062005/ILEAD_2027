@@ -42,7 +42,7 @@ const paidOrder0 = async (pkg, voucher) => {
   const o = await place(pkg, voucher);
   assert.equal(o.status, 200, JSON.stringify(o.json));
   const code = o.json.order.code;
-  const c = await admin("POST", `/api/admin/orders/${code}/confirm`, { by: "t" });
+  const c = await admin("POST", `/api/admin/orders/${code}/confirm`, { by: "t", override: true });
   assert.equal(c.status, 200, JSON.stringify(c.json));
   return { code, amount: o.json.order.amount };
 };

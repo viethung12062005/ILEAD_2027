@@ -121,8 +121,8 @@ function Terms({ idg, vn, intl }: { idg: boolean; vn?: VnPayment; intl?: IntlPay
     )
   return (
     <div className="pay-terms">
-      {/* A delegate sees only the deadline of the round that is open now. */}
-      {vn && vn.feeDeadlines.filter((d) => d.open).map((d) => <p key={d.id}>Your fee round, {d.name}: pay {d.label}.</p>)}
+      {/* A delegate sees only the deadline of the round that is open now. A server that does not mark rounds yet shows them all. */}
+      {vn && vn.feeDeadlines.filter((d) => (vn.feeDeadlines.some((x) => x.open !== undefined) ? d.open : true)).map((d) => <p key={d.id}>{d.name} fee: pay {d.label}.</p>)}
       {vn && vn.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(vn.lateFineVnd)} per delegate.</p>}
       <PolicyLink url={vn?.feePolicyUrl} />
     </div>
@@ -165,7 +165,6 @@ export function PaymentStep({ idg, quote, packageName, early, vn, intl }: {
       <p className="notice pay-warning" role="note">
         Do not transfer money yet. Payment details are sent by e-mail only after your form passes review.
       </p>
-      <p className="hint">Press Register to send your form to the OC team.</p>
     </div>
   )
 }
@@ -175,7 +174,6 @@ export function Received({ session, vn, intl, onForget }: { session: Session; vn
   const idg = !!session.idg
   return (
     <div className="pay">
-      <h2>Registration received</h2>
       <p role="status">
         Order code <strong>{session.code}</strong>. Keep it: you need it if you contact the OC team. We also sent a confirmation of receipt to your e-mail.
       </p>

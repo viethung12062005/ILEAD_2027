@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createDb } from "./db.js";
 import { createMailer } from "./mail.js";
 import { pay2sState, pay2sConfig, verifyPay2sIpn, parsePay2sIpn } from "./pay2s.js";
+import { createAdminAuth } from "./admin_auth.js";
 import { createService, HttpError, isProdEnv, normEmail } from "./service.js";
 import { SITE, PRIVATE_CONFIG_PRESENT } from "./catalog.js";
 import { resolveRegion, validateRegionConfig } from "./region.js";
@@ -179,16 +180,38 @@ export function createApp(opts = {}) {
     return m ? m[1] : null;
   };
 
-  /* Admin endpoints: ADMIN_TOKEN env, constant-time compare (hashed to equal length); disabled (404) while it is unset. */
+  /* Admin endpoints accept either the shared ADMIN_TOKEN (break-glass owner, name "token") or a personal session token from
+     POST /api/admin/login. ADMIN_TOKEN is compared in constant time (hashed to equal length). With neither ADMIN_TOKEN nor
+     ADMIN_SESSION_SECRET set the admin API is off (404). Session tokens are signed with ADMIN_SESSION_SECRET, or else with a key
+     derived from ADMIN_TOKEN (rotating ADMIN_TOKEN then ends every session). */
   const limitAdmin = createRateLimiter(Number(env.ADMIN_RATE_LIMIT || 60), 10 * 60 * 1000, now);
+  const limitAdminLogin = createRateLimiter(Number(env.ADMIN_LOGIN_RATE_LIMIT || 10), 10 * 60 * 1000, now);
+  const limitAdminLoginEmail = createRateLimiter(Number(env.ADMIN_LOGIN_EMAIL_RATE_LIMIT || 10), 10 * 60 * 1000, now);
+  const limitCancelRequest = createRateLimiter(Number(env.CANCEL_REQUEST_RATE_LIMIT || 10), 10 * 60 * 1000, now);
   const adminToken = String(env.ADMIN_TOKEN || "");
   const sha256 = (v) => crypto.createHash("sha256").update(String(v)).digest();
-  const requireAdmin = (req) => {
-    if (!adminToken) throw new HttpError(404, "Not found.", "not_found");
+  const sessionSecret = env.ADMIN_SESSION_SECRET
+    ? String(env.ADMIN_SESSION_SECRET)
+    : (adminToken ? crypto.createHmac("sha256", adminToken).update("ilead-admin-session-v1").digest("hex") : "");
+  const adminAuth = sessionSecret ? createAdminAuth({ db, secret: sessionSecret, now, sessionHours: env.ADMIN_SESSION_HOURS }) : null;
+  const requireAdmin = async (req) => {
+    if (!adminToken && !adminAuth) throw new HttpError(404, "Not found.", "not_found");
     const h = String(req.headers.authorization || "");
     const given = h.startsWith("Bearer ") ? h.slice(7).trim() : String(req.headers["x-admin-token"] || "");
-    if (!crypto.timingSafeEqual(sha256(given), sha256(adminToken))) throw new HttpError(401, "Invalid admin token.", "unauthorized");
+    if (adminToken && crypto.timingSafeEqual(sha256(given), sha256(adminToken))) return { id: null, name: "token", role: "owner", email: null, legacy: true };
+    const u = adminAuth ? await adminAuth.userFromToken(given) : null;
+    if (!u) throw new HttpError(401, "Invalid admin token.", "unauthorized");
+    return { id: u.id, name: u.name, role: u.role, email: u.email, legacy: false };
   };
+  const requireOwner = async (req) => {
+    const a = await requireAdmin(req);
+    if (a.role !== "owner") throw new HttpError(403, "Only an owner can manage accounts.", "forbidden");
+    return a;
+  };
+  /* "by" defaults to the signed-in person's name when the request leaves it out. The shared token is not a person, so with it "by"
+     stays as it always was (empty unless the caller sends one). */
+  const actorName = (admin) => (admin.legacy ? undefined : admin.name);
+  const withBy = (body, admin) => (actorName(admin) && body && typeof body === "object" && !Array.isArray(body) && (body.by === undefined || body.by === null) ? { ...body, by: admin.name } : body);
 
   /* Route entries: [method, regex, { auth, jsonOnly, limiter, rawBody (max bytes; body is not parsed) }, handler] */
   const routes = [
@@ -198,6 +221,10 @@ export function createApp(opts = {}) {
     ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...(await svc.registrationConfig(region)) })],
     ["POST", /^\/api\/quote$/, { jsonOnly: true, limiter: limitLookup, region: true }, async ({ body, region }) => ({ ok: true, ...(await svc.quote(body, region)) })],
     ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup, region: true }, async ({ body, region }) => ({ ok: true, ...(await svc.validateVoucher(body, region)) })],
+    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel-request$/, { jsonOnly: true, limiter: limitCancelRequest, region: true, status: 201 }, async ({ req, m, body, region }) => ({
+      ok: true,
+      ...(await svc.requestCancel(m[1], req.headers["x-order-token"], body, region))
+    })],
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, m }) => ({
       ok: true,
       order: await svc.cancelOrder(m[1], req.headers["x-order-token"])
@@ -209,77 +236,120 @@ export function createApp(opts = {}) {
       return { ok: true, ...(await svc.createOrder(body, region)) };
     }],
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, orders: await svc.listAdminOrders(url.searchParams.get("stage") || url.searchParams.get("status") || "proof_submitted") };
     }],
+    ["GET", /^\/api\/admin\/finance-summary$/, { limiter: limitAdmin }, async ({ req }) => {
+      await requireAdmin(req);
+      return { ok: true, ...(await svc.financeSummary()) };
+    }],
+    ["GET", /^\/api\/admin\/counts$/, { limiter: limitAdmin }, async ({ req }) => {
+      await requireAdmin(req);
+      return { ok: true, counts: await svc.adminCounts() };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/cancel-request\/decide$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, order: await svc.decideCancel(m[1], body, admin.name) };
+    }],
+    ["POST", /^\/api\/admin\/login$/, { jsonOnly: true }, async ({ req, body }) => {
+      if (!adminAuth) throw new HttpError(404, "Not found.", "not_found");
+      limitAdminLogin(clientIp(req));
+      const email = String(body?.email ?? "").trim().toLowerCase().slice(0, 254);
+      limitAdminLoginEmail(email || "-");
+      return { ok: true, ...(await adminAuth.login(body?.email, body?.password)) };
+    }],
+    ["GET", /^\/api\/admin\/me$/, { limiter: limitAdmin }, async ({ req }) => {
+      const a = await requireAdmin(req);
+      return { ok: true, user: { id: a.id, email: a.email, name: a.name, role: a.role, legacyToken: a.legacy } };
+    }],
+    ["GET", /^\/api\/admin\/users$/, { limiter: limitAdmin }, async ({ req }) => {
+      await requireOwner(req);
+      return { ok: true, users: await adminAuth.list() };
+    }],
+    ["POST", /^\/api\/admin\/users$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => {
+      const a = await requireOwner(req);
+      return { ok: true, user: await adminAuth.create(body, a.name) };
+    }],
+    ["PATCH", /^\/api\/admin\/users\/([0-9]+)$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      await requireOwner(req);
+      return { ok: true, user: await adminAuth.update(m[1], body) };
+    }],
     ["GET", /^\/api\/admin\/settings$/, { limiter: limitAdmin }, async ({ req }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, ...(await svc.getSettings()) };
     }],
     ["PUT", /^\/api\/admin\/settings$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, body }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, ...(await svc.updateSettings(body)) };
     }],
     ["GET", /^\/api\/admin\/vouchers$/, { limiter: limitAdmin }, async ({ req }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, vouchers: await svc.listVouchers() };
     }],
     ["GET", /^\/api\/admin\/voucher-options$/, { limiter: limitAdmin }, async ({ req }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, ...svc.voucherOptions() };
     }],
     ["POST", /^\/api\/admin\/vouchers$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, voucher: await svc.createVoucher(body) };
     }],
     ["POST", /^\/api\/admin\/vouchers\/bulk$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, ...(await svc.createVouchersBulk(body)) };
     }],
     ["PATCH", /^\/api\/admin\/vouchers\/([A-Za-z0-9_-]{1,40})$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, voucher: await svc.updateVoucher(m[1], body) };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
-      requireAdmin(req);
-      return { ok: true, order: await svc.confirmManual(m[1], body?.by) };
+      const admin = await requireAdmin(req);
+      return { ok: true, order: await svc.confirmManual(m[1], withBy(body, admin)) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/approve$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, order: await svc.approveOrder(m[1], body?.by ?? actorName(admin)) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/unapprove$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
+      await requireAdmin(req);
+      return { ok: true, order: await svc.unapproveOrder(m[1]) };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/host-submitted$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, order: await svc.markHostSubmitted(m[1]) };
     }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/adjustments$/, { limiter: limitAdmin }, async ({ req, m }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, ...(await svc.listAdjustmentsForOrder(m[1])) };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/adjustments$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, m, body }) => {
-      requireAdmin(req);
-      return { ok: true, ...(await svc.recordAdjustment(m[1], body)) };
+      const admin = await requireAdmin(req);
+      return { ok: true, ...(await svc.recordAdjustment(m[1], withBy(body, admin))) };
     }],
     ["GET", /^\/api\/admin\/adjustments$/, { limiter: limitAdmin }, async ({ req, url }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       const g = (k) => url.searchParams.get(k) || undefined;
       return { ok: true, adjustments: await svc.listAllAdjustments({ kind: g("kind"), status: g("status"), notified: g("notified") }) };
     }],
     ["PATCH", /^\/api\/admin\/adjustments\/([A-Za-z0-9_]+)$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
-      requireAdmin(req);
-      return { ok: true, adjustment: await svc.updateAdjustment(m[1], body) };
+      const admin = await requireAdmin(req);
+      return { ok: true, adjustment: await svc.updateAdjustment(m[1], withBy(body, admin)) };
     }],
     ["POST", /^\/api\/admin\/adjustments\/([A-Za-z0-9_]+)\/void$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
-      requireAdmin(req);
-      return { ok: true, adjustment: await svc.voidAdjustment(m[1], body) };
+      const admin = await requireAdmin(req);
+      return { ok: true, adjustment: await svc.voidAdjustment(m[1], withBy(body, admin)) };
     }],
     ["POST", /^\/api\/admin\/adjustments\/([A-Za-z0-9_]+)\/notified$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
-      requireAdmin(req);
-      return { ok: true, adjustment: await svc.markAdjustmentNotified(m[1], body) };
+      const admin = await requireAdmin(req);
+      return { ok: true, adjustment: await svc.markAdjustmentNotified(m[1], withBy(body, admin)) };
     }],
     ["GET", /^\/api\/admin\/orders\/export\.csv$/, { limiter: limitAdmin }, async ({ req, url }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       const csv = await svc.exportCsv({ stage: url.searchParams.get("stage") || "all", full: url.searchParams.get("full") === "1" });
       return { __csv: csv, filename: url.searchParams.get("full") === "1" ? "ilead-registrations-full.csv" : "ilead-registrations.csv" };
     }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/registration$/, { limiter: limitAdmin }, async ({ req, m }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, ...(await svc.registrationForAdmin(m[1])), files: await uploads.listForAdmin(m[1], false) };
     }],
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/registration$/, { limiter: limitLookup }, async ({ req, m }) => ({
@@ -289,7 +359,7 @@ export function createApp(opts = {}) {
       ok: true, ...(await svc.paymentDetails(m[1], req.headers["x-order-token"]))
     })],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files$/, { limiter: limitAdmin }, async ({ req, m }) => {
-      requireAdmin(req);
+      await requireAdmin(req);
       return { ok: true, files: await uploads.listForAdmin(m[1]) };
     }],
     /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the order is yours. kind = id_front | id_back | id_photo | payment_proof. */
@@ -297,10 +367,12 @@ export function createApp(opts = {}) {
       ok: true,
       file: await uploads.attach(m[1], req.headers["x-order-token"], m[2], raw, req.headers["content-type"], req.headers["x-file-name"])
     })],
-    ["POST", /^\/api\/orders\/lookup$/, { jsonOnly: true, limiter: limitLookup }, async ({ body }) => ({
-      ok: true,
-      order: await svc.lookupOrder(body?.code, body?.email)
-    })],
+    /* One path, two bodies: { orders:[{ code, token }] } is the device order list (audience-gated, nothing but the caller's own orders);
+       { code, email } is the older single guest lookup. */
+    ["POST", /^\/api\/orders\/lookup$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, body }) => {
+      if (body && Object.hasOwn(body, "orders")) return { ok: true, orders: await svc.lookupOrders(body.orders, requireRegion(req)) };
+      return { ok: true, order: await svc.lookupOrder(body?.code, body?.email) };
+    }],
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/status$/, { limiter: limitLookup }, async ({ req, m }) => ({
       ok: true,
       order: await svc.pollOrderStatus(m[1], req.headers["x-order-token"])

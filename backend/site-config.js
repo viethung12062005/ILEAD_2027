@@ -102,7 +102,6 @@ window.SITE = {
   rounds: [
     { id: "earlybird", name: "Early Bird",  from: "2026-12-12", to: "2026-12-12", label: "12 December 2026" },
     { id: "round1",    name: "Round 1",     from: "2026-12-16", to: "2026-12-20", label: "16 to 20 December 2026" },
-    { id: "group3",    name: "Group 3",     from: "2026-12-16", to: "2026-12-20", label: "16 to 20 December 2026" },
     { id: "idg",       name: "IDG window",  from: "2026-12-12", to: "2026-12-31", label: "12 to 31 December 2026" },
     { id: "round2",    name: "Round 2",     from: "2026-12-23", to: "2026-12-27", label: "23 to 27 December 2026" },
     { id: "extra",     name: "Extra Round", from: "2027-01-09", to: "2027-01-10", label: "9 to 10 January 2027" }
@@ -201,10 +200,10 @@ window.SITE = {
       rounds: ["earlybird", "round1"],
       note: "Full delegate programme for OCIP members" },
     { id: "group3", name: "Group of 3",     group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
-      rounds: ["group3"],
+      rounds: ["round1"],
       note: "Full delegate programme for three delegates registering together" },
     { id: "night",  name: "Award Night",    group: "night",  prices: PRICES.night, tshirt: false, standalone: true,
-      rounds: ["earlybird", "round1", "group3", "round2", "extra"],
+      rounds: ["round1", "round2", "extra"],
       note: "The award night only. Registered on its own, no delegate pass needed" }
   ],
   packages: [],
