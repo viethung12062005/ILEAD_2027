@@ -2097,3 +2097,24 @@ ol.symbols .sym-copy p:last-child { font-family: 'Plus Jakarta Sans', 'Montserra
 @media (min-width: 861px) {
   .register .steps { position: relative; left: 50%; transform: translateX(-50%); }
 }
+
+/* Progress segments: all the same width. One line each when the screen is wide enough for the longest label, otherwise they wrap evenly. */
+@media (min-width: 861px) {
+  .register .steps, .register .steps.idg-steps { width: min(1400px, calc(100vw - 48px)); }
+  .register .steps li, .idg .idg-steps li { flex: 1 1 0; min-width: 0; white-space: normal; }
+}
+@media (min-width: 1300px) {
+  .register .steps { font-size: 13px; }
+  .register .steps li, .idg .idg-steps li { white-space: nowrap; }
+}
+@media (min-width: 861px) {
+  .register .steps li { text-align: center; }
+}
+
+/* Register, desktop: the container is wide enough for the progress bar, which then sits centred on its own; everything else keeps the 920px column, centred. No offsets or transforms. */
+@media (min-width: 861px) {
+  .register { max-width: min(1400px, calc(100vw - 48px)); padding-top: 4px; }
+  .register > :not(.steps) { max-width: 920px; margin-inline: auto; }
+  .register .steps, .register .steps.idg-steps { position: static; left: auto; transform: none; width: auto; }
+  .register h1 { margin-top: -12px; }
+}
