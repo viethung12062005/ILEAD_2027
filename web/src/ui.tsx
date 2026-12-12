@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { Waves } from './story'
+import { audienceKey } from './api'
 
 export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}`
 
@@ -66,9 +67,18 @@ const parse = (): [string, string] => {
   return MOVED[page] ?? [page, part]
 }
 
+/** Keep the audience key (`?as=`) on every in-app address, so a link copied from any page still opens the right form. */
+const withAudience = (to: string) => {
+  const k = audienceKey()
+  if (!k) return to
+  const u = new URL(to, window.location.origin)
+  if (!u.searchParams.has('as')) u.searchParams.set('as', k)
+  return u.pathname + u.search + u.hash
+}
+
 /** Move to another in-app path without reloading the page. */
 export const go = (to: string) => {
-  window.history.pushState(null, '', to)
+  window.history.pushState(null, '', withAudience(to))
   window.dispatchEvent(new Event('ilead:nav'))
 }
 
@@ -87,6 +97,9 @@ const jump = (part: string) => {
 export const useRoute = () => {
   const [route, setRoute] = useState(() => parse()[0])
   useEffect(() => {
+    // A key seen earlier in this tab goes back into the address of whatever page was opened (a typed address, the home button).
+    const here = window.location.pathname + window.location.search + window.location.hash
+    if (withAudience(here) !== here) window.history.replaceState(null, '', withAudience(here))
     // Older links such as `/#/venue` or `#faq` become clean paths.
     const { hash, search } = window.location
     if (hash) {
