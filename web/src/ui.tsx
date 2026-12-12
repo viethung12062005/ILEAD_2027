@@ -270,6 +270,11 @@ export function Footer() {
             </a>
           ))}
         </nav>
+        <p className="footer-contact">
+          <span>Contact us</span>
+          <a href="https://www.instagram.com/oc.gaygo/" target="_blank" rel="noopener noreferrer">Instagram: @oc.gaygo</a>
+          <a href="mailto:ocilead2027@aiesec.net">ocilead2027@aiesec.net</a>
+        </p>
         <p className="fine">
           National Conference of AIESEC in Vietnam.
         </p>
