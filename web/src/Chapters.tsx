@@ -447,8 +447,8 @@ function Hosting() {
         <Cards
           items={[
             ['1. Land in Hanoi', 'Fly into Hanoi. Every delegate starts the journey in the capital.'],
-            ['2. Gather', 'The hosting Local Committee welcomes you at the gathering spot. Location and time are to be announced.'],
-            ['3. Move to the venue', 'About 60 km from Hanoi to our venue. Bus times are to be announced.'],
+            ['2. Gather', 'The Conference Committee welcomes you at the gathering spot. Location and time are to be announced.'],
+            ['3. Move to the venue', 'About 60 km from Hanoi to our venue. Bus allocation is to be announced.'],
           ]}
         />
       </Scene>
