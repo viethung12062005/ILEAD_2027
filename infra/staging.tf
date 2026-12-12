@@ -25,7 +25,7 @@ variable "staging_secrets" {
   default     = {}
   description = <<-EOT
     Staging secret values (Secret Manager, prefix ilead-staging-). Empty values are skipped.
-    Needed: DATABASE_URL, BANK_ACCOUNT_NO, BANK_ACCOUNT_NAME, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
+    Needed: DATABASE_URL, PRIVATE_CONFIG_JSON (same JSON text as production), R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
     Optional: PAY2S_* demo keys. ADMIN_TOKEN, WEBHOOK_SECRET and REGION_SECRET are generated.
   EOT
 }
