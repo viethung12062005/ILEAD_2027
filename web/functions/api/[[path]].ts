@@ -13,7 +13,7 @@ type Ctx = { request: Request & { cf?: { country?: string } }; env: Env }
 
 const REGION_HEADERS = ['x-region', 'x-region-ts', 'x-region-sig']
 /* Dropped from the forwarded request: hop-by-hop headers and anything the client could use to spoof identity. */
-const DROP_REQUEST = ['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'x-dev-region', 'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip', ...REGION_HEADERS]
+const DROP_REQUEST = ['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'x-dev-region', 'x-audience', 'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip', ...REGION_HEADERS]
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', Vary: 'Cookie' } })
@@ -30,7 +30,12 @@ export const onRequest = async ({ request, env }: Ctx): Promise<Response> => {
   if (!origin || !secret) return json(503, { ok: false, code: 'unavailable', error: 'The service is not configured.' })
 
   const url = new URL(request.url)
+  /* The audience defaults to the visitor's country. A link made for one audience (/register?as=vn or ?as=idg) overrides it through
+     the X-Audience header the page sends, so an international delegate who is in Vietnam still gets the international form. */
   let region: 'vn' | 'intl' = request.cf?.country === 'VN' ? 'vn' : 'intl'
+  const chosen = (request.headers.get('x-audience') || '').toLowerCase()
+  if (chosen === 'vn') region = 'vn'
+  else if (chosen === 'idg' || chosen === 'intl') region = 'intl'
   /* Local simulation only: honoured when ALLOW_REGION_OVERRIDE=true, which is set in web/.dev.vars and nowhere else. */
   if (env.ALLOW_REGION_OVERRIDE === 'true') {
     const asked = request.headers.get('x-dev-region') || url.searchParams.get('as')

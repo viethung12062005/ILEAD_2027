@@ -32,6 +32,25 @@ function devRegionHeaders(): Record<string, string> {
   return {}
 }
 
+/* Audience links, all builds: `?as=vn` (Vietnam delegates) or `?as=idg` (international delegates) is read from the page address, kept for
+   the tab so that moving between pages does not lose it, and sent as X-Audience. The Pages Function then uses it instead of the visitor's
+   country, which is how an international delegate who happens to be in Vietnam gets the international form. Without the parameter the
+   country decides, as before. */
+function audienceHeaders(): Record<string, string> {
+  try {
+    const asked = (new URLSearchParams(location.search).get('as') || '').toLowerCase()
+    const a = asked === 'vn' ? 'vn' : asked === 'idg' || asked === 'intl' ? 'idg' : ''
+    if (a) sessionStorage.setItem('ilead27.audience', a)
+    const r = sessionStorage.getItem('ilead27.audience')
+    if (r === 'vn' || r === 'idg') return { 'X-Audience': r }
+  } catch {
+    /* storage blocked: the country decides */
+  }
+  return {}
+}
+
+const regionHeaders = (): Record<string, string> => ({ ...audienceHeaders(), ...devRegionHeaders() })
+
 const NETWORK = 'Cannot reach the server. Check your connection and try again.'
 
 function toError(status: number, data: { error?: unknown; code?: unknown; fields?: unknown } | null): ApiError {
@@ -51,7 +70,7 @@ export async function apiJson<T>(method: string, path: string, body?: unknown, h
   try {
     res = await fetch(`${API_ORIGIN}${path}`, {
       method,
-      headers: { ...devRegionHeaders(), ...headers, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { ...regionHeaders(), ...headers, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       cache: 'no-store',
     })
@@ -74,7 +93,7 @@ export function apiUpload<T>(path: string, file: Blob, contentType: string, head
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API_ORIGIN}${path}`)
     xhr.setRequestHeader('Content-Type', contentType)
-    for (const [k, v] of Object.entries({ ...devRegionHeaders(), ...headers })) xhr.setRequestHeader(k, v)
+    for (const [k, v] of Object.entries({ ...regionHeaders(), ...headers })) xhr.setRequestHeader(k, v)
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total)
     }
