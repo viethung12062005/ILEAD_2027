@@ -13,7 +13,7 @@ type Deadline = { id: string; name: string; label: string; roundIds?: string[] }
 type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineUsdApprox?: number; feePolicyUrl?: string }
 type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment }
 
-const REGION_LABEL: Record<string, string> = { north: 'North Region', south: 'Other regions (Ho Chi Minh, Da Nang, Can Tho)', all: 'All regions' }
+const REGION_LABEL: Record<string, string> = { north: 'North Region', south: 'Other regions (Ho Chi Minh, Da Nang, Can Tho)', all: 'All regions', intl: 'International Delegate Fee' }
 const money = (n: number, cur: string) => `${new Intl.NumberFormat('vi-VN').format(n)} ${cur}`
 
 const INCLUDED_VN = [
@@ -26,6 +26,12 @@ const INCLUDED_INTL = [
   'Meals and accommodation for 5 days 4 nights at the venue (lunch and dinner on day 1, three meals a day from day 2 to day 4, breakfast and lunch on day 5)',
   'Transportation from Hanoi to the venue on day 1 and back to Hanoi on day 5',
   'New friends and unforgettable memories',
+]
+/** What one package includes: the shared list plus the line only that package carries. */
+const includedFor = (base: string, vn: boolean) => [
+  ...(vn ? INCLUDED_VN : INCLUDED_INTL),
+  ...(vn && base === 'early' ? ['Exclusive Early Bird Delegate fee benefit'] : []),
+  ...(vn && base === 'ocip' ? ['New friends and unforgettable memories'] : []),
 ]
 const NOT_INCLUDED = ['Other personal services at the venue', 'Other damages in your room or at the venue']
 /** Packages that carry the full programme. The others (half, award night) describe themselves in their own note. */
@@ -81,7 +87,7 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
     g.prices.push({ region: p.region, price: p.price, currency: p.currency })
   }
   const deadline = (pay.feeDeadlines ?? []).find((d) => (d.roundIds ?? [d.id]).includes(round.id))
-  const hasFull = groups.some((g) => FULL_BASES.includes(g.base))
+  const single = rounds.length === 1
   const usable = rounds.filter((x) => roundState(x, cfg.serverTime) !== 'soon')
   const onKey = (e: React.KeyboardEvent, id: string) => {
     const i = usable.findIndex((x) => x.id === id)
@@ -95,8 +101,23 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
 
   return (
     <>
-      <h2 className="fee-h">Registration timeline</h2>
-      <div role="tablist" aria-label="Registration round" className="fee-tabs">
+      <h2 className="fee-h">{single ? 'Key dates' : 'Registration timeline'}</h2>
+      {single && (
+        <div className="fee-facts">
+          <div>
+            <small>Registration window</small>
+            <strong>{round.label}</strong>
+          </div>
+          {!vn && pay.dueDaysAfterEmail ? (
+            <div>
+              <small>Payment due</small>
+              <strong>{pay.dueDaysAfterEmail} days</strong>
+              <span>after you receive the confirmation e-mail</span>
+            </div>
+          ) : null}
+        </div>
+      )}
+      <div role="tablist" aria-label="Registration round" className="fee-tabs" hidden={single}>
         {rounds.map((x) => {
           const state = roundState(x, cfg.serverTime)
           const locked = state === 'soon'
@@ -109,13 +130,13 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
         })}
       </div>
 
-      <div id="fee-panel" role="tabpanel" aria-labelledby={`fee-tab-${round.id}`}>
+      <div id="fee-panel" role="tabpanel" aria-labelledby={single ? undefined : `fee-tab-${round.id}`}>
         {deadline && (
           <p className="fee-due">
             Pay the full fee {deadline.label}.{deadline.name && <small> Applies to {deadline.name}.</small>}
           </p>
         )}
-        {!vn && pay.dueDaysAfterEmail ? <p className="fee-due">Pay within {pay.dueDaysAfterEmail} days after you receive the confirmation e-mail.</p> : null}
+        {!vn && !single && pay.dueDaysAfterEmail ? <p className="fee-due">Pay within {pay.dueDaysAfterEmail} days after you receive the confirmation e-mail.</p> : null}
 
         {groups.map((g) => (
           <section key={g.base} className="fee-group">
@@ -129,17 +150,16 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
               ))}
             </div>
             {g.note && <p className="fine">{g.note}</p>}
+            {FULL_BASES.includes(g.base) && (
+              <div className="fee-sheet">
+                <h4>Included</h4>
+                <ul>{includedFor(g.base, vn).map((t) => <li key={t}>{t}</li>)}</ul>
+                <h4>Not included</h4>
+                <ul>{NOT_INCLUDED.map((t) => <li key={t}>{t}</li>)}</ul>
+              </div>
+            )}
           </section>
         ))}
-
-        {hasFull && (
-          <div className="fee-sheet">
-            <h3>Included</h3>
-            <ul>{(vn ? INCLUDED_VN : INCLUDED_INTL).map((t) => <li key={t}>{t}</li>)}</ul>
-            <h3>Not included</h3>
-            <ul>{NOT_INCLUDED.map((t) => <li key={t}>{t}</li>)}</ul>
-          </div>
-        )}
       </div>
     </>
   )

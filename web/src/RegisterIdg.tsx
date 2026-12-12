@@ -29,11 +29,11 @@ type Voucher = { state: 'idle' | 'checking' | 'ok' | 'bad'; code: string; messag
 type Quote = { state: 'idle' | 'loading' | 'ok' | 'error'; message: string; amount?: number; base?: number; discount?: number; voucher?: string }
 type Picked = { file: File; type: string }
 
-const STEPS = ['Welcome', 'Notice', 'Personal Information', 'Moving', 'Registration', 'Organizing', 'Closing', 'Payment']
-const TITLES = ['Welcome', 'Registration form notice', 'I. Personal Information', 'II. Moving sensing', 'III. Registration', 'IV. Organizing preference', 'V. Closing', 'Payment']
-const PAY = 7
-const DONE = 8
-const DRAFT_KEY = 'ilead27.idg.draft'
+const STEPS = ['Introduction', 'Personal Information', 'Moving', 'Registration', 'Organizing Preference', 'Closing', 'Payment']
+const TITLES = STEPS
+const PAY = 6
+const DONE = 7
+const DRAFT_KEY = 'ilead27.idg.draft2'
 /* Every typed answer is kept on this device while typing, date of birth, phone and medical notes included, together with the step and the two ticks. Files are never kept. */
 const DRAFT_FIELDS = ['first_name', 'surname', 'date_of_birth', 'phone', 'medical', 'emergency_contact', 'gender', 'social_platform', 'social_platform_other', 'social_link', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size', 'join_fully', 'join_fully_reason', 'transport_support', 'why_attend', 'contribution', 'agenda_expectation', 'needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'night_expectation', 'night_suggestion', 'message', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time']
 
@@ -47,19 +47,18 @@ const LABELS: Record<string, string> = {
   arrive_date: 'Arrival date', arrive_time: 'Arrival time', leave_date: 'Departure date', leave_time: 'Departure time', night_expectation: 'Night activities', consent: 'Consent', ack_english: 'English acknowledgement', voucher: 'Voucher', package: 'Package',
 }
 const STEP_OF: Record<string, number> = {
-  ack_english: 1, consent: 1,
-  first_name: 2, surname: 2, date_of_birth: 2, gender: 2, social_platform: 2, social_platform_other: 2, social_link: 2, phone: 2, email: 2, aiesec_country: 2, citizenship: 2, lc_oe_ig: 2, function: 2, role: 2, commission: 2,
-  tshirt_size: 2, newbie_letter: 2, file_id_front: 2, file_passport: 2, file_portrait: 2, file_newbie_letter: 2,
-  join_fully: 3, join_fully_reason: 3, transport_support: 3,
-  why_attend: 4, contribution: 4, agenda_expectation: 4,
-  needs_visa: 5, needs_invitation_letter: 5, visa_apply_place: 5, organizing_expectation: 5, food_preference: 5, medical: 5, room_arrangement: 5, tribe_expectation: 5, accompany_preference: 5, emergency_contact: 5,
-  arrive_date: 5, arrive_time: 5, leave_date: 5, leave_time: 5, night_expectation: 5, night_suggestion: 5, message: 6, voucher: 6, package: 6, name: 2,
+  ack_english: 0, consent: 0,
+  first_name: 1, surname: 1, date_of_birth: 1, gender: 1, social_platform: 1, social_platform_other: 1, social_link: 1, phone: 1, email: 1, aiesec_country: 1, citizenship: 1, lc_oe_ig: 1, function: 1, role: 1, commission: 1, tshirt_size: 1, newbie_letter: 1, file_id_front: 1, file_passport: 1, file_portrait: 1, file_newbie_letter: 1, name: 1,
+  join_fully: 2, join_fully_reason: 2, transport_support: 2,
+  why_attend: 3, contribution: 3, agenda_expectation: 3,
+  needs_visa: 4, needs_invitation_letter: 4, visa_apply_place: 4, organizing_expectation: 4, food_preference: 4, medical: 4, room_arrangement: 4, tribe_expectation: 4, accompany_preference: 4, emergency_contact: 4, arrive_date: 4, arrive_time: 4, leave_date: 4, leave_time: 4, night_expectation: 4, night_suggestion: 4,
+  message: 5, voucher: 5, package: 5,
 }
 const REQUIRED: Record<number, string[]> = {
-  2: ['first_name', 'surname', 'date_of_birth', 'gender', 'social_platform', 'social_link', 'phone', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size'],
-  3: ['join_fully', 'transport_support'],
-  4: ['why_attend', 'contribution', 'agenda_expectation'],
-  5: ['needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'medical', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'emergency_contact', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time', 'night_expectation'],
+  1: ['first_name', 'surname', 'date_of_birth', 'gender', 'social_platform', 'social_link', 'phone', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size'],
+  2: ['join_fully', 'transport_support'],
+  3: ['why_attend', 'contribution', 'agenda_expectation'],
+  4: ['needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'medical', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'emergency_contact', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time', 'night_expectation'],
 }
 const FILE_KINDS: { kind: string; label: string; hint: string }[] = [
   { kind: 'id_front', label: 'Identity card photo', hint: 'A clear photo or scan of your ID card.' },
@@ -204,7 +203,7 @@ export function RegisterIdg() {
   const removeVoucher = () => { seq.current++; setVoucher({ state: 'idle', code: '', message: '' }); setVoucherInput('') }
   const voucherCode = voucher.state === 'ok' ? voucher.code : ''
   useEffect(() => {
-    if (phase !== 'form' || (step !== 6 && step !== PAY) || !cfg || voucher.state === 'checking' || voucher.state === 'bad') return
+    if (phase !== 'form' || (step !== 5 && step !== PAY) || !cfg || voucher.state === 'checking' || voucher.state === 'bad') return
     const my = ++quoteSeq.current
     setQuote((q) => ({ ...q, state: 'loading', message: '' }))
     apiJson<{ amount: number; basePerPerson: number; discountPerPerson: number; voucher: { code: string } | null }>('POST', '/api/quote', { registration: { form: 'v2', package: 'idg' }, voucherCode: voucherCode || undefined })
@@ -215,12 +214,12 @@ export function RegisterIdg() {
   /* ---- validation per step (the server validates everything again) ---- */
   const check = (s: number): F => {
     const e: F = {}
-    if (s === 1) {
+    if (s === 0) {
       if (!ack) e.ack_english = 'Please confirm that you will fill in the form in English.'
       if (!consent) e.consent = 'You need to accept the consent notice to register.'
     }
     for (const k of REQUIRED[s] ?? []) if (!val(k).trim()) e[k] = `${LABELS[k]} is required.`
-    if (s === 2) {
+    if (s === 1) {
       if (val('email') && !isEmail(val('email').trim())) e.email = 'Enter a valid email address.'
       if (val('phone') && !/^\+?[0-9 ().-]{7,20}$/.test(val('phone'))) e.phone = 'Enter a valid phone number, for example +84 777 573 024.'
       if (val('social_platform') === 'Other' && !val('social_platform_other').trim()) e.social_platform_other = 'Tell us which platform you use.'
@@ -231,14 +230,14 @@ export function RegisterIdg() {
       for (const { kind, label } of FILE_KINDS) if (!picked[kind]) e[`file_${kind}`] = `${label} is required.`
       if (isNewbie && !picked.newbie_letter) e.file_newbie_letter = 'The Newbie letter is required for Newbies.'
     }
-    if (s === 3 && val('join_fully') === 'other' && !val('join_fully_reason').trim()) e.join_fully_reason = 'Tell us why you cannot join the whole conference.'
-    if (s === 5 && val('arrive_date') && val('leave_date')) {
+    if (s === 2 && val('join_fully') === 'other' && !val('join_fully_reason').trim()) e.join_fully_reason = 'Tell us why you cannot join the whole conference.'
+    if (s === 4 && val('arrive_date') && val('leave_date')) {
       const a = `${val('arrive_date')}T${val('arrive_time') || '00:00'}`
       const l = `${val('leave_date')}T${val('leave_time') || '00:00'}`
       if (l <= a) e.leave_date = 'Your departure must be after your arrival.'
     }
-    if (s === 6 && voucher.state === 'checking') e.voucher = 'Wait for the voucher check to finish.'
-    if (s === 6 && voucher.state === 'bad') e.voucher = 'Fix or remove the voucher before you register.'
+    if (s === 5 && voucher.state === 'checking') e.voucher = 'Wait for the voucher check to finish.'
+    if (s === 5 && voucher.state === 'bad') e.voucher = 'Fix or remove the voucher before you register.'
     return e
   }
   const fail = (e: F, goStep?: number) => {
@@ -316,11 +315,11 @@ export function RegisterIdg() {
     if (e.status === 0) return setFormError(e.message)
     const m: F = {}
     if (e.fields) for (const [k, x] of Object.entries(e.fields)) m[k === 'name' ? 'first_name' : k] = e.status === 409 && ERR_BY_CODE[e.code] ? ERR_BY_CODE[e.code] : String(x)
-    if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map((k) => STEP_OF[k] ?? 6)))
+    if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map((k) => STEP_OF[k] ?? 5)))
     const msg = ERR_BY_CODE[e.code] || e.message
     if (e.status === 409 || e.status === 400) {
       const key = e.code === 'duplicate_email' ? 'email' : e.code.startsWith('voucher_') ? 'voucher' : 'package'
-      return fail({ [key]: msg }, STEP_OF[key] ?? 6)
+      return fail({ [key]: msg }, STEP_OF[key] ?? 5)
     }
     setFormError(msg)
   }
@@ -458,11 +457,6 @@ export function RegisterIdg() {
       <div className="form">
         {f.intro.map((p, i) => <p className="full" key={i}>{p}</p>)}
         {f.signoff.length > 0 && <p className="full"><em>{f.signoff.join(' ')}</em></p>}
-      </div>
-    )
-  if (step === 1)
-    body = (
-      <div className="form">
         <label className="full">
           <span><input {...ctl('ack_english')} type="checkbox" className="check" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} /> Yes, I am fully aware that I have to fill in this form in English. Any other language might result in disqualification of the registration form.<Req /></span>
           {errMsg('ack_english')}
@@ -478,7 +472,7 @@ export function RegisterIdg() {
         </label>
       </div>
     )
-  if (step === 2 && f)
+  if (step === 1 && f)
     body = (
       <div className="form">
         {text('first_name', { auto: 'given-name', hint: 'For example: Alex' })}
@@ -503,7 +497,7 @@ export function RegisterIdg() {
         {pick('tshirt_size', f.tshirtSizes, { hint: 'Choose the size you normally wear.' })}
       </div>
     )
-  if (step === 3)
+  if (step === 2)
     body = (
       <div className="form">
         <p className="full hint block">Tell us whether you can be with us for the whole conference, so we can plan the programme and the stay.</p>
@@ -512,7 +506,7 @@ export function RegisterIdg() {
         {text('transport_support', { full: true, hint: 'Tell us if you need transport support from the airport or station. Write N/A if you do not.' })}
       </div>
     )
-  if (step === 4 && f)
+  if (step === 3 && f)
     body = (
       <div className="form">
         <h3 className="full form-section">Registration</h3>
@@ -521,13 +515,13 @@ export function RegisterIdg() {
         {long('agenda_expectation', { label: `What are your current expectations towards ${f.event.name} agenda?`, hint: 'In terms of sessions you want to hear, mood, flow, activities during sessions,...' })}
       </div>
     )
-  if (step === 5 && f)
+  if (step === 4 && f)
     body = (
       <div className="form">
         {radios('needs_visa', yesNo, { label: 'Do you need a visa to enter Vietnam?' })}
         {radios('needs_invitation_letter', yesNo, { label: 'Do you need an invitation letter from the organizing team?' })}
         {text('visa_apply_place', { full: true, label: 'Where do you plan to apply for your visa?', hint: 'A city or an embassy. Write N/A if you do not need a visa.' })}
-        <h3 className="full form-section">Organizing preference</h3>
+        <h3 className="full form-section">Organizing Preference</h3>
         {long('organizing_expectation', { label: `What are your current expectations towards ${f.event.name} organizing?`, hint: `In terms of venue, transportation, delegation process, agenda, organizing, content, welcome mood, especially your expectation about OC service when you join ${f.event.name} with us!` })}
         {text('food_preference', { full: true, label: 'Food preference', hint: 'If you are allergic to certain foods, what kind of food you prefer to eat, how much for each meal, or any kinds of food you particularly do not like (too spicy, vegetarian,..), let us know!' })}
         {text('medical', { full: true, label: 'Medical conditions', hint: 'Please let us know if you have any health problems that we should take notice of! If you don\'t have any medical problems, please type "N/A". Shared only with the organizing team.' })}
@@ -555,7 +549,7 @@ export function RegisterIdg() {
         {long('night_suggestion', { label: 'Do you have any suggestions for the organizing team about the night activities?', optional: true })}
       </div>
     )
-  if (step === 6)
+  if (step === 5)
     body = (
       <div className="form">
         <p className="full">Almost there. One last, friendly question.</p>
@@ -592,7 +586,6 @@ export function RegisterIdg() {
     <Scene tone="lake" art={<RegisterArt />}>
       <div className="register idg">
         <h1>Register</h1>
-        <p className="notice">International delegates: fill in the form in English. You do not pay on this website: the OC team reviews your form and e-mails you a QR code if it passes.</p>
         <ol className="steps idg-steps">
           {STEPS.map((name, i) => (
             <li key={name} data-n={i + 1} className={i <= step ? 'on' : ''} aria-current={i === Math.min(step, PAY) ? 'step' : undefined}>{i + 1}. {name}</li>
@@ -604,7 +597,7 @@ export function RegisterIdg() {
         {(cfg && cfg.registrationOpen) || session ? (
           <form className="card" onSubmit={onContinue} noValidate>
             <h2 tabIndex={-1} ref={heading} className="step-title">{phase === 'submitting' ? 'Submitting' : step === DONE ? 'Registration received' : TITLES[step]}</h2>
-            {step >= 2 && step <= 5 && phase === 'form' && <p className="hint">* marks a required question.</p>}
+            {step >= 1 && step <= 4 && phase === 'form' && <p className="hint">* marks a required question.</p>}
             {errList.length > 0 && phase === 'form' && (
               <div className="error-summary" role="alert" tabIndex={-1} ref={summary}>
                 <p><strong>Please fix {errList.length === 1 ? 'this' : 'these'} before you continue.</strong></p>

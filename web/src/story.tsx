@@ -280,7 +280,7 @@ export function Reasons() {
 
 const SYMBOLS = [
   [
-    'ribbon-b',
+    'ribbon-road',
     'The Silk Road',
     'Exchange opens new horizons.',
     'Exchange connects people and perspectives, and helps young people develop International Perspectives and experience Peace and Fulfillment. At ILEAD 2027, you will hear real stories from real exchange participants, experience it and leave able to say clearly why Exchange matters.',
@@ -320,16 +320,21 @@ export function Symbols() {
       <div className="center reveal">
         <h2>Three symbols, three ideas</h2>
       </div>
-      <ul className="symbols">
-        {SYMBOLS.map(([art, name, idea, text]) => (
+      <ol className="symbols">
+        {SYMBOLS.map(([art, name, idea, text], i) => (
           <li key={name} className="reveal">
-            <img src={asset(`art/${art}.webp`)} alt="" loading="lazy" />
-            <h3>{name}</h3>
-            <p className="idea">{idea}</p>
-            <p>{text}</p>
+            <div className="sym-art">
+              <img src={asset(`art/${art}.webp`)} alt="" loading="lazy" />
+            </div>
+            <div className="sym-copy">
+              <span className="sym-no">{String(i + 1).padStart(2, '0')}</span>
+              <h3>{name}</h3>
+              <p className="idea">{idea}</p>
+              <p>{text}</p>
+            </div>
           </li>
         ))}
-      </ul>
+      </ol>
     </Scene>
   )
 }

@@ -182,7 +182,7 @@ function Venue() {
     <>
       <Head
         tone="lake"
-        eyebrow="ILEAD 2027 · Venue"
+        eyebrow="ILEAD 2027"
         title="Ninh Binh, Vietnam"
         art={
           <>
@@ -490,7 +490,7 @@ function Conference() {
 function Theme() {
   return (
     <>
-      <Head tone="water" eyebrow="ILEAD 2027 · Theme" title="Pave the way">
+      <Head tone="water" eyebrow="ILEAD 2027" title="Pave the way">
         <p className="theme">Enable Real Changemakers</p>
       </Head>
       <Symbols />
@@ -579,9 +579,9 @@ export function About() {
 }
 
 /** Parts whose content is not decided yet: a title and "To be announced". */
-function Tba({ title }: { title: string }) {
+function Tba({ title, eyebrow = 'ILEAD 2027' }: { title: string; eyebrow?: string }) {
   return (
-    <Head tone="water" eyebrow="ILEAD 2027" title={title}>
+    <Head tone="water" eyebrow={eyebrow} title={title}>
       <p>To be announced</p>
     </Head>
   )
@@ -593,15 +593,17 @@ export function Ilead() {
       <Part id="venue">
         <Venue />
       </Part>
-      <Part id="theme">
-        <Tba title="Theme" />
-      </Part>
-      <Part id="events">
-        <Tba title="Events & Agenda" />
-      </Part>
-      <Part id="fees">
-        <FeePolicy />
-      </Part>
+      <div className="ilead-flow">
+        <Part id="theme">
+          <Theme />
+        </Part>
+        <Part id="events">
+          <Tba title="Events & Agenda" />
+        </Part>
+        <Part id="fees">
+          <FeePolicy />
+        </Part>
+      </div>
     </>
   )
 }

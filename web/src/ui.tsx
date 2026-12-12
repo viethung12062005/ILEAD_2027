@@ -201,6 +201,11 @@ export function Header({ route }: { route: string }) {
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
   useEffect(() => setOpen(false), [route])
+  // While the phone menu is open the page behind it must not scroll
+  useEffect(() => {
+    document.documentElement.classList.toggle('menu-open', open)
+    return () => document.documentElement.classList.remove('menu-open')
+  }, [open])
   const here = (key: string) => (route === key ? 'page' : undefined)
   return (
     <header className={`header ${solid || open ? 'is-solid' : ''}`}>
@@ -239,6 +244,7 @@ export function Header({ route }: { route: string }) {
           ),
         )}
       </nav>
+      {open && <button type="button" className="menu-scrim" aria-label="Close menu" tabIndex={-1} onClick={() => setOpen(false)} />}
     </header>
   )
 }
