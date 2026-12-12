@@ -280,7 +280,7 @@ export function Reasons() {
 
 const SYMBOLS = [
   [
-    'ribbon-b',
+    'ribbon-road',
     'The Silk Road',
     'Exchange opens new horizons.',
     'Exchange connects people and perspectives, and helps young people develop International Perspectives and experience Peace and Fulfillment. At ILEAD 2027, you will hear real stories from real exchange participants, experience it and leave able to say clearly why Exchange matters.',

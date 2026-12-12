@@ -1950,7 +1950,6 @@ main:has(#hosting) + .footer::before {
 /* Fee Policy: the head and the body are one continuous water, so no seam where they meet, and a bigger title and intro */
 #fees .scene-water.page-head { background: linear-gradient(#0d2944, #12587c 55%, #12587c); }
 #fees .scene-water:not(.page-head) { background: linear-gradient(#12587c, #1686a3 40%, #12587c 70%, #0d2944); }
-#fees .page-head h1 { font-size: clamp(56px, 9vw, 136px); }
 #fees .page-head p:not(.eyebrow) { font-size: clamp(18px, 1.7vw, 24px); line-height: 1.55; max-width: 34em; }
 
 /* Fee Policy: Plus Jakarta Sans for the information, Lourena stays on the titles */
@@ -2022,3 +2021,79 @@ ol.symbols .sym-copy p:last-child { font-family: 'Plus Jakarta Sans', 'Montserra
 
 /* Fee Policy intro: a calm one-size-down line under the big title */
 #fees .page-head p:not(.eyebrow) { font-size: clamp(15px, 1.2vw, 18px); line-height: 1.6; max-width: 36em; }
+
+/* Theme, What you will take home: same pairing as the symbols above (Lourena for headings at regular weight, Jakarta for the words) */
+.take-title { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(32px, 3.6vw, 48px); line-height: 1.1; color: var(--color-ivory); }
+.take h4 { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(24px, 2.4vw, 32px); line-height: 1.15; color: var(--color-gold); margin: 0 0 12px; }
+.take p, .take + .center p:not(.waymakers) { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-size: clamp(16px, 1.3vw, 18px); line-height: 1.65; }
+.take h4 { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-weight: 700; font-size: clamp(18px, 1.7vw, 22px); line-height: 1.4; color: var(--color-gold); margin: 0 0 10px; }
+#theme .take h4 { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-weight: 700; }
+
+/* ILEAD page, Theme to Fee Policy: one slow blue wash for the whole stretch instead of a new gradient per section, so there are no bright and dark bands. */
+.ilead-flow { background: linear-gradient(#10567a 0, #115c80 6%, #136689 28%, #146f90 52%, #12607f 70%, #0f4d73 90%, #0b2c47 100%); }
+.ilead-flow .scene { background: none !important; }
+
+/* Phone menu: one left edge for every entry, group links indented the same under their title, a solid panel that scrolls when the list is taller than the screen. */
+@media (max-width: 860px) {
+  .header nav {
+    align-items: stretch; gap: 0; padding: 10px 22px max(22px, env(safe-area-inset-bottom));
+    max-height: calc(100svh - 76px); overflow-y: auto; overscroll-behavior: contain;
+    background: #0b2843; border-top: 1px solid rgb(248 232 210 / 0.14);
+    font-size: 17px; text-align: left;
+  }
+  .header nav > a:not(.btn-primary), .header .nav-parent { display: flex; align-items: center; min-height: 48px; padding: 0; background: none; box-shadow: none; text-decoration: none; }
+  .header nav a[aria-current], .header .nav-parent[aria-current] { box-shadow: none; color: var(--color-coral); }
+  .header .nav-group { padding: 0; border-top: 1px solid rgb(248 232 210 / 0.1); }
+  .header nav > a:not(.btn-primary) { border-top: 1px solid rgb(248 232 210 / 0.1); }
+  .header .dropdown { margin: 0 0 8px; padding: 0 0 0 16px; border-left: 2px solid rgb(239 130 148 / 0.5); }
+  .header .dropdown li + li { margin-top: 0; }
+  .header .dropdown a { display: flex; align-items: center; min-height: 44px; padding: 0 0 0 4px; font-size: 16px; opacity: 0.92; }
+  .header .dropdown a:hover, .header .dropdown a:focus-visible { padding-left: 4px; background: none; }
+  .header .btn-primary.nav-register { align-self: stretch; justify-content: center; min-height: 44px; margin: 8px 0 12px; font-size: 14px; }
+}
+
+/* Phone menu, second pass: a compact panel that leaves the page visible underneath, a tap outside closes it, and the page behind does not scroll while it is open. */
+.menu-scrim { display: none; }
+@media (max-width: 860px) {
+  html.menu-open, html.menu-open body { overflow: hidden; overscroll-behavior: none; }
+  .header nav { max-height: min(calc(100svh - 76px), 68svh); border-radius: 0 0 22px 22px; box-shadow: 0 22px 44px rgb(5 18 32 / 0.5); z-index: 2; }
+  .header nav > a:not(.btn-primary), .header .nav-parent { min-height: 42px; }
+  .header .dropdown a { min-height: 40px; }
+  .header .btn-primary.nav-register { min-height: 40px; margin: 6px 0 8px; }
+  .menu-scrim { display: block; position: fixed; inset: 52px 0 0; z-index: 1; padding: 0; border: 0; background: rgb(5 18 32 / 0.5); cursor: default; }
+}
+
+/* Phone menu, third pass: a small card that drops from the Menu button at the right edge instead of a full-width sheet. */
+@media (max-width: 860px) {
+  .header nav {
+    inset: calc(100% + 4px) 12px auto auto; width: min(268px, calc(100vw - 24px));
+    padding: 6px 18px 10px; border: 1px solid rgb(248 232 210 / 0.16); border-radius: 18px;
+    max-height: min(calc(100svh - 90px), 64svh); font-size: 16px;
+  }
+  .header nav > a:not(.btn-primary), .header .nav-parent { min-height: 40px; }
+  .header .dropdown { padding-left: 12px; margin-bottom: 6px; }
+  .header .dropdown a { min-height: 36px; font-size: 15px; }
+  .header .btn-primary.nav-register { min-height: 36px; margin: 8px 0 6px; font-size: 12px; }
+}
+
+/* Phone menu, fourth pass: no dimming at all (the tap-to-close layer is invisible and reaches past the screen edge), and a smaller card. */
+@media (max-width: 860px) {
+  .menu-scrim { background: transparent; inset: 52px 0 -60vh; }
+  .header nav { width: min(216px, calc(100vw - 24px)); padding: 4px 16px 8px; font-size: 14.5px; max-height: min(calc(100svh - 90px), 62svh); }
+  .header nav > a:not(.btn-primary), .header .nav-parent { min-height: 35px; }
+  .header .dropdown { padding-left: 10px; margin-bottom: 4px; }
+  .header .dropdown a { min-height: 32px; font-size: 13.5px; }
+  .header .btn-primary.nav-register { min-height: 32px; margin: 6px 0 4px; font-size: 11px; }
+}
+
+/* Progress bar: wider than the form card on desktop so every label sits on one line. Phones keep the compact numbers rule above. */
+@media (min-width: 861px) {
+  .register .steps { width: min(1180px, calc(100vw - 48px)); gap: 12px; }
+  .register .steps li { white-space: nowrap; flex: 1 1 auto; }
+}
+@media (min-width: 861px) and (max-width: 1100px) {
+  .register .steps { gap: 8px; font-size: 13px; }
+}
+@media (min-width: 861px) {
+  .register .steps { position: relative; left: 50%; transform: translateX(-50%); }
+}
