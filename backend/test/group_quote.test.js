@@ -119,18 +119,21 @@ test("duplicates across orders: a registered member, another group and a duplica
   // the very same group again
   const again = await call("POST", "/api/orders", groupBody({}, { lead, members }));
   assert.equal(again.status, 409);
-  assert.equal(again.json.code, "duplicate_id_number");
+  assert.equal(again.json.code, "duplicate_email");
   // a member of the first group registering alone, by e-mail and by ID number
   const m = members[0];
   const asLead = await call("POST", "/api/orders", { kind: "registration", customer: { name: m.full_name, email: m.email, phone: m.phone },
     registration: { form: "v2", package: "full", consent: true, ack_english: true, ...person({ email: undefined, full_name: undefined, phone: undefined }) } });
-  assert.equal(asLead.status, 200, JSON.stringify(asLead.json)); // the e-mail may be reused: only the ID number is unique
+  assert.equal(asLead.status, 409);
+  assert.equal(asLead.json.code, "duplicate_email");
   const asLeadById = await individual({ package: "full", id_number: m.id_number });
   assert.equal(asLeadById.status, 409);
   assert.equal(asLeadById.json.code, "duplicate_id_number");
   // another group that uses the first group's lead or a member
   const clash = await call("POST", "/api/orders", groupBody({}, { members: [person({ email: lead.email }), person()] }));
-  assert.equal(clash.status, 200, JSON.stringify(clash.json)); // reusing the lead's e-mail for a member is allowed
+  assert.equal(clash.status, 409);
+  assert.equal(clash.json.code, "duplicate_email");
+  assert.ok(clash.json.fields["members.1.email"]);
   const clashId = await call("POST", "/api/orders", groupBody({}, { members: [person(), person({ id_number: members[1].id_number })] }));
   assert.equal(clashId.status, 409);
   assert.equal(clashId.json.code, "duplicate_id_number");
