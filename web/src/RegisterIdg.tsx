@@ -586,7 +586,6 @@ export function RegisterIdg() {
     <Scene tone="lake" art={<RegisterArt />}>
       <div className="register idg">
         <h1>Register</h1>
-        <p className="notice">International delegates: fill in the form in English. You do not pay on this website: the OC team reviews your form and e-mails you a QR code if it passes.</p>
         <ol className="steps idg-steps">
           {STEPS.map((name, i) => (
             <li key={name} data-n={i + 1} className={i <= step ? 'on' : ''} aria-current={i === Math.min(step, PAY) ? 'step' : undefined}>{i + 1}. {name}</li>

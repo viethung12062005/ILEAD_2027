@@ -92,14 +92,14 @@ export function Submitting({ code, creating, files, error, onRetry, onPick }: {
 
 /* What the payment block of GET /api/registration/config looks like for each audience. Only the matching audience ever receives its own block. */
 export type VnPayment = { feeDeadlines: { id: string; name: string; label: string; open?: boolean }[]; lateFineVnd: number; feePolicyUrl?: string }
-export type IntlPayment = { dueDaysAfterEmail: number; lateFineVnd: number; lateFineUsdApprox: number; feeVnd: number; feePolicyUrl?: string }
+export type IntlPayment = { feeDeadlines?: { id: string; name: string; label: string; open?: boolean }[]; dueDaysAfterEmail: number; lateFineVnd: number; lateFineUsdApprox: number; feeVnd: number; feePolicyUrl?: string }
 
 function NextSteps({ idg }: { idg: boolean }) {
   return (
     <ol className="next-steps">
       <li>The OC team reviews your registration form.</li>
       <li className="next-email"><strong>If your form passes, we send you a confirmation e-mail with a ready-made QR code for your exact order.</strong></li>
-      <li>You pay using only the QR code in that e-mail{idg ? '' : ', before the deadline for your fee round'}.</li>
+      <li>You pay using only the QR code in that e-mail{idg ? ', within the days stated in that e-mail' : ', before the deadline for your fee round'}.</li>
       <li>Your place is confirmed after the OC team checks your payment.</li>
     </ol>
   )
@@ -111,20 +111,17 @@ function PolicyLink({ url }: { url?: string }) {
 }
 
 function Terms({ idg, vn, intl }: { idg: boolean; vn?: VnPayment; intl?: IntlPayment }) {
-  if (idg)
-    return (
-      <div className="pay-terms">
-        <p>Pay within {intl?.dueDaysAfterEmail ?? 7} days after you receive the confirmation e-mail. The exact date is written in that e-mail.</p>
-        {intl && intl.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(intl.lateFineVnd)}{intl.lateFineUsdApprox ? ` (about $${intl.lateFineUsdApprox})` : ''}.</p>}
-        <PolicyLink url={intl?.feePolicyUrl} />
-      </div>
-    )
+  /* Same layout for both audiences: the deadline of the round that is open now, then the late fine, then the Fee Policy link. A server that does not mark rounds yet shows them all. */
+  const deadlines = (idg ? intl?.feeDeadlines : vn?.feeDeadlines) ?? []
+  const shown = deadlines.filter((d) => (deadlines.some((x) => x.open !== undefined) ? d.open : true))
   return (
     <div className="pay-terms">
-      {/* A delegate sees only the deadline of the round that is open now. A server that does not mark rounds yet shows them all. */}
-      {vn && vn.feeDeadlines.filter((d) => (vn.feeDeadlines.some((x) => x.open !== undefined) ? d.open : true)).map((d) => <p key={d.id}>{d.name} fee: pay {d.label}.</p>)}
-      {vn && vn.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(vn.lateFineVnd)} per delegate.</p>}
-      <PolicyLink url={vn?.feePolicyUrl} />
+      {shown.map((d) => <p key={d.id}>{d.name} fee: pay {d.label}.</p>)}
+      {idg && <p>Pay within {intl?.dueDaysAfterEmail ?? 7} days after you receive the confirmation e-mail. The exact date is written in that e-mail.</p>}
+      {idg
+        ? intl && intl.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(intl.lateFineVnd)}{intl.lateFineUsdApprox ? ` (about $${intl.lateFineUsdApprox})` : ''} per delegate.</p>
+        : vn && vn.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(vn.lateFineVnd)} per delegate.</p>}
+      <PolicyLink url={idg ? intl?.feePolicyUrl : vn?.feePolicyUrl} />
     </div>
   )
 }

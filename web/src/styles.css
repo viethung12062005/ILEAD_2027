@@ -2118,3 +2118,6 @@ ol.symbols .sym-copy p:last-child { font-family: 'Plus Jakarta Sans', 'Montserra
   .register .steps, .register .steps.idg-steps { position: static; left: auto; transform: none; width: auto; }
   .register h1 { margin-top: -12px; }
 }
+@media (min-width: 861px) {
+  .register h1 { margin-top: -64px; }
+}
