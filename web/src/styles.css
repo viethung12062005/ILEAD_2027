@@ -280,7 +280,7 @@ body::after {
   display: grid;
   place-items: center;
   padding: 96px 0 40px;
-  background: linear-gradient(#123f65, #1a6d8c 38%, #4f9fa8 62%, #b9d3c4 84%, #8fc0bd);
+  background: linear-gradient(#123f65, #14618a 36%, #1686a3 60%, #2893ae 82%, #8fc0bd);
 }
 .rays {
   position: absolute;
@@ -2130,4 +2130,8 @@ ol.symbols .sym-copy p:last-child { font-family: 'Plus Jakarta Sans', 'Montserra
 @media (max-width: 860px) {
   .footer .footer-contact { flex-direction: column; gap: 4px; }
 }
+
+/* Hero tagline: Gentle Hearts, as asked in the design notes (Lourena stays on every other heading) */
+@font-face { font-family: 'Gentle Hearts'; src: url('/fonts/GentleHearts-Regular.ttf') format('truetype'); font-display: swap; }
+.hero .theme { font-family: 'Gentle Hearts', 'Lourena', Georgia, serif; font-weight: 400; letter-spacing: 0.02em; }
 .vn-isles { z-index: 3; }
