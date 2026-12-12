@@ -8,12 +8,24 @@ type Env = {
   BACKEND_ORIGIN?: string
   REGION_SECRET?: string
   ALLOW_REGION_OVERRIDE?: string
+  /* Secret keys that go in the delegate links (?as=<key>). They are not words like vn or idg, so a link cannot be guessed or switched by hand.
+     Rotate by setting a new value; the old link then falls back to the country. */
+  AUDIENCE_VN_KEY?: string
+  AUDIENCE_IDG_KEY?: string
+}
+
+/* Equal strings, compared without stopping at the first difference. An unset key never matches. */
+function same(given: string, key?: string): boolean {
+  if (!key || key.length < 3 || given.length !== key.length) return false
+  let diff = 0
+  for (let i = 0; i < key.length; i++) diff |= given.charCodeAt(i) ^ key.charCodeAt(i)
+  return diff === 0
 }
 type Ctx = { request: Request & { cf?: { country?: string } }; env: Env }
 
 const REGION_HEADERS = ['x-region', 'x-region-ts', 'x-region-sig']
 /* Dropped from the forwarded request: hop-by-hop headers and anything the client could use to spoof identity. */
-const DROP_REQUEST = ['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'x-dev-region', 'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip', ...REGION_HEADERS]
+const DROP_REQUEST = ['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'x-dev-region', 'x-audience', 'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip', ...REGION_HEADERS]
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', Vary: 'Cookie' } })
@@ -30,7 +42,14 @@ export const onRequest = async ({ request, env }: Ctx): Promise<Response> => {
   if (!origin || !secret) return json(503, { ok: false, code: 'unavailable', error: 'The service is not configured.' })
 
   const url = new URL(request.url)
+  /* The audience defaults to the visitor's country. A link made for one audience (/register?as=vn or ?as=idg) overrides it through
+     the X-Audience header the page sends, so an international delegate who is in Vietnam still gets the international form. */
   let region: 'vn' | 'intl' = request.cf?.country === 'VN' ? 'vn' : 'intl'
+  const chosen = request.headers.get('x-audience') || ''
+  if (chosen) {
+    if (same(chosen, env.AUDIENCE_VN_KEY)) region = 'vn'
+    else if (same(chosen, env.AUDIENCE_IDG_KEY)) region = 'intl'
+  }
   /* Local simulation only: honoured when ALLOW_REGION_OVERRIDE=true, which is set in web/.dev.vars and nowhere else. */
   if (env.ALLOW_REGION_OVERRIDE === 'true') {
     const asked = request.headers.get('x-dev-region') || url.searchParams.get('as')
