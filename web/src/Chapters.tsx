@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 // The pages behind the About us and ILEAD 2027 menus. Each page is a full chapter; NextStep links on to the following one.
 import { Cards, Head } from './Pages'
-import { useRegion } from './region'
+import { FeePolicy } from './FeePolicy'
 import { Backdrop, Rail, TAM_CHUC } from './scenery'
 import { CountUp, Days, Waves, StatGrid, STATS, Symbols, TakeHome, type Stat } from './story'
 import { Art, Photo, Scene, asset } from './ui'
@@ -583,18 +583,6 @@ function Tba({ title }: { title: string }) {
   return (
     <Head tone="water" eyebrow="ILEAD 2027" title={title}>
       <p>To be announced</p>
-    </Head>
-  )
-}
-
-/** Fee Policy is not decided yet. It is audience aware: once the server names the visitor's region, only that audience's line shows.
-    Real fees must come from the API (the config answer holds one audience's data), never from this bundle. */
-function FeePolicy() {
-  const r = useRegion()
-  return (
-    <Head tone="water" eyebrow="ILEAD 2027" title="Fee Policy">
-      <p>To be announced</p>
-      {r.status === 'ready' && <p className="fine">{r.region === 'vn' ? 'For delegates in Vietnam.' : 'For international delegates.'}</p>}
     </Head>
   )
 }

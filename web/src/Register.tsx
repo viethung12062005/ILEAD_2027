@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { ApiError, apiJson, apiUpload } from './api'
 import { loadRegionConfig, useRegion } from './region'
 import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
-import { Art, Scene } from './ui'
+import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 import { RegisterIdg } from './RegisterIdg'
 import { expectedIdName, idNameOk } from './fileName'
@@ -834,10 +834,9 @@ function RegisterVn() {
 
   const showNav = step < DONE_STEP && phase === 'form'
   return (
-    <Scene tone="lake" art={<Art name="ribbon-d" className="drift reg-ribbon" style={{ right: '-7%', top: '34%', width: '26vw' }} speed={0.08} />}>
+    <Scene tone="lake" art={<RegisterArt />}>
       <div className="register">
         <h1>Register</h1>
-        <p className="notice">Fill in the form in English. You do not pay on this website: the OC team reviews your form first and e-mails you a QR code if it passes.</p>
         <ol className="steps">
           {STEPS.map((name, i) => (
             <li key={name} data-n={i + 1} className={i <= step ? 'on' : ''} aria-current={i === Math.min(step, PAY_STEP) ? 'step' : undefined}>

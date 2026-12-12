@@ -14,6 +14,20 @@ export function Art({ name, style, speed = 0, flip, className = '' }: ArtProps) 
   )
 }
 
+/** Painted layers for the register pages (VN and IDG): the cloth ribbon on the right, plus the caravan walking along the bottom-left corner so the margin is not bare.
+    The extra layers sit outside the form column and are hidden on narrow screens. */
+export function RegisterArt() {
+  return (
+    <>
+      <Art name="ribbon-d" className="drift reg-ribbon" style={{ right: '-7%', top: '34%', width: '26vw' }} speed={0.08} />
+      <Art name="ribbon-b" className="drift reg-deco" style={{ left: '-6%', top: '30%', width: '22vw' }} speed={0.06} />
+      <Art name="ribbon-c" className="drift reg-deco" style={{ right: '-4%', top: '72%', width: '17vw' }} speed={0.05} />
+      <Art name="cloud-soft" className="drift reg-deco" style={{ left: '1%', top: '12%', width: '16vw', opacity: 0.9 }} speed={0.04} />
+      <Art name="caravan" className="reg-deco" style={{ left: '2%', bottom: '-0.4%', top: 'auto', width: '42vw' }} />
+    </>
+  )
+}
+
 export function Photo({ name, alt, tilt = 0, caption, className = '' }: { name: string; alt: string; tilt?: number; caption?: string; className?: string }) {
   return (
     <figure className={`photo reveal ${className}`} style={{ '--tilt': `${tilt}deg` } as CSSProperties}>

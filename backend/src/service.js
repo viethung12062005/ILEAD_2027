@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { SITE, productById, dealById, packageById } from "./catalog.js";
 import { ts, ms, ORDER_COLS } from "./db.js";
 import { createAdjustments } from "./adjustments.js";
+import { dueAtFor, paidState } from "./paid.js";
 import { buildTransferContent, normalizeContent, contentMatches } from "./transfer.js";
 import {
   createPayosCheckout,
@@ -626,14 +627,41 @@ export function createService({
     });
   }
 
-  /* Computed stage (orders.status keeps its vocabulary): awaiting_payment, proof_submitted, paid (confirmed), submitted_to_host, expired, review. */
+  /* Computed stage (orders.status keeps its vocabulary): in_review (PENDING, the OC has not approved the form yet), awaiting_payment
+     (approved, no proof), proof_submitted, paid (confirmed), submitted_to_host, expired, review. */
   const stageOf = (o) => {
-    if (o.status === "PENDING" && o.payment_method === "bank") return o.has_proof ? "proof_submitted" : "awaiting_payment";
+    if (o.status === "PENDING" && o.payment_method === "bank") return o.has_proof ? "proof_submitted" : (o.reviewed_at != null ? "awaiting_payment" : "in_review");
     if (o.status === "PAID" && o.host_submitted_at) return "submitted_to_host";
     return String(o.status).toLowerCase();
   };
   const orderPkg = (o) => (o.package_id ? packageById(o.package_id) : null);
-  const publicOrder = (o, { includeCheckIn = false, admin = false } = {}) => ({
+  /* Payment deadline and how the order was paid. OC (admin) output only: never part of a public or delegate answer (publicOrder adds
+     it only for ops: true, which the admin routes set; /api/me uses admin: true for its own orders and must not show it). */
+  const dueMsOf = (o) => dueAtFor(o, orderPkg(o), { site: SITE, idgDays: Number(SITE.idg?.bankHoldDays) || 7 });
+  const opsFields = (o) => {
+    const due = dueMsOf(o), { overdue, latePaid } = paidState(o, due, ruleNow());
+    return {
+      dueAt: due == null ? null : new Date(due).toISOString(), overdue, latePaid,
+      paidMethod: o.paid_method || null, paidReference: o.paid_reference || null, paidNote: o.paid_note || null,
+      cancelRequestedAt: isoOrNull(o.cancel_requested_at), cancelRequestReason: o.cancel_request_reason || null, cancelRequestStatus: cancelStatusOf(o),
+      cancelRequestDecidedAt: isoOrNull(o.cancel_request_decided_at), cancelRequestDecidedBy: o.cancel_request_decided_by || null, cancelRequestNote: o.cancel_request_note || null
+    };
+  };
+  const isoOrNull = (v) => (v == null ? null : new Date(Number(v)).toISOString());
+  /* What the delegate sees of the OC review: in_review, approved (reviewed, not paid yet) or paid (PAID, also after the host submission). */
+  const reviewOf = (o) => ({
+    state: o.status === "PAID" ? "paid" : (o.reviewed_at != null ? "approved" : "in_review"),
+    reviewedAt: isoOrNull(o.reviewed_at)
+  });
+  /* Cancellation request as the delegate sees it: only the state and the two moments. The reason, the OC's note and who decided stay
+     internal, and no amount, fee or fine is ever part of it. cancelled = the OC recorded a cancellation case (orders.cancelled_at). */
+  const cancelOf = (o) => ({
+    state: o.cancelled_at != null ? "cancelled" : (o.cancel_requested_at == null ? "none" : (o.cancel_request_decision || "requested")),
+    requestedAt: isoOrNull(o.cancel_requested_at),
+    decidedAt: isoOrNull(o.cancel_request_decided_at)
+  });
+  const cancelStatusOf = (o) => (o.cancel_requested_at == null ? null : (o.cancel_request_decision || "pending"));
+  const publicOrder = (o, { includeCheckIn = false, admin = false, ops = false } = {}) => ({
     code: o.code,
     kind: o.kind,
     name: o.name,
@@ -653,6 +681,10 @@ export function createService({
     status: o.status,
     awaitingConfirmation: o.status === "PENDING" && o.payment_method === "bank",
     stage: stageOf(o),
+    review: reviewOf(o),
+    cancel: cancelOf(o),
+    ...(admin ? { reviewedBy: o.reviewed_by || null } : {}),
+    ...(ops ? opsFields(o) : {}),
     proofSubmitted: Boolean(o.has_proof),
     note: o.note,
     hostSubmittedAt: o.host_submitted_at || null,
@@ -1058,17 +1090,18 @@ export function createService({
     await expireStale();
     if (stage !== "all" && !Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
     const where = stage === "all" ? "TRUE" : ADMIN_STAGES[stage];
-    const rows = (await db.query(`${SELECT_ORDER} WHERE kind='registration' AND ${where} ORDER BY created_at ASC`)).rows;
+    const rows = stageRows((await db.query(`${SELECT_ORDER} WHERE kind='registration' AND ${where} ORDER BY created_at ASC`)).rows, stage);
     const cols = ["order_code", "stage", "created_at", "paid_at", "host_submitted_at", "package", "voucher", "amount_vnd", "name", "email", "phone", "entity", "nation",
       "function", "role", "expected_role", "gender", "tshirt_size", "half", "food_preference", "room_arrangement", "facebook", "consent_at"];
-    const tailCols = ["group_code", "member_no"]; // member_no stays the last column of the plain export
+    const tailCols = ["group_code", "member_no"];
+    const payCols = ["paidMethod", "dueAt", "overdue", "latePaid"]; // appended after every older column, in the plain and the full export
     /* IDG answers. Visa answers and the itinerary (Vietnam time, GMT+7, as entered) are sensitive: only with full=1. */
     const idgCols = ["social_platform", "aiesec_country", "citizenship", "lc_oe_ig", "commission", "join_fully", "join_fully_reason", "arrival_city"];
     const idgFullCols = ["needs_visa", "needs_invitation_letter", "visa_apply_place", "arrive_at", "leave_at"];
     const idgCells = (d) => idgCols.map((k) => (k === "social_platform" && d.social_platform === "Other" && d.social_platform_other ? `Other: ${d.social_platform_other}` : d[k]));
     const idgFullCells = (d) => idgFullCols.map((k) => d[k]);
     const fullCols = ["date_of_birth", "id_number", "emergency_contact", "medical"];
-    const out = [(full ? [...cols, ...idgCols, ...tailCols, ...fullCols, ...idgFullCols] : [...cols, ...idgCols, ...tailCols]).join(",")];
+    const out = [(full ? [...cols, ...idgCols, ...tailCols, ...fullCols, ...idgFullCols, ...payCols] : [...cols, ...idgCols, ...tailCols, ...payCols]).join(",")];
     const iso = (v) => (v == null || v === "" ? "" : new Date(Number(v)).toISOString());
     const genderOf = (d) => (d.gender === "Other" && d.gender_other ? `Other: ${d.gender_other}` : d.gender);
     for (const o of rows) {
@@ -1078,6 +1111,8 @@ export function createService({
         d.entity, d.nation, d.function || d.role, d.function ? d.role : "", d.expected_role, genderOf(d), d.tshirt_size, o.half_choice, d.food_preference, d.room_arrangement,
         d.social_link, d.consent_at, ...idgCells(d), d.group_code, grp ? 1 : ""];
       if (full) cells.push(d.date_of_birth, d.id_number, d.emergency_contact, d.medical, ...idgFullCells(d));
+      const pf = opsFields(o);
+      cells.push(pf.paidMethod, pf.dueAt, pf.overdue, pf.latePaid);
       out.push(cells.map((x) => csvCell(x instanceof Date ? x.toISOString() : x)).join(","));
       /* A group is one order and one amount: the other members follow as extra rows, with no amount of their own. */
       if (grp) d.members.forEach((m, i) => {
@@ -1085,6 +1120,7 @@ export function createService({
           m.entity, m.nation, m.function || m.role, m.function ? m.role : "", m.expected_role, genderOf(m), m.tshirt_size, "", m.food_preference, m.room_arrangement,
           m.social_link, d.consent_at, ...idgCells({}), d.group_code, i + 2];
         if (full) mc.push(m.date_of_birth, m.id_number, m.emergency_contact, m.medical, ...idgFullCells({}));
+        mc.push("", "", "", ""); // the payment columns belong to the order row only
         out.push(mc.map(csvCell).join(","));
       });
     }
@@ -1132,6 +1168,8 @@ export function createService({
       status: o.status,
       awaitingConfirmation: o.status === "PENDING" && o.payment_method === "bank",
       stage: stageOf(o),
+      review: reviewOf(o),
+      cancel: cancelOf(o),
       proofSubmitted: Boolean(o.has_proof),
       amount: toMajor(o.amount, orderPkg(o)),
       amountMinor: o.amount,
@@ -1142,6 +1180,44 @@ export function createService({
       paidAt: o.paid_at,
       expiresAt: o.expires_at
     };
+  }
+
+  /* Device order list (no login): every { code, token } pair is checked like the poll route does (sha256 of the token against the stored
+     hash, constant time). A pair that does not match is dropped without a trace, so the answer never says which codes exist. Only the
+     registration orders of the caller's audience come back, and only what the delegate typed in: no ID photos, phone, amounts, bank,
+     voucher or admin fields. */
+  const LOOKUP_MAX = 20;
+  async function lookupOrders(pairs, audience) {
+    if (!Array.isArray(pairs)) throw bad("\"orders\" must be a list.");
+    if (pairs.length > LOOKUP_MAX) throw new HttpError(400, `At most ${LOOKUP_MAX} orders per request.`, "too_many_orders");
+    await expireStale();
+    const dummy = Buffer.alloc(32);
+    const out = [];
+    const seen = new Set();
+    for (const p of pairs) {
+      const code = typeof p?.code === "string" ? p.code.trim().toUpperCase() : "";
+      const tok = typeof p?.token === "string" ? p.token : "";
+      if (!/^[A-Z0-9]{1,40}$/.test(code) || !/^[0-9a-f]{64}$/i.test(tok) || seen.has(code)) continue;
+      const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [code]);
+      const want = o?.poll_token_hash && /^[0-9a-f]{64}$/i.test(o.poll_token_hash) ? Buffer.from(o.poll_token_hash, "hex") : dummy;
+      const got = Buffer.from(sha(tok), "hex");
+      const match = want.length === got.length && crypto.timingSafeEqual(want, got) && want !== dummy;
+      if (!o || !match || o.kind !== "registration") continue;
+      const pkg = orderPkg(o);
+      if (audience && pkg && pkgAudience(pkg) !== audience) continue;
+      seen.add(code);
+      const d = (await registrationData(o.code)) || {};
+      const clean = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+      let names = [d.full_name, ...(Array.isArray(d.members) ? d.members.map((m) => m?.full_name) : [])].map(clean).filter(Boolean);
+      if (names.length === 1 && Array.isArray(d.group_members) && d.group_members.length) names = d.group_members.map(clean).filter(Boolean);
+      if (!names.length) names = [clean(o.name)].filter(Boolean);
+      names = names.slice(0, 3);
+      out.push({
+        code: o.code, state: stageOf(o), createdAt: isoOrNull(o.created_at), reviewedAt: isoOrNull(o.reviewed_at),
+        cancel: cancelOf(o), packageName: pkg?.name || null, people: names.length, names, email: o.email
+      });
+    }
+    return out;
   }
 
   /* ---------- payment webhook ---------- */
@@ -1300,7 +1376,7 @@ export function createService({
         const mergedNote = note || o.note || null;
         if (autoPaid) {
           if (o.kind === "registration" && !checkinToken) checkinToken = crypto.randomBytes(12).toString("hex");
-          await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, note=$2, checkin_token=$3 WHERE code=$4`, [now(), mergedNote, checkinToken, o.code]);
+          await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, note=$2, checkin_token=$3, paid_method=$5 WHERE code=$4`, [now(), mergedNote, checkinToken, o.code, provider === "pay2s" ? "pay2s" : null]);
         } else if (result === "LATE" || result === "DUPLICATE_PAYMENT" || result === "REVIEW_PENDING") {
           await q.query("UPDATE orders SET note=$1 WHERE code=$2", [mergedNote, o.code]);
         } else {
@@ -1397,17 +1473,26 @@ export function createService({
   /* ---------- manual confirmation (bank transfer, domestic and IDG) ---------- */
   const PROOF = "EXISTS (SELECT 1 FROM order_files f WHERE f.order_code = orders.code AND f.kind='payment_proof')";
   const ADMIN_STAGES = {
-    awaiting_payment: `status='PENDING' AND NOT ${PROOF}`,
+    in_review: `status='PENDING' AND NOT ${PROOF} AND reviewed_at IS NULL`,
+    awaiting_payment: `status='PENDING' AND NOT ${PROOF} AND reviewed_at IS NOT NULL`,
     proof_submitted: `status='PENDING' AND ${PROOF}`,
     paid: "status='PAID' AND host_submitted_at IS NULL",
     submitted_to_host: "status='PAID' AND host_submitted_at IS NOT NULL",
     expired: "status='EXPIRED'",
+    /* PENDING, approved and past its due moment. The due moment depends on the round (VN) or the approval time (IDG), so SQL only
+       pre-selects approved unpaid orders and STAGE_FILTER finishes the job. */
+    overdue: "status='PENDING' AND reviewed_at IS NOT NULL",
+    /* Pending cancellation requests, any stage, oldest request first (see ADMIN_ORDER). */
+    cancel_requested: "cancel_requested_at IS NOT NULL AND cancel_request_decision IS NULL",
     awaiting_confirmation: "status='PENDING'" // legacy filter: every unpaid bank order
   };
+  const STAGE_FILTER = { overdue: (o) => opsFields(o).overdue };
+  const ADMIN_ORDER = { cancel_requested: "cancel_requested_at ASC, created_at ASC" };
+  const stageRows = (rows, stage) => (STAGE_FILTER[stage] ? rows.filter(STAGE_FILTER[stage]) : rows);
   async function listAdminOrders(stage = "proof_submitted") {
     await expireStale();
     if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
-    const rows = (await db.query(`${SELECT_ORDER} WHERE ${ADMIN_STAGES[stage]} AND payment_method='bank' ORDER BY created_at ASC`)).rows;
+    const rows = stageRows((await db.query(`${SELECT_ORDER} WHERE ${ADMIN_STAGES[stage]} AND payment_method='bank' ORDER BY ${ADMIN_ORDER[stage] || "created_at ASC"}`)).rows, stage);
     const counts = await adjustments.adjustmentCounts(rows.map((o) => o.code));
     return Promise.all(rows.map(async (o) => {
       const reg = o.kind === "registration" ? await one(db, "SELECT data_json FROM registrations WHERE order_code=$1", [o.code]) : null;
@@ -1416,23 +1501,39 @@ export function createService({
         code: o.code, status: stageOf(o), stage: stageOf(o), proofSubmitted: Boolean(o.has_proof), name: o.name, email: o.email, nation: data.nation || "",
         packageId: o.package_id || null, voucherCode: o.voucher_code || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
+        reviewedAt: isoOrNull(o.reviewed_at), reviewedBy: o.reviewed_by || null,
         hostSubmittedAt: o.host_submitted_at || null, cancelledAt: o.cancelled_at || null,
-        adjustments: counts.get(o.code) || { total: 0, active: 0, cancellations: 0 }, confirmedBy: o.confirmed_by || null, note: o.note
+        adjustments: counts.get(o.code) || { total: 0, active: 0, cancellations: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
+        ...opsFields(o)
       };
     }));
   }
 
-  async function confirmManual(code, by) {
-    if (by !== undefined && by !== null && (typeof by !== "string" || by.trim().length > 80)) throw bad("\"by\" must be text of at most 80 characters.");
-    const confirmedBy = by ? by.trim() || null : null;
+  /* body: { by (80), reference (120), note (500), override }. Unknown fields are refused. A plain string is read as "by" (older callers). */
+  const CONFIRM_FIELDS = ["by", "reference", "note", "override"];
+  const optText = (v, name, max) => {
+    if (v === undefined || v === null) return null;
+    if (typeof v !== "string" || v.trim().length > max) throw bad(`"${name}" must be text of at most ${max} characters.`);
+    return v.trim() || null;
+  };
+  async function confirmManual(code, body) {
+    const b = typeof body === "string" ? { by: body } : (body ?? {});
+    if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(b)) if (!CONFIRM_FIELDS.includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    const confirmedBy = optText(b.by, "by", 80), reference = optText(b.reference, "reference", 120), payNote = optText(b.note, "note", 500);
+    if (b.override !== undefined && typeof b.override !== "boolean") throw bad("\"override\" must be true or false.");
     await expireStale();
     const result = await tx(async (q) => {
       const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
       if (!o || o.payment_method !== "bank") throw new HttpError(404, "Order not found.", "not_found");
       if (o.status === "PAID") throw new HttpError(409, "This order is already paid.", "already_paid");
       if (o.status !== "PENDING") throw new HttpError(409, "This order is no longer pending (expired or under review).", "not_pending");
+      if (o.kind === "registration" && o.reviewed_at == null && b.override !== true) {
+        throw new HttpError(409, "This order was never approved. Approve it first, or send override: true.", "not_approved");
+      }
       const token = o.kind === "registration" ? crypto.randomBytes(16).toString("hex") : null;
-      await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, checkin_token=$2, note=$3, confirmed_by=$5 WHERE code=$4`, [now(), token, "Confirmed manually by an administrator.", o.code, confirmedBy]);
+      await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, checkin_token=$2, note=$3, confirmed_by=$5, paid_method='manual', paid_reference=$6, paid_note=$7 WHERE code=$4`,
+        [now(), token, "Confirmed manually by an administrator.", o.code, confirmedBy, reference, payNote]);
       return { o, token };
     });
     const { o, token } = result;
@@ -1446,7 +1547,44 @@ export function createService({
     } catch (mailErr) {
       console.error("[mail_error]", mailErr?.message || mailErr);
     }
-    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]), { admin: true });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]), { admin: true, ops: true });
+  }
+
+  /* OC review: approving a registration form moves it from in_review to awaiting_payment. No e-mail yet (mail is off for this launch).
+     TODO(mail): the approval e-mail with the QR for the exact order goes here once mail is switched on. */
+  const reviewerName = (by) => {
+    if (by !== undefined && by !== null && (typeof by !== "string" || by.trim().length > 80)) throw bad("\"by\" must be text of at most 80 characters.");
+    return by ? by.trim() || null : null;
+  };
+  async function approveOrder(code, by) {
+    const reviewedBy = reviewerName(by);
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    await tx(async (q) => {
+      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [c]);
+      if (!o) throw new HttpError(404, "Order not found.", "not_found");
+      if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be reviewed.", "not_registration");
+      if (o.status === "PAID") throw new HttpError(409, "This order is already paid.", "already_paid");
+      if (o.status !== "PENDING") throw new HttpError(409, "This order is no longer pending (expired or under review).", "not_pending");
+      if (o.reviewed_at != null) throw new HttpError(409, "This order is already approved.", "already_reviewed");
+      await q.query(`UPDATE orders SET reviewed_at=${ts(1)}, reviewed_by=$3 WHERE code=$2`, [now(), o.code, reviewedBy]);
+    });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
+  }
+  /* Undo a mistaken approval while nothing depends on it: still PENDING and no payment proof yet. */
+  async function unapproveOrder(code) {
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    await tx(async (q) => {
+      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [c]);
+      if (!o) throw new HttpError(404, "Order not found.", "not_found");
+      if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be reviewed.", "not_registration");
+      if (o.status !== "PENDING") throw new HttpError(409, "Only a pending order can be taken back to review.", "not_pending");
+      if (o.has_proof) throw new HttpError(409, "A payment proof is already uploaded.", "has_proof");
+      if (o.reviewed_at == null) throw new HttpError(409, "This order is not approved.", "not_reviewed");
+      await q.query("UPDATE orders SET reviewed_at=NULL, reviewed_by=NULL WHERE code=$1", [o.code]);
+    });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
   }
 
   /* After confirming, the OC registers the delegate on the AIESEC host platform and marks it here. Set once. */
@@ -1458,7 +1596,102 @@ export function createService({
       if (o.host_submitted_at) throw new HttpError(409, "This order is already marked as submitted to the host.", "already_host_submitted");
       await q.query(`UPDATE orders SET host_submitted_at=${ts(1)} WHERE code=$2`, [now(), o.code]);
     });
-    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code).toUpperCase()]), { admin: true });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code).toUpperCase()]), { admin: true, ops: true });
+  }
+
+  /* ---------- cancellation request (the delegate asks, the OC decides) ----------
+     Nothing here cancels an order or touches money: an approval is only recorded. The OC then records the cancellation case through
+     the adjustments endpoint, which is what sets orders.cancelled_at, the fee and any refund. */
+  async function requestCancel(code, pollToken, body, audience) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(body)) if (k !== "reason") throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (!reason || reason.length > 500) throw bad("\"reason\" must be text of 1 to 500 characters.");
+    const o0 = await orderByPollToken(code, pollToken);
+    const pkg = orderPkg(o0);
+    if (audience && pkg && pkgAudience(pkg) !== audience) throw new HttpError(403, "region_mismatch", "region_mismatch");
+    const requestedAt = now();
+    await tx(async (q) => {
+      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [o0.code]);
+      if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be cancelled.", "not_registration");
+      if (o.cancelled_at != null) throw new HttpError(409, "This registration is already cancelled.", "already_cancelled");
+      if (o.cancel_requested_at != null && !o.cancel_request_decision) throw new HttpError(409, "A cancellation request is already waiting for the OC.", "already_requested");
+      /* A declined request may be sent again: the new one replaces the old decision. */
+      await q.query(
+        `UPDATE orders SET cancel_requested_at=${ts(1)}, cancel_request_reason=$3, cancel_request_decided_at=NULL, cancel_request_decision=NULL,
+           cancel_request_decided_by=NULL, cancel_request_note=NULL WHERE code=$2`,
+        [requestedAt, o.code, reason]
+      );
+    });
+    try { mailer.notifyOc?.("cancel_requested", { code: o0.code }); } catch (e) { console.error("[notify_error]", e?.message || "failed"); }
+    return { cancelRequestedAt: new Date(requestedAt).toISOString() };
+  }
+
+  const DECISIONS = ["approved", "declined"];
+  async function decideCancel(code, body, actor) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(body)) if (!["decision", "by", "note"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    if (!DECISIONS.includes(body.decision)) throw bad("\"decision\" must be approved or declined.");
+    const by = optText(body.by, "by", 80) || actor || null, note = optText(body.note, "note", 500);
+    const c = String(code || "").toUpperCase();
+    await tx(async (q) => {
+      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [c]);
+      if (!o) throw new HttpError(404, "Order not found.", "not_found");
+      if (o.cancel_requested_at == null) throw new HttpError(409, "There is no cancellation request for this order.", "no_request");
+      if (o.cancel_request_decision) throw new HttpError(409, "This request was already decided.", "already_decided");
+      await q.query(
+        `UPDATE orders SET cancel_request_decision=$3, cancel_request_decided_at=${ts(1)}, cancel_request_decided_by=$4, cancel_request_note=$5 WHERE code=$2`,
+        [now(), o.code, body.decision, by, note]
+      );
+    });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
+  }
+
+  /* Badge numbers for the admin page: counts only, no names or codes. Same population as the stage lists (bank orders). */
+  async function adminCounts() {
+    await expireStale();
+    const rows = (await db.query(`${SELECT_ORDER} WHERE payment_method='bank'`)).rows;
+    const out = { inReview: 0, awaitingPayment: 0, proofSubmitted: 0, overdue: 0, cancelRequested: 0 };
+    for (const o of rows) {
+      const st = stageOf(o);
+      if (st === "in_review") out.inReview += 1;
+      if (st === "awaiting_payment") out.awaitingPayment += 1;
+      if (st === "proof_submitted") out.proofSubmitted += 1;
+      if (o.status === "PENDING" && o.reviewed_at != null && opsFields(o).overdue) out.overdue += 1;
+      if (o.cancel_requested_at != null && !o.cancel_request_decision) out.cancelRequested += 1;
+    }
+    return out;
+  }
+
+  /* Counts and VND sums for the OC finance view. No names, e-mails or order codes. */
+  async function financeSummary() {
+    await expireStale();
+    const rows = (await db.query(`${SELECT_ORDER}`)).rows;
+    const byStage = {}, paid = { pay2s: 0, manual: 0, unknown: 0 };
+    let overdue = 0, latePaid = 0, cancelled = 0;
+    const cancelRequests = { pending: 0, approved: 0, declined: 0 };
+    for (const o of rows) {
+      if (o.cancel_requested_at != null) cancelRequests[cancelStatusOf(o)] += 1;
+      const st = stageOf(o);
+      byStage[st] = (byStage[st] || 0) + 1;
+      if (o.status === "PAID") paid[o.paid_method || "unknown"] += 1;
+      const f = opsFields(o);
+      if (f.overdue) overdue += 1;
+      if (f.latePaid) latePaid += 1;
+      if (o.cancelled_at != null) cancelled += 1;
+    }
+    const adj = (await db.query("SELECT kind, status, count(*)::int AS n, coalesce(sum(amount), 0)::text AS vnd FROM order_adjustments GROUP BY kind, status")).rows;
+    const byKind = {};
+    let collectedVnd = 0, refundedVnd = 0;
+    for (const r of adj) {
+      (byKind[r.kind] ||= {})[r.status] = r.n;
+      if (r.kind === "late_fine" && r.status === "collected") collectedVnd += Number(r.vnd);
+      if (r.status === "refunded") refundedVnd += Number(r.vnd);
+    }
+    return {
+      orders: { total: rows.length, byStage, paid: { pay2s: paid.pay2s, manual: paid.manual, unknown: paid.unknown }, overdue, latePaid, cancelled, cancelRequests },
+      adjustments: { byKind, lateFinesCollectedVnd: collectedVnd, refundedVnd }
+    };
   }
 
   async function slots() {
@@ -1468,5 +1701,5 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, confirmManual, markHostSubmitted, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, quote };
+  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, markHostSubmitted, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, quote };
 }
