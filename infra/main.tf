@@ -177,7 +177,6 @@ resource "google_cloud_run_v2_service" "backend" {
           ALLOWED_ORIGINS = join(",", local.origins)
           MAIL_FROM       = var.mail_from
           MAIL_DISABLED   = tostring(var.mail_disabled)
-          IDG_BANK_NAME   = var.idg_bank_name
           R2_ACCOUNT_ID   = var.cloudflare_account_id
           R2_BUCKET       = var.r2_bucket_name
         }
