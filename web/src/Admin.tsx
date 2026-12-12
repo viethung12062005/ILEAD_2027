@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { API_ORIGIN } from './api'
 
-/* Internal admin page for OC F&L / OC Delegation. Reached only by #/admin, not linked anywhere.
+/* Internal admin page for OC F&L / OC Delegation. Reached only by /admin, not linked anywhere.
    The admin token lives in memory and sessionStorage only. It is never put in a URL, a log or an error message. */
 
 const TOKEN_KEY = 'ilead_admin_token'

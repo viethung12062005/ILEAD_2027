@@ -48,19 +48,19 @@ test("auth: 404 without ADMIN_TOKEN, 401 with a wrong one, no-store on answers",
 });
 
 test("seed inserts missing codes and never overwrites an admin edit or the used count", async () => {
-  const p = await call("PATCH", "/api/admin/vouchers/DISC25", { quota: 9, label: "Edited", active: false, by: "tester" });
+  const p = await call("PATCH", "/api/admin/vouchers/IDGTIER1", { quota: 9, label: "Edited", active: false, by: "tester" });
   assert.equal(p.status, 200);
-  await db.query("UPDATE vouchers SET used = 2 WHERE code='DISC25'");
+  await db.query("UPDATE vouchers SET used = 2 WHERE code='IDGTIER1'");
   SITE.vouchers.push({ code: "SEED-NEW", label: "Seeded", type: "unlock", appliesTo: ["full"], delegateTypes: ["vn"], regions: null, quota: 5, validFrom: "2026-12-12", validUntil: "2026-12-31" });
   try {
     await seed(db); await seed(db);
   } finally { SITE.vouchers.pop(); }
   const list = (await call("GET", "/api/admin/vouchers")).json.vouchers;
-  const d = list.find((v) => v.code === "DISC25");
+  const d = list.find((v) => v.code === "IDGTIER1");
   assert.equal(d.quota, 9); assert.equal(d.label, "Edited"); assert.equal(d.active, false); assert.equal(d.used, 2); assert.equal(d.updatedBy, "tester");
   assert.equal(list.find((v) => v.code === "SEED-NEW").quota, 5);
-  await call("PATCH", "/api/admin/vouchers/DISC25", { active: true, quota: 3 });
-  await db.query("UPDATE vouchers SET used = 0 WHERE code='DISC25'");
+  await call("PATCH", "/api/admin/vouchers/IDGTIER1", { active: true, quota: 3 });
+  await db.query("UPDATE vouchers SET used = 0 WHERE code='IDGTIER1'");
 });
 
 test("list shape, create (201), duplicate 409, patch, unknown 404", async () => {
@@ -81,7 +81,7 @@ test("percent voucher on a Vietnam package prices full and half delegate and gro
   const v = (b) => call("POST", "/api/vouchers/validate", b, {});
   await call("PATCH", "/api/admin/vouchers/T-DISC", { entities: null });
   const full = await v({ code: "T-DISC", package: "full" });
-  assert.equal(full.json.valid, true); assert.equal(full.json.basePrice, 2699000); assert.equal(full.json.price, Math.round(2699000 * 0.8));
+  assert.equal(full.json.valid, true); assert.equal(full.json.basePrice, 3100000); assert.equal(full.json.price, Math.round(3100000 * 0.8));
   assert.equal((await v({ code: "T-DISC", package: "half" })).json.reason, "voucher_not_applicable");
   await call("PATCH", "/api/admin/vouchers/T-DISC", { appliesTo: ["full", "half", "group3"], type: "price", price: { north: 2000000, south: 1900000 } });
   const south = await v({ code: "T-DISC", package: "full", region: "south" });
@@ -92,7 +92,7 @@ test("percent voucher on a Vietnam package prices full and half delegate and gro
   assert.equal(g.status, 200); assert.equal(g.json.order.amount, 2000000);
   await call("PATCH", "/api/admin/vouchers/T-DISC", { type: "percent", percent: 10, price: null, quota: null });
   const half = await reg("half", "T-DISC", { half: "half1" });
-  assert.equal(half.status, 200); assert.equal(half.json.order.amount, Math.round(1499000 * 0.9));
+  assert.equal(half.status, 200); assert.equal(half.json.order.amount, Math.round(1700000 * 0.9));
 });
 
 test("quota_below_used and exhausted vouchers", async () => {
@@ -156,7 +156,7 @@ test("early bird, per-LC OCIP, VN discount and IDG discount can all be created; 
   ];
   assert.equal((await call("POST", "/api/admin/vouchers/bulk", { vouchers: mkAll })).json.created, 4);
   const val = await call("POST", "/api/vouchers/validate", { code: "IDG-30", package: "idg" }, {});
-  assert.equal(val.json.valid, true); assert.equal(val.json.price, Math.round(6095000 * 0.7));
+  assert.equal(val.json.valid, true); assert.equal(val.json.price, Math.round(7000000 * 0.7));
   const wrongEntity = await call("POST", "/api/vouchers/validate", { code: "VN-15", package: "full", entity: "NEU" }, {});
   assert.equal(wrongEntity.json.reason, "voucher_wrong_entity");
   assert.equal((await call("POST", "/api/vouchers/validate", { code: "VN-15", package: "full", entity: "Hanoi" }, {})).json.valid, true);
@@ -181,7 +181,7 @@ test("voucher-options lists packages, entities and types", async () => {
   assert.equal(r.status, 200); assert.equal(r.cache, "no-store");
   assert.deepEqual(r.json.types, ["unlock", "percent", "price", "amount"]);
   const by = Object.fromEntries(r.json.packages.map((p) => [p.id, p]));
-  assert.deepEqual(by.early, { id: "early", name: "Early Bird", delegateType: "vn", needsVoucher: true });
+  assert.deepEqual(by.early, { id: "early", name: "Early Bird", delegateType: "vn", needsVoucher: false });
   assert.equal(by.idg.delegateType, "idg"); assert.equal(by.full.needsVoucher, false); assert.ok(by.group3 && by.night);
   assert.ok(r.json.entities.includes("Hanoi") && r.json.entities.includes("International entity"));
 });

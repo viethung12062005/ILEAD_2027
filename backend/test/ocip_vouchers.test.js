@@ -4,7 +4,7 @@ import { createApp } from "../src/server.js";
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { seed } from "../src/db.js";
-import { openDbForTest, closeTestDbs } from "./helpers.js";
+import { openDbForTest, closeTestDbs, armPayment } from "./helpers.js";
 
 /* Per-LC OCIP slots are plain vouchers with an `entities` list and their own quota. These fixtures are test data only. */
 const clockStart = Date.parse(SITE.promo.startsAt) + 3600000;
@@ -83,15 +83,16 @@ test("a cancelled order and an expired order give the LC slot back; a paid one k
   assert.equal(c.status, 200); assert.equal(await used("OCIP-TAB"), before);
   const b = await order("OCIP-TAB", LC_B);
   assert.equal(b.status, 200); assert.equal(await used("OCIP-TAB"), before + 1);
-  clock += 31 * 60000;
+  clock += (Number(SITE.reviewHoldDays) + 1) * 86400000; // a registration waits for the OC review this long
   try {
     assert.equal((await api("POST", "/api/orders", { kind: "registration", customer: { name: "T", email: "tick-ocip@example.org" }, registration: { package: "night" } })).status, 200);
     assert.equal(await used("OCIP-TAB"), 0); // every unpaid hold, including earlier tests', expired
   } finally { clock = clockStart; }
   const p = await order("OCIP-TAB", LC_A);
+  await armPayment(app.db, p.json.order.code, { provider: "mock" }); // stands in for the OC approval e-mail with the QR
   await api("POST", "/api/payments/webhook/mock", { txnId: "OC-1", amount: p.json.order.chargeAmount, currency: "vnd", content: p.json.order.code },
     { "x-signature": app.svc.sign(JSON.stringify({ txnId: "OC-1", amount: p.json.order.chargeAmount, currency: "vnd", content: p.json.order.code })) });
-  clock += 31 * 60000;
+  clock += (Number(SITE.reviewHoldDays) + 1) * 86400000; // a registration waits for the OC review this long
   try {
     await api("POST", "/api/orders", { kind: "registration", customer: { name: "T", email: "tick-ocip2@example.org" }, registration: { package: "night" } });
     assert.equal(await used("OCIP-TAB"), 1);

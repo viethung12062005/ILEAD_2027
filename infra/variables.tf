@@ -50,6 +50,12 @@ variable "mail_from" {
   default = ""
 }
 
+variable "mail_disabled" {
+  type        = bool
+  default     = false
+  description = "true = the backend sends no e-mail at all (MAIL_DISABLED); RESEND_API_KEY and MAIL_FROM are then not required."
+}
+
 variable "idg_bank_name" {
   type    = string
   default = "Techcombank"
@@ -75,7 +81,7 @@ variable "secrets" {
     Secret values stored in Secret Manager and mounted as environment variables. Empty values are skipped.
     Needed: DATABASE_URL, BANK_ACCOUNT_NO, BANK_ACCOUNT_NAME, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, RESEND_API_KEY.
     Optional: IDG_BANK_ACCOUNT_NO, IDG_BANK_BENEFICIARY, IDG_BANK_REFERENCE.
-    ADMIN_TOKEN and WEBHOOK_SECRET are generated when you do not set them.
+    ADMIN_TOKEN, WEBHOOK_SECRET and REGION_SECRET are generated when you do not set them (read REGION_SECRET with `terraform output -raw region_secret` and set the same value as the Pages secret).
   EOT
 }
 

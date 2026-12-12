@@ -14,3 +14,6 @@ tools/bank-reader/.venv/
 
 # wrangler local state
 .wrangler/
+
+# private pricing config (real fees and fee policy)
+backend/private-config.json

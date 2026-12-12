@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, apiJson, apiUpload } from './api'
-import { Payment, SESSION_KEY, Submitting, sniffType, uploadMessage, type OrderInfo, type PaymentInfo, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
+import { loadRegionConfig } from './region'
+import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
 import { Scene } from './ui'
 
 /* International delegate (IDG) registration. It mirrors the IDG Google Form page by page:
-   Welcome, Notice, I Personal information, II Moving sensing, III Registration, IV Organizing preference, V Closing, then Review and Pay.
+   Welcome, Notice, I Personal information, II Moving sensing, III Registration, IV Organizing preference, V Closing, then Review, Payment (information only) and Registration received.
+   The page never shows a QR, a bank account or a payment proof upload: the OC reviews the form and e-mails a QR code for the exact order.
    Options, dates, location and links come from GET /api/registration/config (idgForm). The price is the server's (POST /api/quote). */
 
 type IdgCfg = {
@@ -17,7 +19,7 @@ type Pkg = { id: string; name: string; price: number; currency: string; note: st
 type Config = {
   idgForm: IdgCfg
   packages: Pkg[]
-  hold: { idgDays: number }
+  payment?: IntlPayment
   uploads: { idg: { kinds: string[]; maxBytes: number } }
   registrationOpen: boolean
 }
@@ -26,10 +28,11 @@ type Voucher = { state: 'idle' | 'checking' | 'ok' | 'bad'; code: string; messag
 type Quote = { state: 'idle' | 'loading' | 'ok' | 'error'; message: string; amount?: number; base?: number; discount?: number; voucher?: string }
 type Picked = { file: File; type: string }
 
-const STEPS = ['Welcome', 'Notice', 'Personal', 'Moving', 'Registration', 'Organizing', 'Closing', 'Review', 'Pay']
+const STEPS = ['Welcome', 'Notice', 'Personal', 'Moving', 'Registration', 'Organizing', 'Closing', 'Review', 'Payment']
 const TITLES = ['Welcome', 'Registration form notice', 'I. Personal information', 'II. Moving sensing', 'III. Registration', 'IV. Organizing preference', 'V. Closing', 'Review your registration', 'Payment']
 const REVIEW = 7
 const PAY = 8
+const DONE = 9
 const DRAFT_KEY = 'ilead27.idg.draft'
 /* Kept on this device while typing. Dates of birth, phone, medical notes, emergency contact and files are never kept. */
 const DRAFT_FIELDS = ['first_name', 'surname', 'gender', 'social_platform', 'social_platform_other', 'social_link', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size', 'join_fully', 'join_fully_reason', 'transport_support', 'why_attend', 'contribution', 'agenda_expectation', 'needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'night_expectation', 'night_suggestion', 'message']
@@ -66,8 +69,7 @@ const FILE_KINDS: { kind: string; label: string; hint: string }[] = [
 const ERR_BY_CODE: Record<string, string> = {
   duplicate_email: 'This email is already registered. Use another email or contact the OC team.',
   closed: 'Registration is closed right now.',
-  round_closed: 'Registration is not open in the current round.',
-  voucher_required: 'This package needs a valid voucher code.',
+  round_closed: 'Registration is not open at the moment.',
   voucher_single: 'Only one voucher can be used per order.',
   voucher_exhausted: 'This voucher has no slots left. Remove it to pay the regular price.',
   voucher_expired: 'This voucher has expired.',
@@ -107,7 +109,7 @@ function loadSession(): Session | null {
     const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null')
     if (!s || typeof s.code !== 'string' || typeof s.pollToken !== 'string' || !s.idg) return null
     const plan: PlanItem[] | undefined = Array.isArray(s.plan) ? s.plan.filter((x: PlanItem) => x && typeof x.kind === 'string') : undefined
-    return { code: s.code, pollToken: s.pollToken, plan, idg: true, people: 1, finished: !!s.finished }
+    return { code: s.code, pollToken: s.pollToken, plan, idg: true, people: 1, amount: typeof s.amount === 'number' ? s.amount : undefined, packageName: typeof s.packageName === 'string' ? s.packageName : undefined }
   } catch {
     return null
   }
@@ -120,7 +122,7 @@ const saveSession = (s: Session) => {
   }
 }
 
-export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
+export function RegisterIdg() {
   const [cfg, setCfg] = useState<Config | null>(null)
   const [cfgErr, setCfgErr] = useState(false)
   const [session, setSession] = useState<Session | null>(loadSession)
@@ -135,10 +137,8 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
   const [voucherInput, setVoucherInput] = useState('')
   const [quote, setQuote] = useState<Quote>({ state: 'idle', message: '' })
   const [phase, setPhase] = useState<'form' | 'submitting'>(() => (session?.plan?.some((p) => !p.done) ? 'submitting' : 'form'))
-  const [step, setStep] = useState(session ? (session.plan?.some((p) => !p.done) ? REVIEW : PAY) : 0)
+  const [step, setStep] = useState(session ? (session.plan?.some((p) => !p.done) ? PAY : DONE) : 0)
   const [creating, setCreating] = useState(false)
-  const [payment, setPayment] = useState<PaymentInfo | null>(null)
-  const [order, setOrder] = useState<OrderInfo | null>(null)
   const [uploads, setUploads] = useState<PendingFile[]>(() =>
     (loadSession()?.plan ?? []).map((p): PendingFile => ({ ...p, state: p.done ? 'done' : 'missing', progress: p.done ? 1 : 0 })),
   )
@@ -151,7 +151,7 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
   const uploadsRef = useRef<PendingFile[]>(uploads)
 
   useEffect(() => {
-    apiJson<Config>('GET', '/api/registration/config').then(setCfg).catch(() => setCfgErr(true))
+    loadRegionConfig().then((c) => setCfg(c as unknown as Config)).catch(() => setCfgErr(true))
   }, [])
   useEffect(() => {
     if (session) return
@@ -196,7 +196,7 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
   const removeVoucher = () => { seq.current++; setVoucher({ state: 'idle', code: '', message: '' }); setVoucherInput('') }
   const voucherCode = voucher.state === 'ok' ? voucher.code : ''
   useEffect(() => {
-    if (phase !== 'form' || step !== REVIEW || !cfg || voucher.state === 'checking' || voucher.state === 'bad') return
+    if (phase !== 'form' || (step !== REVIEW && step !== PAY) || !cfg || voucher.state === 'checking' || voucher.state === 'bad') return
     const my = ++quoteSeq.current
     setQuote((q) => ({ ...q, state: 'loading', message: '' }))
     apiJson<{ amount: number; basePerPerson: number; discountPerPerson: number; voucher: { code: string } | null }>('POST', '/api/quote', { registration: { form: 'v2', package: 'idg' }, voucherCode: voucherCode || undefined })
@@ -240,7 +240,7 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
   }
   const go = (s: number) => { setErrors({}); setFormError(''); setStep(s); window.scrollTo(0, 0) }
 
-  /* ---- submit: create the order, then the files, then the Pay step ---- */
+  /* ---- submit: create the order, then the files, then the Registration received screen ---- */
   const plan = (): PlanItem[] => {
     const kinds = [...FILE_KINDS.map((x) => x.kind), ...(isNewbie ? ['newbie_letter'] : [])]
     return kinds.filter((k) => picked[k]).map((k, i) => ({ id: i + 1, kind: k, label: k === 'newbie_letter' ? 'Newbie letter' : FILE_KINDS.find((x) => x.kind === k)?.label ?? k, name: picked[k].file.name, done: false }))
@@ -277,21 +277,18 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
     if (isNewbie && picked.newbie_letter) registration.newbie_letter = 'yes'
     if (voucher.state === 'ok') registration.voucher_code = voucher.code
     try {
-      const r = await apiJson<{ order: OrderInfo; payment: PaymentInfo | null; pollToken: string }>('POST', '/api/orders', {
+      const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/orders', {
         kind: 'registration',
-        paymentMethod: 'bank',
         customer: { name: `${val('first_name').trim()} ${val('surname').trim()}`, email: val('email').trim(), phone: val('phone').trim() },
         registration,
         website: honeypot,
       })
       const items = plan()
-      const s: Session = { code: r.order.code, pollToken: r.pollToken, plan: items, idg: true, people: 1 }
+      const s: Session = { code: r.order.code, pollToken: r.pollToken, plan: items, idg: true, people: 1, amount: r.order.amount, packageName: pkg?.name }
       sessionRef.current = s
       saveSession(s)
       localStorage.removeItem(DRAFT_KEY)
       setSession(s)
-      setOrder(r.order)
-      setPayment(r.payment)
       const queued = items.map((p): PendingFile => ({ ...p, file: picked[p.kind].file, type: picked[p.kind].type, state: 'waiting', progress: 0 }))
       setUp(queued)
       setPicked({})
@@ -332,7 +329,7 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
     }
   }
   const finishIfDone = () => {
-    if (uploadsRef.current.every((x) => x.state === 'done')) { setPhase('form'); go(PAY) }
+    if (uploadsRef.current.every((x) => x.state === 'done')) { setPhase('form'); go(DONE) }
   }
   const runQueue = async (s: Session) => {
     for (const it of uploadsRef.current.slice()) if (it.state !== 'done') await sendOne(s, it)
@@ -356,17 +353,9 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
     sessionStorage.removeItem(SESSION_KEY)
     sessionRef.current = null
     uploadsRef.current = []
-    setSession(null); setOrder(null); setPayment(null); setUploads([]); setPicked({}); setV({}); setAck(false); setConsent(false); setPhase('form'); setQuote({ state: 'idle', message: '' })
+    setSession(null); setUploads([]); setPicked({}); setV({}); setAck(false); setConsent(false); setPhase('form'); setQuote({ state: 'idle', message: '' })
     removeVoucher()
     go(0)
-  }
-  const setFinished = (finished: boolean) => {
-    const s = sessionRef.current
-    if (!s) return
-    const next = { ...s, finished }
-    sessionRef.current = next
-    saveSession(next)
-    setSession(next)
   }
   const choose = async (kind: string, list: FileList | null) => {
     const file = list?.[0]
@@ -382,7 +371,7 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
   const onContinue = (e: FormEvent) => {
     e.preventDefault()
     if (phase === 'submitting') return
-    if (step === REVIEW) return void submit()
+    if (step === PAY) return void submit()
     const err = check(step)
     if (Object.keys(err).length) return fail(err)
     go(step + 1)
@@ -467,9 +456,8 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
         {f.intro.map((p, i) => <p className="full" key={i}>{p}</p>)}
         {f.signoff.length > 0 && <p className="full"><em>{f.signoff.join(' ')}</em></p>}
         {pkg?.note && <p className="full hint block">{pkg.note}</p>}
-        <p className="full notice">You can pay right after you register, or later: your order is held for {cfg?.hold.idgDays} days.</p>
+        <p className="full notice">You do not pay on this website. The OC team reviews your form first. If it passes, we e-mail you a confirmation with a QR code for your exact order, and you pay within {cfg?.payment?.dueDaysAfterEmail ?? 7} days after receiving that e-mail.</p>
         <p className="full hint">Your answers are saved as a draft on this device while you type. Dates of birth, phones, medical notes, emergency contacts and files are not saved.</p>
-        <p className="full"><button type="button" className="link-btn" onClick={onVietnam}>Registering as a Vietnam delegate? Use the Vietnam form</button></p>
       </div>
     )
   if (step === 1)
@@ -612,14 +600,14 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
           {row('Message to the organizing team', val('message'), 6)}
         </dl>
         <div className="full voucher">
-          <label htmlFor="f-voucher-in">Voucher code (optional)</label>
+          <label htmlFor="f-voucher-in">Discount code (optional)</label>
           <div className="voucher-row">
             <input id="f-voucher-in" value={voucherInput} onChange={(e) => setVoucherInput(e.target.value)} disabled={voucher.state === 'ok'} autoCapitalize="characters" autoComplete="off" aria-describedby="voucher-msg" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (voucher.state !== 'ok') void validate(voucherInput) } }} />
             {voucher.state === 'ok' ? <button type="button" className="btn-outline" onClick={removeVoucher}>Remove</button> : <button type="button" className="btn-outline" disabled={!voucherInput.trim() || voucher.state === 'checking'} onClick={() => validate(voucherInput)}>Apply</button>}
           </div>
           <p id="voucher-msg" aria-live="polite" className={voucher.state === 'bad' ? 'field-err' : 'hint'}>
             {voucher.state === 'checking' && 'Checking the code'}
-            {voucher.state === 'ok' && `Voucher ${voucher.code} applied.`}
+            {voucher.state === 'ok' && `Code ${voucher.code} applied.`}
             {voucher.state === 'bad' && voucher.message}
           </p>
           {errors.voucher && <span className="field-err" id="e-voucher">{errors.voucher}</span>}
@@ -633,36 +621,33 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
               <div className="total"><dt>To pay</dt><dd>{money(quote.amount, pkg.currency)}</dd></div>
             </dl>
           )}
-          <p className="hint">This is the price from the server. The payment details and amount are shown again after you register.</p>
+          <p className="hint">This is the fee for international delegates. A discount applies only if you enter a valid code. The OC team confirms the final amount in the e-mail it sends after reviewing your form.</p>
         </div>
-        <p className="hint">Press Register to create your order. You can pay in the next step or later: we hold your order for {cfg?.hold.idgDays} days.</p>
-        {formError && <p className="field-err" role="alert">{formError}</p>}
+        <p className="hint">The next step explains how payment works. You do not pay on this website.</p>
       </div>
     )
   }
+  if (step === PAY && phase === 'form')
+    body = (
+      <div>
+        <PaymentStep idg quote={quote.amount != null ? { base: quote.base ?? quote.amount, discount: quote.discount ?? 0, code: quote.voucher, amount: quote.amount, people: 1 } : null} packageName={pkg?.name ?? 'International delegate'} early={false} intl={cfg?.payment} />
+        {quote.state === 'error' && <p className="field-err" role="alert">{quote.message}</p>}
+        {formError && <p className="field-err" role="alert">{formError}</p>}
+      </div>
+    )
   if (phase === 'submitting')
     body = <Submitting code={session?.code ?? null} creating={creating} files={uploads} error="" onRetry={(id) => void retryFile(id)} onPick={(id, x) => void pickAgain(id, x)} />
-  if (step === PAY && session && phase === 'form')
-    body = session.finished ? (
-      <div className="pay">
-        <h2>Registration complete</h2>
-        <p>Your order {session.code} is created and your files are uploaded. Payment details are in the e-mail we sent. You can pay later and upload the proof from this page while this tab stays open.</p>
-        <p><button type="button" className="btn-outline" onClick={() => setFinished(false)}>Show payment details</button></p>
-        <p><button type="button" className="link-btn" onClick={forget}>Start a new registration</button></p>
-      </div>
-    ) : (
-      <Payment session={session} idg initialPayment={payment} initialOrder={order} holdDays={cfg?.hold.idgDays ?? 7} files={uploads} onRetryFile={(id) => void retryFile(id)} onForget={forget} onDone={() => setFinished(true)} people={1} />
-    )
+  if (step === DONE && session && phase === 'form') body = <Received session={session} intl={cfg?.payment} onForget={forget} />
 
-  const showNav = step < PAY && phase === 'form'
+  const showNav = step < DONE && phase === 'form'
   return (
     <Scene tone="lake">
       <div className="register idg">
         <h1>Register</h1>
-        <p className="notice">International delegates: fill in the form in English. Payment is by bank transfer and confirmed by the OC team by hand.</p>
+        <p className="notice">International delegates: fill in the form in English. You do not pay on this website: the OC team reviews your form and e-mails you a QR code if it passes.</p>
         <ol className="steps idg-steps">
           {STEPS.map((name, i) => (
-            <li key={name} data-n={i + 1} className={i <= step ? 'on' : ''} aria-current={i === step ? 'step' : undefined}>{i + 1}. {name}</li>
+            <li key={name} data-n={i + 1} className={i <= step ? 'on' : ''} aria-current={i === Math.min(step, PAY) ? 'step' : undefined}>{i + 1}. {name}</li>
           ))}
         </ol>
         {cfgErr && !session && <p className="field-err" role="alert">We could not load the registration options. Reload the page or try again later.</p>}
@@ -670,7 +655,7 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
         {cfg && !cfg.registrationOpen && !session && <p className="notice" role="status">Registration is closed right now.</p>}
         {(cfg && cfg.registrationOpen) || session ? (
           <form className="card" onSubmit={onContinue} noValidate>
-            <h2 tabIndex={-1} ref={heading} className="step-title">{phase === 'submitting' ? 'Submitting' : TITLES[step]}</h2>
+            <h2 tabIndex={-1} ref={heading} className="step-title">{phase === 'submitting' ? 'Submitting' : step === DONE ? 'Registration received' : TITLES[step]}</h2>
             {step >= 2 && step <= 5 && phase === 'form' && <p className="hint">* marks a required question.</p>}
             {errList.length > 0 && phase === 'form' && (
               <div className="error-summary" role="alert" tabIndex={-1} ref={summary}>
@@ -688,7 +673,7 @@ export function RegisterIdg({ onVietnam }: { onVietnam: () => void }) {
               <div className="form-nav">
                 <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>
                 <span />
-                <button type="submit" className="btn-primary" disabled={!cfg}>{step === REVIEW ? 'Register' : step === 0 ? 'Start' : 'Continue'}</button>
+                <button type="submit" className="btn-primary" disabled={!cfg}>{step === PAY ? 'Register' : step === 0 ? 'Start' : 'Continue'}</button>
               </div>
             )}
           </form>

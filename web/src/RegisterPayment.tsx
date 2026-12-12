@@ -1,29 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, apiJson, apiUpload } from './api'
+import { ApiError } from './api'
 
-/* Payment step of the Register page: transfer details, QR, proof upload, ID photo uploads and the live status.
-   Manual flow: the delegate transfers, uploads a proof, the OC F&L team confirms after checking the bank statement. */
-
-export type PaymentInfo = {
-  method?: string
-  amount?: number
-  currency?: string
-  orderCurrency?: string
-  bank?: string
-  accountNo?: string
-  accountName?: string
-  beneficiary?: string
-  reference?: string
-  transferContent?: string
-  qrUrl?: string | null
-  detailsByEmail?: boolean
-  message?: string
-  holdDays?: number
-  expiresAt?: number
-}
+/* Last steps of the Register page. Nothing here shows a QR code, a bank account or an upload for payment proof: the OC team reviews the form first
+   and e-mails a QR code for the exact order only if the form passes. This file holds the info-only payment step, the final confirmation
+   and the ID photo submitting screen. */
 
 export type OrderInfo = { code: string; amount: number; status: string; stage: string; expiresAt?: number; packageId?: string | null; voucherCode?: string | null }
-export type Session = { code: string; pollToken: string; plan?: PlanItem[]; idg?: boolean; people?: number; finished?: boolean }
+export type Session = { code: string; pollToken: string; plan?: PlanItem[]; idg?: boolean; people?: number; amount?: number; packageName?: string; early?: boolean }
 /* One planned ID photo upload. The plan (without the File objects) is kept in sessionStorage with the order token, so a refreshed page knows what is
    still missing and asks for exactly those files again. kind is the API kind: id_front, id_back, id_front_2 ... id_back_3. */
 export type PlanItem = { id: number; kind: string; label: string; name: string; done: boolean }
@@ -31,20 +13,6 @@ export type PendingFile = PlanItem & { file?: File; type?: string; state: 'waiti
 
 export const SESSION_KEY = 'ilead27.order'
 const vnd = (n: number) => `${n.toLocaleString('en-US')} VND`
-
-const STAGES: Record<string, string> = {
-  awaiting_payment: 'Awaiting payment',
-  proof_submitted: 'Proof received, waiting for confirmation',
-  paid: 'Payment confirmed',
-  submitted_to_host: 'Submitted to the host platform',
-  expired: 'Expired',
-  review: 'Under review',
-  pending: 'Awaiting payment',
-}
-const DONE_STAGES = ['paid', 'submitted_to_host', 'expired']
-
-const PROOF_TYPES = ['image/jpeg', 'image/png', 'application/pdf']
-export const MAX_PROOF = 5 * 1024 * 1024
 
 /* The server decides by the first bytes, so the declared type must match them. */
 export async function sniffType(file: File): Promise<string | null> {
@@ -115,266 +83,111 @@ export function Submitting({ code, creating, files, error, onRetry, onPick }: {
       )}
       {!creating && done < total && (
         <p className="hint">
-          Your registration is already created. Keep this page open until every photo shows Uploaded{failed ? ', and try the failed ones again' : ''}. You see the payment details as soon as the last photo is in.
+          Your registration is already created. Keep this page open until every photo shows Uploaded{failed ? ', and try the failed ones again' : ''}. You see the confirmation as soon as the last photo is in.
         </p>
       )}
     </div>
   )
 }
 
-function CopyRow({ label, value, announce }: { label: string; value: string; announce: (t: string) => void }) {
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value)
-      announce(`${label} copied`)
-    } catch {
-      announce(`Could not copy ${label.toLowerCase()}. Select the text and copy it by hand.`)
-    }
-  }
+/* What the payment block of GET /api/registration/config looks like for each audience. Only the matching audience ever receives its own block. */
+export type VnPayment = { feeDeadlines: { id: string; name: string; label: string }[]; lateFineVnd: number }
+export type IntlPayment = { dueDaysAfterEmail: number; lateFineVnd: number; lateFineUsdApprox: number; feeVnd: number }
+
+function NextSteps({ idg }: { idg: boolean }) {
   return (
-    <div className="kv">
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-      <button type="button" className="btn-outline" onClick={copy} aria-label={`Copy ${label.toLowerCase()}`}>
-        Copy
-      </button>
+    <ol className="next-steps">
+      <li>The OC team reviews your registration form.</li>
+      <li className="next-email"><strong>If your form passes, we send you a confirmation e-mail with a ready-made QR code for your exact order.</strong></li>
+      <li>You pay using only the QR code in that e-mail{idg ? '' : ', before the deadline for your fee round'}.</li>
+      <li>Your place is confirmed after the OC team checks your payment.</li>
+    </ol>
+  )
+}
+
+function Terms({ idg, vn, intl }: { idg: boolean; vn?: VnPayment; intl?: IntlPayment }) {
+  if (idg)
+    return (
+      <>
+        <p>Pay within {intl?.dueDaysAfterEmail ?? 7} days after you receive the confirmation e-mail. The exact date is written in that e-mail.</p>
+        {intl && intl.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(intl.lateFineVnd)}{intl.lateFineUsdApprox ? ` (about $${intl.lateFineUsdApprox})` : ''}.</p>}
+      </>
+    )
+  return (
+    <>
+      {vn && vn.feeDeadlines.length > 0 && (
+        <ul>
+          {vn.feeDeadlines.map((d) => <li key={d.id}>{d.name} fee: pay {d.label}.</li>)}
+        </ul>
+      )}
+      {vn && vn.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(vn.lateFineVnd)} per delegate.</p>}
+    </>
+  )
+}
+
+/* Numbers of the server quote (POST /api/quote). Nothing here is computed on the client. */
+export type QuoteLines = { base: number; discount: number; code?: string; amount: number; people: number }
+
+/* Info-only payment step. The amount is the server quote for the chosen type. Early Bird and OCIP are requests: the OC confirms who gets that price. */
+export function PaymentStep({ idg, quote, packageName, early, vn, intl }: {
+  idg: boolean
+  quote: QuoteLines | null
+  packageName: string
+  early: boolean
+  vn?: VnPayment
+  intl?: IntlPayment
+}) {
+  return (
+    <div className="pay pay-step">
+      <section className="pay-card" aria-labelledby="pay-amount-h">
+        <h3 id="pay-amount-h">Amount to pay</h3>
+        {quote ? (
+          <dl className="pay-rows">
+            <div><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}</dd></div>
+            {quote.discount > 0 && <div><dt>Discount code {quote.code ?? ''}</dt><dd>-{vnd(quote.discount)}</dd></div>}
+            <div className="pay-total"><dt>{quote.people > 1 ? `Total, all ${quote.people} members` : 'Total'}</dt><dd>{vnd(quote.amount)}</dd></div>
+          </dl>
+        ) : (
+          <p className="hint">Getting the price from the server</p>
+        )}
+        <p className="hint">Final amount and deadline are confirmed in the e-mail after the review.</p>
+        {early && <p className="hint">The OC team confirms your eligibility for Early Bird or OCIP while it reviews your form.</p>}
+      </section>
+      <h3>What happens next</h3>
+      <NextSteps idg={idg} />
+      <Terms idg={idg} vn={vn} intl={intl} />
+      <p className="notice pay-warning" role="note">
+        Do not transfer money yet. Payment details are sent by e-mail only after your form passes review.
+      </p>
+      <p className="hint">Press Register to send your form to the OC team.</p>
     </div>
   )
 }
 
-export function Payment({
-  session,
-  idg,
-  initialPayment,
-  initialOrder,
-  holdDays,
-  files,
-  onRetryFile,
-  onForget,
-  onDone,
-  people,
-}: {
-  session: Session
-  idg: boolean
-  initialPayment: PaymentInfo | null
-  initialOrder: OrderInfo | null
-  holdDays: number
-  files: PendingFile[]
-  onRetryFile: (id: number) => void
-  onForget: () => void
-  onDone: () => void
-  people: number
-}) {
-  const [payment, setPayment] = useState<PaymentInfo | null>(initialPayment)
-  const [stage, setStage] = useState<string>(initialOrder?.stage ?? 'awaiting_payment')
-  const [amount, setAmount] = useState<number | null>(initialOrder?.amount ?? initialPayment?.amount ?? null)
-  const [expiresAt, setExpiresAt] = useState<number | undefined>(initialOrder?.expiresAt ?? initialPayment?.expiresAt)
-  const [copied, setCopied] = useState('')
-  const [proof, setProof] = useState<{ state: 'idle' | 'sending' | 'done' | 'error'; progress: number; message: string }>({ state: 'idle', progress: 0, message: '' })
-  const [pollError, setPollError] = useState(false)
-  const delay = useRef(15000)
-  const timer = useRef<number | undefined>(undefined)
-  const alive = useRef(true)
-  const headers = { 'X-Order-Token': session.pollToken }
-
-  const poll = useCallback(async () => {
-    window.clearTimeout(timer.current)
-    if (!alive.current) return
-    let next = delay.current
-    try {
-      const r = await apiJson<{ order: { stage: string; amount: number; expiresAt?: number } }>('GET', `/api/orders/${encodeURIComponent(session.code)}/status`, undefined, { 'X-Order-Token': session.pollToken })
-      if (!alive.current) return
-      setStage(r.order.stage)
-      setAmount(r.order.amount)
-      setExpiresAt(r.order.expiresAt)
-      setPollError(false)
-      delay.current = 15000
-      next = 15000
-      if (DONE_STAGES.includes(r.order.stage)) return
-    } catch (e) {
-      if (!alive.current) return
-      setPollError(true)
-      if (e instanceof ApiError && e.status === 404) return // the order is gone: stop asking
-      delay.current = Math.min(delay.current * 2, 120000)
-      next = delay.current
-    }
-    if (document.visibilityState === 'visible') timer.current = window.setTimeout(poll, next)
-  }, [session.code, session.pollToken])
-
-  useEffect(() => {
-    alive.current = true
-    poll()
-    const onVis = () => {
-      if (document.visibilityState === 'visible') poll()
-      else window.clearTimeout(timer.current)
-    }
-    document.addEventListener('visibilitychange', onVis)
-    return () => {
-      alive.current = false
-      window.clearTimeout(timer.current)
-      document.removeEventListener('visibilitychange', onVis)
-    }
-  }, [poll])
-
-  /* After a refresh the payment block is fetched again with the order token. */
-  useEffect(() => {
-    if (payment) return
-    apiJson<{ payment: PaymentInfo | null }>('GET', `/api/orders/${encodeURIComponent(session.code)}/payment`, undefined, { 'X-Order-Token': session.pollToken })
-      .then((r) => alive.current && setPayment(r.payment))
-      .catch(() => undefined)
-  }, [payment, session.code, session.pollToken])
-
-  const announce = (t: string) => {
-    setCopied('')
-    window.setTimeout(() => setCopied(t), 30)
-  }
-
-  const sendProof = async (file: File | undefined) => {
-    if (!file) return
-    if (file.size > MAX_PROOF) return setProof({ state: 'error', progress: 0, message: 'This file is larger than 5 MB.' })
-    const type = await sniffType(file)
-    if (!type || !PROOF_TYPES.includes(type)) return setProof({ state: 'error', progress: 0, message: 'Choose a JPG, PNG or PDF file.' })
-    setProof({ state: 'sending', progress: 0, message: '' })
-    try {
-      await apiUpload(`/api/orders/${encodeURIComponent(session.code)}/files/payment_proof`, file, type, headers, (f) => setProof({ state: 'sending', progress: f, message: '' }))
-      setProof({ state: 'done', progress: 1, message: 'Payment proof uploaded.' })
-      setStage((s) => (s === 'awaiting_payment' ? 'proof_submitted' : s))
-      delay.current = 15000
-      poll()
-    } catch (e) {
-      setProof({ state: 'error', progress: 0, message: uploadMessage(e) })
-    }
-  }
-
-  const unpaid = stage === 'awaiting_payment' || stage === 'proof_submitted'
-  const label = STAGES[stage] ?? stage
-  const days = payment?.holdDays ?? holdDays
-  const until = expiresAt ? new Date(Number(expiresAt)).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : ''
-
+/* Final confirmation after the order and the ID photos are in. No upload, no polling, no countdown. */
+export function Received({ session, vn, intl, onForget }: { session: Session; vn?: VnPayment; intl?: IntlPayment; onForget: () => void }) {
+  const idg = !!session.idg
   return (
     <div className="pay">
-      <h2>Payment</h2>
-      <p className="badge-row">
-        <span className="badge" data-stage={stage}>
-          {label}
-        </span>
-        <span className="hint" aria-live="polite">
-          {pollError ? 'Status could not be refreshed. We will try again.' : ''}
-        </span>
+      <h2>Registration received</h2>
+      <p role="status">
+        Order code <strong>{session.code}</strong>. Keep it: you need it if you contact the OC team. We also sent a confirmation of receipt to your e-mail.
       </p>
+      {session.amount != null && (
+        <p className="pay-amount">
+          Amount for your chosen type{session.packageName ? `, ${session.packageName}` : ''}: <strong>{vnd(session.amount)}</strong>
+        </p>
+      )}
       <p>
-        Order code <strong>{session.code}</strong>. Keep it: you need it if you contact the OC team.
+        {session.early ? 'The OC team confirms your eligibility for Early Bird or OCIP while it reviews your form. ' : ''}
+        The confirmation e-mail states the final amount and the payment deadline.
       </p>
-
-      {stage === 'expired' && (
-        <p className="notice" role="status">
-          This order expired and its voucher slot was released. You can start a new registration.
-        </p>
-      )}
-      {(stage === 'paid' || stage === 'submitted_to_host') && (
-        <p role="status">
-          Your payment is confirmed. A confirmation e-mail with your check-in code has been sent to you.
-        </p>
-      )}
-
-      {unpaid && !idg && (
-        <p className="notice" role="note">
-          Payment is part of registering. Pay now with the details below: your place is not secured until the OC confirms your transfer.{people > 1 ? ` One payment covers all ${people} members.` : ''}
-        </p>
-      )}
-      {unpaid && idg && (
-        <p role="note">
-          You can pay later: the same details are in the e-mail we sent you, and the order is held for {days} days. When you have paid, upload the proof below.
-        </p>
-      )}
-      {unpaid && payment && (
-        <>
-          {amount != null && (
-            <p className="pay-amount">
-              Amount to pay: <strong>{vnd(amount)}</strong>
-            </p>
-          )}
-          {payment.qrUrl && (
-            <figure className="qr">
-              <img src={payment.qrUrl} width={280} height={280} alt={`VietQR code for order ${session.code}, ${vnd(amount ?? 0)}. The bank details are listed below.`} />
-              <figcaption className="hint">Scan with your banking app. The amount and transfer content are filled in.</figcaption>
-            </figure>
-          )}
-          {payment.detailsByEmail && <p>{payment.message || 'Payment details will be sent to you by e-mail.'}</p>}
-          <dl className="bank">
-            {amount != null && <CopyRow label="Amount" value={String(amount)} announce={announce} />}
-            {(payment.beneficiary || payment.accountName) && (
-              <div className="kv kv-plain">
-                <dt>{idg ? 'Beneficiary' : 'Account name'}</dt>
-                <dd>{payment.beneficiary || payment.accountName}</dd>
-              </div>
-            )}
-            {payment.bank && (
-              <div className="kv kv-plain">
-                <dt>Bank</dt>
-                <dd>{payment.bank}</dd>
-              </div>
-            )}
-            {payment.accountNo && <CopyRow label="Account number" value={payment.accountNo} announce={announce} />}
-            {payment.reference && (
-              <div className="kv kv-plain">
-                <dt>Reference</dt>
-                <dd>{payment.reference}</dd>
-              </div>
-            )}
-            {payment.transferContent && <CopyRow label="Transfer content" value={payment.transferContent} announce={announce} />}
-          </dl>
-          <p className="hint">
-            Type the transfer content exactly as shown. The amount above is in VND.
-          </p>
-          <p className="sr-only" aria-live="polite" role="status">
-            {copied}
-          </p>
-          <p className="copied" aria-hidden="true">
-            {copied}
-          </p>
-          <p>
-            We hold your registration for {days} days{until ? ` (until ${until})` : ''}. After you pay, upload a screenshot or PDF of the transfer below. The OC F&amp;L
-            team confirms your payment after checking the bank statement, so this can take some time.
-          </p>
-
-          <div className="upload">
-            <label htmlFor="proof-file" className="upload-label">
-              {proof.state === 'done' || stage === 'proof_submitted' ? 'Upload another proof (replace or add)' : 'Payment proof (JPG, PNG or PDF, up to 5 MB)'}
-            </label>
-            <input id="proof-file" type="file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" disabled={proof.state === 'sending'} onChange={(e) => { void sendProof(e.target.files?.[0]); e.target.value = '' }} />
-            {proof.state === 'sending' && <progress value={proof.progress} max={1} aria-label="Upload progress" />}
-            <p className={proof.state === 'error' ? 'field-err' : 'hint'} role={proof.state === 'error' ? 'alert' : 'status'} aria-live="polite">
-              {proof.state === 'sending' && `Uploading ${Math.round(proof.progress * 100)}%`}
-              {proof.state !== 'sending' && proof.message}
-            </p>
-            {stage === 'proof_submitted' && <p role="status">Waiting for confirmation. You can close this page: we will e-mail you when it is confirmed.</p>}
-          </div>
-        </>
-      )}
-
-      {files.length > 0 && files.every((f) => f.state === 'done') && <p className="hint">All {files.length} ID photos are uploaded.</p>}
-      {files.some((f) => f.state !== 'done') && (
-        <p className="field-err" role="alert">
-          Some ID photos are not uploaded yet.{' '}
-          <button type="button" className="link-btn" onClick={() => files.filter((f) => f.state === 'error').forEach((f) => onRetryFile(f.id))}>Try again</button>
-        </p>
-      )}
-
-      {idg && unpaid && (
-        <p>
-          <button type="button" className="btn-primary" onClick={onDone}>
-            Done
-          </button>
-        </p>
-      )}
-      {(idg || DONE_STAGES.includes(stage)) && (
-        <p>
-          <button type="button" className="link-btn" onClick={onForget}>
-            Start a new registration
-          </button>
-        </p>
-      )}
+      <NextSteps idg={idg} />
+      <p className="notice" role="note">Do not transfer any money before you receive that e-mail.</p>
+      <Terms idg={idg} vn={vn} intl={intl} />
+      <p>
+        <button type="button" className="link-btn" onClick={onForget}>Start a new registration</button>
+      </p>
     </div>
   )
 }

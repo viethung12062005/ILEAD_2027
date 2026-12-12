@@ -25,9 +25,24 @@ It creates the Supabase database (free plan, Singapore), the Google project, reg
 backend and the web, and stores what the button needs in the GitHub repository secrets. Read the Terraform plan and type `yes`.
 The admin token is generated: `cd infra && terraform output -raw admin_token`.
 
-## Every later deploy: one button
+## One time: set up approvals (staging, then production)
 
-GitHub > Actions > Deploy > Run workflow (branch `main`; choose both, backend or web). The click is the approval.
+1. Run `./infra/github-setup.sh`. It creates the GitHub Environments `staging` and `production` with you as required reviewer and sets their variables.
+   Required reviewers on a private repository need GitHub Pro (or a public repository); on Free the script stops with a clear message.
+2. Each Pages project (`ilead-2027-staging`, `ilead-2027-web`) must hold the secrets `REGION_SECRET` and `BACKEND_ORIGIN` (they persist across deploys). The smoke test fails without them.
+3. Run `terraform apply` once so `ignore_changes` on the Cloud Run image takes effect; later applies then never roll back an image deployed by CI.
+4. `GCP_SA_KEY`, `GCP_PROJECT_ID`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` stay repository secrets; they can be moved to environment secrets if you want them per environment.
+
+## Every later deploy: two approvals
+
+Push to `main` (changes in `backend/` or `web/`), or Actions > Deploy > Run workflow:
+tests run, then you approve `staging` on GitHub (button "Review deployments"), the image is built once and deployed, and a smoke test checks `/api/health` and `/api/registration/config` through the site.
+After staging passes, approve `production`: the same image is promoted (no rebuild), the web is built and deployed, and the same smoke test runs.
+
+Open registration in production: Settings > Environments > production > variable `REGISTRATION_OPEN` = `true`, then redeploy (re-run the workflow). Default is `false`.
+
+Rollback: re-run an older successful workflow run (approve again), or send traffic back at once:
+`gcloud run services update-traffic ilead-backend --to-revisions=<revision>=100 --region asia-southeast1` (list revisions with `gcloud run revisions list --service ilead-backend --region asia-southeast1`).
 
 ## Notes
 

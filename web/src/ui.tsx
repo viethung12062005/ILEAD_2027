@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { Waves } from './story'
 
 export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}`
 
@@ -34,21 +35,27 @@ export function Scene({ id, tone, art, className = '', children }: { id?: string
 /** Older single-page links still work: they open the combined page and jump to the same section. */
 const MOVED: Record<string, [string, string]> = {
   vietnam: ['about', 'vietnam'],
-  venue: ['about', 'venue'],
+  venue: ['ilead', 'venue'],
   aiesec: ['about', 'aiesec'],
   hosting: ['about', 'hosting'],
-  conference: ['ilead', 'conference'],
+  conference: ['ilead', 'venue'],
   theme: ['ilead', 'theme'],
-  activities: ['ilead', 'activities'],
+  activities: ['ilead', 'venue'],
   events: ['ilead', 'events'],
-  agenda: ['ilead', 'agenda'],
+  agenda: ['ilead', 'events'],
   fees: ['ilead', 'fees'],
 }
 
-/** `#/about/venue` is the About us page, scrolled to the Venue part. */
+/** `/venue` opens the ILEAD 2027 page, scrolled to the Venue part. */
 const parse = (): [string, string] => {
-  const [page = '', part = ''] = window.location.hash.replace(/^#\/?/, '').split('/')
+  const [page = '', part = ''] = window.location.pathname.replace(/^\/+|\/+$/g, '').split('/')
   return MOVED[page] ?? [page, part]
+}
+
+/** Move to another in-app path without reloading the page. */
+export const go = (to: string) => {
+  window.history.pushState(null, '', to)
+  window.dispatchEvent(new Event('ilead:nav'))
 }
 
 const jump = (part: string) => {
@@ -66,14 +73,35 @@ const jump = (part: string) => {
 export const useRoute = () => {
   const [route, setRoute] = useState(() => parse()[0])
   useEffect(() => {
+    // Older links such as `/#/venue` or `#faq` become clean paths.
+    const { hash, search } = window.location
+    if (hash) {
+      window.history.replaceState(null, '', `/${hash.replace(/^#\/?/, '')}${search}`)
+      setRoute(parse()[0])
+    }
     jump(parse()[1])
     const onChange = () => {
       const [page, part] = parse()
       setRoute(page)
       jump(part)
     }
-    window.addEventListener('hashchange', onChange)
-    return () => window.removeEventListener('hashchange', onChange)
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const a = (e.target as Element | null)?.closest?.('a')
+      if (!a || (a.target && a.target !== '_self')) return
+      const href = a.getAttribute('href') ?? ''
+      if (!href.startsWith('/') || href.startsWith('//')) return
+      e.preventDefault()
+      go(href)
+    }
+    window.addEventListener('popstate', onChange)
+    window.addEventListener('ilead:nav', onChange)
+    document.addEventListener('click', onClick)
+    return () => {
+      window.removeEventListener('popstate', onChange)
+      window.removeEventListener('ilead:nav', onChange)
+      document.removeEventListener('click', onClick)
+    }
   }, [])
   return route
 }
@@ -121,8 +149,8 @@ export function useMotion(route: string) {
 /** Every page in the order a visitor is guided through it. The last link of each page points to the next one. */
 export const JOURNEY: [string, string, string][] = [
   ['', 'Home', 'Where the journey starts.'],
-  ['about', 'About us', 'Vietnam, the venue, AIESEC and the committee welcoming you.'],
-  ['ilead', 'ILEAD 2027', 'The conference, its theme, the days and what you pay.'],
+  ['about', 'About us', 'Vietnam, AIESEC in Vietnam and the committee welcoming you.'],
+  ['ilead', 'ILEAD 2027', 'The conference, the venue, its theme, the days and what you pay.'],
   ['store', 'Store', 'Carry a piece of the road home.'],
   ['faq', 'FAQ', 'Quick answers before you register.'],
   ['register', 'Register', 'Take the road with us.'],
@@ -135,16 +163,13 @@ const MENU = ['register', '', 'about', 'ilead', 'store', 'faq']
 const GROUPS: Record<string, [string, string][]> = {
   about: [
     ['vietnam', 'Vietnam'],
-    ['venue', 'Venue'],
     ['aiesec', 'AIESEC in Vietnam'],
     ['hosting', 'Hosting Local Committee'],
   ],
   ilead: [
-    ['conference', 'Conference'],
+    ['venue', 'Venue'],
     ['theme', 'Theme'],
-    ['activities', 'Activities'],
-    ['events', 'Events'],
-    ['agenda', 'Agenda'],
+    ['events', 'Events & Agenda'],
     ['fees', 'Fee Policy'],
   ],
 }
@@ -165,8 +190,8 @@ export function Header({ route }: { route: string }) {
   const here = (key: string) => (route === key ? 'page' : undefined)
   return (
     <header className={`header ${solid || open ? 'is-solid' : ''}`}>
-      <a className="brand" href="#/" aria-label="ILEAD 2027 home">
-        <img src={asset('art/ilead-lockup-pink.webp')} alt="ILEAD 2027" />
+      <a className="brand" href="/" aria-label="ILEAD 2027 home">
+        <img src={asset('art/logo-star-glass.webp')} alt="ILEAD 2027" />
       </a>
       <button className="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         Menu
@@ -174,19 +199,19 @@ export function Header({ route }: { route: string }) {
       <nav className={open ? 'is-open' : ''} aria-label="Main">
         {MENU.map((key) =>
           key === 'register' ? (
-            <a key={key} className="btn-primary nav-register" href="#/register">
+            <a key={key} className="btn-primary nav-register" href="/register">
               Register
             </a>
           ) : GROUPS[key] ? (
             <div key={key} className={`nav-group ${shut === key ? 'is-shut' : ''}`} onMouseLeave={() => setShut('')}>
-              <a className="nav-parent" href={`#/${key}`} onClick={() => setShut(key)} aria-haspopup="true" aria-current={here(key)}>
+              <a className="nav-parent" href={`/${key}`} onClick={() => setShut(key)} aria-haspopup="true" aria-current={here(key)}>
                 {name(key)}
                 <span className="caret" aria-hidden="true" />
               </a>
               <ul className="dropdown">
                 {GROUPS[key].map(([part, label]) => (
                   <li key={part}>
-                    <a href={`#/${key}/${part}`} onClick={() => setShut(key)}>
+                    <a href={`/${key}/${part}`} onClick={() => setShut(key)}>
                       {label}
                     </a>
                   </li>
@@ -194,7 +219,7 @@ export function Header({ route }: { route: string }) {
               </ul>
             </div>
           ) : (
-            <a key={key} href={`#/${key}`} aria-current={here(key)}>
+            <a key={key} href={`/${key}`} aria-current={here(key)}>
               {name(key)}
             </a>
           ),
@@ -204,46 +229,32 @@ export function Header({ route }: { route: string }) {
   )
 }
 
-/** Closes every page with a link to the next one in the journey. */
-export function NextStep({ route }: { route: string }) {
-  const i = JOURNEY.findIndex(([key]) => key === route)
-  if (i < 0 || i >= JOURNEY.length - 1) return null
-  const [key, name, note] = JOURNEY[i + 1]
-  return (
-    <Scene tone="night" className="next-step">
-      <div className="center reveal">
-        <p className="eyebrow">Next</p>
-        <h2>{name}</h2>
-        <p>{note}</p>
-        <div className="actions">
-          <a className="btn-primary" href={`#/${key}`}>
-            Continue to {name}
-          </a>
-        </div>
-      </div>
-    </Scene>
-  )
+/** The "next page" band at the end of a page was removed on request; pages still render it, so it returns nothing. */
+export function NextStep(_props: { route: string }) {
+  return null
 }
 
 export function Footer() {
   return (
     <footer className="scene scene-sea footer">
-      <Art name="mist" style={{ left: '-4%', top: '2%', width: '36vw' }} speed={0.04} />
-      <Art name="boat" className="bob" style={{ right: '9%', top: '12%', width: 'clamp(90px, 11vw, 170px)' }} />
+      <Art name="stars" style={{ left: 0, top: 0, width: '100%' }} />
+      <Art name="mist" style={{ right: '-4%', top: '2%', width: '36vw' }} speed={0.04} />
+      <Art name="boat" className="bob" style={{ right: '9%', bottom: '8%', width: 'clamp(90px, 11vw, 170px)' }} />
       <div className="wrap">
-        <p className="display footer-mark">Ilead 2027</p>
-        <p>27 – 31 January 2027 · TAM CHUC, HA NAM, VIETNAM</p>
+        <p className="display footer-mark">ILEAD 2027</p>
+        <p>27 – 31 January 2027 · NINH BINH, VIETNAM</p>
         <nav aria-label="Footer">
           {MENU.map((key) => (
-            <a key={key} href={`#/${key}`}>
+            <a key={key} href={`/${key}`}>
               {name(key)}
             </a>
           ))}
         </nav>
         <p className="fine">
-          National Conference of AIESEC in Vietnam. Preview build. <a href={asset('photo-credits.txt')}>Photo credits</a>
+          National Conference of AIESEC in Vietnam.
         </p>
       </div>
+      <Waves />
     </footer>
   )
 }

@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
-import { openDbForTest as openDb, makeDbForTest as mkDb, closeTestDbs } from "./helpers.js";
+import { openDbForTest as openDb, makeDbForTest as mkDb, closeTestDbs, signedRegionHeaders, armPayment } from "./helpers.js";
 const row = async (db, sql, params = []) => (await db.query(sql, params)).rows[0];
 const allRows = async (db, sql, params = []) => (await db.query(sql, params)).rows;
 import { createMailer } from "../src/mail.js";
@@ -50,6 +50,14 @@ after(async () => { app.server.close(); await closeTestDbs(); });
 const api = async (method, path, body, headers = {}) => {
   const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, json: await r.json() };
+};
+/* Registrations start no payment; this stands in for the OC approval step that ties the order to a gateway, so webhook tests can pay it. */
+const arm = (code, opts = { provider: "mock" }) => armPayment(app.db, code, opts);
+/* Ties a placed registration to the mock gateway and returns { order, payment: { transferContent } } as the e-mailed QR would carry. */
+const withPay = async (r) => {
+  await arm(r.order.code);
+  r.payment = { transferContent: (await row(app.db, "SELECT transfer_content AS tc FROM orders WHERE code=$1", [r.order.code])).tc };
+  return r;
 };
 const merch = (items, email = "a@example.org", extra = {}) => ({ kind: "merch", customer: { name: "An", email }, items, ...extra });
 const webhook = (payload) => {
@@ -151,6 +159,7 @@ test("passwordless sign-in: unforgeable check-in QR only in /api/me, unpaid orde
   assert.equal(me.checkIn, null);
   assert.equal(me.registration.data.photo, undefined); // inline photo never stored
 
+  await arm(reg.json.order.code);
   await webhook({ txnId: "T-400", amount: FULL_PRICE, content: reg.json.order.code });
   // Unauthenticated order lookup must NOT expose checkIn token
   const pubLookup = await api("GET", `/api/orders/${reg.json.order.code}?email=${email}`);
@@ -282,7 +291,7 @@ test("SePay: verifies Apikey, TCB account, transferType=in, returns {success:tru
   }
 });
 
-test("Stripe (Link + Credit Card): unique sessions, replay & duplicate-t checks, currency check, livemode in prod", async () => {
+test("Stripe (Link + Credit Card, shop orders): unique sessions, replay & duplicate-t checks, currency check, livemode in prod", async () => {
   let sid = 0;
   const stripeCalls = [];
   const fakeFetch = async (url, init) => {
@@ -302,12 +311,13 @@ test("Stripe (Link + Credit Card): unique sessions, replay & duplicate-t checks,
   };
 
   try {
-    const c1 = await sApi("POST", "/api/orders", { kind: "registration", paymentMethod: "card", customer: { name: "Intl 1", email: "intl1@example.org" }, registration: { package: "full" } });
+    const c1 = await sApi("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "intl1@example.org", { paymentMethod: "card" }));
     assert.equal(c1.status, 200);
     assert.equal(c1.json.payment.provider, "stripe");
     assert.equal(c1.json.payment.sessionId, "cs_test_1");
     assert.equal(c1.json.order.currency, "usd");
-    assert.equal(c1.json.order.chargeAmount, FULL_USD_CENTS);
+    const USD1 = vndToUsdCents(c1.json.order.amount, "25000");
+    assert.equal(c1.json.order.chargeAmount, USD1);
     assert.match(stripeCalls[0].body, /payment_method_types%5B0%5D=card/);
     assert.match(stripeCalls[0].body, /payment_method_types%5B1%5D=link/);
 
@@ -315,18 +325,18 @@ test("Stripe (Link + Credit Card): unique sessions, replay & duplicate-t checks,
     const nowSec = Math.floor(clock / 1000);
 
     // Replay attack (10 min old) & duplicate t= rejected
-    const ev1 = { livemode: false, type: "checkout.session.completed", data: { object: { id: "cs_test_1", payment_intent: "pi_1", payment_status: "paid", amount_total: FULL_USD_CENTS, currency: "usd", client_reference_id: o1.code } } };
+    const ev1 = { livemode: false, type: "checkout.session.completed", data: { object: { id: "cs_test_1", payment_intent: "pi_1", payment_status: "paid", amount_total: USD1, currency: "usd", client_reference_id: o1.code } } };
     const raw1 = JSON.stringify(ev1);
     assert.equal((await sApi("POST", "/api/payments/webhook/stripe", ev1, { "stripe-signature": `t=${nowSec - 600},v1=${signStripe(raw1, nowSec - 600, STRIPE_WH_SECRET)}` })).status, 401);
     assert.equal((await sApi("POST", "/api/payments/webhook/stripe", ev1, { "stripe-signature": `t=${nowSec},t=${nowSec},v1=${signStripe(raw1, nowSec, STRIPE_WH_SECRET)}` })).status, 401);
 
     // Wrong currency -> REVIEW
-    const eurEv = { livemode: false, type: "checkout.session.completed", data: { object: { id: "cs_test_1", payment_intent: "pi_eur", payment_status: "paid", amount_total: FULL_USD_CENTS, currency: "eur", client_reference_id: o1.code } } };
+    const eurEv = { livemode: false, type: "checkout.session.completed", data: { object: { id: "cs_test_1", payment_intent: "pi_eur", payment_status: "paid", amount_total: USD1, currency: "eur", client_reference_id: o1.code } } };
     const eurRaw = JSON.stringify(eurEv);
     assert.equal((await sApi("POST", "/api/payments/webhook/stripe", eurEv, { "stripe-signature": `t=${nowSec},v1=${signStripe(eurRaw, nowSec, STRIPE_WH_SECRET)}` })).json.result, "CURRENCY_MISMATCH");
 
     // Second order with unique session cs_test_2 -> PAID
-    const c2 = await sApi("POST", "/api/orders", { kind: "registration", paymentMethod: "card", customer: { name: "Intl 2", email: "intl2@example.org" }, registration: { package: "night" } });
+    const c2 = await sApi("POST", "/api/orders", merch([{ id: "sticker", qty: 2 }], "intl2@example.org", { paymentMethod: "card" }));
     const o2 = c2.json.order;
     assert.equal(c2.json.payment.sessionId, "cs_test_2");
     const okEv = { livemode: false, type: "checkout.session.completed", data: { object: { id: "cs_test_2", payment_intent: "pi_ok_2", payment_status: "paid", amount_total: o2.chargeAmount, currency: "usd", client_reference_id: o2.code } } };
@@ -345,16 +355,16 @@ test("fail-closed production config: rejects unset NODE_ENV, incomplete keys, HT
   assert.throws(() => createApp({ env: {}, db: mkDb(), mailer: createMailer() }));
   assert.throws(() => createApp({ env: { NODE_ENV: "staging" }, db: mkDb(), mailer: createMailer() }));
   // Partial payOS keys rejected
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", PAYOS_CHECKSUM_KEY: PAYOS_KEY, SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
+  assert.throws(() => createApp({ env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), PAYOS_CHECKSUM_KEY: PAYOS_KEY, SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
   // Partial Stripe keys rejected
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", STRIPE_SECRET_KEY: "sk_live_x", SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
+  assert.throws(() => createApp({ env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), STRIPE_SECRET_KEY: "sk_live_x", SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
   // HTTP SITE_URL rejected in prod
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", SEPAY_API_KEY: SEPAY_KEY, SITE_URL: "http://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
+  assert.throws(() => createApp({ env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), SEPAY_API_KEY: SEPAY_KEY, SITE_URL: "http://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
 
   // Valid prod config starts, hides mock routes, and ignores Stripe livemode=false events
   const pApp = createApp({
     env: {
-      NODE_ENV: "production",
+      NODE_ENV: "production", REGION_SECRET: "r".repeat(32),
       BANK_ACCOUNT_NO: "0000000001", BANK_ACCOUNT_NAME: "TEST ACCOUNT",
       SEPAY_API_KEY: SEPAY_KEY,
       STRIPE_SECRET_KEY: "sk_live_test",
@@ -424,7 +434,7 @@ test("opaque X-Order-Token status polling (zero PII) & POST /api/auth/logout ses
 test("production requires RESEND_API_KEY + MAIL_FROM when no custom mailer is injected", () => {
   assert.throws(() => createApp({
     env: {
-      NODE_ENV: "production",
+      NODE_ENV: "production", REGION_SECRET: "r".repeat(32),
       SEPAY_API_KEY: SEPAY_KEY,
       SITE_URL: "https://ilead2027.vn",
       ALLOWED_ORIGINS: "https://ilead2027.vn"
@@ -469,128 +479,119 @@ test("config: fee policy prices, bank account and seeded vouchers", async () => 
   assert.equal(SITE.idg.methods.bank, true); assert.equal(SITE.idg.methods.card, false);
   assert.deepEqual(
     ["full", "full-south", "half", "half-south", "early", "early-south", "ocip", "ocip-south", "group3", "group3-south"].map((id) => pkgOf(id).price),
-    [2699000, 2649000, 1499000, 1449000, 2569000, 2519000, 2569000, 2519000, 2619000, 2569000]
+    [3100000, 3050000, 1700000, 1650000, 2900000, 2850000, 2900000, 2850000, 3020000, 2920000]
   );
-  assert.equal(pkgOf("night").price, 600000);
+  assert.equal(pkgOf("night").price, 700000);
   for (const id of ["early", "group3", "night"]) assert.equal(pkgOf(id).priceConfirmed, true);
-  assert.equal(pkgOf("idg").price, 6095000); assert.equal(pkgOf("idg").currency, "VND"); assert.equal(pkgOf("idg").minorUnit, 1); assert.equal(pkgOf("idg").priceMinor, 6095000);
+  assert.equal(pkgOf("idg").price, 7000000); assert.equal(pkgOf("idg").currency, "VND"); assert.equal(pkgOf("idg").minorUnit, 1); assert.equal(pkgOf("idg").priceMinor, 7000000);
   assert.equal(SITE.idg.feeUsd, undefined); assert.equal(SITE.idg.exchangeFeeUsd, undefined);
-  assert.equal(SITE.idg.lateFineVnd, 530000);
+  assert.equal(SITE.idg.lateFineVnd, 450000);
   const rows = Object.fromEntries((await allRows(app.db, "SELECT code, quota FROM vouchers", [])).map((r) => [r.code, r.quota]));
-  assert.deepEqual(rows, { OCIP: null, EARLYBIRD: null, DISC25: 3, DISC15: 6 });
+  assert.deepEqual(rows, { OCIP: null, EARLYBIRD: null, IDGTIER1: 4, IDGTIER2: 7 });
 });
 
-test("rounds: the server clock decides which package is on sale", async () => {
+test("open packages: one static list decides, with no date logic; Award Night, Full and Half are closed by it", async () => {
   const mk = (id, extra = {}) => api("POST", "/api/orders", reg(id, { half: "half1", group_code: "RND" + id.length, ...extra }));
+  const saved = SITE.openPackages;
+  SITE.openPackages = ["early", "ocip", "idg"]; // the setting in site-config.js (backend/site-config.js: openPackages)
   try {
-    at("2026-12-12T09:00:00+07:00"); // Early Bird day
-    let r = await mk("full");
-    assert.equal(r.status, 409); assert.equal(r.json.code, "round_closed"); assert.match(r.json.error, /Round 1/);
-    r = await mk("early", { voucher_code: "EARLYBIRD" });
-    assert.equal(r.status, 200); assert.equal(r.json.order.amount, pkgOf("early").price);
-    assert.equal(r.json.order.amount, 2569000);
-
-    at("2026-12-14T09:00:00+07:00"); // between rounds
-    assert.equal((await mk("full")).json.code, "round_closed");
-    assert.equal((await mk("night")).json.code, "round_closed");
-    assert.equal((await mk("idg", { nation: "Laos" })).status, 200); // IDG window 12 to 31 Dec
-
-    at("2026-12-17T10:00:00+07:00"); // Round 1 + Group 3
-    assert.equal((await mk("full")).status, 200);
-    assert.equal((await mk("early", { voucher_code: "EARLYBIRD" })).json.code, "round_closed");
-    assert.equal((await mk("group3", { group_members: ["A One", "B Two", "C Three"] })).status, 200);
-
-    at("2026-12-25T10:00:00+07:00"); // Round 2
-    assert.equal((await mk("full")).status, 200);
-    assert.equal((await mk("group3", { group_members: ["A One", "B Two", "C Three"] })).json.code, "round_closed");
-    assert.equal((await mk("ocip", { voucher_code: "OCIP" })).json.code, "round_closed");
-
-    at("2026-12-30T10:00:00+07:00"); // only the IDG window is open
-    assert.equal((await mk("full")).json.code, "round_closed");
-    assert.equal((await mk("idg", { nation: "Laos" })).status, 200);
-
-    at("2027-01-09T10:00:00+07:00"); // Extra round
-    assert.equal((await mk("half-south")).status, 200);
-
-    at("2027-01-11T10:00:00+07:00"); // everything over
-    assert.equal((await mk("full")).json.code, "round_closed");
-    assert.match((await mk("full")).json.error, /over/);
-
+    for (const when of ["2026-12-12T09:00:00+07:00", "2026-12-17T10:00:00+07:00", "2027-02-01T10:00:00+07:00"]) { // the date changes nothing
+      at(when);
+      for (const id of ["full", "full-south", "half", "night", "group3"]) {
+        const r = await mk(id);
+        assert.equal(r.status, 409, id); assert.equal(r.json.code, "round_closed", id);
+        const q = await api("POST", "/api/quote", { registration: { package: id, form: "v2", half: "half1" } });
+        assert.equal(q.json.code, "round_closed", `quote ${id}`);
+      }
+      let r = await mk("early");
+      assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.order.amount, 2900000);
+      r = await mk("ocip");
+      assert.equal(r.status, 200); assert.equal(r.json.order.amount, 2900000);
+      assert.equal((await mk("idg", { nation: "Laos" })).status, 200);
+    }
     const st = (await api("GET", "/api/rounds")).json;
-    assert.equal(st.ok, true); assert.deepEqual(st.openPackages, []);
-  } finally { ruleClock = R1; }
+    assert.equal(st.ok, true); assert.deepEqual(st.openPackages.sort(), ["early", "early-south", "ocip", "ocip-south"]);
+    // the OC reopens a package by adding it to the list: no code change
+    SITE.openPackages = [...SITE.openPackages, "night"];
+    assert.equal((await mk("night")).status, 200);
+  } finally { SITE.openPackages = saved; ruleClock = R1; }
 });
 
 test("vouchers/validate: price, reasons and package rules", async () => {
   const v = (b) => api("POST", "/api/vouchers/validate", b);
-  let r = await v({ code: "disc25", package: "idg", delegateType: "idg" });
+  let r = await v({ code: "idgtier1", package: "idg", delegateType: "idg" });
   assert.equal(r.status, 200); assert.equal(r.json.valid, true);
   // IDG is priced in VND: percent discounts are exact integers on the VND base
-  assert.equal(pkgOf("idg").currency, "VND"); assert.equal(pkgOf("idg").price, 6095000); assert.equal(pkgOf("idg").priceMinor, 6095000);
+  assert.equal(pkgOf("idg").currency, "VND"); assert.equal(pkgOf("idg").price, 7000000); assert.equal(pkgOf("idg").priceMinor, 7000000);
   assert.equal(r.json.currency, "VND");
-  assert.equal(r.json.basePrice, 6095000); assert.equal(r.json.price, 4571250); assert.equal(r.json.discount, 1523750);
-  assert.equal(r.json.priceMinor, 4571250); assert.equal(r.json.minorUnit, 1);
-  assert.equal(r.json.slotsLeft, 3);
-  const d15v = (await v({ code: "DISC15", package: "idg" })).json;
-  assert.equal(d15v.currency, "VND"); assert.equal(d15v.basePrice, 6095000); assert.equal(d15v.price, 5180750); assert.equal(d15v.discount, 914250);
-  assert.equal(d15v.slotsLeft, 6);
+  assert.equal(r.json.basePrice, 7000000); assert.equal(r.json.price, 5600000); assert.equal(r.json.discount, 1400000);
+  assert.equal(r.json.priceMinor, 5600000); assert.equal(r.json.minorUnit, 1);
+  assert.equal(r.json.slotsLeft, 4);
+  const d15v = (await v({ code: "IDGTIER2", package: "idg" })).json;
+  assert.equal(d15v.currency, "VND"); assert.equal(d15v.basePrice, 7000000); assert.equal(d15v.price, 6300000); assert.equal(d15v.discount, 700000);
+  assert.equal(d15v.slotsLeft, 7);
   assert.equal((await v({ code: "OCIP", package: "ocip" })).json.currency, "VND");
   try {
     at("2026-12-12T09:00:00+07:00"); // the Early Bird voucher is valid on 12 December only
-    assert.equal((await v({ code: "EARLYBIRD", package: "early" })).json.price, 2569000);
-    assert.equal((await v({ code: "EARLYBIRD", package: "early", region: "south" })).json.price, 2519000);
+    assert.equal((await v({ code: "EARLYBIRD", package: "early" })).json.price, 2900000);
+    assert.equal((await v({ code: "EARLYBIRD", package: "early", region: "south" })).json.price, 2850000);
   } finally { ruleClock = R1; }
 
   r = await v({ code: "OCIP", package: "ocip", region: "south" });
-  assert.equal(r.json.valid, true); assert.equal(r.json.package, "ocip-south"); assert.equal(r.json.price, 2519000);
-  assert.equal((await v({ code: "OCIP", package: "ocip-south" })).json.price, 2519000);
-  assert.equal((await v({ code: "OCIP", package: "ocip" })).json.price, 2569000);
+  assert.equal(r.json.valid, true); assert.equal(r.json.package, "ocip-south"); assert.equal(r.json.price, 2850000);
+  assert.equal((await v({ code: "OCIP", package: "ocip-south" })).json.price, 2850000);
+  assert.equal((await v({ code: "OCIP", package: "ocip" })).json.price, 2900000);
 
   assert.equal((await v({ code: "NOPE", package: "full" })).json.reason, "voucher_unknown");
   assert.equal((await v({ code: "OCIP", package: "full" })).json.reason, "voucher_not_applicable");
-  assert.equal((await v({ code: "DISC25", package: "idg", delegateType: "vn" })).json.reason, "voucher_wrong_delegate");
+  assert.equal((await v({ code: "IDGTIER1", package: "idg", delegateType: "vn" })).json.reason, "voucher_wrong_delegate");
   assert.equal((await v({ code: "", package: "full" })).json.reason, "voucher_missing");
   assert.equal((await v({ code: "OCIP", package: "bogus" })).status, 400);
   try {
     at("2026-12-01T10:00:00+07:00");
-    assert.equal((await v({ code: "DISC25", package: "idg" })).json.reason, "voucher_not_started");
+    assert.equal((await v({ code: "IDGTIER1", package: "idg" })).json.reason, "voucher_not_started");
     at("2027-01-05T10:00:00+07:00");
-    assert.equal((await v({ code: "DISC25", package: "idg" })).json.reason, "voucher_expired");
+    assert.equal((await v({ code: "IDGTIER1", package: "idg" })).json.reason, "voucher_expired");
   } finally { ruleClock = R1; }
 });
 
-test("vouchers: price recomputed by the server, required for OCIP and Early Bird", async () => {
+test("vouchers: price recomputed by the server; OCIP and Early Bird need no code, a code that does not apply is still refused", async () => {
   const mail = "ocip1@example.org";
   const none = await api("POST", "/api/orders", reg("ocip", {}, { email: mail }));
-  assert.equal(none.status, 400); assert.equal(none.json.code, "voucher_required");
+  assert.equal(none.status, 200, JSON.stringify(none.json)); assert.equal(none.json.order.amount, 2900000); assert.equal(none.json.order.voucherCode, null);
   const wrong = await api("POST", "/api/orders", reg("ocip", { voucher_code: "EARLYBIRD" }, { email: mail }));
   assert.equal(wrong.status, 409); assert.equal(wrong.json.code, "voucher_not_applicable");
   const ok = await api("POST", "/api/orders", { ...reg("ocip-south", {}, { email: mail }), voucherCode: "ocip", client_total: 1 });
   assert.equal(ok.status, 200);
-  assert.equal(ok.json.order.amount, 2519000);
+  assert.equal(ok.json.order.amount, 2850000);
   assert.equal(ok.json.order.voucherCode, "OCIP");
   assert.equal(ok.json.order.packageId, "ocip-south");
+  // Early Bird: no code, and no quota stops it
+  for (let i = 0; i < 6; i++) {
+    const e = await api("POST", "/api/orders", reg("early", {}, { name: `Early Person ${i}`, email: `early${i}@example.org` }));
+    assert.equal(e.status, 200, JSON.stringify(e.json)); assert.equal(e.json.order.amount, 2900000); assert.equal(e.json.order.packageId, "early");
+  }
   // a voucher on a package without one is just ignored? no: a code that does not apply is refused
-  assert.equal((await api("POST", "/api/orders", reg("full", { voucher_code: "DISC25" }))).json.code, "voucher_not_applicable");
+  assert.equal((await api("POST", "/api/orders", reg("full", { voucher_code: "IDGTIER1" }))).json.code, "voucher_not_applicable");
 });
 
 test("vouchers: quota exhaustion, then released on expiry and on cancel", async () => {
-  const idg = (email) => reg("idg", { nation: "Vietnam", voucher_code: "DISC25" }, { name: "Quota " + email.slice(0, 2), email });
-  const left = async () => (await row(app.db, "SELECT quota - used AS n FROM vouchers WHERE code='DISC25'", [])).n;
+  const idg = (email) => reg("idg", { nation: "Vietnam", voucher_code: "IDGTIER1" }, { name: "Quota " + email.slice(0, 2), email });
+  const left = async () => (await row(app.db, "SELECT quota - used AS n FROM vouchers WHERE code='IDGTIER1'", [])).n;
   const used = [];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     const r = await api("POST", "/api/orders", idg(`q${i}@example.org`));
-    assert.equal(r.status, 200); assert.equal(r.json.order.amount, 4571250);
-    assert.equal(r.json.order.orderCurrency, "VND"); assert.equal(r.json.order.currency, "vnd"); assert.equal(r.json.order.chargeAmount, 4571250);
+    assert.equal(r.status, 200); assert.equal(r.json.order.amount, 5600000);
+    assert.equal(r.json.order.orderCurrency, "VND"); assert.equal(r.json.order.currency, "vnd"); assert.equal(r.json.order.chargeAmount, 5600000);
     used.push(r.json);
   }
   assert.equal(await left(), 0);
   const full = await api("POST", "/api/orders", idg("q9@example.org"));
   assert.equal(full.status, 409); assert.equal(full.json.code, "voucher_exhausted");
   assert.match(full.json.error, /slots/i);
-  const val = await api("POST", "/api/vouchers/validate", { code: "DISC25", package: "idg" });
+  const val = await api("POST", "/api/vouchers/validate", { code: "IDGTIER1", package: "idg" });
   assert.equal(val.json.valid, false); assert.equal(val.json.reason, "voucher_exhausted");
-  assert.equal((await api("GET", "/api/slots")).json.voucherSlots.DISC25, 0);
+  assert.equal((await api("GET", "/api/slots")).json.voucherSlots.IDGTIER1, 0);
 
   // cancel one pending order: its slot comes back (poll token proves ownership)
   const c = used[0];
@@ -602,25 +603,26 @@ test("vouchers: quota exhaustion, then released on expiry and on cancel", async 
   assert.equal(await left(), 0);
 
   // the holds expire: all slots return
-  clock += 31 * 60000;
+  clock += (Number(SITE.reviewHoldDays) + 1) * 86400000; // the review hold ends
   try {
     assert.equal((await api("POST", "/api/orders", reg("night", {}, { email: "tick@example.org" }))).status, 200); // runs expireStale
-    assert.equal(await left(), 3);
-  } finally { clock -= 31 * 60000; }
+    assert.equal(await left(), 4);
+  } finally { clock -= (Number(SITE.reviewHoldDays) + 1) * 86400000; }
 });
 
 test("vouchers: a paid order keeps its slot; one pending order per e-mail on a limited voucher", async () => {
   const email = "d15@example.org";
-  const a = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "DISC15" }, { name: "Dee Fifteen", email }));
+  const a = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER2" }, { name: "Dee Fifteen", email }));
   assert.equal(a.status, 200);
-  const again = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "DISC15" }, { name: "Dee Fifteen", email }));
+  const again = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER2" }, { name: "Dee Fifteen", email }));
   assert.equal(again.json.code, "voucher_pending");
+  await arm(a.json.order.code);
   await webhook({ txnId: "V-1", amount: a.json.order.chargeAmount, currency: "vnd", content: a.json.order.code });
-  clock += 31 * 60000;
+  clock += (Number(SITE.reviewHoldDays) + 1) * 86400000; // the review hold ends
   try {
     await api("POST", "/api/orders", reg("night", {}, { email: "tick2@example.org" }));
-    assert.equal((await row(app.db, "SELECT used FROM vouchers WHERE code='DISC15'", [])).used, 1);
-  } finally { clock -= 31 * 60000; }
+    assert.equal((await row(app.db, "SELECT used FROM vouchers WHERE code='IDGTIER2'", [])).used, 1);
+  } finally { clock -= (Number(SITE.reviewHoldDays) + 1) * 86400000; }
 });
 
 test("Half Delegate: first or second half is required and stored on the order", async () => {
@@ -628,9 +630,9 @@ test("Half Delegate: first or second half is required and stored on the order", 
   assert.equal(miss.status, 400); assert.equal(miss.json.code, "half_required");
   assert.equal((await api("POST", "/api/orders", reg("half", { half: "half3" }))).json.code, "half_required");
   const h1 = await api("POST", "/api/orders", reg("half", { half: "half1" }));
-  assert.equal(h1.status, 200); assert.equal(h1.json.order.half, "half1"); assert.equal(h1.json.order.amount, 1499000);
+  assert.equal(h1.status, 200); assert.equal(h1.json.order.half, "half1"); assert.equal(h1.json.order.amount, 1700000);
   const h2 = await api("POST", "/api/orders", reg("half-south", { half: "half2" }));
-  assert.equal(h2.json.order.half, "half2"); assert.equal(h2.json.order.amount, 1449000);
+  assert.equal(h2.json.order.half, "half2"); assert.equal(h2.json.order.amount, 1650000);
   assert.equal((await row(app.db, "SELECT half_choice FROM orders WHERE code=$1", [h2.json.order.code])).half_choice, "half2");
   // a full delegate never carries a half
   const f = await api("POST", "/api/orders", reg("full", { half: "half1" }));
@@ -642,16 +644,18 @@ test("Award Night is a standalone registration with its own flow", async () => {
   const email = "night-only@example.org";
   const r = await api("POST", "/api/orders", reg("night", { tshirt_size: "M", half: "half1", group_code: "ABCD" }, { name: "Night Guest", email }));
   assert.equal(r.status, 200);
-  assert.equal(r.json.order.amount, 600000);
+  assert.equal(r.json.order.amount, 700000);
   assert.equal(r.json.order.half, null);
   const data = JSON.parse((await row(app.db, "SELECT data_json FROM registrations WHERE order_code=$1", [r.json.order.code])).data_json);
   assert.equal(data.tshirt_size, undefined); assert.equal(data.half, undefined); assert.equal(data.group_code, undefined);
-  assert.equal(r.json.payment.transferContent, r.json.order.code); // no policy format: the order code is the content
+  assert.equal(r.json.payment, undefined); assert.equal(r.json.order.transferContent, null);
+  await arm(r.json.order.code);
   assert.equal((await api("POST", "/api/orders", reg("night", { voucher_code: "OCIP" }))).json.code, "voucher_not_applicable");
   // paying it works through the order code
-  assert.equal((await webhook({ txnId: "N-1", amount: 600000, content: r.json.order.code })).json.result, "OK");
+  assert.equal((await webhook({ txnId: "N-1", amount: 700000, content: r.json.order.code })).json.result, "OK");
   // it never replaces a delegate registration in /api/me
   const delegate = await api("POST", "/api/orders", reg("full", {}, { name: "Del Egate", email }));
+  await arm(delegate.json.order.code);
   await webhook({ txnId: "N-2", amount: delegate.json.order.amount, content: delegate.json.order.code });
   const link = (await api("POST", "/api/auth/request", { email })).json.devLink;
   const s = (await api("POST", "/api/auth/verify", { token: link.split("verify=")[1] })).json.session;
@@ -683,8 +687,8 @@ test("transfer content follows the fee policy formats", () => {
   assert.equal(c("group3").content, "ILEAD 2027 Group 3 Nguyen Van A Hanoi OCP");
   assert.equal(c("idg").content, "ILEAD 2027 Standard IDG Nguyen Van A Vietnam");
   assert.deepEqual(c("idg").keys.map((k) => k), [normalizeContent("ILEAD 2027 Standard IDG Nguyen Van A Vietnam"), normalizeContent("ILEAD 2027 Standard IDG Package Nguyen Van A Vietnam")]);
-  assert.equal(c("idg", {}, "DISC25").content, "ILEAD 2027 DISC25 Nguyen Van A Vietnam");
-  assert.equal(c("idg", {}, "DISC15").content, "ILEAD 2027 DISC15 Nguyen Van A Vietnam");
+  assert.equal(c("idg", {}, "IDGTIER1").content, "ILEAD 2027 IDGTIER1 Nguyen Van A Vietnam");
+  assert.equal(c("idg", {}, "IDGTIER2").content, "ILEAD 2027 IDGTIER2 Nguyen Van A Vietnam");
   assert.equal(c("night"), null);
   assert.equal(c("full", { lc: "", fn: "" }).content, "ILEAD 2027 Full Delegate North Nguyen Van A");
   assert.equal(buildTransferContent({ pkg: pkgOf("full"), name: "Nguyen Van A", lc: "Hanoi", fn: "OCP" }, "late").content, "ILEAD 2027 Late Full Delegate North Nguyen Van A Hanoi OCP");
@@ -692,11 +696,8 @@ test("transfer content follows the fee policy formats", () => {
 });
 
 test("webhook matches a transfer by policy content + amount when the order code is missing", async () => {
-  const o = (await api("POST", "/api/orders", reg("full", { entity: "Hà Nội", role: "OCP" }, { name: "Trần Thị Mai", email: "mai@example.org" }))).json;
+  const o = await withPay((await api("POST", "/api/orders", reg("full", { entity: "Hà Nội", role: "OCP" }, { name: "Trần Thị Mai", email: "mai@example.org" }))).json);
   assert.equal(o.payment.transferContent, "ILEAD 2027 Full Delegate North Trần Thị Mai Hà Nội OCP");
-  assert.equal(o.payment.orderCode, o.order.code);
-  assert.equal(o.order.transferContent, o.payment.transferContent);
-  assert.match(o.payment.qrUrl, /addInfo=ILEAD%202027%20Full%20Delegate%20North%20Tr/);
   // the bank strips accents, upper-cases and adds its own reference
   const r = await webhook({ txnId: "C-1", amount: o.order.amount, content: "MBVCB.123.ILEAD 2027 FULL DELEGATE NORTH TRAN THI MAI HA NOI OCP.CT tu 0123" });
   assert.equal(r.json.result, "OK");
@@ -704,7 +705,7 @@ test("webhook matches a transfer by policy content + amount when the order code 
 });
 
 test("content matching: wrong amount goes to REVIEW, unknown content stays unmatched, order code still wins", async () => {
-  const mk = async (name, email, extra = {}) => (await api("POST", "/api/orders", reg("full-south", { entity: "Da Nang", role: "MC", ...extra }, { name, email }))).json;
+  const mk = async (name, email, extra = {}) => withPay((await api("POST", "/api/orders", reg("full-south", { entity: "Da Nang", role: "MC", ...extra }, { name, email }))).json);
   const a = await mk("Le Quang Under", "under@example.org");
   assert.equal((await webhook({ txnId: "C-2", amount: a.order.amount - 100000, content: a.payment.transferContent })).json.result, "UNDERPAID");
   assert.equal((await api("GET", `/api/orders/${a.order.code}?email=under@example.org`)).json.order.status, "REVIEW");
@@ -717,7 +718,7 @@ test("content matching: wrong amount goes to REVIEW, unknown content stays unmat
 });
 
 test("content matching: same content twice gets the order code appended; longest name wins; ambiguity is never auto-paid", async () => {
-  const mk = async (name, email) => (await api("POST", "/api/orders", reg("full", { entity: "Hue", role: "Member" }, { name, email }))).json;
+  const mk = async (name, email) => withPay((await api("POST", "/api/orders", reg("full", { entity: "Hue", role: "Member" }, { name, email }))).json);
   const first = await mk("Dup Licate", "dup1@example.org");
   const second = await mk("Dup Licate", "dup2@example.org");
   assert.equal(first.payment.transferContent, "ILEAD 2027 Full Delegate North Dup Licate Hue Member");
@@ -743,27 +744,26 @@ test("content matching: same content twice gets the order code appended; longest
   assert.equal((await row(app.db, "SELECT status FROM orders WHERE code=$1", [t2.order.code])).status, "PENDING");
 });
 
-test("content matching: IDG formats (standard, DISC25, DISC15) and a late repeat payment", async () => {
-  const std = (await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara", email: "sok@example.org" }))).json;
+test("content matching: IDG formats (standard, IDGTIER1, IDGTIER2) and a late repeat payment", async () => {
+  const std = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara", email: "sok@example.org" }))).json);
+  assert.equal(std.payment.accountNo, undefined);
   assert.equal(std.payment.transferContent, "ILEAD 2027 Standard IDG Sok Dara Cambodia");
   // the transfer tab of the policy spells it "Standard IDG": accepted too
-  assert.equal(std.order.orderCurrency, "VND"); assert.equal(std.order.amount, 6095000); assert.equal(std.order.chargeAmount, 6095000);
-  assert.equal(std.payment.method, "bank"); assert.equal(std.payment.currency, "vnd"); assert.equal(std.payment.amount, 6095000);
-  assert.equal(std.payment.exchangeFeeUsd, undefined); assert.equal(std.payment.totalWithExchangeFeeUsd, undefined); assert.equal(std.payment.accountNo, SITE.idg.account.accountNo);
+  assert.equal(std.order.orderCurrency, "VND"); assert.equal(std.order.amount, 7000000); assert.equal(std.order.chargeAmount, 7000000);
   // a payment in another currency never settles a VND order
   assert.equal((await webhook({ txnId: "I-0", amount: std.order.chargeAmount, currency: "usd", content: std.order.code })).json.result, "CURRENCY_MISMATCH");
   assert.equal((await api("GET", `/api/orders/${std.order.code}?email=sok@example.org`)).json.order.status, "REVIEW");
-  const std2 = (await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara Two", email: "sok2@example.org" }))).json;
+  const std2 = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara Two", email: "sok2@example.org" }))).json);
   assert.equal((await webhook({ txnId: "I-1", amount: std2.order.chargeAmount, currency: "vnd", content: "ILEAD 2027 Standard IDG Sok Dara Two Cambodia" })).json.result, "OK");
-  const d15 = (await api("POST", "/api/orders", reg("idg", { nation: "Japan", voucher_code: "DISC15" }, { name: "Sato Kenji", email: "sato@example.org" }))).json;
-  assert.equal(d15.payment.transferContent, "ILEAD 2027 DISC15 Sato Kenji Japan");
-  assert.equal(d15.order.amount, 5180750); assert.equal(d15.order.chargeAmount, 5180750);
+  const d15 = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Japan", voucher_code: "IDGTIER2" }, { name: "Sato Kenji", email: "sato@example.org" }))).json);
+  assert.equal(d15.payment.transferContent, "ILEAD 2027 IDGTIER2 Sato Kenji Japan");
+  assert.equal(d15.order.amount, 6300000); assert.equal(d15.order.chargeAmount, 6300000);
   assert.equal((await webhook({ txnId: "I-2", amount: d15.order.chargeAmount, currency: "vnd", content: d15.payment.transferContent.toLowerCase() })).json.result, "OK");
   // paying the same content again is a duplicate, not a new payment
   assert.equal((await webhook({ txnId: "I-3", amount: d15.order.chargeAmount, currency: "vnd", content: d15.payment.transferContent })).json.result, "DUPLICATE_PAYMENT");
 });
 
-test("IDG has no card path: a card order is refused even with a Stripe key, the amount stays in VND", async () => {
+test("IDG registration never reaches a card gateway, even with a Stripe key and paymentMethod card; the amount stays in VND", async () => {
   const calls = [];
   const fakeFetch = async (_url, init) => { calls.push(init.body); return { ok: true, status: 200, json: async () => ({ id: "cs_x", url: "https://checkout.stripe.com/c/pay/cs_x" }) }; };
   const sApp = createApp({
@@ -776,17 +776,19 @@ test("IDG has no card path: a card order is refused even with a Stripe key, the 
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(reg("idg", { nation: "Laos" }, { email: "idgcard1@example.org" }, { paymentMethod: "card" }))
     });
-    assert.equal(r.status, 409); assert.equal((await r.json()).code, "idg_bank_only");
-    assert.equal(calls.length, 0);
+    const j = await r.json();
+    assert.equal(r.status, 200); assert.equal(j.payment, undefined); assert.equal(j.order.provider, "manual"); // the body's paymentMethod is ignored
+    assert.equal(calls.length, 0); // no gateway call at registration
   } finally { sApp.server.close(); }
 });
 
-test("IDG bank transfer is refused outside the offline mock provider; Vietnam packages keep VND", async () => {
+test("IDG registration does not depend on the payment provider; Vietnam packages keep VND", async () => {
   const sp = createApp({ env: { NODE_ENV: "test", PAYMENT_PROVIDER: "sepay", SEPAY_API_KEY: SEPAY_KEY }, db: await openDb(), mailer: createMailer(), now: () => clock, roundsNow: () => ruleClock });
   await new Promise((r) => sp.server.listen(0, r));
   try {
     const r = await fetch(`http://127.0.0.1:${sp.server.address().port}/api/orders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reg("idg", { nation: "Laos" })) });
-    assert.equal(r.status, 409); assert.equal((await r.json()).code, "idg_bank_only");
+    const j = await r.json();
+    assert.equal(r.status, 200); assert.equal(j.payment, undefined); assert.equal(j.order.provider, "manual");
   } finally { sp.server.close(); }
   const vn = (await api("POST", "/api/orders", reg("full"))).json;
   assert.equal(vn.order.orderCurrency, "VND"); assert.equal(vn.order.currency, "vnd"); assert.equal(vn.order.amount, FULL_PRICE);
@@ -812,43 +814,43 @@ async function startAdminApp(env = {}) {
   aBase = `http://127.0.0.1:${adminApp.server.address().port}`;
 }
 
-test("IDG bank order: VND amount, awaiting confirmation, empty account says details come by e-mail", async () => {
+test("IDG order: VND amount, no payment payload, review message by e-mail, the stored transfer content only for the admin", async () => {
   await startAdminApp();
   try {
-    const r = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "DISC25" }, { name: "Mai Lao", email: "bank1@example.org" }, { paymentMethod: "bank" }));
+    const r = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER1" }, { name: "Mai Lao", email: "bank1@example.org" }, { paymentMethod: "bank" }));
     assert.equal(r.status, 200);
-    const { order, payment } = r.json;
-    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "awaiting_payment"); assert.equal(order.proofSubmitted, false); assert.equal(order.awaitingConfirmation, true);
-    assert.equal(order.orderCurrency, "VND"); assert.equal(order.amount, 4571250); assert.equal(order.chargeAmount, 4571250);
-    assert.equal(payment.method, "bank"); assert.equal(payment.currency, "vnd"); assert.equal(payment.amount, 4571250);
-    assert.equal(payment.transferContent, "ILEAD 2027 DISC25 Mai Lao Laos");
-    assert.equal(payment.exchangeFeeUsd, undefined); assert.equal(payment.feeNote, undefined);
-    assert.equal(payment.detailsByEmail, true); assert.equal(payment.message, "Payment details will be sent by e-mail.");
-    assert.equal(payment.accountNo, ""); assert.equal(payment.cardNumber, undefined);
-    assert.doesNotMatch(aMailer.sent[0].text, /USD|exchange fee/i); assert.match(aMailer.sent[0].text, /4571250 VND/);
-    assert.equal(payment.checkoutUrl, null);
-    assert.match(aMailer.sent[0].text, /Payment details will be sent by e-mail/);
-    // Stripe card is never offered for IDG
+    const { order } = r.json;
+    assert.equal(r.json.payment, undefined); assert.ok(r.json.next && r.json.pollToken);
+    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "awaiting_payment"); assert.equal(order.proofSubmitted, false);
+    assert.equal(order.orderCurrency, "VND"); assert.equal(order.amount, 5600000); assert.equal(order.chargeAmount, 5600000);
+    assert.equal(order.transferContent, null);
+    assert.doesNotMatch(aMailer.sent[0].text, /USD|exchange fee|Account|Transfer to/i); assert.match(aMailer.sent[0].text, /5600000 VND/);
+    assert.match(aMailer.sent[0].text, /Do not transfer any money before you receive that e-mail/);
+    const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((o) => o.code === order.code);
+    assert.equal(adminRow.transferContent, "ILEAD 2027 IDGTIER1 Mai Lao Laos");
+    // a card order is not a thing for registrations: the method in the body is ignored
     const card = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { email: "bank2@example.org" }, { paymentMethod: "card" }));
-    assert.equal(card.status, 409); assert.equal(card.json.code, "idg_bank_only");
-    assert.equal((await aApi("GET", "/api/rounds")).json.idgMethods.card, false);
-    // a Vietnam package cannot use the USD bank method
-    assert.equal((await aApi("POST", "/api/orders", reg("full", {}, { email: "bank3@example.org" }, { paymentMethod: "bank" }))).json.code, "bank_idg_only");
+    assert.equal(card.status, 200); assert.equal(card.json.payment, undefined);
+    assert.equal((await aApi("GET", "/api/rounds", null, { "X-Region": "intl" })).json.idgMethods.card, false);
   } finally { adminApp.server.close(); }
 });
 
-test("IDG bank order: configured account is shown", async () => {
+test("a configured IDG bank account never appears in any public response or e-mail", async () => {
   await startAdminApp();
   const saved = { ...SITE.idg.account };
   Object.assign(SITE.idg.account, { beneficiary: "TEST HOLDER", bank: "TEST BANK", accountNo: "000111", reference: "REF1" });
   try {
     const r = await aApi("POST", "/api/orders", reg("idg", { nation: "Japan" }, { name: "Sato Ken", email: "bank4@example.org" }, { paymentMethod: "bank" }));
-    const p = r.json.payment;
-    assert.equal(p.detailsByEmail, false); assert.equal(p.beneficiary, "TEST HOLDER"); assert.equal(p.bank, "TEST BANK");
-    assert.equal(p.accountNo, "000111");
-    assert.equal(p.transferContent, "ILEAD 2027 Standard IDG Sato Ken Japan");
-    assert.equal(r.json.order.amount, 6095000);
-    assert.match(aMailer.sent[0].text, /Account: 000111/);
+    assert.equal(r.json.payment, undefined);
+    assert.equal(r.json.order.amount, 7000000);
+    const code = r.json.order.code;
+    const seen = [JSON.stringify(r.json), JSON.stringify((await aApi("GET", `/api/orders/${code}?email=bank4@example.org`)).json),
+      JSON.stringify((await aApi("GET", `/api/orders/${code}/payment`, null, { "X-Order-Token": r.json.pollToken })).json),
+      JSON.stringify((await aApi("GET", `/api/orders/${code}/status`, null, { "X-Order-Token": r.json.pollToken })).json),
+      JSON.stringify((await aApi("GET", "/api/registration/config", null, { "X-Region": "intl" })).json),
+      JSON.stringify((await aApi("GET", "/api/rounds", null, { "X-Region": "intl" })).json),
+      aMailer.sent[0].text];
+    for (const text of seen) assert.doesNotMatch(text, /000111|TEST HOLDER|TEST BANK|REF1/);
   } finally { Object.assign(SITE.idg.account, saved); adminApp.server.close(); }
 });
 
@@ -867,7 +869,7 @@ test("admin: disabled without ADMIN_TOKEN, refuses a wrong token, lists and conf
     const list = await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH);
     assert.equal(list.status, 200);
     const row = list.json.orders.find((o) => o.code === code);
-    assert.deepEqual([row.name, row.email, row.nation, row.amount, row.transferContent], ["Mai Lao", "bank5@example.org", "Laos", 6095000, "ILEAD 2027 Standard IDG Mai Lao Laos"]);
+    assert.deepEqual([row.name, row.email, row.nation, row.amount, row.transferContent], ["Mai Lao", "bank5@example.org", "Laos", 7000000, "ILEAD 2027 Standard IDG Mai Lao Laos"]);
     assert.ok(row.createdAt);
     aMailer.sent.length = 0;
     const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH);
@@ -886,28 +888,29 @@ test("admin: disabled without ADMIN_TOKEN, refuses a wrong token, lists and conf
   } finally { adminApp.server.close(); }
 });
 
-test("IDG bank order is held 7 days, then expires and gives the voucher slot back", async () => {
+test("a registration waits for the OC review for the configured days, then expires and gives the voucher slot back", async () => {
   await startAdminApp();
+  const D = Number(SITE.reviewHoldDays) * 86400000;
   try {
-    const before = (await aApi("GET", "/api/slots")).json.voucherSlots.DISC25;
-    const mk = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "DISC25" }, { name: "Late Payer", email: "bank6@example.org" }, { paymentMethod: "bank" }));
+    const before = (await aApi("GET", "/api/slots")).json.voucherSlots.IDGTIER1;
+    const mk = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER1" }, { name: "Late Payer", email: "bank6@example.org" }, { paymentMethod: "bank" }));
     const code = mk.json.order.code, t0 = aClock;
-    assert.equal(mk.json.order.expiresAt - t0, 7 * 86400000);
-    assert.equal((await aApi("GET", "/api/slots")).json.voucherSlots.DISC25, before - 1);
-    aClock = t0 + 7 * 86400000 - 60000; // 6 days 23h 59m: still held
+    assert.equal(mk.json.order.expiresAt - t0, D);
+    assert.equal((await aApi("GET", "/api/slots")).json.voucherSlots.IDGTIER1, before - 1);
+    aClock = t0 + D - 60000;
     assert.equal((await aApi("GET", `/api/orders/${code}?email=bank6@example.org`)).json.order.status, "PENDING");
-    assert.equal((await aApi("GET", "/api/slots")).json.voucherSlots.DISC25, before - 1);
-    aClock = t0 + 7 * 86400000 + 60000;
+    assert.equal((await aApi("GET", "/api/slots")).json.voucherSlots.IDGTIER1, before - 1);
+    aClock = t0 + D + 60000;
     assert.equal((await aApi("GET", `/api/orders/${code}?email=bank6@example.org`)).json.order.status, "EXPIRED");
-    assert.equal((await aApi("GET", "/api/slots")).json.voucherSlots.DISC25, before);
+    assert.equal((await aApi("GET", "/api/slots")).json.voucherSlots.IDGTIER1, before);
     assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).json.code, "not_pending");
   } finally { adminApp.server.close(); }
 });
 
 test("every package is priced from the server config in both regions (VND, VAT inclusive)", async () => {
   const expect = {
-    full: [2699000, 2649000], half: [1499000, 1449000], early: [2569000, 2519000],
-    ocip: [2569000, 2519000], group3: [2619000, 2569000]
+    full: [3100000, 3050000], half: [1700000, 1650000], early: [2900000, 2850000],
+    ocip: [2900000, 2850000], group3: [3020000, 2920000]
   };
   const voucher = { early: "EARLYBIRD", ocip: "OCIP" };
   const roundAt = { early: "2026-12-12T09:00:00+07:00", ocip: "2026-12-17T10:00:00+07:00", group3: "2026-12-17T10:00:00+07:00", full: "2026-12-17T10:00:00+07:00", half: "2026-12-17T10:00:00+07:00" };
@@ -923,34 +926,34 @@ test("every package is priced from the server config in both regions (VND, VAT i
     }
     at("2026-12-17T10:00:00+07:00");
     const night = await api("POST", "/api/orders", reg("night"));
-    assert.equal(night.json.order.amount, 600000);
+    assert.equal(night.json.order.amount, 700000);
     const idg = await api("POST", "/api/orders", reg("idg", { nation: "Laos" }, {}, { paymentMethod: "bank" }));
-    assert.equal(idg.json.order.amount, 6095000); assert.equal(idg.json.order.orderCurrency, "VND"); assert.equal(idg.json.payment.currency, "vnd");
+    assert.equal(idg.json.order.amount, 7000000); assert.equal(idg.json.order.orderCurrency, "VND"); assert.equal(idg.json.payment, undefined);
   } finally { ruleClock = R1; }
 });
 
-test("Early Bird and OCIP vouchers price at 2,569,000 north and 2,519,000 south", async () => {
+test("Early Bird and OCIP vouchers price at 2,900,000 north and 2,850,000 south", async () => {
   at("2026-12-12T09:00:00+07:00");
   try {
     const eb = await api("POST", "/api/orders", reg("early", { voucher_code: "EARLYBIRD" }));
-    assert.equal(eb.json.order.amount, 2569000); assert.equal(eb.json.order.voucherCode, "EARLYBIRD");
+    assert.equal(eb.json.order.amount, 2900000); assert.equal(eb.json.order.voucherCode, "EARLYBIRD");
     const ebS = await api("POST", "/api/orders", reg("early-south", { voucher_code: "EARLYBIRD" }));
-    assert.equal(ebS.json.order.amount, 2519000);
+    assert.equal(ebS.json.order.amount, 2850000);
     const oc = await api("POST", "/api/orders", reg("ocip", { voucher_code: "OCIP" }));
-    assert.equal(oc.json.order.amount, 2569000);
+    assert.equal(oc.json.order.amount, 2900000);
     const ocS = await api("POST", "/api/orders", reg("ocip-south", { voucher_code: "OCIP" }));
-    assert.equal(ocS.json.order.amount, 2519000);
+    assert.equal(ocS.json.order.amount, 2850000);
   } finally { ruleClock = R1; }
 });
 
-test("IDG DISC15 and DISC25 orders carry exact VND integers", async () => {
-  const d15 = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "DISC15" }, {}, { paymentMethod: "bank" }));
-  assert.equal(d15.json.order.amount, 5180750); assert.equal(d15.json.order.chargeAmount, 5180750);
-  assert.equal(d15.json.order.items[0].basePrice, 6095000); assert.equal(d15.json.order.items[0].currency, "VND");
-  const d25 = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "DISC25" }, {}, { paymentMethod: "bank" }));
-  assert.equal(d25.json.order.amount, 4571250); assert.equal(d25.json.order.chargeAmount, 4571250);
+test("IDG IDGTIER2 and IDGTIER1 orders carry exact VND integers", async () => {
+  const d15 = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER2" }, {}, { paymentMethod: "bank" }));
+  assert.equal(d15.json.order.amount, 6300000); assert.equal(d15.json.order.chargeAmount, 6300000);
+  assert.equal(d15.json.order.items[0].basePrice, 7000000); assert.equal(d15.json.order.items[0].currency, "VND");
+  const d25 = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER1" }, {}, { paymentMethod: "bank" }));
+  assert.equal(d25.json.order.amount, 5600000); assert.equal(d25.json.order.chargeAmount, 5600000);
   const std = await api("POST", "/api/orders", reg("idg", { nation: "Laos" }, {}, { paymentMethod: "bank" }));
-  assert.equal(std.json.order.amount, 6095000);
+  assert.equal(std.json.order.amount, 7000000);
 });
 
 /* ---------- manual payments: transfer, proof, admin confirm, submitted to host ---------- */
@@ -968,23 +971,22 @@ const manualOrder = async (email, kindOfDelegate = "full", name = "Linh Tran") =
   return r.json;
 };
 
-test("manual mode: a domestic registration is stored as bank/manual with the server price and transfer content in the QR", async () => {
+test("a domestic registration is stored as bank/manual PENDING with the server price, and returns no payment payload", async () => {
   await startAdminApp({ PAYMENT_MODE: "manual" });
   try {
-    const { order, payment, pollToken } = await manualOrder("man1@example.org");
+    const { order, payment, pollToken, next } = await manualOrder("man1@example.org");
+    assert.equal(payment, undefined); assert.match(next, /review/i);
     assert.equal(order.paymentMethod, "bank"); assert.equal(order.provider, "manual");
     assert.equal(order.status, "PENDING"); assert.equal(order.stage, "awaiting_payment"); assert.equal(order.proofSubmitted, false);
-    assert.equal(order.awaitingConfirmation, true);
     assert.equal(order.amount, FULL_PRICE);
-    assert.equal(payment.provider, "manual"); assert.equal(payment.amount, FULL_PRICE); assert.equal(payment.transferContent, order.transferContent);
-    assert.ok(payment.qrCode.includes(`54${String(String(FULL_PRICE).length).padStart(2, "0")}${FULL_PRICE}`), "QR locks the exact amount");
-    assert.ok(payment.qrCode.includes(order.transferContent));
-    assert.equal(order.expiresAt - aClock, 7 * 86400000);
+    assert.equal(order.transferContent, null);
+    assert.equal(order.expiresAt - aClock, Number(SITE.reviewHoldDays) * 86400000);
     assert.match(pollToken, /^[0-9a-f]{64}$/);
-    // card stays refused for domestic and IDG; "bank" is accepted for domestic in manual mode
-    assert.equal((await aApi("POST", "/api/orders", reg("full", {}, { email: "man1c@example.org" }, { paymentMethod: "card" }))).json.code, "card_unavailable");
-    assert.equal((await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { email: "man1d@example.org" }, { paymentMethod: "card" }))).json.code, "idg_bank_only");
-    assert.equal((await aApi("POST", "/api/orders", reg("full", {}, { email: "man1b@example.org" }, { paymentMethod: "bank" }))).json.order.provider, "manual");
+    // whatever the body says (card, bank, vietqr), a registration is the same: no gateway, no payment block
+    for (const [i, m] of ["card", "bank", "vietqr"].entries()) {
+      const x = await aApi("POST", "/api/orders", reg("full", {}, { email: `man1${i}@example.org` }, { paymentMethod: m }));
+      assert.equal(x.status, 200); assert.equal(x.json.order.provider, "manual"); assert.equal(x.json.payment, undefined);
+    }
     // merch is unchanged
     assert.equal((await aApi("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "man1m@example.org"))).json.order.provider, "mock");
   } finally { adminApp.server.close(); }
@@ -1008,7 +1010,7 @@ test("manual mode: proof upload moves the order to proof_submitted; only proof o
     const row = (await aApi("GET", "/api/admin/orders?stage=proof_submitted", null, adminH)).json.orders.find((o) => o.code === a.order.code);
     assert.deepEqual([row.proofSubmitted, row.amount, row.email, row.name, row.packageId], [true, FULL_PRICE, "man2a@example.org", "Anh Nguyen", "full"]);
     assert.equal((await aApi("GET", "/api/admin/orders?stage=bogus", null, adminH)).status, 400);
-    aClock += 8 * 86400000; // past the 7 day hold
+    aClock += (Number(SITE.reviewHoldDays) + 1) * 86400000; // past the review hold
     assert.equal((await aApi("GET", `/api/orders/${a.order.code}?email=man2a@example.org`)).json.order.status, "PENDING");
     assert.equal((await aApi("GET", `/api/orders/${b.order.code}?email=man2b@example.org`)).json.order.status, "EXPIRED");
     assert.ok((await byStage("expired")).includes(b.order.code));
@@ -1077,17 +1079,18 @@ test("manual mode: admin routes are 404 without ADMIN_TOKEN and 401 with a wrong
   } finally { adminApp.server.close(); }
 });
 
-test("production with PAYMENT_MODE=manual starts without a gateway and takes registrations (no gateway_unconfigured)", async () => {
+test("production starts without a gateway or bank variable and takes registrations (no gateway_unconfigured)", async () => {
   const pApp = createApp({
-    env: { NODE_ENV: "production", PAYMENT_MODE: "manual", BANK_ACCOUNT_NO: "0000000001", BANK_ACCOUNT_NAME: "TEST ACCOUNT", SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn", ORDER_RATE_LIMIT: "200" },
+    env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), PAYMENT_MODE: "manual", BANK_ACCOUNT_NO: "0000000001", BANK_ACCOUNT_NAME: "TEST ACCOUNT", SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn", ORDER_RATE_LIMIT: "200" },
     db: await openDb(), mailer: { sent: [], async send(m) { this.sent.push(m); } }, now: () => clock, roundsNow: () => ruleClock, storage: null
   });
   await new Promise((r) => pApp.server.listen(0, r));
   try {
-    const r = await fetch(`http://127.0.0.1:${pApp.server.address().port}/api/orders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reg("full", {}, { email: "man6@example.org" }, { paymentMethod: "vietqr" })) });
+    const r = await fetch(`http://127.0.0.1:${pApp.server.address().port}/api/orders`, { method: "POST", headers: { "Content-Type": "application/json", ...signedRegionHeaders("vn", "r".repeat(32), Number(clock)) }, body: JSON.stringify(reg("full", {}, { email: "man6@example.org" }, { paymentMethod: "vietqr" })) });
     const j = await r.json();
-    assert.equal(r.status, 200); assert.equal(j.order.provider, "manual"); assert.equal(j.payment.provider, "manual"); assert.equal(j.payment.amount, FULL_PRICE);
+    assert.equal(r.status, 200); assert.equal(j.order.provider, "manual"); assert.equal(j.payment, undefined); assert.equal(j.order.amount, FULL_PRICE);
   } finally { pApp.server.close(); }
-  // without PAYMENT_MODE a production app with no gateway is still refused at startup
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn" }, db: mkDb(), mailer: createMailer() }));
+  // registration needs no payment setting at all: production with no gateway, no PAYMENT_MODE and no bank variable starts
+  const bare = createApp({ env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn" }, db: mkDb(), mailer: { sent: [], async send() {} }, storage: null });
+  await bare.ready; await bare.close();
 });

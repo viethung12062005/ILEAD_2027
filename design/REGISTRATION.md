@@ -4,7 +4,7 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 
 ## Decisions from the user (2026-12-07)
 - Slide `hero2_desktop` was deleted by the user. Do not recreate it.
-- IDG fee is USD 230 with discounts; apply discounts through a voucher code at payment. This supersedes the "$200-$220" range in the Fee Policy doc. Discount slots in the policy: 15% (6 slots), 25% (3 slots); confirm they still apply.
+- IDG fee, discounts and discount slots: see the private pricing config (`backend/private-config.example.json` shows the shape). Discounts are applied through a voucher code at payment.
 - Daily programme: not available yet. Design the Programme page UI/UX now, but do NOT deploy it (placeholder or hidden route until content exists).
 - Merch shop: will exist. Design it, do not deploy yet.
 
@@ -30,7 +30,7 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 - Multi-step wizard with progress, back/next, per-step validation, autosave of drafts, review step before submit.
 - Dropdowns (LC/OE, function, role, expected role) with option lists managed in config, not hard-coded; dependent logic (OCIP-only package, region from LC).
 - File upload with storage: ID photos (JPG/PNG/PDF, max 10 MB, up to 5 files), payment-proof upload, preview, rename by rule, private storage with restricted access (sensitive personal data; retention policy).
-- Voucher code field with server-side validation (percent or fixed, slot limits, expiry, one use per person), live price summary for IDG (USD 230, optional VND, +USD 15 bank fee if paying in USD).
+- Voucher code field with server-side validation (percent or fixed, slot limits, expiry, one use per person), live price summary for IDG (VND amount from the server quote).
 - Round logic: which round is open, deadline countdown, closed state, late-fee warning.
 - Payment: bank info and transfer-content generator ("ILEAD 2027 <package> [Full Name] [LC] [Function]" or "[Nation]" for IDG), proof upload, status (pending, paid, late), confirmation email (serves as proof of submission).
 - Admin side: review and approve registrations, export, voucher management, email templates.
@@ -68,3 +68,11 @@ Stored fields (inside `registrations.data_json`, no new columns): `first_name`, 
 IDG has no ID or passport number: `id_number` is not asked or stored, and the duplicate check for IDG uses the e-mail only. Option lists are in `SITE.registrationForm.idg`. The booklet and fee policy links are TODO placeholders (example.com) until the owner sets `IDG_BOOKLET_URL` and `IDG_FEE_POLICY_URL`.
 
 Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file), `passport`, `portrait`, `newbie_letter`. IDG does not use `id_back` or the member kinds; Vietnam orders cannot use `passport`, `portrait` or `newbie_letter` (400 `kind_not_allowed`). Admin download names: `[full name] - [LC/OE/IG] - Identity card | Passport | Portrait | Newbie letter`.
+
+## Payment and package decisions (2026-12-12), supersede earlier payment and voucher notes above
+- Review first. Delegates (Vietnam and IDG) do not pay on the website. The OC reviews each registration form; only if it passes, an e-mail with a ready-made QR for the exact order is sent. The QR, bank account, account name, transfer content and payment-proof upload never appear on the web.
+- The payment step is information only: amount (from the server quote), the four steps (OC reviews, QR e-mail if it passes, pay using only that e-mail, place confirmed after the OC checks payment), the deadline and late fine, and the notice "Do not transfer money yet". After Register the page shows "Registration received" with the order code. No proof upload, no polling, no countdown.
+- Deadlines, late fines, the IDG fee and the IDG payment window are in the private pricing config, not in this repository (see `backend/README.md`, "Private pricing config"). Discounts stay optional codes.
+- Early Bird and OCIP need no voucher and have no quota: they are requests, the OC confirms who gets the price during review. The package step comes right after About you; OCIP shows "The OC will check OCIP status during form review."
+- Discount codes stay optional on every package.
+- Which packages are open is one static list, `openPackages` in `backend/site-config.js` (now Early Bird, OCIP and IDG). Full, Half, Group of 3 and Award Night show "closed in this round" and the server refuses them (409 `round_closed`). Edit the list by hand to open packages in waves.

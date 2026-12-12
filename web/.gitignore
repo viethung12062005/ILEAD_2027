@@ -1,3 +1,5 @@
-node_modules/
-dist/
+.dev.vars
 .netlify
+.wrangler/
+dist
+node_modules

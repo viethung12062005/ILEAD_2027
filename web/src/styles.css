@@ -11,6 +11,17 @@
 }
 
 @font-face {
+  font-family: 'Antique Book Cover';
+  src: url('/fonts/AntiqueBookCover.otf') format('opentype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  src: url('/fonts/PlusJakartaSans.ttf') format('truetype');
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
   font-family: 'Lourena';
   src: url('/fonts/Lourena-VH.ttf') format('truetype');
   font-display: swap;
@@ -228,25 +239,30 @@ body::after {
 }
 
 /* Framed photographs */
-.photo {
-  background: #fff;
-  padding: 12px;
-  border-radius: 20px;
-  box-shadow: 0 30px 60px rgb(8 31 51 / 0.35);
-  rotate: var(--tilt);
+/* One postage stamp frame for every photo: off-white paper, perforated edge, hairline around the picture.
+   The holes are painted by the background (no mask), so drop-shadow follows them. */
+.photo, .rail ul li, .panorama.panorama {
+  --pad: clamp(16px, 1.8vw, 24px);
+  padding: var(--pad);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background:
+    linear-gradient(#f2f1ef 0 0) center / calc(100% - 20px) calc(100% - 20px) no-repeat,
+    radial-gradient(circle, #0000 6px, #f2f1ef 6.5px) -10px -10px / 20px 20px round;
+  filter: drop-shadow(2px 3px 1px rgb(8 31 51 / 0.35)) drop-shadow(0 18px 24px rgb(8 31 51 / 0.3));
 }
-.photo img {
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-  border-radius: 12px;
-}
-.photo figcaption {
-  color: var(--color-ocean);
-  font-weight: 700;
-  font-size: 14px;
-  padding: 10px 6px 0;
-}
+.photo img, .rail ul li img, .panorama-view { border-radius: 0; outline: 1px solid #a9a7a2; outline-offset: 6px; }
+.photo { rotate: var(--tilt); }
+.photo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.split .photo.wide img { aspect-ratio: 16 / 9; }
+.split-for-me { grid-template-columns: 4fr 7fr; }
+.split-for-me .photo { width: 100%; justify-self: end; margin-right: -2%; }
+.photo figcaption { color: #3a3a3a; text-shadow: none; text-align: center; font-family: 'Montserrat', system-ui, sans-serif; letter-spacing: 0; font-weight: 800; font-size: 20px; padding-top: 18px; }
+.rail ul li { padding: calc(var(--pad) + 14px); }
+.rail ul li img { inset: var(--pad); width: calc(100% - 2 * var(--pad)); height: calc(100% - 2 * var(--pad)); }
+.rail ul li::before, .rail ul li::after { inset: var(--pad); }
+.rail ul li:hover img, .rail ul li:focus-visible img { transform: none; }
 
 .reveal {
   opacity: 0;
@@ -340,6 +356,9 @@ body::after {
 .footer {
   padding-block: 96px 48px;
 }
+.footer { position: relative; padding-bottom: 180px; overflow: hidden; }
+.footer .waves { position: absolute; left: 0; right: 0; bottom: 0; margin-top: 0; z-index: 1; }
+.footer .wrap { position: relative; z-index: 2; }
 .footer-mark {
   font-size: 56px;
   color: var(--color-gold);
@@ -609,6 +628,7 @@ img[src$='stars.webp'] { opacity: 0.6; }
 .days li { border-top: 6px solid var(--color-amber); }
 .days .soon { margin-top: 28px; font-size: 13px; opacity: 0.7; }
 .eligible { margin: 18px 0 24px; padding: 0; list-style: none; }
+.for-me p:not(.eyebrow), .for-me li, .for-me .btn-primary { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
 .eligible li { padding: 12px 0; border-bottom: 1px solid rgb(248 232 210 / 0.35); }
 
 /* Header call to action */
@@ -649,9 +669,10 @@ img[src$='stars.webp'] { opacity: 0.6; }
 .welcome-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: clamp(20px, 3vw, 40px); align-items: center; }
 .letter { padding: clamp(26px, 3.4vw, 48px); background: var(--color-ivory); color: var(--color-night); border-radius: 28px; box-shadow: 0 24px 60px rgb(8 31 51 / 0.35); }
 .letter h3 { color: var(--color-ocean); font-size: clamp(30px, 3.2vw, 46px); margin-bottom: 14px; }
-.letter p { font-size: clamp(14px, 1.05vw, 16px); line-height: 1.7; }
+.letter p { font-size: clamp(14px, 1.05vw, 16px); line-height: 1.7; font-weight: 400; color: #4b5668; font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+.letter p strong { font-weight: 800; color: var(--color-ocean); }
 .letter p + p { margin-top: 12px; }
-.letter p:last-child { font-weight: 700; color: var(--color-ocean); }
+.letter p:last-child { font-weight: 800; color: var(--color-ocean); }
 .stats { display: grid; gap: 16px; }
 .stat {
   position: relative; overflow: hidden; padding: 20px 28px 20px 34px;
@@ -677,7 +698,7 @@ img[src$='stars.webp'] { opacity: 0.6; }
 .slide.is-prev { translate: -62% 0; }
 .slide.is-next { translate: 62% 0; }
 .slide h3 { color: var(--color-ocean); margin: 20px 10px 10px; }
-.slide p { margin-inline: 10px; }
+.slide p { margin-inline: 10px; font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
 .slide-photo { aspect-ratio: 16 / 9; display: grid; place-content: center; justify-items: center; gap: 10px; border-radius: 16px; background: linear-gradient(150deg, #1686a3, #123f65); color: var(--color-ivory); font-weight: 700; font-size: 14px; }
 .slide-photo img { width: 72px; }
 .carousel-nav { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 28px; }
@@ -869,7 +890,7 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
 /* Pave the Way hero */
 .hero .hero-copy h1 { width: min(640px, 88vw, 60svh); aspect-ratio: auto; overflow: visible; margin: 0; display: flex; flex-direction: column; align-items: center; }
 .hero .hero-copy h1 img { height: auto; object-fit: contain; }
-.hero .hero-copy h1 .hero-event { align-self: flex-start; width: 60%; margin: -9% 0 12px 50%; }
+.hero .hero-copy h1 .hero-event { align-self: flex-start; width: 60%; margin: -9% 0 12px 50%; font: 400 calc(var(--u) * 3)/1 'Antique Book Cover', 'Lourena', serif; color: #f8f2b4; text-shadow: 0 2px 10px rgb(8 31 51 / 0.55); white-space: nowrap; }
 
 /* Horizon: a soft sea band that starts exactly where the sun is cut off */
 .hero .horizon {
@@ -887,9 +908,11 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 25%, #000 70%, transparent);
   mask-image: linear-gradient(to bottom, transparent, #000 25%, #000 70%, transparent);
 }
-.hero .horizon::before { top: 0; height: 32%; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='10' viewBox='0 0 22 10' fill='none' stroke='white' stroke-opacity='0.55' stroke-width='1' stroke-linecap='round'%3E%3Cpath d='M0 2.8000000000000003 q5.5 -2.0 11.0 0 t11.0 0'/%3E%3Cpath d='M-5.5 7.800000000000001 q5.5 -2.0 11.0 0 t11.0 0 t11.0 0'/%3E%3C/svg%3E"); background-size: 22px 10px; opacity: 0.55; animation: swell 40s linear infinite; }
-.hero .horizon::after { top: 24%; height: 62%; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='54' height='24' viewBox='0 0 54 24' fill='none' stroke='white' stroke-opacity='0.6' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='M0 6.720000000000001 q13.5 -4.800000000000001 27.0 0 t27.0 0'/%3E%3Cpath d='M-13.5 18.72 q13.5 -4.800000000000001 27.0 0 t27.0 0 t27.0 0'/%3E%3C/svg%3E"); background-size: 54px 24px; opacity: 0.4; animation: swell 26s linear infinite reverse; }
-@keyframes swell { to { background-position-x: 108px; } }
+.hero .horizon::before { top: 0; height: 32%; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='10' viewBox='0 0 22 10' fill='none' stroke='white' stroke-opacity='0.55' stroke-width='1' stroke-linecap='round'%3E%3Cpath d='M0 2.8000000000000003 q5.5 -2.0 11.0 0 t11.0 0'/%3E%3Cpath d='M-5.5 7.800000000000001 q5.5 -2.0 11.0 0 t11.0 0 t11.0 0'/%3E%3C/svg%3E"); background-size: 48px 22px; opacity: 0.25; animation: swell 11s linear infinite, sway 7s ease-in-out infinite alternate; }
+.hero .horizon::after { top: 24%; height: 62%; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='54' height='24' viewBox='0 0 54 24' fill='none' stroke='white' stroke-opacity='0.6' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='M0 6.720000000000001 q13.5 -4.800000000000001 27.0 0 t27.0 0'/%3E%3Cpath d='M-13.5 18.72 q13.5 -4.800000000000001 27.0 0 t27.0 0 t27.0 0'/%3E%3C/svg%3E"); background-size: 96px 44px; opacity: 0.2; animation: swell 10s linear infinite reverse, sway 6s ease-in-out infinite alternate-reverse; }
+@keyframes swell { to { background-position-x: 96px; } } /* 96px = a whole number of both tiles, so the loop has no jump */
+@keyframes sway { from { translate: 0 -3px; } to { translate: 0 4px; } }
+.hero .horizon::before, .hero .horizon::after { display: none; } /* trial: calm water, no swell lines */
 @media (prefers-reduced-motion: reduce) { .hero .horizon::before, .hero .horizon::after { animation: none; } }
 
 /* Distant karst islets standing on the horizon: smaller and hazier than the foreground rocks */
@@ -1048,8 +1071,9 @@ body { font-size: clamp(15px, min(11.75px + 0.365vw, 2.05svh), 22px); }
 .vn-head .vn-note h1 { font-family: 'Montserrat', sans-serif; font-weight: 800; font-size: clamp(26px, 4.4svh, 44px); line-height: 1.12; letter-spacing: 0; color: var(--color-ivory); margin: 0 0 clamp(10px, 1.8svh, 18px); text-wrap: balance; }
 .vn-head .vn-note p { font-weight: 600; font-size: clamp(14px, 1.9svh, 18px); line-height: 1.55; margin: 0 0 clamp(8px, 1.4svh, 14px); color: var(--color-ivory); text-shadow: 0 1px 12px rgb(8 31 51 / 0.8); max-width: 34em; }
 .vn-note strong { font-weight: 800; }
-.vn-note blockquote { margin: clamp(12px, 2svh, 20px) 0 0; font-family: 'Montserrat', sans-serif; font-weight: 700; font-size: clamp(16px, 2.3svh, 22px); line-height: 1.3; color: var(--color-coral); text-shadow: 0 1px 10px rgb(8 31 51 / 0.7); max-width: 28em; }
-.vn-note cite { display: block; margin-top: 6px; font: 800 12px/1.4 'Montserrat', sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-ivory); }
+.vn-note blockquote { margin: clamp(12px, 2svh, 20px) 0 0; font-family: 'Montserrat', sans-serif; font-weight: 700; font-style: italic; font-size: clamp(16px, 2.3svh, 22px); line-height: 1.3; color: var(--color-coral); text-shadow: 0 1px 10px rgb(8 31 51 / 0.7); max-width: 28em; }
+.vn-note cite { display: block; margin-top: 6px; font: italic 600 15px/1.4 'Montserrat', sans-serif; color: var(--color-ivory); }
+.vn-note cite::before { content: '— '; }
 .vn-head .eyebrow { margin-bottom: clamp(8px, 1.4svh, 14px); }
 @media (min-width: 861px) {
   main:not(:has(.hero)) > .part:first-child > .vn-head { padding-top: calc(clamp(96px, 12vw, 172px) + 2px); background: linear-gradient(#123f65, #1686a3 38%, #3f93a8 72%, #9cc3bd 75.5%, #f8e8d2 77%, #2d7d95 78%, #f8d5d0); }
@@ -1079,10 +1103,16 @@ body { font-size: clamp(15px, min(11.75px + 0.365vw, 2.05svh), 22px); }
 .tri-panels img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 1.2s cubic-bezier(.2,.7,.2,1); }
 .tri-panels figure:hover img { transform: scale(1.06); }
 .tri-panels figcaption { position: absolute; left: 12px; bottom: 12px; padding: 3px 10px; border-radius: 999px; background: rgb(8 24 40 / 0.62); color: #fff; font: 700 clamp(11px, 0.9vw, 14px)/1.4 'Montserrat', system-ui, sans-serif; letter-spacing: 0.04em; backdrop-filter: blur(4px); }
-.tri-caption { margin: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; font: 400 clamp(20px, 2.6vw, 42px)/1.25 'Lourena', Georgia, serif; color: #fff; }
+.tri-panels figcaption:has(span) { right: 12px; border-radius: 14px; padding: 10px 14px; font-size: clamp(13px, 1.4vw, 22px); }
+/* food descriptions sit under the photo so they never cover the dish; the pho shot is anchored to its bowl */
+.tri-panels figure:has(figcaption span) { display: flex; flex-direction: column; }
+.tri-panels figure:has(figcaption span) img { flex: 1; min-height: 0; height: auto; }
+.tri-panels figure figcaption:has(span) { position: relative; z-index: 1; inset: auto; border-radius: 0; background: #0b1e30; }
+.tri-panels img[src*='tri-food-a'] { object-position: 50% 100%; }
+.tri-panels figcaption span { display: block; font-weight: 500; font-size: clamp(11px, 0.95vw, 15px); letter-spacing: 0; }
+.tri-caption { margin: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; font: 800 clamp(18px, 2.1vw, 34px)/1.3 'Montserrat', system-ui, sans-serif; letter-spacing: 0; color: #fff; text-shadow: 0 1px 2px rgb(4 24 44 / 0.9), 0 3px 18px rgb(4 24 44 / 0.75); }
 .tri-caption > span { display: block; padding: 2px 14px; clip-path: inset(0 0 0 100%); transition: clip-path 0.9s cubic-bezier(.2,.7,.2,1) calc(0.5s + var(--i) * 0.35s); }
 .triptych.is-in .tri-caption > span { clip-path: inset(0); }
-.tri-mark { background: var(--color-coral); }
 @media (prefers-reduced-motion: reduce) {
   .tri-panels figure, .tri-panels img, .tri-caption > span { transition: none; opacity: 1; transform: none; clip-path: none; }
 }
@@ -1091,3 +1121,504 @@ body { font-size: clamp(15px, min(11.75px + 0.365vw, 2.05svh), 22px); }
   .tri-panels { height: 52svh; flex: none; }
   .tri-caption { align-items: flex-start; text-align: left; font-size: clamp(17px, 5vw, 26px); }
 }
+
+/* Hero stage: every screen shows the same picture.
+   The hero is exactly one screen tall. The art lives on a fixed-ratio stage (16:9, or 3:4 on portrait phones)
+   that covers the hero, centred and pinned to the bottom, so the horizon, boats and terraces keep their
+   relative places at any window size; only the outer edge of the picture is cropped.
+   The title block is sized from --u, the largest unit that still fits the screen in both directions. */
+.hero.scene {
+  height: 100svh; min-height: 540px; padding: 0; container-type: size;
+  display: grid; place-items: center;
+  --u: min(1cqw, calc(1cqh * 1.7778));
+}
+.hero-stage {
+  position: absolute; left: 50%; bottom: 0; translate: -50% 0;
+  width: max(100cqw, calc(100cqh * 1.7778)); aspect-ratio: 16 / 9;
+  container-type: inline-size; pointer-events: none;
+}
+.hero-stage .horizon { top: calc(30% + 22cqw * 0.8275 * 0.62); }
+.hero-stage .rays { inset: -20% 0 30%; }
+@media (max-aspect-ratio: 1 / 1) {
+  .hero-stage { width: max(100cqw, calc(100cqh * 0.75)); aspect-ratio: 3 / 4; }
+}
+.hero.scene .hero-copy { translate: 0 calc(var(--u) * 1.5); padding: 0; }
+.hero .hero-copy h1 { width: calc(var(--u) * 34.5); }
+.hero .hero-copy .theme { font-size: clamp(19px, calc(var(--u) * 1.9), 44px); }
+.hero .hero-copy .when { font-size: clamp(12px, calc(var(--u) * .9), 19px); }
+.hero .actions .hero-cta { min-height: clamp(42px, calc(var(--u) * 2.7), 56px); padding: 0 clamp(26px, calc(var(--u) * 2), 40px); font-size: clamp(14px, calc(var(--u) * .9), 17px); }
+@media (max-aspect-ratio: 1 / 1) {
+  .hero.scene { --u: calc(1cqw * 2.4); }
+  .hero.scene .hero-copy { translate: 0 calc(var(--u) * 2); }
+}
+
+/* hero call to action: outlined, underlined, no pink pill */
+.hero .actions .hero-cta, .hero .actions .hero-cta:hover { background: transparent; border: 0; box-shadow: none; color: #fdf3d6; text-decoration: underline; text-underline-offset: 0.28em; text-decoration-thickness: 1.5px; padding-inline: clamp(8px, calc(var(--u) * .6), 14px); }
+.hero .actions .hero-cta:hover { background: rgb(232 180 76 / 0.16); }
+
+/* Slimmer menu bar: star logo, small system sans links, outlined Register button */
+.header, .header.is-solid { padding: 0 0 6px; }
+.header::before { margin-bottom: 0; }
+.brand img, .header .brand img { width: clamp(38px, 3.4vw, 48px); }
+.header nav { gap: 26px; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 15px; font-weight: 400; }
+.header .nav-parent { font-family: inherit; font-size: inherit; font-weight: 400; }
+@media (min-width: 861px) { .header nav { align-items: baseline; } }
+.header .btn-primary.nav-register { min-height: 31px; padding: 3px 18px 0; line-height: 1; background: transparent; border: 1.5px solid var(--color-ivory); box-shadow: none; color: var(--color-ivory); font-family: 'Lourena', serif; font-weight: 400; font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; transition: background 0.2s, border-color 0.2s, transform 0.2s; }
+.header .btn-primary.nav-register:hover { background: var(--color-coral); border-color: var(--color-coral); color: #fff; transform: none; }
+
+/* Compact footer */
+.footer { padding-block: 72px 112px; font-size: 14px; }
+.footer p { font-size: 14px; }
+.footer .footer-mark { font-size: 36px; }
+.footer nav { gap: 6px 22px; margin: 16px 0; font-size: 14px; }
+.footer .fine { font-size: 12px; }
+.footer { padding-block: 40px 76px; }
+.footer .waves { height: 64px; }
+.footer nav { margin: 12px 0; }
+.footer .footer-mark { font-size: 32px; line-height: 1.1; }
+.footer nav { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+.footer p:not(.footer-mark), .footer nav { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+.footer .footer-mark { color: #ffe9a8; }
+.slide-photo.has-photo { padding: 0; overflow: hidden; background: #123f65; }
+.slide-photo.has-photo img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 55%; display: block; }
+.brand img, .header .brand img { width: clamp(30px, 2.7vw, 38px); }
+.vn-head .vn-note h1 { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(30px, 5.4svh, 54px); line-height: 1.1; }
+.vn-head .vn-note h1 { font-size: clamp(36px, 6.6svh, 66px); color: #ffe9a8; }
+.vn-head .vn-note h1 { font-size: clamp(34px, 5.7svh, 58px); }
+.vn-head .vn-note p { font-weight: 400; }
+.vn-head .vn-note p strong { font-weight: 700; }
+.vn-head .vn-note blockquote { font-weight: 500; }
+.vn-head .vn-note h1, .vn-head .vn-note p, .vn-head .vn-note blockquote, .vn-head .vn-note cite, .vn-head .eyebrow { text-shadow: none; }
+
+/* Photographic page heads fit exactly one screen and move gently on scroll */
+@media (min-width: 861px) {
+  .page-head:has(> .backdrop) {
+    min-height: 100svh;
+    max-height: 100svh;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding-block: calc(clamp(96px, 12vw, 172px) + 12px) 48px;
+  }
+  .page-head:has(> .backdrop) h1 { font-size: clamp(44px, min(7.4vw, 11svh), 104px); margin-bottom: clamp(10px, 2svh, 20px); }
+  .page-head:has(> .backdrop) p { font-size: clamp(14px, 2.1svh, 18px); margin-bottom: clamp(8px, 1.6svh, 14px); }
+}
+@keyframes head-drift {
+  from { transform: scale(1.04) translateY(0); }
+  to { transform: scale(1.16) translateY(-4%); }
+}
+@keyframes head-rise {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-48px); }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .page-head:has(> .backdrop) > .backdrop img { animation: head-drift linear both; animation-timeline: view(); animation-range: exit-crossing 0% exit-crossing 100%; }
+    .page-head:has(> .backdrop) > .wrap { animation: head-rise linear both; animation-timeline: view(); animation-range: exit-crossing 10% exit-crossing 70%; }
+  }
+}
+.vn-note blockquote { font-size: clamp(14px, 1.9svh, 19px); }
+@media (min-width: 861px) { .vn-note blockquote { white-space: nowrap; max-width: none; } }
+.photo.stamp figcaption { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+.photo.stamp figcaption { font-size: clamp(13px, 1.25vw, 18px); padding-top: 14px; line-height: 1.3; text-wrap: balance; }
+
+/* Flip panels: photo with an emerald gradient on the front, a gradient card with text on the back */
+.tri-panels figure.flip { perspective: 1400px; overflow: visible; background: none; }
+.flip-in { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 0.85s cubic-bezier(.2,.7,.2,1); }
+.flip.is-flipped .flip-in { transform: rotateY(180deg); }
+.flip-face { position: absolute; inset: 0; border-radius: 18px; overflow: hidden; backface-visibility: hidden; -webkit-backface-visibility: hidden; font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; color: #fff; }
+.flip-front::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to top, rgb(6 78 56 / 0.96) 0%, rgb(8 98 70 / 0.7) 26%, rgb(8 98 70 / 0) 58%); }
+.tri-panels .flip-front img { position: absolute; inset: 0; }
+.flip-hit { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; padding: clamp(12px, 1.3vw, 20px); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.flip-hit strong { font-weight: 700; font-size: clamp(17px, 1.7vw, 26px); line-height: 1.15; }
+.flip-hit span { font-weight: 600; font-size: clamp(12px, 1vw, 15px); opacity: 0.92; }
+.flip-hit i, .flip-back-btn i { font-style: normal; font-size: 1.2em; }
+.flip-back { transform: rotateY(180deg); display: flex; flex-direction: column; gap: 10px; padding: clamp(14px, 1.5vw, 22px); background: linear-gradient(180deg, #0a5a3e 0%, #0f7a63 45%, #1d9bb0 100%); }
+.flip-back h3 { margin: 0; font-weight: 700; font-size: clamp(17px, 1.6vw, 24px); line-height: 1.15; color: #fff; }
+.flip-back p { margin: 0; font-weight: 500; font-size: clamp(11px, 0.95vw, 14.5px); line-height: 1.5; color: rgb(255 255 255 / 0.94); }
+.flip-back-btn { margin-top: auto; align-self: flex-start; border: 0; background: none; color: #fff; font: 600 clamp(12px, 1vw, 15px) 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; cursor: pointer; padding: 4px 0; }
+.flip-hit:focus-visible, .flip-back-btn:focus-visible { outline: 2px solid #ffe9a8; outline-offset: 3px; border-radius: 10px; }
+@media (prefers-reduced-motion: reduce) { .flip-in { transition: none; } }
+.flip-back h3 { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; letter-spacing: 0; }
+.flip-back p { font-size: clamp(12px, 1.08vw, 15.5px); }
+.tri-panels figure.flip { cursor: pointer; }
+.flip-front::after { background: linear-gradient(to top, rgb(var(--f, 6 78 56) / 0.96) 0%, rgb(var(--f, 6 78 56) / 0.7) 26%, rgb(var(--f, 6 78 56) / 0) 58%); }
+.flip-back { background: linear-gradient(180deg, var(--g1, #0a5a3e) 0%, var(--g2, #0f7a63) 45%, var(--g3, #1d9bb0) 100%); }
+/* the roof edge covers the top of the two raised panels, so their text starts lower */
+.tri-panels figure.flip:nth-child(n+3):nth-child(odd) .flip-back { padding-top: clamp(40px, 4.8vw, 72px); }
+
+/* The flip row sits inside a white rounded frame, panels a little smaller */
+.tri-panels:has(.flip) { box-sizing: border-box; border: 3px solid #fff; border-radius: 30px; padding: clamp(12px, 1.5vw, 22px); background: rgb(255 255 255 / 0.1); box-shadow: 0 18px 40px rgb(4 20 34 / 0.18); }
+.tri-panels:has(.flip) { margin-top: clamp(28px, 5svh, 50px); }
+
+/* Photos keep their original size: the white frame is drawn around the row instead of squeezing it */
+.tri-panels:has(.flip) { position: relative; border: 0; padding: 0; margin-top: 0; background: none; box-shadow: none; border-radius: 0; }
+.tri-panels:has(.flip)::before { content: ''; position: absolute; inset: calc(-1 * clamp(10px, 1.3vw, 18px)); border: 3px solid #fff; border-radius: 30px; background: rgb(255 255 255 / 0.1); pointer-events: none; z-index: 0; }
+.tri-panels:has(.flip) figure { z-index: 1; }
+
+/* Photos sit a little inside the white frame; smaller card titles */
+.tri-panels:has(.flip) { padding: clamp(12px, 1.6vw, 24px); box-sizing: border-box; }
+.flip-hit strong { font-size: clamp(14px, 1.3vw, 20px); }
+.flip-hit span { font-size: clamp(11px, 0.85vw, 13px); }
+
+/* Row captions use the heading font, a bit smaller */
+.tri-caption { font-family: 'Lourena', Georgia, serif; font-weight: 400; font-size: clamp(17px, 1.85vw, 30px); line-height: 1.35; }
+@media (max-width: 860px) { .tri-caption { font-size: clamp(16px, 4.6vw, 24px); } }
+.tri-caption { font-size: clamp(22px, 2.4vw, 38px); }
+@media (max-width: 860px) { .tri-caption { font-size: clamp(20px, 5.4vw, 28px); } }
+.tri-caption { gap: 0; line-height: 1.15; }
+.tri-caption > span { padding-block: 0; }
+
+/* Food row: gradient between the secondary colours of the art direction (warm pink, vibrant blue, deep ocean) */
+.tri-plum { background: linear-gradient(180deg, #ef8294 0%, #1f9bc7 55%, #104a7a 100%); }
+
+/* Food row: secondary colours only (warm pink, golden yellow, warm ivory); caption turns Deep Ocean for contrast */
+.tri-plum { background: linear-gradient(180deg, #ef8294 0%, #f2b544 55%, #f8e8d2 100%); }
+.tri-plum .tri-caption { color: #104a7a; text-shadow: none; }
+
+/* Smooth hand-over: Ha Long row ends in dusky mauve, so the food row starts there and rises into pink, gold and ivory-pink (matches the next row's top) */
+.tri-plum { background: linear-gradient(180deg, #9a4a6a 0%, #ef8294 22%, #f2b544 62%, #f8d5d0 100%); }
+
+/* One continuous run: places -> food -> Lunar New Year. Each chapter ends on the colour the next one starts with,
+   using only the secondary palette (warm pink, golden yellow, warm ivory) plus the soft blend into the Venue block below. */
+.tri-rose:has(+ .tri-plum) { background: linear-gradient(180deg, #f8d5d0 0%, #ef8294 55%, #ef8294 100%); }
+.tri-plum { background: linear-gradient(180deg, #ef8294 0%, #f2b544 100%); }
+.tri-plum ~ .tri-rose { background: linear-gradient(180deg, #f2b544 0%, #ef8294 42%, #f8e8d2 80%, #7fa9b5 100%); }
+.tri-bg .tri-caption { color: #104a7a; text-shadow: none; }
+
+/* Softer, pastel version of the same run (palette colours mixed ~50% with white) */
+.tri-rose:has(+ .tri-plum) { background: linear-gradient(180deg, #f8d5d0 0%, #f7c0c9 55%, #f7c0c9 100%); }
+.tri-plum { background: linear-gradient(180deg, #f7c0c9 0%, #f8daa1 100%); }
+.tri-plum ~ .tri-rose { background: linear-gradient(180deg, #f8daa1 0%, #f7c0c9 42%, #f8e8d2 80%, #7fa9b5 100%); }
+
+/* Slightly less pastel: palette colours mixed ~25% with white */
+.tri-rose:has(+ .tri-plum) { background: linear-gradient(180deg, #f8d5d0 0%, #f3a1af 55%, #f3a1af 100%); }
+.tri-plum { background: linear-gradient(180deg, #f3a1af 0%, #f5c773 100%); }
+.tri-plum ~ .tri-rose { background: linear-gradient(180deg, #f5c773 0%, #f3a1af 42%, #f8e8d2 80%, #8fc0bd 100%); }
+
+/* White frame around the places row removed */
+.tri-panels:has(.flip)::before { content: none; display: none; }
+
+/* Places row caption: a little higher, a little bigger, heading cream */
+.tri-rose:has(+ .tri-plum) .tri-caption { color: #ffe9a8; font-size: clamp(26px, 2.9vw, 46px); margin-bottom: clamp(24px, 6svh, 64px); }
+@media (max-width: 860px) { .tri-rose:has(+ .tri-plum) .tri-caption { font-size: clamp(22px, 6vw, 32px); margin-bottom: 0; } }
+.tri-rose:has(+ .tri-plum) .tri-caption { color: #fff; }
+
+/* Food row: same flip cards and inset as the places row; first and last photo edges line up with it */
+.tri-plum .tri-panels { padding: clamp(12px, 1.6vw, 24px); box-sizing: border-box; }
+
+/* Brighter food photos */
+.tri-plum .tri-panels .flip-front img { filter: brightness(1.28) contrast(1.05) saturate(1.1); }
+.tri-plum .tri-panels .flip-front img { filter: brightness(1.15) contrast(1.03) saturate(1.05); }
+
+/* Food row caption matches the places row: white, same size, same lift */
+.tri-plum .tri-caption { color: #fff; font-size: clamp(26px, 2.9vw, 46px); margin-bottom: clamp(24px, 6svh, 64px); }
+@media (max-width: 860px) { .tri-plum .tri-caption { font-size: clamp(22px, 6vw, 32px); margin-bottom: 0; } }
+
+/* Background elements behind the three photo rows */
+.tri-bg { position: relative; overflow-x: clip; }
+.tri-bg > .triptych { z-index: 2; }
+.tri-plum ~ .tri-rose .tri-caption { color: #fff; }
+
+/* From "AIESEC in Vietnam" onward the About page stays in the blue family, like the home page */
+#aiesec .scene-water { background: linear-gradient(#8fc0bd, #1686a3 18%, #12587c 70%, #11567b); }
+#aiesec .scene-lake  { background: linear-gradient(#11567b, #136a93 50%, #12587c); color: #fff; --heading: #ffe9a8; }
+#hosting .scene-dusk { background: linear-gradient(#12587c, #0f4a70 55%, #0d2944); }
+#hosting .scene-water { background: linear-gradient(#0b2c47, #12587c 45%, #1686a3); }
+#hosting .scene-lake { background: linear-gradient(#1686a3, #12587c 50%, #0d2944); color: #fff; --heading: #ffe9a8; }
+.tri-plum ~ .tri-rose { background-image: linear-gradient(180deg, #f5c773 0%, #f3a1af 42%, #f8e8d2 80%, #8fc0bd 100%); }
+
+/* Lunar New Year row: the middle photo sits higher, the two outer photos step down */
+.tri-plum ~ .tri-rose .tri-panels figure:nth-child(even) { margin-top: 0; margin-bottom: clamp(20px, 6svh, 56px); }
+.tri-plum ~ .tri-rose .tri-panels figure:nth-child(odd) { margin-bottom: 0; margin-top: clamp(20px, 6svh, 56px); }
+
+/* A soft shift of blue between the AIESEC head and the "Our people" scene */
+#aiesec .scene-water { background: linear-gradient(#8fc0bd, #1686a3 18%, #12587c 62%, #0e456a); }
+#aiesec .scene-lake  { background: linear-gradient(#0e456a, #1686a3 16%, #136a93 55%, #12587c); }
+.tri-plum ~ .tri-rose .flip-front img { filter: brightness(1.18) contrast(1.03) saturate(1.05); }
+
+/* AIESEC in Vietnam head: the community photo under a deep-blue wash, ending on the colour the next scene starts with */
+#aiesec .scene-water {
+  background:
+    linear-gradient(180deg, rgb(18 88 124 / 0.55) 0%, rgb(14 69 106 / 0.72) 55%, #0e456a 100%),
+    url('/photos/aiesec-group.webp') center 30% / cover no-repeat,
+    #12587c;
+}
+#aiesec .scene-water {
+  background:
+    linear-gradient(90deg, rgb(10 52 84 / 0.55) 0%, rgb(10 52 84 / 0.2) 55%, transparent 100%),
+    linear-gradient(180deg, rgb(18 88 124 / 0.55) 0%, rgb(14 69 106 / 0.72) 55%, #0e456a 100%),
+    url('/photos/aiesec-group.webp') center 30% / cover no-repeat,
+    #12587c;
+}
+
+/* AIESEC in Vietnam fills exactly one screen and hands over to the next part in the same blue */
+#aiesec .scene-water { min-height: 100svh; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; }
+#hosting .scene-dusk { background: linear-gradient(#0e456a, #0f4a70 55%, #0d2944); }
+#aiesec .scene-water {
+  background:
+    linear-gradient(180deg, #8fc0bd 0%, rgb(143 192 189 / 0.6) 7%, rgb(143 192 189 / 0) 26%),
+    linear-gradient(90deg, rgb(10 52 84 / 0.55) 0%, rgb(10 52 84 / 0.2) 55%, transparent 100%),
+    linear-gradient(180deg, rgb(18 88 124 / 0.55) 0%, rgb(14 69 106 / 0.72) 55%, #0e456a 100%),
+    url('/photos/aiesec-group.webp') center 30% / cover no-repeat,
+    #12587c;
+}
+#aiesec .aiesec-copy { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+
+/* AIESEC in Vietnam head: text arrives line by line, softly sharpening as it rises */
+@keyframes text-in {
+  from { opacity: 0; transform: translateY(26px); filter: blur(8px); letter-spacing: 0.04em; }
+  to { opacity: 1; transform: none; filter: blur(0); letter-spacing: normal; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #aiesec .scene-water .eyebrow { animation: text-in 0.9s cubic-bezier(.2,.7,.2,1) 0.1s both; }
+  #aiesec .scene-water h1, #aiesec .scene-water h2 { animation: text-in 1.1s cubic-bezier(.2,.7,.2,1) 0.3s both; }
+  #aiesec .scene-water .aiesec-copy { animation: text-in 1.1s cubic-bezier(.2,.7,.2,1) 0.65s both; }
+}
+
+/* AIESEC in Vietnam: numbers and where the entities are */
+#aiesec .scene-lake { background: linear-gradient(#0e456a, #136a93 35%, #12587c 70%, #0e456a); }
+.aiesec-facts { display: grid; grid-template-columns: 1.3fr 1fr; gap: clamp(32px, 6vw, 96px); align-items: start; font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+.aiesec-facts h2 { margin-bottom: clamp(14px, 2.4svh, 26px); }
+.facts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; column-gap: clamp(20px, 3vw, 44px); }
+.facts li { padding-block: clamp(8px, 1.6svh, 16px); border-top: 1px solid rgb(255 255 255 / 0.22); }
+.fact-value { display: block; font-family: 'Lourena', Georgia, serif; font-size: clamp(30px, 4.4svh, 50px); line-height: 1.05; color: #ffe9a8; }
+.fact-label { display: block; margin-top: 4px; font-size: clamp(13px, 1.8svh, 16px); line-height: 1.35; color: rgb(255 255 255 / 0.88); }
+.cities { list-style: none; margin: 0; padding: 0; }
+.cities li { padding-block: clamp(10px, 1.8svh, 18px); border-top: 1px solid rgb(255 255 255 / 0.22); }
+.cities h3 { font-family: 'Lourena', Georgia, serif; font-size: clamp(22px, 3.2svh, 34px); color: #ffe9a8; margin: 0 0 4px; }
+.cities p { margin: 0; font-size: clamp(13px, 1.8svh, 16px); line-height: 1.5; color: rgb(255 255 255 / 0.88); }
+@media (max-width: 860px) { .aiesec-facts { grid-template-columns: 1fr; } }
+
+/* Facts: line icons in the palette (golden yellow with a warm pink accent) and the map of Vietnam */
+.facts li { display: grid; grid-template-columns: clamp(34px, 3.4vw, 46px) 1fr; column-gap: 14px; align-items: center; }
+.fact-icon { grid-row: span 2; width: 100%; height: auto; fill: none; stroke: #f2b544; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.fact-icon .pink { stroke: #ef8294; fill: #ef8294; }
+.fact-icon .pink-line { stroke: #ef8294; }
+.fact-label { margin-top: 0; }
+.where { display: grid; grid-template-columns: 1fr auto; gap: clamp(14px, 2vw, 28px); align-items: start; }
+.vn-map { position: relative; height: clamp(300px, 56svh, 520px); aspect-ratio: 1307 / 1580; }
+.vn-map svg { width: 100%; height: 100%; display: block; }
+.vn-pin { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #ef8294; box-shadow: 0 0 0 5px rgb(239 130 148 / 0.3), 0 0 0 11px rgb(239 130 148 / 0.14); }
+.vn-sea { position: absolute; transform: translate(-50%, -50%); font-size: 11px; letter-spacing: 0.08em; font-style: italic; color: rgb(248 232 210 / 0.75); white-space: nowrap; }
+@media (max-width: 860px) { .where { grid-template-columns: 1fr; } .vn-map { margin-inline: auto; } }
+.aiesec-facts { grid-template-columns: 1fr 1.15fr; gap: clamp(28px, 4vw, 64px); }
+.facts { column-gap: clamp(16px, 2vw, 30px); }
+.where { grid-template-columns: minmax(210px, 1fr) auto; }
+.cities p { overflow-wrap: anywhere; }
+.vn-map { height: clamp(300px, 52svh, 480px); }
+
+/* Water at the foot of the AIESEC numbers: the last wave matches the colour of the next scene */
+#aiesec .scene-lake { padding-bottom: clamp(90px, 14svh, 140px); }
+#aiesec .scene-lake .waves { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; height: clamp(70px, 11svh, 110px); }
+#aiesec .scene-lake .wave-3 { fill: #0e456a; }
+#aiesec .scene-lake .art[class*="bob"] { z-index: 2; }
+
+/* Watercolour map: callouts point at each city, the boat sails under the map */
+.vn-wrap { position: relative; width: fit-content; max-width: 100%; margin-bottom: clamp(36px, 9svh, 80px); }
+.vn-map { position: relative; height: clamp(360px, 62svh, 600px); aspect-ratio: 1449 / 1730; max-width: 100%; }
+.vn-map svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.vn-call { position: absolute; transform: translate(10px, -50%); color: #0e3a5c; font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; text-align: left; }
+.vn-call-left { transform: translate(0, -50%); }
+.vn-call h3 { font-family: 'Lourena', Georgia, serif; font-size: clamp(16px, 2.2svh, 22px); margin: 0 0 2px; color: #0a3558; white-space: nowrap; }
+.vn-call p { margin: 0; font-size: clamp(11px, 1.55svh, 14px); line-height: 1.4; font-weight: 600; white-space: nowrap; }
+.vn-sea { position: absolute; transform: translate(-50%, -50%); font-size: clamp(11px, 1.5svh, 13px); letter-spacing: 0.08em; font-style: italic; color: #0e3a5c; white-space: nowrap; }
+.vn-wrap .art { z-index: 2; }
+@media (max-width: 860px) { .vn-wrap { margin-inline: auto; } }
+
+
+/* From "AIESEC in Vietnam" onward the About page uses the same colour run as Home: teal water, cream and pink, dusk, night */
+#aiesec .scene-water {
+  background:
+    linear-gradient(180deg, #8fc0bd 0%, rgb(143 192 189 / 0.6) 7%, rgb(143 192 189 / 0) 26%),
+    linear-gradient(90deg, rgb(10 52 84 / 0.55) 0%, rgb(10 52 84 / 0.2) 55%, transparent 100%),
+    linear-gradient(180deg, rgb(18 88 124 / 0.55) 0%, rgb(14 69 106 / 0.72) 62%, #7fa9b5 100%),
+    url('/photos/aiesec-group.webp') center 30% / cover no-repeat,
+    #12587c;
+}
+#aiesec .scene-lake { background: linear-gradient(#7fa9b5, #cfe0d8 22%, #f8e8d2 75%, #f8d5d0); color: var(--color-ocean); --heading: var(--color-ocean); }
+#hosting .scene-dusk { background: linear-gradient(#f8d5d0, #ef8294 24%, #9a4a6a 68%, #2a2848); --heading: #ffe9a8; }
+#hosting .scene-water { background: linear-gradient(#8fc0bd, #1686a3 18%, #12587c 70%, #7fa9b5); --heading: #ffe9a8; }
+#hosting .scene-lake { background: linear-gradient(#7fa9b5, #cfe0d8 22%, #f8e8d2 75%, #f8d5d0); color: var(--color-ocean); --heading: var(--color-ocean); }
+#aiesec .scene-lake .wave-3 { fill: #f8d5d0; }
+#aiesec .fact-value { color: var(--color-coral); }
+#aiesec .fact-label { color: var(--color-ocean); }
+#aiesec .facts li, #aiesec .cities li { border-top-color: rgb(16 74 122 / 0.22); }
+
+/* Map back to the plain outline with pins and the list of cities, drawn in navy to read on the cream scene */
+.where { display: grid; grid-template-columns: minmax(210px, 1fr) auto; gap: clamp(14px, 2vw, 28px); align-items: start; }
+.vn-map { position: relative; height: clamp(300px, 52svh, 480px); aspect-ratio: 1449 / 1730; max-width: 100%; }
+.vn-map svg { width: 100%; height: 100%; display: block; }
+.vn-map svg path { fill: rgb(16 74 122 / 0.1); stroke: #104a7a; stroke-width: 4; stroke-linejoin: round; }
+.vn-map svg .vn-isle { fill: #104a7a; stroke: none; }
+.vn-sea { font-size: 11px; color: #104a7a; }
+.cities h3 { color: #104a7a; }
+.cities p { color: #0e3a5c; }
+@media (max-width: 860px) { .where { grid-template-columns: 1fr; } .vn-map { margin-inline: auto; } }
+
+/* Map with the local committees pointed at their cities; no list */
+.vn-map { height: auto; width: 100%; max-width: 640px; aspect-ratio: 2449 / 1730; }
+.vn-map svg path.vn-land { fill: rgb(16 74 122 / 0.1); stroke: #104a7a; stroke-width: 4; stroke-linejoin: round; }
+.vn-map svg path.vn-arrow { fill: none; stroke: #104a7a; stroke-width: 4; stroke-dasharray: 3 11; stroke-linecap: round; }
+.vn-map svg path.vn-head { fill: #104a7a; stroke: none; }
+.vn-call { position: absolute; transform: translateY(-50%); color: #0e3a5c; font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; text-align: left; }
+.vn-call h3 { font-family: 'Lourena', Georgia, serif; font-size: clamp(15px, 1.5vw, 21px); margin: 0 0 2px; color: #104a7a; white-space: nowrap; }
+.vn-call p { margin: 0; font-size: clamp(10.5px, 1vw, 14px); line-height: 1.4; font-weight: 600; white-space: nowrap; }
+.vn-city { position: absolute; margin: 0; transform: translateY(-50%); font-family: 'Lourena', Georgia, serif; font-size: clamp(15px, 1.5vw, 21px); color: #104a7a; white-space: nowrap; }
+.vn-lc { position: absolute; margin: 0; transform: translateY(-50%); font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-size: clamp(10.5px, 1vw, 14px); font-weight: 600; color: #0e3a5c; white-space: nowrap; }
+.vn-lc-l { transform: translate(-100%, -50%); }
+.vn-lc-r { transform: translate(0, -50%); }
+.vn-city { transform: translate(0, -50%); }
+
+/* Map after the reference: city pins, a network inside the outline, starred committee lists */
+.vn-map { aspect-ratio: 2299 / 1730; max-width: 720px; }
+.vn-map svg path.vn-land { fill: rgb(255 255 255 / 0.55); stroke: #1f9bc7; stroke-width: 5; }
+.vn-map svg .vn-net { stroke: #1f9bc7; stroke-opacity: 0.35; stroke-width: 2.5; }
+.vn-map svg .vn-node { fill: #1f9bc7; fill-opacity: 0.8; }
+.vn-map svg path.vn-route { fill: none; stroke: url(#vn-route); stroke-width: 7; stroke-linecap: round; }
+.vn-map svg .vn-base { fill: #104a7a; stroke: #fff; stroke-width: 6; }
+.vn-map svg path.vn-marker { fill: #ef8294; stroke: #fff; stroke-width: 5; }
+.vn-map svg .vn-marker-eye { fill: #fff; }
+.vn-map svg .vn-isle { fill: #1f9bc7; }
+.vn-city { position: absolute; margin: 0; transform: translate(0, -50%); font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-weight: 800; font-size: clamp(14px, 1.6vw, 24px); color: #d94f78; white-space: nowrap; }
+.vn-lc { position: absolute; margin: 0; transform: translate(0, -50%); font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-size: clamp(10px, 0.95vw, 14px); font-weight: 500; color: #d94f78; white-space: nowrap; }
+.vn-lc span { font-size: 0.9em; margin-right: 0.25em; }
+.vn-isles { position: absolute; margin: 0; transform: translate(0, -50%); font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; font-weight: 800; font-size: clamp(12px, 1.3vw, 19px); line-height: 1; text-transform: uppercase; color: #1f77b4; white-space: nowrap; }
+.vn-isles small { display: block; font-size: 0.55em; letter-spacing: 0.12em; margin-bottom: 2px; }
+.vn-map svg .vn-lead { stroke: #ef8294; stroke-width: 4; stroke-dasharray: 2 12; stroke-linecap: round; }
+.vn-city { font-size: clamp(12px, 1.25vw, 19px); }
+
+/* Hosting page: the same dusk → navy → sea → cream run as Home, with no hard seam between scenes */
+#hosting .scene-night { background: linear-gradient(#2a2848, #14304f 42%, #0d2944); }
+#hosting .scene-water { background: linear-gradient(#0d2944, #12587c 26%, #1686a3 58%, #7fa9b5); --heading: #ffe9a8; }
+
+/* Hosting page uses Home's own colours: teal-to-blue sea at the top, then the same cream-pink lake at the bottom */
+#hosting .scene-dusk { background: linear-gradient(#8fc0bd, #1686a3 20%, #12587c 70%, #0e456a); --heading: #ffe9a8; }
+#hosting .scene-night { background: linear-gradient(#0e456a, #136a93 55%, #1686a3); }
+#hosting .scene-water { background: linear-gradient(#1686a3, #12587c 40%, #7fa9b5); --heading: #ffe9a8; }
+#hosting .scene-dusk { background: linear-gradient(#f8d5d0, #cfe0d8 5%, #8fc0bd 12%, #1686a3 30%, #12587c 72%, #0e456a); --heading: #ffe9a8; }
+
+/* Hosting Local Committee head: AIESEC in Hanoi group photo under a blue wash, fading in from the pink above and into the blue stats scene below */
+#hosting .scene-dusk {
+  background:
+    linear-gradient(180deg, #f8d5d0 0%, rgb(248 213 208 / 0.55) 5%, rgb(143 192 189 / 0) 22%),
+    linear-gradient(90deg, rgb(10 52 84 / 0.7) 0%, rgb(10 52 84 / 0.3) 58%, transparent 100%),
+    linear-gradient(180deg, rgb(18 88 124 / 0.55) 0%, rgb(14 69 106 / 0.7) 62%, #0e456a 100%),
+    url('/photos/hanoi-lc-group.webp') center 35% / cover no-repeat,
+    #12587c;
+}
+
+/* One photo behind the whole top of the Hosting page: head and the three cards */
+#hosting .host-top {
+  position: relative;
+  background:
+    linear-gradient(180deg, #f8d5d0 0%, rgb(248 213 208 / 0.55) 4%, rgb(143 192 189 / 0) 16%),
+    linear-gradient(90deg, rgb(10 52 84 / 0.6) 0%, rgb(10 52 84 / 0.25) 58%, transparent 100%),
+    linear-gradient(180deg, rgb(18 88 124 / 0.5) 0%, rgb(14 69 106 / 0.62) 60%, #136a93 100%),
+    url('/photos/hanoi-lc-group.webp') center 35% / cover no-repeat,
+    #12587c;
+}
+#hosting .host-top .scene-dusk, #hosting .host-top .scene-night { background: transparent; }
+#hosting .host-top { background-position: 0 0, 0 0, 0 0, center 70%, 0 0; }
+
+/* The AIESEC lake ends in waves that run straight into the Hosting photo: last wave is the deep blue the photo fades in from */
+#aiesec .scene-lake .wave-3 { fill: #12587c; }
+#hosting .host-top {
+  background:
+    linear-gradient(180deg, #12587c 0%, rgb(18 88 124 / 0.7) 5%, rgb(18 88 124 / 0) 16%),
+    linear-gradient(90deg, rgb(10 52 84 / 0.6) 0%, rgb(10 52 84 / 0.25) 58%, transparent 100%),
+    linear-gradient(180deg, rgb(18 88 124 / 0.5) 0%, rgb(14 69 106 / 0.62) 60%, #136a93 100%),
+    url('/photos/hanoi-lc-group.webp') center 70% / cover no-repeat,
+    #12587c;
+}
+
+/* About page only: the pink lake above melts into the night sea instead of cutting off */
+main:has(#hosting) + .footer::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: clamp(140px, 22vh, 240px);
+  background: linear-gradient(180deg, #f8d5d0 0%, rgb(232 170 180 / 0.75) 22%, rgb(120 120 160 / 0.5) 52%, rgb(15 53 82 / 0.25) 80%, rgb(15 53 82 / 0) 100%);
+  pointer-events: none; z-index: 0;
+}
+
+/* ILEAD 2027 page: every scene is a blue gradient. Each one starts and ends on the same blue, so the joins never show. */
+:is(#venue, #theme, #activities, #events, #agenda, #fees) .scene {
+  background: linear-gradient(180deg, #12587c 0%, #1686a3 38%, #1a8fb0 55%, #12587c 100%);
+  color: #fff;
+  --heading: #ffe9a8;
+}
+:is(#venue, #theme, #activities, #events, #agenda, #fees) .scene:nth-of-type(even) {
+  background: linear-gradient(180deg, #12587c 0%, #0e456a 45%, #104a7a 70%, #12587c 100%);
+}
+:is(#venue, #theme, #activities, #events, #agenda, #fees) .scene .eyebrow { color: #ffe9a8; }
+:is(#venue, #theme, #activities, #events, #agenda, #fees) .scene h2,
+:is(#venue, #theme, #activities, #events, #agenda, #fees) .scene h3 { color: var(--heading, #ffe9a8); }
+
+/* ILEAD 2027 page: information text is Plus Jakarta Sans; headings keep Lourena */
+:is(#venue, #theme, #activities, #events, #agenda, #fees) :is(p, li, figcaption, .eyebrow, small, dd, dt, td, th, label, a, button, .card, .card *, .stat *) {
+  font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif;
+}
+:is(#venue, #theme, #activities, #events, #agenda, #fees) :is(h1, h2, h3, h4, .display) { font-family: inherit; }
+
+/* Yellow text on the ILEAD page goes back to its original fonts: Lourena headings, Montserrat eyebrow labels */
+:is(#venue, #theme, #activities, #events, #agenda, #fees) :is(h1, h2, h3, h4, .display) { font-family: 'Lourena', Georgia, serif; }
+:is(#venue, #theme, #activities, #events, #agenda, #fees) .eyebrow { font-family: 'Montserrat', system-ui, sans-serif; }
+
+/* Store: the night market fills the first screen — the stalls sit at the bottom edge of the viewport as soon as the page opens */
+@media (min-width: 861px) {
+  .scene-market:has(> .skyline) { height: 100svh; min-height: 100svh; box-sizing: border-box; padding-top: clamp(170px, 23svh, 280px); padding-bottom: 0; align-items: flex-start; overflow: hidden; }
+  .scene-market:has(> .skyline) h1 { white-space: nowrap; }
+  .scene-market .art.skyline { left: 0 !important; bottom: -70px !important; width: 100% !important; height: auto !important; max-height: none; object-fit: contain; object-position: bottom; }
+}
+.photo figcaption { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+/* Store hero: the words sit in front of the night-market artwork */
+.scene-market:has(> .skyline) > :not(.art) { position: relative; z-index: 3; }
+.scene-market .art.skyline { z-index: 1; }
+
+/* Store hero: words first, the night market below them, so the two never overlap */
+@media (min-width: 861px) {
+  .scene-market:has(> .skyline) { display: flex; flex-direction: column; align-items: flex-start; height: auto; min-height: 100svh; padding-top: clamp(130px, 14svh, 170px); padding-bottom: 0; }
+  .scene-market .art.skyline { position: relative !important; left: auto !important; bottom: auto !important; align-self: center; margin-top: auto; width: 100% !important; height: auto !important; }
+}
+.scene-market:has(> .skyline) > :not(.art) { order: 1; }
+.scene-market .art.skyline { order: 2; }
+/* Venue head: waves under the boat */
+.venue-waves { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; pointer-events: none; }
+.venue-waves .waves { margin: 0; height: clamp(70px, 11svh, 110px); }
+
+/* Register placeholder: one short screen that sinks straight into the footer's navy, no pale edge */
+#register-soon .scene-water { background: linear-gradient(#8fc0bd, #1686a3 24%, #12587c 58%, #0d2944); min-height: 62svh; }
+#register-soon + .footer { margin-top: -1px; }
+
+/* Phones: photo rows become a swipeable strip instead of five hairline columns; Store stacks words above the market */
+@media (max-width: 860px) {
+  .tri-panels { height: 58svh; max-height: 520px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; gap: 12px; padding: 0 16px !important; scrollbar-width: none; }
+  .tri-panels::-webkit-scrollbar { display: none; }
+  .tri-panels figure { flex: 0 0 74vw !important; margin: 0 !important; scroll-snap-align: center; }
+  .tri-panels figure:nth-child(even) { margin-top: 18px !important; }
+  .tri-panels figure:nth-child(odd) { margin-bottom: 18px !important; }
+  .flip-hit strong { font-size: 20px; }
+  .flip-hit span { font-size: 13px; }
+  .flip-back p { font-size: 14px; }
+
+  .scene-market:has(> .skyline) { display: flex; flex-direction: column; align-items: flex-start; height: auto; min-height: 100svh; padding-top: 120px; padding-bottom: 0; }
+  .scene-market:has(> .skyline) > :not(.art) { order: 1; }
+  .scene-market .art.skyline { order: 2; position: relative !important; left: auto !important; bottom: auto !important; width: 100% !important; height: auto !important; max-height: none; object-fit: contain; margin-top: auto; }
+}
+@media (min-width: 861px) { #events h1 { white-space: nowrap; max-width: none; } }
+
+/* ILEAD page: the last part sinks into the footer's navy instead of ending on a pale edge */
+#fees .scene-water { background: linear-gradient(#8fc0bd, #1686a3 18%, #12587c 55%, #0d2944); }
+#theme .scene-water, #events .scene-water { background: linear-gradient(#12587c, #1686a3 50%, #12587c); }
+#fees .scene-water { background: linear-gradient(#12587c, #1686a3 40%, #12587c 70%, #0d2944); }
+
+/* Payment step (information only): amount card, next steps, warning */
+.pay-card { padding: 16px; margin: 0 0 16px; border: 1px solid rgb(18 63 101 / 0.15); border-radius: 12px; }
+.pay-card h3 { margin-bottom: 8px; }
+.pay-rows { display: grid; gap: 8px; margin: 8px 0; }
+.pay-rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; font-variant-numeric: tabular-nums; }
+.pay-rows dt { font-weight: 700; }
+.pay-rows .pay-total { padding-top: 8px; border-top: 1px solid rgb(18 63 101 / 0.15); align-items: baseline; }
+.pay-rows .pay-total dd { font-size: 1.6rem; font-weight: 800; }
+.next-steps { padding-left: 1.4em; margin: 8px 0 12px; display: grid; gap: 6px; }
+.next-steps .next-email { font-size: 1.05rem; }
+.pay-warning { padding: 12px 14px; border: 2px solid currentColor; border-radius: 10px; margin-top: 16px; }

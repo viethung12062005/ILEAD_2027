@@ -1,7 +1,20 @@
 /* Single place to configure the whole site. Everything shown on the pages is driven from here.
    The backend reads the same file (copied to backend/site-config.js): prices are never trusted from the browser.
    Keep it free of browser-only code at load time.
-   Fonts: Montserrat (primary), Lourena (emphasis), Antique Book Cover (support, ASCII English only). */
+   Fonts: Montserrat (primary), Lourena (emphasis), Antique Book Cover (support, ASCII English only).
+
+   PRIVATE VALUES: no real fee, discount, deadline or per-audience fee-policy sentence lives in this file. The backend loads the private
+   pricing config (env PRIVATE_CONFIG_JSON, or the gitignored backend/private-config.json) and puts it in window.PRIVATE before this file
+   runs. Without it the obviously fake placeholders below are used (development and tests only; production refuses to start).
+   The structure is documented by backend/private-config.example.json. */
+const PRIVATE = (typeof window !== "undefined" && window.PRIVATE) || {};
+const PV = PRIVATE.vn || {}, PI = PRIVATE.idg || {};
+const FEE_TEXT = "Fee details are provided by the organising committee.";
+/* Placeholder package prices (VND). Replaced by PRIVATE.vn.prices. */
+const PRICES = Object.assign({
+  full: { north: 1000000, south: 1000000 }, half: { north: 1000000, south: 1000000 }, early: { north: 1000000, south: 1000000 },
+  ocip: { north: 1000000, south: 1000000 }, group3: { north: 1000000, south: 1000000 }, night: { all: 1000000 }
+}, PV.prices || {});
 window.SITE = {
   event: {
     name: "ILEAD 2027",
@@ -24,11 +37,13 @@ window.SITE = {
 
   /* Backend switch for creating registration orders. The calendar below decides which round the site shows as open. */
   registrationOpen: true,
+  /* A registration order waits for the OC review (PENDING) this many days before it is released like an unpaid order. */
+  reviewHoldDays: 60,
   internationalFormUrl: "",
   /* Only used for a Vietnam package paid by card (charged in USD). International delegates (IDG) are priced in VND and never use it. */
   usdVndRate: 25000,
 
-  /* Domestic VietQR payment (Techcombank, account of the LC Host; fee policy, Delegate VN tab). Confirmed automatically by the payment webhook.
+  /* Domestic VietQR payment (account of the LC Host; fee policy, Delegate VN tab). Confirmed automatically by the payment webhook.
      Shown only on the payment step. The QR carries the exact order amount (VND, VAT inclusive) and the transfer content.
      The transfer content follows the fee policy formats (see "transfer" below). The order code (ILD + 8 characters) is shown
      next to it and is the first matching key of the webhook; the payment is otherwise matched by amount plus normalized content. */
@@ -39,35 +54,43 @@ window.SITE = {
   /* Local committees offered by the registration form's "LC / OE" field (web/src/Pages.tsx). The admin voucher API only accepts these names in a voucher's entities. */
   entities: ["Hanoi", "FHN", "NEU", "Danang", "HCMC", "FHCMC", "HCME", "HCMS", "Cantho", "International entity"],
 
-  /* International delegates (IDG): 6,095,000 VND (VAT inclusive), paid in VND by bank transfer within 7 days of the confirmation e-mail.
-     Paid by transfer to a personal Techcombank account; the account block is filled in by the finance team (empty in the repo).
-     Never commit real account numbers here: the finance team fills the empty values below at deploy time. While accountNo is empty,
-     the delegate is told that the payment details arrive by e-mail. */
+  /* International delegates (IDG), paid in VND by bank transfer after the confirmation e-mail. Every value here is a placeholder: the fee,
+     deadlines, late fine and hold days come from PRIVATE.idg. The account block is filled in by the finance team (empty in the repo).
+     Never commit real account numbers here. While accountNo is empty, the delegate is told that the payment details arrive by e-mail. */
   idg: {
-    feeVnd: 6095000,
-    method: "Paid in VND by bank transfer (Techcombank account)",
-    registration: "12 to 31 December 2026",
-    deadline: "31 December 2026",
-    cancelFreeUntil: "within 1 day after registration",
-    noCancelAfter: "3 January 2027",
-    /* Late payment fine for IDG, in VND. */
-    lateFineVnd: 530000,
+    feeVnd: PI.feeVnd != null ? PI.feeVnd : 1000000,
+    method: PI.method || "Paid in VND by bank transfer",
+    registration: PI.registration || "See the registration window",
+    deadline: PI.deadline || "To be announced",
+    cancelFreeUntil: PI.cancelFreeUntil || "To be announced",
+    noCancelAfter: PI.noCancelAfter || "To be announced",
+    /* Late payment fine for IDG, in VND, and its approximate USD value. */
+    lateFineVnd: PI.lateFineVnd != null ? PI.lateFineVnd : 100000,
+    lateFineUsdApprox: PI.lateFineUsdApprox != null ? PI.lateFineUsdApprox : 0,
     /* Payment methods offered to IDG. IDG pays only by bank transfer in VND: there is no card (Stripe) path. */
     methods: { bank: true, card: false },
-    account: { beneficiary: "", bank: "Techcombank", accountNo: "", reference: "" },
-    /* Pending IDG orders wait for manual confirmation for 7 days ("payment due 7 days after the confirmation e-mail"). */
-    bankHoldDays: 7
+    account: { beneficiary: "", bank: PI.accountBank || "", accountNo: "", reference: "" },
+    /* Pending IDG orders wait for manual confirmation this many days after the confirmation e-mail. */
+    bankHoldDays: PI.bankHoldDays != null ? PI.bankHoldDays : 7
   },
 
+  /* Fee deadlines for delegates in Vietnam (Delegation Fee Policy), from PRIVATE.vn.feeDeadlines. Shown on the information-only payment step
+     of the Vietnam form. deadline is the last moment to pay, Vietnam time. A round without an entry shows no date. lateFineVnd is the
+     policy fine per delegate. */
+  feeDeadlines: PV.feeDeadlines || { rounds: [], lateFineVnd: 0 },
+
   /* Suggestions for the OC admin page (late fines and cancellations are recorded BY HAND, nothing is charged or refunded automatically).
-     Values come from the fee policy above (IDG fine: idg.lateFineVnd). The OC can override every amount. Times are Vietnam time. */
+     Values come from the private config (PRIVATE.vn.lateFine, PRIVATE.*.cancellation, PRIVATE.cancellationKeepPercent). The OC can
+     override every amount. Times are Vietnam time. Tiers: free until the end of the day after the round's last registration day
+     (round.to + 1 day, computed per order); then keepPercent of the paid amount is kept as a fee; after the cutoff 100 percent is kept. */
   adjustments: {
-    lateFine: { vn: { baseVnd: 500000, merchVnd: 100000 } },
+    lateFine: { vn: PV.lateFine || { baseVnd: 100000, merchVnd: 10000 } },
     cancellation: {
-      /* Tiers: free until the end of the day after the round's last registration day (round.to + 1 day, computed per order);
-         then keepPercent of the paid amount is kept as a fee; after the cutoff 100 percent is kept. The IDG cutoff has no time of day in the policy: end of that day. */
-      keepPercent: 50,
-      cutoff: { vn: "2027-01-20T22:00:00+07:00", idg: "2027-01-03T23:59:59+07:00" }
+      keepPercent: PRIVATE.cancellationKeepPercent != null ? PRIVATE.cancellationKeepPercent : 50,
+      cutoff: {
+        vn: (PV.cancellation || {}).cutoff || "2027-01-01T00:00:00+07:00",
+        idg: (PI.cancellation || {}).cutoff || "2027-01-01T00:00:00+07:00"
+      }
     }
   },
 
@@ -82,10 +105,8 @@ window.SITE = {
     { id: "round2",    name: "Round 2",     from: "2026-12-23", to: "2026-12-27", label: "23 to 27 December 2026" },
     { id: "extra",     name: "Extra Round", from: "2027-01-09", to: "2027-01-10", label: "9 to 10 January 2027" }
   ],
-  paymentDeadlines: [
-    ["Early Bird and Round 1", "Delegate pays by 23:59 on 22 December 2026"],
-    ["Round 2", "Delegate pays by 23:59 on 29 December 2026"]
-  ],
+  /* Payment deadline lines for delegates in Vietnam, from PRIVATE.vn.paymentDeadlines. */
+  paymentDeadlines: PV.paymentDeadlines || [],
 
   /* Free-gift promotion. Slots are enforced server-side; "slots" here is only the fallback display. */
   promo: {
@@ -145,36 +166,42 @@ window.SITE = {
     { id: "sticker",  name: "Sticker pack",     price: 25000,  type: "simple", blurb: "Six waterproof stickers." }
   ],
 
-  /* Vietnam delegate packages, VAT inclusive, in VND. Prices are the Delegation Fee Policy values (the higher ones).
+  /* Vietnam delegate packages, VAT inclusive, in VND. The prices come from PRIVATE.vn.prices (placeholders in PRICES above).
      To add or change a package edit only this list:
        id            unique id; the generated ids are "<id>" (north) and "<id>-south" (stable, the API uses them)
        name, note    shown in the register page and on the fees page
-       prices        { north, south } or { all } for one price everywhere
+       prices        { north, south } or { all } for one price everywhere (taken from PRICES, i.e. the private config)
        rounds        ids of the rounds above in which the package is on sale (or use window: { from, to })
-       needsVoucher  true = can only be bought with a voucher code that applies to it (see "vouchers")
+       needsVoucher  true = can only be bought with a voucher code that applies to it (see "vouchers"). Early Bird and OCIP no longer use it:
+                     anyone can request them and the OC confirms eligibility while reviewing the form. A code is always optional.
+       rounds        which rounds list the package in the calendar. Open or closed is decided only by openPackages above
        halfChoice    true = the order must carry half: "half1" or "half2" (see "halves")
        groupSize     n = the package is for a group of n people registering together (group code or n names)
        tshirt        false = no T-shirt, so the size question is skipped
        standalone    true = its own flow, not tied to a delegate pass (Award Night)
        priceConfirmed false = the fee policy does not state this price; placeholder to confirm with the organising committee
      The international delegate package ("idg") is priced in VND from idg.feeVnd and is kept separate from this list. */
+  /* WHICH PACKAGES CAN BE REGISTERED RIGHT NOW. The only switch for opening or closing a package: edit this list by hand.
+     Ids: full, half, early, ocip, group3, night, idg. A package that is not listed is shown as "closed in this round" and the
+     server refuses its orders and quotes (error round_closed). No dates or round timers are involved. */
+  openPackages: ["early", "ocip", "idg"],
   packageDefs: [
-    { id: "full",   name: "Full Delegate",  group: "full",   prices: { north: 2699000, south: 2649000 }, tshirt: true,
+    { id: "full",   name: "Full Delegate",  group: "full",   prices: PRICES.full, tshirt: true,
       rounds: ["round1", "round2", "extra"],
       note: "T-shirt and welcome kit, meals and accommodation for 5 days 4 nights, Hanoi to venue transport" },
-    { id: "half",   name: "Half Delegate",  group: "half",   prices: { north: 1499000, south: 1449000 }, tshirt: false, halfChoice: true,
+    { id: "half",   name: "Half Delegate",  group: "half",   prices: PRICES.half, tshirt: false, halfChoice: true,
       rounds: ["round1", "round2", "extra"],
       note: "Welcome kit, 2 days 2 nights, one-way Hanoi transport. No T-shirt" },
-    { id: "early",  name: "Early Bird",     group: "early",  prices: { north: 2569000, south: 2519000 }, tshirt: true, needsVoucher: true,
+    { id: "early",  name: "Early Bird",     group: "early",  prices: PRICES.early, tshirt: true,
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
-    { id: "ocip",   name: "OCIP",           group: "ocip",   prices: { north: 2569000, south: 2519000 }, tshirt: true, needsVoucher: true,
+    { id: "ocip",   name: "OCIP",           group: "ocip",   prices: PRICES.ocip, tshirt: true,
       rounds: ["earlybird", "round1"],
       note: "Full delegate programme for OCIP members" },
-    { id: "group3", name: "Group of 3",     group: "group3", prices: { north: 2619000, south: 2569000 }, tshirt: true, groupSize: 3,
+    { id: "group3", name: "Group of 3",     group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
       rounds: ["group3"],
       note: "Full delegate programme for three delegates registering together" },
-    { id: "night",  name: "Award Night",    group: "night",  prices: { all: 600000 }, tshirt: false, standalone: true,
+    { id: "night",  name: "Award Night",    group: "night",  prices: PRICES.night, tshirt: false, standalone: true,
       rounds: ["earlybird", "round1", "group3", "round2", "extra"],
       note: "The award night only. Registered on its own, no delegate pass needed" }
   ],
@@ -215,10 +242,8 @@ window.SITE = {
      Each such voucher uses the same atomic quota claim and release (cancel, expiry) as every other voucher. */
   vouchers: [
     { code: "OCIP",     label: "OCIP member",    type: "unlock",  appliesTo: ["ocip"],  delegateTypes: ["vn"],  regions: null, quota: null, validFrom: "2026-12-12", validUntil: "2026-12-20" },
-    { code: "EARLYBIRD", label: "Early Bird",     type: "unlock",  appliesTo: ["early"], delegateTypes: ["vn"],  regions: null, quota: null, validFrom: "2026-12-12", validUntil: "2026-12-12" },
-    { code: "DISC25",    label: "IDG 25% discount", type: "percent", percent: 25, appliesTo: ["idg"], delegateTypes: ["idg"], regions: null, quota: 3, validFrom: "2026-12-12", validUntil: "2026-12-31" },
-    { code: "DISC15",    label: "IDG 15% discount", type: "percent", percent: 15, appliesTo: ["idg"], delegateTypes: ["idg"], regions: null, quota: 6, validFrom: "2026-12-12", validUntil: "2026-12-31" }
-  ],
+    { code: "EARLYBIRD", label: "Early Bird",     type: "unlock",  appliesTo: ["early"], delegateTypes: ["vn"],  regions: null, quota: null, validFrom: "2026-12-12", validUntil: "2026-12-12" }
+  ].concat(PI.vouchers || []), /* the IDG discount tiers (codes, percent, slot counts) live in PRIVATE.idg.vouchers */
 
   /* Transfer content (fee policy, "Noi dung chuyen khoan"). Placeholders: {prefix} {label} {name} {lc} {function} {nation} {region}.
      Missing parts are left out. Matching ignores case, accents and punctuation. The Award Night has no format in the policy:
@@ -230,7 +255,7 @@ window.SITE = {
     lateVn: "{prefix} Late {label} {name} {lc} {function}",
     refundVn: "{prefix} {label} Refund {name} {lc} {function}",
     refundIdg: "{prefix} {label} Refund {name} {nation} {lc}",
-    labels: { early: "Early Bird", group3: "Group 3", ocip: "OCIP", full: "Full Delegate {region}", half: "Half Delegate {region}", idg: "Standard IDG", DISC25: "DISC25", DISC15: "DISC15" },
+    labels: Object.assign({ early: "Early Bird", group3: "Group 3", ocip: "OCIP", full: "Full Delegate {region}", half: "Half Delegate {region}", idg: "Standard IDG" }, PI.transferLabels || {}),
     labelAliases: { idg: ["Standard IDG Package"] },
     regionNames: { north: "North", south: "South" },
     qrMaxLength: 50
@@ -291,23 +316,19 @@ window.SITE = {
       ["Closing session", "Reflect on what you learned and commit to your next step."],
       ["Travel home", "Safe journeys. Departure information is in your welcome kit."] ] }
   ],
+  /* Public FAQ entries. Entries that name an amount, a deadline or a discount for ONE audience are in the private config. */
   faq: [
     ["Who can attend?", "Members of AIESEC in Vietnam and invited international delegates."],
     ["Which days does each package cover?", "The Full Delegate package covers all five days and four nights. The Half Delegate package covers two days and two nights: the first half is 27 to 29 January, the second half is 29 to 31 January."],
-    ["How do I pay?", "Delegates in Vietnam pay by bank transfer with a VietQR code, confirmed automatically. International delegates pay 6,095,000 VND by bank transfer within 7 days of the confirmation e-mail."],
-    ["Can I swap with someone?", "Yes. Once the fee is paid, a delegate can be substituted until 20 January 2027."],
-    ["Can I cancel?", "Delegates in Vietnam: free within 1 day after the round deadline, then 50 percent is kept. International delegates: free within 1 day after registration, then 50 percent is kept. The last day to cancel is 20 January 2027 at 22:00 for delegates in Vietnam and 3 January 2027 for international delegates."]
+    ["How do I pay?", "The organising committee first reviews your registration form. If it passes, you receive an e-mail with a ready-made QR code for your exact order, and you pay using only that e-mail. No payment details are shown on the website."]
   ],
+  /* Fee-related FAQ entries per audience (PRIVATE.vn.faq, PRIVATE.idg.faq). */
+  faqByAudience: { vn: PV.faq || [], idg: PI.faq || [] },
+  /* Fee and transfer policy sentences, keyed per audience (PRIVATE.vn.policy, PRIVATE.idg.policy). Each audience only ever sees its own. */
   policy: {
-    late: ["Late fine for delegates in Vietnam: 500,000 VND plus 100,000 VND for merchandise, paid within 24 hours.",
-           "Late fine for international delegates: 530,000 VND.",
-           "Attending without a paid fee is not allowed."],
-    cancellation: ["Delegates in Vietnam: free within 1 day after the round deadline, then 50 percent of the fee is kept. The last day to cancel is 20 January 2027 at 22:00.",
-                   "International delegates: free within 1 day after registration, then 50 percent of the fee is kept. The last day to cancel is 3 January 2027."],
-    substitution: ["A paid registration can be transferred to another delegate until 20 January 2027."],
-    transfer: "Delegates in Vietnam pay by bank transfer. The transfer content uses the format ILEAD 2027, package, full name, committee and role (shown on the payment step). The account number is shown only on the payment step.",
     prices: "All prices are in VND and include VAT.",
-    idgTransfer: "International delegates pay in VND by bank transfer to a Techcombank account within 7 days of the confirmation e-mail. The transfer content is ILEAD 2027 Standard IDG, full name and nation. The account details are sent by e-mail."
+    vn: Object.assign({ late: [FEE_TEXT], cancellation: [FEE_TEXT], substitution: [FEE_TEXT], transfer: FEE_TEXT }, PV.policy || {}),
+    idg: Object.assign({ late: [FEE_TEXT], cancellation: [FEE_TEXT], transfer: FEE_TEXT }, PI.policy || {})
   }
 };
 
@@ -326,7 +347,7 @@ window.SITE = {
     });
   });
   S.packages.push({ id: "idg", base: "idg", name: "International delegate", region: "intl", group: "idg",
-    price: S.idg.feeVnd, currency: "VND", minorUnit: 1, priceMinor: S.idg.feeVnd, note: "Paid in VND by bank transfer (Techcombank account)",
+    price: S.idg.feeVnd, currency: "VND", minorUnit: 1, priceMinor: S.idg.feeVnd, note: "Pay with the QR code in your confirmation e-mail (VND)",
     needsVoucher: false, needsOcip: false, halfChoice: false, standalone: false, groupSize: 0, tshirt: false, priceConfirmed: true, delegateType: "idg", rounds: ["idg"], window: null });
   S.rounds.forEach((r) => {
     r.packages = S.packages.filter((p) => p.rounds.indexOf(r.id) >= 0).map((p) => p.id);
@@ -337,9 +358,8 @@ window.SITE = {
   };
   /* True when the package entry (from S.packages) is on sale at `now`. */
   S.packageOnSale = function (pkg, now) {
-    if (pkg.window) return now >= day(pkg.window.from) && now <= day(pkg.window.to, true);
-    const open = S.openRoundIds(now);
-    return pkg.rounds.some((id) => open.indexOf(id) >= 0);
+    /* One plain list decides what is open: S.openPackages. No dates, no rounds. */
+    return (S.openPackages || []).indexOf(pkg.base) >= 0;
   };
   S.dayStart = function (d) { return day(d); };
   S.dayEnd = function (d) { return day(d, true); };
