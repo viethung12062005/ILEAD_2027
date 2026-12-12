@@ -78,6 +78,8 @@ window.SITE = {
      of the Vietnam form. deadline is the last moment to pay, Vietnam time. A round without an entry shows no date. lateFineVnd is the
      policy fine per delegate. */
   feeDeadlines: PV.feeDeadlines || { rounds: [], lateFineVnd: 0 },
+  /* Link to the Delegation Fee Policy for delegates in Vietnam (PRIVATE.vn.feePolicyUrl). Sent only to the Vietnam audience. */
+  feePolicyUrlVn: PV.feePolicyUrl || "",
 
   /* Suggestions for the OC admin page (late fines and cancellations are recorded BY HAND, nothing is charged or refunded automatically).
      Values come from the private config (PRIVATE.vn.lateFine, PRIVATE.*.cancellation, PRIVATE.cancellationKeepPercent). The OC can
@@ -128,7 +130,7 @@ window.SITE = {
     expectedTerm: "Summer 26.27",
     expectedRoleExtra: ["Outgoing member"],
     genders: ["Male", "Female", "Other"],
-    rooms: ["Stay with my LE members", "Stay with other LE members", "No preference"],
+    rooms: ["Stay with my LC members", "Stay with other LC members", "No preference"],
     tshirtSizes: ["XS", "S", "M", "L", "XL", "2XL", "3XL"],
     maxTextLength: 2000,
     /* International delegate form (design/REGISTRATION.md, "IDG form"). The option lists mirror the IDG Google Form.
@@ -154,7 +156,7 @@ window.SITE = {
       ],
       signoff: ["With warm regards,", "Conference Organizing Committee of ILEAD 2027"],
       bookletUrl: "https://example.com/ilead-2027-idg-booklet",
-      feePolicyUrl: "https://example.com/ilead-2027-idg-fee-policy"
+      feePolicyUrl: PI.feePolicyUrl || "https://example.com/ilead-2027-idg-fee-policy"
     }
   },
 

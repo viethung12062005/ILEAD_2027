@@ -91,8 +91,8 @@ export function Submitting({ code, creating, files, error, onRetry, onPick }: {
 }
 
 /* What the payment block of GET /api/registration/config looks like for each audience. Only the matching audience ever receives its own block. */
-export type VnPayment = { feeDeadlines: { id: string; name: string; label: string }[]; lateFineVnd: number }
-export type IntlPayment = { dueDaysAfterEmail: number; lateFineVnd: number; lateFineUsdApprox: number; feeVnd: number }
+export type VnPayment = { feeDeadlines: { id: string; name: string; label: string; open?: boolean }[]; lateFineVnd: number; feePolicyUrl?: string }
+export type IntlPayment = { dueDaysAfterEmail: number; lateFineVnd: number; lateFineUsdApprox: number; feeVnd: number; feePolicyUrl?: string }
 
 function NextSteps({ idg }: { idg: boolean }) {
   return (
@@ -105,23 +105,27 @@ function NextSteps({ idg }: { idg: boolean }) {
   )
 }
 
+function PolicyLink({ url }: { url?: string }) {
+  if (!url) return null
+  return <p><a className="policy-link" href={url} target="_blank" rel="noopener noreferrer">Read the Fee Policy for your delegate type</a></p>
+}
+
 function Terms({ idg, vn, intl }: { idg: boolean; vn?: VnPayment; intl?: IntlPayment }) {
   if (idg)
     return (
-      <>
+      <div className="pay-terms">
         <p>Pay within {intl?.dueDaysAfterEmail ?? 7} days after you receive the confirmation e-mail. The exact date is written in that e-mail.</p>
         {intl && intl.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(intl.lateFineVnd)}{intl.lateFineUsdApprox ? ` (about $${intl.lateFineUsdApprox})` : ''}.</p>}
-      </>
+        <PolicyLink url={intl?.feePolicyUrl} />
+      </div>
     )
   return (
-    <>
-      {vn && vn.feeDeadlines.length > 0 && (
-        <ul>
-          {vn.feeDeadlines.map((d) => <li key={d.id}>{d.name} fee: pay {d.label}.</li>)}
-        </ul>
-      )}
+    <div className="pay-terms">
+      {/* A delegate sees only the deadline of the round that is open now. */}
+      {vn && vn.feeDeadlines.filter((d) => d.open).map((d) => <p key={d.id}>Your fee round, {d.name}: pay {d.label}.</p>)}
       {vn && vn.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(vn.lateFineVnd)} per delegate.</p>}
-    </>
+      <PolicyLink url={vn?.feePolicyUrl} />
+    </div>
   )
 }
 
@@ -137,15 +141,17 @@ export function PaymentStep({ idg, quote, packageName, early, vn, intl }: {
   vn?: VnPayment
   intl?: IntlPayment
 }) {
+  /* One price and no discount: the line is the price, a Total row would only repeat it. */
+  const showTotal = !!quote && (quote.discount > 0 || quote.people > 1)
   return (
     <div className="pay pay-step">
       <section className="pay-card" aria-labelledby="pay-amount-h">
         <h3 id="pay-amount-h">Amount to pay</h3>
         {quote ? (
           <dl className="pay-rows">
-            <div><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}</dd></div>
+            <div className={showTotal ? undefined : 'pay-single'}><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}</dd></div>
             {quote.discount > 0 && <div><dt>Discount code {quote.code ?? ''}</dt><dd>-{vnd(quote.discount)}</dd></div>}
-            <div className="pay-total"><dt>{quote.people > 1 ? `Total, all ${quote.people} members` : 'Total'}</dt><dd>{vnd(quote.amount)}</dd></div>
+            {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? `Total, all ${quote.people} members` : 'Total'}</dt><dd>{vnd(quote.amount)}</dd></div>}
           </dl>
         ) : (
           <p className="hint">Getting the price from the server</p>
