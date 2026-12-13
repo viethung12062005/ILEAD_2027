@@ -62,7 +62,7 @@ const place = (over = {}, name = `Sync Person ${++n}`) => call("POST", "/api/ord
 });
 
 test("nothing is sent when nothing changed, and the admin status says so", async () => {
-  await app.syncWorker.runOnce(); // drains whatever the seed wrote
+  assert.equal(await app.syncWorker.runOnce(), "synced", "the first run after a start is a full rewrite, even with nothing changed");
   const calls = fake.calls.length;
   assert.equal(await app.syncWorker.runOnce(), "idle");
   assert.equal(fake.calls.length, calls);
