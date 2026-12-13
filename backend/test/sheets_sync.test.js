@@ -24,10 +24,21 @@ function fakeSheets() {
     if (s.fail) return new Response("secret-body-should-not-leak", { status: s.fail });
     if (u.includes("?fields=")) return new Response(JSON.stringify({ sheets: [...s.tabs.keys()].map((title) => ({ properties: { title } })) }), { status: 200 });
     if (u.endsWith("/spreadsheets/sheet-id-1:batchUpdate")) { for (const r of body.requests) s.tabs.set(r.addSheet.properties.title, []); return new Response("{}", { status: 200 }); }
-    if (u.endsWith("/values:batchClear")) { for (const r of body.ranges) s.tabs.set(r.replace(/'/g, ""), []); return new Response("{}", { status: 200 }); }
+    if (u.endsWith("/values:batchClear")) {
+      for (const r of body.ranges) {
+        const [t, cols] = r.replace(/'/g, "").split("!");
+        const last = cols ? cols.split(":")[1].split("").reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) : Infinity;
+        s.tabs.set(t, (s.tabs.get(t) || []).map((row) => row.map((v, i) => (i < last ? "" : v))));
+      }
+      return new Response("{}", { status: 200 });
+    }
     if (u.endsWith("/values:batchUpdate")) {
       assert.equal(body.valueInputOption, "RAW");
-      for (const d of body.data) s.tabs.set(d.range.split("!")[0].replace(/'/g, ""), d.values);
+      for (const d of body.data) {
+        const t = d.range.split("!")[0].replace(/'/g, "");
+        const old = s.tabs.get(t) || [];
+        s.tabs.set(t, d.values.map((row, i) => [...row, ...(old[i] || []).slice(row.length)]));
+      }
       return new Response("{}", { status: 200 });
     }
     return new Response("{}", { status: 404 });
@@ -95,6 +106,21 @@ test("a Vietnam registration reaches the Vietnam Registration tab with its answe
   assert.equal(row[head.indexOf(WHY)], "'=HYPERLINK(\"http://evil\")", "the answer sits on the same row as the order");
   assert.ok(!JSON.stringify([vn, idg]).includes(r.json.pollToken || "no-token"), "poll token is not copied");
   assert.ok(fake.calls.every((c) => c.auth === "Bearer tok"));
+});
+
+test("columns to the right of the written area are left as they are, and stale rows below are cleared", async () => {
+  const head = fake.tabs.get("Vietnam Registration")[0];
+  const width = head.length;
+  const v = fake.tabs.get("Vietnam Registration");
+  v[0] = [...v[0], "OC note column"];
+  v[1] = [...v[1], "keep me"];
+  v.push(["stale row from an earlier, longer export"]);
+  const st = await call("POST", "/api/admin/sync/resync", {}, AUTH);
+  assert.equal(st.json.result, "synced");
+  const after = fake.tabs.get("Vietnam Registration");
+  assert.equal(after[0][width], "OC note column");
+  assert.equal(after[1][width], "keep me");
+  assert.ok(!after.some((r) => String(r[0]).startsWith("stale row")), "rows below the data are cleared");
 });
 
 test("a failing Sheet backs off, keeps the change pending, shows only a short code, and never blocks a registration", async () => {

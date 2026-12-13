@@ -74,9 +74,13 @@ export function createSheetsClient({ spreadsheetId, tokenProvider, fetchImpl = f
     });
   }
 
-  /* Replaces the whole content of one tab with `rows` (an array of arrays, header first). */
+  const letters = (n) => { let s = ""; for (let i = n; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s; return s; };
+
+  /* Replaces the content of the columns the sync writes (A up to the last column of `rows`) with `rows` (an array of arrays, header first).
+     Columns to the right of that area, such as ones the organisers add for their own notes, are left as they are. */
   async function replaceTab(name, rows) {
-    await call("POST", "/values:batchClear", { ranges: [quote(name)] });
+    const width = Math.max(1, ...rows.map((r) => r.length));
+    await call("POST", "/values:batchClear", { ranges: [`${quote(name)}!A:${letters(width)}`] });
     if (!rows.length) return;
     await call("POST", "/values:batchUpdate", {
       valueInputOption: "RAW",
