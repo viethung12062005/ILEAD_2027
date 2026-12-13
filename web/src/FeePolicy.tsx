@@ -10,7 +10,7 @@ import { Art, Scene } from './ui'
 type Pkg = { id: string; base: string; name: string; region: string; price: number; currency: string; note: string }
 type Round = { id: string; name: string; from: string; to: string; label: string; open: boolean; packages: string[] }
 type Deadline = { id: string; name: string; label: string; roundIds?: string[] }
-type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineUsdApprox?: number; feePolicyUrl?: string }
+type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineUsdApprox?: number; feeUsd?: number; feePolicyUrl?: string }
 type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment }
 
 const REGION_LABEL: Record<string, string> = { north: 'North Region', south: 'Other regions (Ho Chi Minh, Da Nang, Can Tho)', all: 'All regions', intl: 'International Delegate Fee' }
@@ -145,7 +145,10 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
               {g.prices.map((p) => (
                 <div key={p.region} className="fee-tile">
                   <small>{REGION_LABEL[p.region] ?? p.region}</small>
-                  <strong>{money(p.price, p.currency)}</strong>
+                  <strong>
+                    {/* International delegates see the dollar price first, with the VND amount they transfer beside it. */}
+                    {!vn && p.region === 'intl' && p.currency === 'VND' && pay.feeUsd ? `$${pay.feeUsd} (${money(p.price, p.currency)})` : money(p.price, p.currency)}
+                  </strong>
                 </div>
               ))}
             </div>
