@@ -10,6 +10,8 @@ import { SITE, PRIVATE_CONFIG_PRESENT } from "./catalog.js";
 import { resolveRegion, validateRegionConfig } from "./region.js";
 import { createStorage } from "./storage.js";
 import { createUploads, MAX_UPLOAD_BYTES } from "./uploads.js";
+import { createSheetsClient, metadataTokenProvider } from "./sheets.js";
+import { createSyncWorker } from "./syncWorker.js";
 import {
   verifyPayosWebhook,
   parsePayosWebhook,
@@ -122,6 +124,18 @@ export function createApp(opts = {}) {
   /* Private file storage: R2 when configured, an in-memory fake outside production, none (uploads answer 503) in production without R2. */
   const storage = opts.storage !== undefined ? opts.storage : createStorage(env, { prod });
   const uploads = createUploads({ db, storage, svc, now });
+
+  /* One-way copy of registrations to Google Sheets: off unless SHEETS_SYNC=on. In production a missing spreadsheet id stops the start. */
+  let syncWorker = null;
+  if (opts.sheets || String(env.SHEETS_SYNC || "").toLowerCase() === "on") {
+    let client = opts.sheets;
+    if (!client) {
+      if (!env.SHEETS_SPREADSHEET_ID) throw new Error("SHEETS_SYNC is on but SHEETS_SPREADSHEET_ID is not set.");
+      client = createSheetsClient({ spreadsheetId: env.SHEETS_SPREADSHEET_ID, tokenProvider: metadataTokenProvider({ fetchImpl: opts.fetchImpl ?? fetch }), fetchImpl: opts.fetchImpl ?? fetch });
+    }
+    syncWorker = createSyncWorker({ db, svc, client, intervalMs: Number(env.SHEETS_SYNC_INTERVAL_MS) || 10_000 });
+    ready.then(() => { if (!opts.sheetsManual) syncWorker.start(); }, () => {});
+  }
 
   /* Audience split: routes with `region: true` need a verified audience (vn | intl); null answers 403 region_required. */
   const requireRegion = (req) => {
@@ -343,6 +357,15 @@ export function createApp(opts = {}) {
       const admin = await requireAdmin(req);
       return { ok: true, adjustment: await svc.markAdjustmentNotified(m[1], withBy(body, admin)) };
     }],
+    ["GET", /^\/api\/admin\/sync\/status$/, { limiter: limitAdmin }, async ({ req }) => {
+      await requireAdmin(req);
+      return syncWorker ? { enabled: true, ...(await syncWorker.status()) } : { ok: true, enabled: false };
+    }],
+    ["POST", /^\/api\/admin\/sync\/resync$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req }) => {
+      await requireAdmin(req);
+      if (!syncWorker) throw new HttpError(409, "Sheets sync is not enabled.", "sync_disabled");
+      return { ok: true, result: await syncWorker.resync() };
+    }],
     ["GET", /^\/api\/admin\/orders\/export\.csv$/, { limiter: limitAdmin }, async ({ req, url }) => {
       await requireAdmin(req);
       const csv = await svc.exportCsv({ stage: url.searchParams.get("stage") || "all", full: url.searchParams.get("full") === "1" });
@@ -506,10 +529,11 @@ export function createApp(opts = {}) {
     }
   });
   const close = async () => {
+    syncWorker?.stop();
     await new Promise((resolve) => (server.listening ? server.close(() => resolve()) : resolve()));
     if (!opts.db) await db.close();
   };
-  return { server, db, svc, mailer, ready, close };
+  return { server, db, svc, mailer, ready, close, syncWorker };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

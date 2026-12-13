@@ -216,6 +216,22 @@ The admin page signs in with `ADMIN_TOKEN` (shared, kept as a break-glass owner 
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | — | Cloudflare R2 storage for uploads; all four or none. With none set, non-production uses an in-memory fake (files lost on restart) and production answers 503 on upload routes. The bucket stays private: only admins get signed links (max 15 min) |
 | `UPLOAD_RATE_LIMIT` | `30` | Uploads per IP per 10 minutes |
 
+## Google Sheets copy (one way, off by default)
+
+Registrations are copied from the database to a Google Sheet so the OC can filter and share them. The Sheet is a read-only copy: edits in it are never read back.
+
+How it works: database triggers add a row to `sync_dirty` whenever an order or registration row changes. Every 10 seconds the worker checks that log. If it has rows, it rewrites the tabs `Orders` (the full organiser export, one row per delegate) and `Answers` (the long free-text answers), then clears the log rows it covered. A failed push never blocks a registration, payment or admin action: it backs off (30 s, 2 min, 10 min, then hourly), keeps the changes pending, and shows only a short error code. Cells are written as plain text (`RAW`), and a cell that starts with `= + - @` gets a leading apostrophe.
+
+Set up, once:
+
+1. Enable the API: `gcloud services enable sheets.googleapis.com --project <project>`.
+2. Share the Sheet (Editor) with the Cloud Run runtime service account. On Cloud Run there is no key file: the token comes from the metadata server.
+3. Set `SHEETS_SYNC=on` and `SHEETS_SPREADSHEET_ID=<id from the Sheet URL>` on the service. The id is not a secret. Optional: `SHEETS_SYNC_INTERVAL_MS` (default 10000).
+
+Admin (ADMIN_TOKEN or admin login): `GET /api/admin/sync/status` shows `lastOkAt`, `lastError`, `failures`, `pendingChanges` and row counts; `POST /api/admin/sync/resync` rewrites every tab now, even during a backoff. Error codes: `sheet_unavailable` (the Sheet was deleted or the access was removed), `sheets_http_<status>`, `sheets_unreachable`, `sheets_token_*`.
+
+The Sheet holds the ID number, date of birth, medical and emergency contact of every delegate. Keep the Editor list to the service account and view access to named OC members only. Copying ID photos to Drive and the Early Bird mail are separate, later changes.
+
 ## Registration form (v2)
 
 The website sends `registration.form = "v2"` with `POST /api/orders` (`kind: "registration"`). Without `form` the older minimal payload is still accepted.

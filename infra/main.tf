@@ -157,13 +157,16 @@ resource "google_cloud_run_v2_service" "backend" {
   template {
     service_account = google_service_account.runtime.email
     scaling {
-      min_instance_count = 0
+      # One instance stays up with CPU always on: the Google Sheets worker runs on a timer
+      # inside the backend and must not be frozen or scaled away between requests.
+      min_instance_count = 1
       max_instance_count = 3
     }
     containers {
       image = var.image
       resources {
-        limits = { cpu = "1", memory = "512Mi" }
+        limits   = { cpu = "1", memory = "512Mi" }
+        cpu_idle = false
       }
 
       dynamic "env" {
@@ -179,6 +182,9 @@ resource "google_cloud_run_v2_service" "backend" {
           MAIL_DISABLED   = tostring(var.mail_disabled)
           R2_ACCOUNT_ID   = var.cloudflare_account_id
           R2_BUCKET       = var.r2_bucket_name
+          # One-way copy of registrations to the OC Google Sheet. The id is not a secret; the token comes from the runtime service account.
+          SHEETS_SYNC           = "on"
+          SHEETS_SPREADSHEET_ID = "16s6RH2t_nNsCy1iWQffw3vgsiLRTayWkWMCBWhJmr1c"
         }
         content {
           name  = env.key

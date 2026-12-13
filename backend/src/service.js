@@ -1077,7 +1077,7 @@ export function createService({
     if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
     return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
-  async function exportCsv({ stage = "all", full = false } = {}) {
+  async function exportRows({ stage = "all", full = false } = {}) {
     await expireStale();
     if (stage !== "all" && !Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
     const where = stage === "all" ? "TRUE" : ADMIN_STAGES[stage];
@@ -1092,7 +1092,7 @@ export function createService({
     const idgCells = (d) => idgCols.map((k) => (k === "social_platform" && d.social_platform === "Other" && d.social_platform_other ? `Other: ${d.social_platform_other}` : d[k]));
     const idgFullCells = (d) => idgFullCols.map((k) => d[k]);
     const fullCols = ["date_of_birth", "id_number", "emergency_contact", "medical"];
-    const out = [(full ? [...cols, ...idgCols, ...tailCols, ...fullCols, ...idgFullCols, ...payCols] : [...cols, ...idgCols, ...tailCols, ...payCols]).join(",")];
+    const out = [full ? [...cols, ...idgCols, ...tailCols, ...fullCols, ...idgFullCols, ...payCols] : [...cols, ...idgCols, ...tailCols, ...payCols]];
     const iso = (v) => (v == null || v === "" ? "" : new Date(Number(v)).toISOString());
     const genderOf = (d) => (d.gender === "Other" && d.gender_other ? `Other: ${d.gender_other}` : d.gender);
     for (const o of rows) {
@@ -1104,7 +1104,7 @@ export function createService({
       if (full) cells.push(d.date_of_birth, d.id_number, d.emergency_contact, d.medical, ...idgFullCells(d));
       const pf = opsFields(o);
       cells.push(pf.paidMethod, pf.dueAt, pf.overdue, pf.latePaid);
-      out.push(cells.map((x) => csvCell(x instanceof Date ? x.toISOString() : x)).join(","));
+      out.push(cells.map((x) => (x instanceof Date ? x.toISOString() : x)));
       /* A group is one order and one amount: the other members follow as extra rows, with no amount of their own. */
       if (grp) d.members.forEach((m, i) => {
         const mc = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), iso(o.host_submitted_at), o.package_id, "", "", m.full_name, m.email, m.phone,
@@ -1112,10 +1112,13 @@ export function createService({
           m.social_link, d.consent_at, ...idgCells({}), d.group_code, i + 2];
         if (full) mc.push(m.date_of_birth, m.id_number, m.emergency_contact, m.medical, ...idgFullCells({}));
         mc.push("", "", "", ""); // the payment columns belong to the order row only
-        out.push(mc.map(csvCell).join(","));
+        out.push(mc);
       });
     }
-    return out.join("\r\n") + "\r\n";
+    return out;
+  }
+  async function exportCsv(opts) {
+    return (await exportRows(opts)).map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
   }
 
   async function lookupOrder(code, email) {
@@ -1692,5 +1695,5 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, markHostSubmitted, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, quote };
+  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, markHostSubmitted, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }
