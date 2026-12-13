@@ -24,7 +24,8 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
   let running = false;
   let failures = 0;
   let notBefore = 0;
-  let forced = false;
+  /* The first run after a start is a full rewrite, so a new Sheet or a new revision fills the tabs without waiting for a change or an admin resync. */
+  let forced = true;
 
   async function answersRows() {
     const res = await db.query(
