@@ -91,7 +91,7 @@
     ]
   },
   "idg": {
-    "feeVnd": 7000000,
+    "feeVnd": 7000000, "feeUsd": 100,
     "method": "Paid in VND by bank transfer (sample method)",
     "registration": "12 to 31 December 2026",
     "deadline": "28 December 2026",
