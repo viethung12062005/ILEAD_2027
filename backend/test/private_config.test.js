@@ -119,3 +119,8 @@ test("production refuses to start without the private pricing config, and starts
   for (const out of [without.stdout, without.stderr, withCfg.stdout, withCfg.stderr]) assert.ok(!out.includes(String(FIX.idg.feeVnd)));
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("the IDG dollar price from the private config reaches the site config", () => {
+  assert.equal(FIX.idg.feeUsd, 100);
+  assert.equal(SITE.idg.feeUsd, FIX.idg.feeUsd);
+});

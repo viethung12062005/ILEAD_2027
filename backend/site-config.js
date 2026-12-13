@@ -59,6 +59,8 @@ window.SITE = {
      Never commit real account numbers here. While accountNo is empty, the delegate is told that the payment details arrive by e-mail. */
   idg: {
     feeVnd: PI.feeVnd != null ? PI.feeVnd : 1000000,
+    /* Dollar price shown beside the VND amount on the IDG fee page; 0 hides it. */
+    feeUsd: PI.feeUsd != null ? PI.feeUsd : 0,
     method: PI.method || "Paid in VND by bank transfer",
     registration: PI.registration || "See the registration window",
     deadline: PI.deadline || "To be announced",

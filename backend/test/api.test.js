@@ -484,7 +484,7 @@ test("config: fee policy prices, bank account and seeded vouchers", async () => 
   assert.equal(pkgOf("night").price, 700000);
   for (const id of ["early", "group3", "night"]) assert.equal(pkgOf(id).priceConfirmed, true);
   assert.equal(pkgOf("idg").price, 7000000); assert.equal(pkgOf("idg").currency, "VND"); assert.equal(pkgOf("idg").minorUnit, 1); assert.equal(pkgOf("idg").priceMinor, 7000000);
-  assert.equal(SITE.idg.feeUsd, undefined); assert.equal(SITE.idg.exchangeFeeUsd, undefined);
+  assert.equal(SITE.idg.feeUsd, 100); assert.equal(SITE.idg.exchangeFeeUsd, undefined);
   assert.equal(SITE.idg.lateFineVnd, 450000);
   const rows = Object.fromEntries((await allRows(app.db, "SELECT code, quota FROM vouchers", [])).map((r) => [r.code, r.quota]));
   assert.deepEqual(rows, { OCIP: null, EARLYBIRD: null, IDGTIER1: 4, IDGTIER2: 7 });
