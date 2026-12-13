@@ -71,20 +71,27 @@ test("nothing is sent when nothing changed, and the admin status says so", async
   assert.equal(st.json.pendingChanges, 0);
 });
 
-test("a new registration reaches the Orders and Answers tabs, with the tokens never in the Sheet", async () => {
+test("a Vietnam registration reaches the Vietnam Registration tab with its answers; the IDG tab has its own columns; tokens never reach the Sheet", async () => {
   const r = await place({ why_attend: "=HYPERLINK(\"http://evil\")" }, "=Evil Name");
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(await app.syncWorker.runOnce(), "synced");
-  const orders = fake.tabs.get("Orders");
-  const answers = fake.tabs.get("Answers");
-  assert.ok(orders[0].includes("order_code") && orders[0].includes("id_number"));
-  const row = orders.find((x) => x[0] === r.json.order.code);
-  assert.ok(row, "the order row is in the Orders tab");
+  const vn = fake.tabs.get("Vietnam Registration");
+  const idg = fake.tabs.get("IDG Registration");
+  assert.ok(vn && idg, "one tab per delegate type");
+  assert.ok(!fake.tabs.has("Orders") && !fake.tabs.has("Answers"), "no separate Orders or Answers tab");
+  const head = vn[0];
+  assert.equal(head[0], "order_code");
+  assert.ok(head.includes("id_number") && head.includes("why_attend") && head.includes("group_code"), "order columns, then the answers");
+  assert.ok(!head.includes("citizenship") && !head.includes("needs_visa"), "no IDG-only column on the Vietnam tab");
+  assert.ok(idg[0].includes("citizenship") && idg[0].includes("needs_visa") && idg[0].includes("transport_support"), "IDG columns");
+  assert.ok(!idg[0].includes("group_code") && !idg[0].includes("entity"), "no Vietnam-only column on the IDG tab");
+  const row = vn.find((x) => x[0] === r.json.order.code);
+  assert.ok(row, "the order row is in the Vietnam tab");
+  assert.ok(!idg.some((x) => x[0] === r.json.order.code), "and not in the IDG tab");
+  assert.equal(row.length, head.length, "every row has every column");
   assert.ok(row.includes("'=Evil Name"), "a name starting with = is stored as text");
-  const ans = answers.find((x) => x[0] === r.json.order.code);
-  assert.ok(ans.includes("'=HYPERLINK(\"http://evil\")"));
-  const flat = JSON.stringify([orders, answers]);
-  assert.ok(!flat.includes(r.json.pollToken || "no-token"), "poll token is not copied");
+  assert.equal(row[head.indexOf("why_attend")], "'=HYPERLINK(\"http://evil\")", "the answer sits on the same row as the order");
+  assert.ok(!JSON.stringify([vn, idg]).includes(r.json.pollToken || "no-token"), "poll token is not copied");
   assert.ok(fake.calls.every((c) => c.auth === "Bearer tok"));
 });
 
