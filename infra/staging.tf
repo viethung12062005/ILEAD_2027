@@ -170,6 +170,9 @@ resource "google_cloud_run_v2_service" "staging" {
           ALLOWED_ORIGINS    = join(",", var.staging_origins)
           R2_ACCOUNT_ID      = var.cloudflare_account_id
           R2_BUCKET          = var.staging_r2_bucket_name
+          # A separate Sheet for staging so test orders never mix with real ones; the id is not a secret.
+          SHEETS_SYNC           = "on"
+          SHEETS_SPREADSHEET_ID = "1gV5FhDRAiJlGLAOhrITVSe6YmCFxD6BekYqd1ChwkDY"
         }
         content {
           name  = env.key

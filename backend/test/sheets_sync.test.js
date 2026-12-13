@@ -1,0 +1,113 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createApp } from "../src/server.js";
+import { createMailer } from "../src/mail.js";
+import { createMemoryStorage } from "../src/storage.js";
+import { createSheetsClient, metadataTokenProvider } from "../src/sheets.js";
+import { SITE } from "../src/catalog.js";
+import { openDbForTest, closeTestDbs } from "./helpers.js";
+
+/* One-way copy of registrations to Google Sheets, against a local stand-in for the Sheets API. */
+SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
+const NOW = Date.parse("2026-12-17T10:00:00+07:00");
+const AUTH = { Authorization: "Bearer admin-token-for-tests" };
+let app, base, fake, n = 0;
+
+/* Records calls; `fail` makes the next calls answer with that status. */
+function fakeSheets() {
+  const s = { tabs: new Map(), calls: [], fail: 0, tokens: 0 };
+  s.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes("/computeMetadata/")) { s.tokens += 1; return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }), { status: 200 }); }
+    const body = init.body ? JSON.parse(init.body) : null;
+    s.calls.push({ method: init.method, url: u, body, auth: init.headers?.Authorization });
+    if (s.fail) return new Response("secret-body-should-not-leak", { status: s.fail });
+    if (u.includes("?fields=")) return new Response(JSON.stringify({ sheets: [...s.tabs.keys()].map((title) => ({ properties: { title } })) }), { status: 200 });
+    if (u.endsWith("/spreadsheets/sheet-id-1:batchUpdate")) { for (const r of body.requests) s.tabs.set(r.addSheet.properties.title, []); return new Response("{}", { status: 200 }); }
+    if (u.endsWith("/values:batchClear")) { for (const r of body.ranges) s.tabs.set(r.replace(/'/g, ""), []); return new Response("{}", { status: 200 }); }
+    if (u.endsWith("/values:batchUpdate")) {
+      assert.equal(body.valueInputOption, "RAW");
+      for (const d of body.data) s.tabs.set(d.range.split("!")[0].replace(/'/g, ""), d.values);
+      return new Response("{}", { status: 200 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+  return s;
+}
+
+before(async () => {
+  fake = fakeSheets();
+  const sheets = createSheetsClient({ spreadsheetId: "sheet-id-1", tokenProvider: metadataTokenProvider({ fetchImpl: fake.fetch }), fetchImpl: fake.fetch, base: "http://sheets.test" });
+  app = createApp({
+    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", PAYMENT_MODE: "manual", BANK_ACCOUNT_NO: "0000000000", BANK_ACCOUNT_NAME: "TEST ACCOUNT", ADMIN_TOKEN: "admin-token-for-tests" },
+    db: await openDbForTest(), mailer: createMailer(), now: () => NOW, roundsNow: () => NOW, storage: createMemoryStorage(), sheets, sheetsManual: true
+  });
+  await new Promise((r) => app.server.listen(0, r));
+  base = `http://127.0.0.1:${app.server.address().port}`;
+});
+after(async () => { app.server.close(); app.syncWorker.stop(); await closeTestDbs(); });
+
+const call = async (method, path, body, headers = {}) => {
+  const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, json: await r.json().catch(() => null) };
+};
+const place = (over = {}, name = `Sync Person ${++n}`) => call("POST", "/api/orders", {
+  kind: "registration", customer: { name, email: `sync${n}@example.org`, phone: "0900000000" },
+  registration: {
+    form: "v2", package: "full", entity: "Hanoi", date_of_birth: "2003-05-17", gender: "Female", id_number: `0020${String(n).padStart(8, "0")}`,
+    social_link: "https://facebook.com/someone", function: "iGV", role: "Team Member", expected_role: "Team Leader", tshirt_size: "M",
+    why_attend: "To learn.", contribution: "Plan.", agenda_expectation: "Good.", tribe_expectation: "Meet.", food_preference: "None", medical: "N/A",
+    room_arrangement: "No preference", emergency_contact: "A Parent - 0900000000 - Mother", night_expectation: "Fun.", consent: true, ack_english: true, ...over
+  }
+});
+
+test("nothing is sent when nothing changed, and the admin status says so", async () => {
+  await app.syncWorker.runOnce(); // drains whatever the seed wrote
+  const calls = fake.calls.length;
+  assert.equal(await app.syncWorker.runOnce(), "idle");
+  assert.equal(fake.calls.length, calls);
+  const st = await call("GET", "/api/admin/sync/status", null, AUTH);
+  assert.equal(st.json.enabled, true);
+  assert.equal(st.json.pendingChanges, 0);
+});
+
+test("a new registration reaches the Orders and Answers tabs, with the tokens never in the Sheet", async () => {
+  const r = await place({ why_attend: "=HYPERLINK(\"http://evil\")" }, "=Evil Name");
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(await app.syncWorker.runOnce(), "synced");
+  const orders = fake.tabs.get("Orders");
+  const answers = fake.tabs.get("Answers");
+  assert.ok(orders[0].includes("order_code") && orders[0].includes("id_number"));
+  const row = orders.find((x) => x[0] === r.json.order.code);
+  assert.ok(row, "the order row is in the Orders tab");
+  assert.ok(row.includes("'=Evil Name"), "a name starting with = is stored as text");
+  const ans = answers.find((x) => x[0] === r.json.order.code);
+  assert.ok(ans.includes("'=HYPERLINK(\"http://evil\")"));
+  const flat = JSON.stringify([orders, answers]);
+  assert.ok(!flat.includes(r.json.pollToken || "no-token"), "poll token is not copied");
+  assert.ok(fake.calls.every((c) => c.auth === "Bearer tok"));
+});
+
+test("a failing Sheet backs off, keeps the change pending, shows only a short code, and never blocks a registration", async () => {
+  fake.fail = 500;
+  const r = await place();
+  assert.equal(r.status, 200);
+  assert.equal(await app.syncWorker.runOnce(), "failed");
+  const st = await call("GET", "/api/admin/sync/status", null, AUTH);
+  assert.equal(st.json.lastError, "sheets_http_500");
+  assert.ok(st.json.pendingChanges > 0 && st.json.failures === 1);
+  assert.ok(!JSON.stringify(st.json).includes("secret-body"), "the response body is never stored");
+  assert.equal(await app.syncWorker.runOnce(), "skipped", "inside the backoff window");
+  fake.fail = 0;
+  const forced = await call("POST", "/api/admin/sync/resync", {}, AUTH);
+  assert.equal(forced.json.result, "synced");
+  const after = await call("GET", "/api/admin/sync/status", null, AUTH);
+  assert.equal(after.json.pendingChanges, 0);
+  assert.equal(after.json.failures, 0);
+  assert.equal(after.json.lastError, null);
+});
+
+test("sync endpoints need the admin token", async () => {
+  assert.equal((await call("GET", "/api/admin/sync/status")).status, 401);
+  assert.equal((await call("POST", "/api/admin/sync/resync", {})).status, 401);
+});
