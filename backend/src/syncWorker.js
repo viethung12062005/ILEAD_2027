@@ -7,12 +7,13 @@
 
 /* Two tabs, one per delegate type, one row per person: the order columns that apply to that form first, then the free-text answers of the form. */
 import { packageById } from "./catalog.js";
+import { headerLabel } from "./sheetHeaders.js";
 
 export const TABS = { vn: "Vietnam Registration", idg: "IDG Registration" };
 
 const IDG_ONLY_COLS = ["social_platform", "aiesec_country", "citizenship", "lc_oe_ig", "commission", "join_fully", "join_fully_reason", "arrival_city",
   "needs_visa", "needs_invitation_letter", "visa_apply_place", "arrive_at", "leave_at"];
-const VN_ONLY_COLS = ["entity", "expected_role", "half", "group_code", "member_no"];
+const VN_ONLY_COLS = ["entity", "nation", "id_number", "expected_role", "half", "group_code", "member_no"];
 
 const ANSWER_KEYS = {
   vn: ["why_attend", "contribution", "agenda_expectation", "tribe_expectation", "night_expectation", "organizing_expectation",
@@ -63,7 +64,7 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
       const keep = head.map((h, i) => (drop.includes(h) ? -1 : i)).filter((i) => i >= 0);
       const mine = rows.filter((r) => (packageById(r[col("package")])?.delegateType === "idg") === (type === "idg"));
       out[type] = [
-        [...keep.map((i) => head[i]), ...ANSWER_KEYS[type]],
+        [...keep.map((i) => head[i]), ...ANSWER_KEYS[type]].map((k) => headerLabel(type, k)),
         ...mine.map((r) => {
           const member = Number(r[col("member_no")]) >= 2;
           const d = member ? {} : answers.get(r[0]) || {};
