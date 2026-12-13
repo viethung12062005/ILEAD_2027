@@ -220,7 +220,7 @@ The admin page signs in with `ADMIN_TOKEN` (shared, kept as a break-glass owner 
 
 Registrations are copied from the database to a Google Sheet so the OC can filter and share them. The Sheet is a read-only copy: edits in it are never read back.
 
-How it works: database triggers add a row to `sync_dirty` whenever an order or registration row changes. Every 10 seconds the worker checks that log. If it has rows, it rewrites the tabs `Orders` (the full organiser export, one row per delegate) and `Answers` (the long free-text answers), then clears the log rows it covered. A failed push never blocks a registration, payment or admin action: it backs off (30 s, 2 min, 10 min, then hourly), keeps the changes pending, and shows only a short error code. Cells are written as plain text (`RAW`), and a cell that starts with `= + - @` gets a leading apostrophe.
+How it works: database triggers add a row to `sync_dirty` whenever an order or registration row changes. Every 10 seconds the worker checks that log. If it has rows, it rewrites the tabs `Vietnam Registration` and `IDG Registration` (the full organiser export for that form, one row per delegate, followed by the long free-text answers), then clears the log rows it covered. The first run after a start always rewrites both tabs, even when nothing changed. A failed push never blocks a registration, payment or admin action: it backs off (30 s, 2 min, 10 min, then hourly), keeps the changes pending, and shows only a short error code. Cells are written as plain text (`RAW`), and a cell that starts with `= + - @` gets a leading apostrophe.
 
 Set up, once:
 

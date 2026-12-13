@@ -5,10 +5,21 @@
    covered. Rows added while it works stay in the log and are picked up on the next tick. A failure never touches the business
    tables; it only backs off and is shown on the admin page. Only a short error code is stored or logged, never a cell value. */
 
-export const TABS = { orders: "Orders", answers: "Answers" };
+/* Two tabs, one per delegate type, one row per person: the order columns that apply to that form first, then the free-text answers of the form. */
+import { packageById } from "./catalog.js";
 
-const ANSWER_KEYS = ["why_attend", "contribution", "agenda_expectation", "tribe_expectation", "night_expectation", "organizing_expectation",
-  "night_suggestion", "message", "vat_invoice", "vat_information"];
+export const TABS = { vn: "Vietnam Registration", idg: "IDG Registration" };
+
+const IDG_ONLY_COLS = ["social_platform", "aiesec_country", "citizenship", "lc_oe_ig", "commission", "join_fully", "join_fully_reason", "arrival_city",
+  "needs_visa", "needs_invitation_letter", "visa_apply_place", "arrive_at", "leave_at"];
+const VN_ONLY_COLS = ["entity", "expected_role", "half", "group_code", "member_no"];
+
+const ANSWER_KEYS = {
+  vn: ["why_attend", "contribution", "agenda_expectation", "tribe_expectation", "night_expectation", "organizing_expectation",
+    "night_suggestion", "message", "vat_invoice", "vat_information"],
+  idg: ["transport_support", "why_attend", "contribution", "agenda_expectation", "tribe_expectation", "accompany_preference", "organizing_expectation",
+    "night_expectation", "night_suggestion", "message"]
+};
 
 /* RAW writes already keep a cell from being evaluated; the leading apostrophe matches the CSV export and keeps the text visibly plain. */
 export const safeCell = (v) => {
@@ -27,15 +38,38 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
   /* The first run after a start is a full rewrite, so a new Sheet or a new revision fills the tabs without waiting for a change or an admin resync. */
   let forced = true;
 
-  async function answersRows() {
+  /* The long answers by order code (an order with no registration form has none). */
+  async function answersByCode() {
     const res = await db.query(
-      "SELECT o.code, o.created_at, r.data_json FROM orders o JOIN registrations r ON r.order_code = o.code WHERE o.kind='registration' ORDER BY o.created_at ASC"
+      "SELECT o.code, r.data_json FROM orders o JOIN registrations r ON r.order_code = o.code WHERE o.kind='registration'"
     );
-    const out = [["order_code", "created_at", ...ANSWER_KEYS]];
+    const out = new Map();
     for (const row of res.rows) {
       let d = {};
       try { d = JSON.parse(row.data_json); } catch { /* an unreadable answer set still gets its row */ }
-      out.push([row.code, new Date(Number(row.created_at)).toISOString(), ...ANSWER_KEYS.map((k) => d[k])]);
+      out.set(row.code, d);
+    }
+    return out;
+  }
+
+  /* One tab per delegate type. The order columns come from the admin export (so the Sheet and the CSV never disagree); the long answers
+     follow. A group member row (member_no 2 and 3) has no answers of its own: the lead's answers stay on the lead row. */
+  async function registrationTabs() {
+    const [head, ...rows] = await svc.exportRows({ stage: "all", full: true });
+    const answers = await answersByCode();
+    const col = (name) => head.indexOf(name);
+    const out = {};
+    for (const [type, drop] of [["vn", IDG_ONLY_COLS], ["idg", VN_ONLY_COLS]]) {
+      const keep = head.map((h, i) => (drop.includes(h) ? -1 : i)).filter((i) => i >= 0);
+      const mine = rows.filter((r) => (packageById(r[col("package")])?.delegateType === "idg") === (type === "idg"));
+      out[type] = [
+        [...keep.map((i) => head[i]), ...ANSWER_KEYS[type]],
+        ...mine.map((r) => {
+          const member = Number(r[col("member_no")]) >= 2;
+          const d = member ? {} : answers.get(r[0]) || {};
+          return [...keep.map((i) => r[i]), ...ANSWER_KEYS[type].map((k) => d[k])];
+        })
+      ];
     }
     return out;
   }
@@ -55,15 +89,16 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
       forced = false;
       try {
         await db.query("UPDATE sync_status SET last_attempt_at = now() WHERE id = 1");
-        const orders = (await svc.exportRows({ stage: "all", full: true })).map((r) => r.map(safeCell));
-        const answers = (await answersRows()).map((r) => r.map(safeCell));
-        await client.ensureTabs([TABS.orders, TABS.answers]);
-        await client.replaceTab(TABS.orders, orders);
-        await client.replaceTab(TABS.answers, answers);
+        const tabs = await registrationTabs();
+        const vn = tabs.vn.map((r) => r.map(safeCell));
+        const idg = tabs.idg.map((r) => r.map(safeCell));
+        await client.ensureTabs([TABS.vn, TABS.idg]);
+        await client.replaceTab(TABS.vn, vn);
+        await client.replaceTab(TABS.idg, idg);
         if (last != null) await db.query("DELETE FROM sync_dirty WHERE id <= $1", [last]);
         await db.query(
-          "UPDATE sync_status SET last_ok_at = now(), last_error = NULL, failures = 0, orders_rows = $1, answers_rows = $2 WHERE id = 1",
-          [Math.max(0, orders.length - 1), Math.max(0, answers.length - 1)]
+          "UPDATE sync_status SET last_ok_at = now(), last_error = NULL, failures = 0, orders_rows = $1, answers_rows = $1 WHERE id = 1",
+          [Math.max(0, vn.length - 1 + idg.length - 1)]
         );
         failures = 0;
         notBefore = 0;
