@@ -274,7 +274,7 @@ export async function createStripeCheckout(order, env, nowMs = Date.now(), fetch
   params.set("line_items[0][quantity]", "1");
   params.set("line_items[0][price_data][currency]", currency);
   params.set("line_items[0][price_data][unit_amount]", String(unitAmount));
-  params.set("line_items[0][price_data][product_data][name]", `ILEAD 2027 — Order ${order.code}`);
+  params.set("line_items[0][price_data][product_data][name]", `ILEAD 2027 — Registration ${order.code}`);
 
   const res = await fetchImpl(`${base}/v1/checkout/sessions`, {
     method: "POST",

@@ -208,8 +208,8 @@ const ROLE_LABEL: Record<Role, string> = { owner: 'Admin', promo: 'OC Promo', de
 const ROLE_NOTE: Record<Role, string> = {
   owner: 'Everything, including settings and accounts',
   promo: 'Dashboard, analytics and vouchers',
-  dele: 'Orders, approvals, documents and the payment mail',
-  fl: 'Orders and finance: confirm payments, fines and refunds'
+  dele: 'Registrations, approvals, documents and the payment mail',
+  fl: 'Registrations and finance: confirm payments, fines and refunds'
 }
 type Me = { id?: number | null; email?: string; name: string; role: Role; roleLabel?: string; permissions?: string[]; legacyToken?: boolean }
 const can = (me: Me, perm: string) => me.role === 'owner' || !!me.permissions?.includes(perm)
@@ -304,7 +304,7 @@ function OrderFiles({ code, refresh }: { code: string; refresh?: number }) {
       <h3 className="adm-h3">Files</h3>
       {err && <Status kind="error">{err}</Status>}
       {files === null && !err && <p className="adm-help">Loading files</p>}
-      {files && files.length === 0 && <p className="adm-help">No files uploaded for this order.</p>}
+      {files && files.length === 0 && <p className="adm-help">No files uploaded for this registration.</p>}
       {files && files.length > 0 && (
         <ul>
           {files.map((f) => (
@@ -356,8 +356,8 @@ const labelOf = (k: string) => FIELD_LABEL[k] ?? k.charAt(0).toUpperCase() + k.s
 const WARN_TEXT: Record<string, string> = {
   topup_needed: 'The new package costs more. An "extra payment" entry was added to Adjustments for the OC to collect.',
   refund_needed: 'The new package costs less. A "refund" entry was added to Adjustments for the OC to pay back.',
-  amount_changed: 'The order amount changed.',
-  approved_amount_changed: 'This order was already approved. Check the new amount before confirming payment.',
+  amount_changed: 'The registration amount changed.',
+  approved_amount_changed: 'This registration was already approved. Check the new amount before confirming payment.',
   voucher_dropped: 'The voucher no longer applies to the new package and was removed.',
 }
 type EditChoices = {
@@ -366,6 +366,7 @@ type EditChoices = {
   packageLocked: boolean
   editableFields: string[]
   memberFields: string[]
+  earlyBird?: { eligible: boolean; active: boolean; remaining: number; amount: number; baseAmount: number }
 }
 const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US').format(n)} ${cur}`
 
@@ -438,7 +439,7 @@ function OrderUpload({ code, international, onDone }: { code: string; internatio
   return (
     <div className="adm-upload">
       <h3 className="adm-h3">Add a file</h3>
-      <p className="adm-help">JPG, PNG or PDF, up to 10 MB. The file is stored with the order and the change is written to its history.</p>
+      <p className="adm-help">JPG, PNG or PDF, up to 10 MB. The file is stored with the registration and the change is written to its history.</p>
       <div className="adm-upload-row">
         <div className="adm-field">
           <label htmlFor={`adm-up-kind-${code}`}>Type</label>
@@ -527,7 +528,7 @@ function OrderFacts({ o }: { o: Order }) {
       {o.cancelledAt ? (
         <>
           <dt>Cancelled</dt>
-          <dd>{when(o.cancelledAt)} (recorded by the OC; the order itself is unchanged)</dd>
+          <dd>{when(o.cancelledAt)} (recorded by the OC; the registration itself is unchanged)</dd>
         </>
       ) : null}
       {o.adjustments && o.adjustments.total > 0 && (
@@ -552,6 +553,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
   const [pkg, setPkg] = useState('')
   const [half, setHalf] = useState('')
   const [voucher, setVoucher] = useState('')
+  const [eb, setEb] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -585,6 +587,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
       setPkg(o.packageId)
       setHalf(d.half ? String(d.half) : '')
       setVoucher(o.voucherCode ?? '')
+      setEb(Boolean(c.earlyBird?.active))
       setReason('')
       setEditing(true)
     } catch (x) {
@@ -610,6 +613,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
       setErr('Nothing changed yet.')
       return
     }
+    if (choices.earlyBird && eb !== choices.earlyBird.active) body.earlyBird = eb
     if (reason.trim()) body.note = reason.trim()
     setBusy(true)
     setErr('')
@@ -618,7 +622,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
       setSaved(r.warnings ?? [])
       setEditing(false)
       await loadAnswers()
-      onEdited(`Order ${code} updated.`)
+      onEdited(`Registration ${code} updated.`)
     } catch (x) {
       setErr(errText(x))
     } finally {
@@ -634,15 +638,15 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
         <h3 className="adm-h3">Registration answers</h3>
         {!editing && data && (
           <button type="button" className="adm-btn adm-small" onClick={startEdit} disabled={busy || !may('orders.manage')}>
-            {busy ? 'Loading' : 'Edit order'}
+            {busy ? 'Loading' : 'Edit registration'}
           </button>
         )}
       </div>
       {err && <Status kind="error">{err}</Status>}
-      {saved && <Status kind="ok">Saved. The change is in the order history.</Status>}
+      {saved && <Status kind="ok">Saved. The change is in the registration history.</Status>}
       {saved && saved.map((w) => <Status key={w} kind="info">{WARN_TEXT[w] ?? w}</Status>)}
       {data === undefined && !err && <p className="adm-help">Loading answers</p>}
-      {data === null && <p className="adm-help">No answers stored for this order.</p>}
+      {data === null && <p className="adm-help">No answers stored for this registration.</p>}
       {data && !editing && (
         <dl className="adm-dl">
           {shownKeys.map((k) => (
@@ -662,7 +666,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
           }}
         >
           {choices.packageLocked ? (
-            <p className="adm-help">The package of a group or international order cannot be changed here.</p>
+            <p className="adm-help">The package of a group or international registration cannot be changed here.</p>
           ) : (
             <fieldset className="adm-fieldset">
               <legend>Package</legend>
@@ -692,7 +696,24 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
               </Field>
               {pkg !== o.packageId && chosen && (
                 <p className="adm-summary">
-                  Now {vnd(o.amount)}, new price {money(chosen.price, chosen.currency)} before any voucher. If the order is paid or has a proof, the difference is added to Adjustments as a refund or an extra payment, handled by hand.
+                  Now {vnd(o.amount)}, new price {money(chosen.price, chosen.currency)} before any voucher. If the registration is paid or has a proof, the difference is added to Adjustments as a refund or an extra payment, handled by hand.
+                </p>
+              )}
+            </fieldset>
+          )}
+          {choices.earlyBird && (choices.earlyBird.eligible || choices.earlyBird.active) && (
+            <fieldset className="adm-fieldset">
+              <legend>Early Bird</legend>
+              <label className="adm-check">
+                <input type="checkbox" checked={eb} onChange={(e) => setEb(e.target.checked)} />
+                <span>Early Bird price for this registration</span>
+              </label>
+              <p className="adm-help">
+                {choices.earlyBird.active ? 'This registration holds an Early Bird place.' : `${choices.earlyBird.remaining} Early Bird place${choices.earlyBird.remaining === 1 ? '' : 's'} left.`}
+              </p>
+              {eb !== choices.earlyBird.active && (
+                <p className="adm-summary">
+                  Now {vnd(o.amount)}, new price {vnd(eb ? choices.earlyBird.amount : choices.earlyBird.baseAmount)}. If the registration is paid or has a proof, the difference is added to Adjustments for the OC to {eb ? 'refund' : 'collect'}.
                 </p>
               )}
             </fieldset>
@@ -706,7 +727,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
               )}
             </Field>
           ))}
-          <Field id={`adm-e-reason-${code}`} label="Reason for the change (optional)" help="Kept in the order history, not shown to the delegate.">
+          <Field id={`adm-e-reason-${code}`} label="Reason for the change (optional)" help="Kept in the registration history, not shown to the delegate.">
             <input id={`adm-e-reason-${code}`} type="text" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
           </Field>
           <div className="adm-actions">
@@ -792,10 +813,10 @@ const ACT_TITLE: Record<Act, string> = {
 }
 const ACT_HELP: Record<Act, string> = {
   approve: 'The delegate is told the registration was approved and can pay. The payment deadline starts now.',
-  unapprove: 'Moves the order back to review. The delegate can no longer pay until you approve it again.',
-  confirm: 'Marks the order paid and e-mails the delegate. Your name is recorded as the person who confirmed.',
-  'cancel-approved': 'Records your decision. It does not change the order or refund anything by itself.',
-  'cancel-declined': 'Records your decision. The order stays as it is.',
+  unapprove: 'Moves the registration back to review. The delegate can no longer pay until you approve it again.',
+  confirm: 'Marks the registration paid and e-mails the delegate. Your name is recorded as the person who confirmed.',
+  'cancel-approved': 'Records your decision. It does not change the registration or refund anything by itself.',
+  'cancel-declined': 'Records your decision. The registration stays as it is.',
 }
 
 function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: string) => void }) {
@@ -841,8 +862,8 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
     } catch (x) {
       if (x instanceof ApiError && x.status === 409) {
         const m: Record<string, string> = {
-          already_paid: 'This order is already paid.',
-          not_pending: 'This order is not waiting for payment any more.',
+          already_paid: 'This registration is already paid.',
+          not_pending: 'This registration is not waiting for payment any more.',
           already_decided: 'This request was already decided.',
         }
         setErr(m[x.code] ?? x.message)
@@ -1014,9 +1035,9 @@ function Orders() {
   return (
     <section aria-labelledby="adm-orders-h">
       <h2 id="adm-orders-h" className="adm-h2">
-        Orders
+        Registrations
       </h2>
-      <div role="tablist" aria-label="Order stage" className="adm-tabs">
+      <div role="tablist" aria-label="Registration stage" className="adm-tabs">
         {STAGES.map(([id, label], i) => {
           const n = counts[COUNT_KEY[id]]
           return (
@@ -1046,7 +1067,7 @@ function Orders() {
       <div id="adm-orders-panel" role="tabpanel" aria-labelledby={`adm-tab-${stage}`}>
         <div className="adm-bar">
           <label htmlFor="adm-search" className="adm-vh">
-            Search loaded orders by code, name, e-mail, nation or transfer content
+            Search loaded registrations by code, name, e-mail, nation or transfer content
           </label>
           <input id="adm-search" type="search" placeholder="Search code, name, e-mail, nation" value={q} onChange={(e) => setQ(e.target.value)} />
           <label htmlFor="adm-pkg" className="adm-vh">
@@ -1073,20 +1094,20 @@ function Orders() {
         </div>
         <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
         {err && <Status kind="error">{err}</Status>}
-        {!err && shown === null && <p className="adm-help adm-block">Loading orders</p>}
-        {shown && shown.length === 0 && <p className="adm-help adm-block">{rows && rows.length ? 'No loaded order matches the filters.' : 'No orders in this stage.'}</p>}
+        {!err && shown === null && <p className="adm-help adm-block">Loading registrations</p>}
+        {shown && shown.length === 0 && <p className="adm-help adm-block">{rows && rows.length ? 'No loaded registration matches the filters.' : 'No registrations in this stage.'}</p>}
         {shown && shown.length > 0 && (
           <>
             <p className="adm-help adm-tally">
-              {shown.length} {shown.length === 1 ? 'order' : 'orders'}
+              {shown.length} {shown.length === 1 ? 'registration' : 'registrations'}
               {rows && shown.length !== rows.length ? ` of ${rows.length}` : ''} · {vnd(total)}
             </p>
             <div className="adm-scroll">
               <table className="adm-table">
-                <caption className="adm-vh">Orders in stage {STAGE_LABEL[stage] ?? stage}</caption>
+                <caption className="adm-vh">Registrations in stage {STAGE_LABEL[stage] ?? stage}</caption>
                 <thead>
                   <tr>
-                    {['Order', 'Delegate', 'Nation', 'Package', 'Amount', 'Created', 'Status', ''].map((h, i) => (
+                    {['Registration', 'Delegate', 'Nation', 'Package', 'Amount', 'Created', 'Status', ''].map((h, i) => (
                       <th key={i} scope="col" className={h === 'Amount' ? 'adm-num' : undefined}>
                         {h || <span className="adm-vh">Details</span>}
                       </th>
@@ -1232,7 +1253,7 @@ type MailHist = { id: number; subject: string; body_html: string; savedAt: strin
 const MAIL_KEY = 'payment_request'
 const MAIL_TOKENS: [string, string][] = [
   ['{name}', 'Delegate name'],
-  ['{code}', 'Order code'],
+  ['{code}', 'Registration code'],
   ['{amount}', 'Amount to pay'],
   ['{memo}', 'Transfer content'],
   ['{qr}', 'Pay2S QR code image'],
@@ -2039,7 +2060,7 @@ const saveBy = (n: string) => {
 const adjError = (x: unknown) => {
   if (x instanceof ApiError && x.status === 409) {
     const m: Record<string, string> = {
-      already_cancelled: 'This order already has an active cancellation. Void it first if it was a mistake.',
+      already_cancelled: 'This registration already has an active cancellation. Void it first if it was a mistake.',
       adjustment_voided: 'This case is voided and cannot be changed.',
     }
     return m[x.code] ?? x.message
@@ -2179,7 +2200,7 @@ function AdjTable({ rows, withOrder, onChanged }: { rows: Adj[]; withOrder: bool
         <caption className="adm-vh">Adjustment cases</caption>
         <thead>
           <tr>
-            {[...(withOrder ? ['Order', 'Delegate'] : []), 'Recorded', 'Kind', 'Amount', 'Suggested', 'Status', 'Reason', 'Voucher slot', 'Notified', 'Actions'].map((h) => (
+            {[...(withOrder ? ['Registration', 'Delegate'] : []), 'Recorded', 'Kind', 'Amount', 'Suggested', 'Status', 'Reason', 'Voucher slot', 'Notified', 'Actions'].map((h) => (
               <th key={h} scope="col">
                 {h}
               </th>
@@ -2307,7 +2328,7 @@ function OrderAdjustments({ code }: { code: string }) {
       <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
       {data && (
         <>
-          {data.adjustments.length === 0 ? <p className="adm-help">No cases recorded for this order.</p> : <AdjTable rows={data.adjustments} withOrder={false} onChanged={(m) => { setNote(m); void load() }} />}
+          {data.adjustments.length === 0 ? <p className="adm-help">No cases recorded for this registration.</p> : <AdjTable rows={data.adjustments} withOrder={false} onChanged={(m) => { setNote(m); void load() }} />}
           <div className="adm-summary">
             <strong>Suggestions (server time, you can override)</strong>
             <ul>
@@ -2317,7 +2338,7 @@ function OrderAdjustments({ code }: { code: string }) {
                   ? c.tier
                     ? `Cancellation: ${TIER_LABEL[c.tier]}, suggested refund ${vnd(c.refundAmount ?? 0)} of ${vnd(c.paidAmount ?? 0)} paid. Free until ${when(c.freeUntil)} UTC, fee-bearing until ${when(c.cutoff)} UTC.`
                     : `Cancellation: no suggestion. ${c.note}`
-                  : 'Cancellation: no suggestion for this order.'}
+                  : 'Cancellation: no suggestion for this registration.'}
               </li>
             </ul>
           </div>
@@ -2364,14 +2385,14 @@ function OrderAdjustments({ code }: { code: string }) {
           {confirm && (
             <Modal title="Record this cancellation" onClose={() => setConfirm(false)}>
               <dl className="adm-dl">
-                <dt>Order</dt>
+                <dt>Registration</dt>
                 <dd>{code}</dd>
                 <dt>Refund amount</dt>
                 <dd>{vnd(Number(amount))}</dd>
                 <dt>Voucher slot</dt>
-                <dd>{slotText || 'No voucher or promo slot on this order.'}</dd>
+                <dd>{slotText || 'No voucher or promo slot on this registration.'}</dd>
               </dl>
-              <p className="adm-help">The order stays as it is and all files are kept. Nothing is refunded by the system and the delegate is not e-mailed.</p>
+              <p className="adm-help">The registration stays as it is and all files are kept. Nothing is refunded by the system and the delegate is not e-mailed.</p>
               <div className="adm-actions">
                 <button type="button" className="adm-btn adm-primary" onClick={() => void send()} disabled={busy}>
                   {busy ? 'Saving' : 'Record cancellation'}
@@ -2419,7 +2440,7 @@ function AdjustmentsTab() {
       <h2 id="adm-adjtab-h" className="adm-h2">
         Adjustments
       </h2>
-      <p className="adm-help">Late fines and cancellations across all orders. Add a case from an order's details (Orders tab).</p>
+      <p className="adm-help">Late fines and cancellations across all registrations. Add a case from a registration's details (Registrations tab).</p>
       <div className="adm-bar">
         <label htmlFor="adm-f-kind">Kind</label>
         <select id="adm-f-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -2939,13 +2960,13 @@ function AnalyticsTab() {
             <Tile label="Page views" value={sum2(data.totals.views)} split={data.totals.views} />
             <Tile label="Visitors (counted per day)" value={sum2(data.totals.visitors)} split={data.totals.visitors} />
             <Tile label="Link clicks" value={sum2(data.totals.clicks)} split={data.totals.clicks} />
-            <Tile label="Orders placed" value={sum2(data.totals.orders)} split={data.totals.orders} />
+            <Tile label="Registrations placed" value={sum2(data.totals.orders)} split={data.totals.orders} />
           </div>
           <section className="adm-card">
             <h3 className="adm-h3">Page views over time</h3>
             <LineChart rows={data.series} />
             <p className="adm-help">
-              Funnel: {sum2(data.funnel.visit)} visits, {sum2(data.funnel.registerPage)} opened the registration page, {sum2(data.funnel.order)} placed an order. Payment is not tracked here.
+              Funnel: {sum2(data.funnel.visit)} visits, {sum2(data.funnel.registerPage)} opened the registration page, {sum2(data.funnel.order)} submitted a registration. Payment is not tracked here.
             </p>
           </section>
           <div className="adm-two">
@@ -2966,7 +2987,7 @@ function AnalyticsTab() {
                     <th>Content</th>
                     <th className="adm-num">Views</th>
                     <th className="adm-num">Clicks</th>
-                    <th className="adm-num">Orders</th>
+                    <th className="adm-num">Registrations</th>
                     <th>Saved link</th>
                     <th>Drive content</th>
                     <th>Post image</th>
@@ -3013,7 +3034,7 @@ function AnalyticsTab() {
                 <th>Campaign</th>
                 <th className="adm-num">Views</th>
                 <th className="adm-num">Clicks</th>
-                <th className="adm-num">Orders</th>
+                <th className="adm-num">Registrations</th>
                 <th>Drive content</th>
                 <th>Post image</th>
                 <th>
@@ -3173,7 +3194,7 @@ function Dashboard() {
 }
 
 type View = 'dashboard' | 'mail' | 'orders' | 'analytics' | 'vouchers' | 'adjustments' | 'settings' | 'team'
-const VIEW_TITLE: Record<View, string> = { dashboard: 'Dashboard', mail: 'Payment mail', orders: 'Orders', analytics: 'Analytics', vouchers: 'Vouchers', adjustments: 'Adjustments', settings: 'Settings', team: 'Team' }
+const VIEW_TITLE: Record<View, string> = { dashboard: 'Dashboard', mail: 'Payment mail', orders: 'Registrations', analytics: 'Analytics', vouchers: 'Vouchers', adjustments: 'Adjustments', settings: 'Settings', team: 'Team' }
 
 export function AdminPage() {
   const [me, setMe] = useState<Me | null>(null)

@@ -210,7 +210,7 @@ export function createService({
       if (!Number.isInteger(qty) || qty < 1 || qty > 20) throw bad("Invalid quantity.");
       const deal = dealById(it.id);
       if (deal) {
-        if (qty !== 1 || ++deals > 1) throw bad("Only one promotion deal per order.");
+        if (qty !== 1 || ++deals > 1) throw bad("Only one promotion deal per registration.");
         const t = now();
         if (t < Date.parse(SITE.promo.startsAt) || t >= Date.parse(SITE.promo.endsAt)) throw new HttpError(409, "The promotion is not running.", "promo_closed");
         lines.push({ id: deal.id, deal: true, name: deal.name, price: deal.price, qty });
@@ -888,7 +888,7 @@ export function createService({
         // Limit to 1 active PENDING promo order per email to prevent trivial slot exhaustion.
         const activePromo = (await q.query("SELECT items_json FROM orders WHERE email=$1 AND status='PENDING'", [email])).rows
           .some((row) => JSON.parse(row.items_json).some((l) => l.deal));
-        if (activePromo) throw new HttpError(409, "You already have a pending promotion order. Complete it or wait for it to expire.", "promo_pending");
+        if (activePromo) throw new HttpError(409, "You already have a pending promotion registration. Complete it or wait for it to expire.", "promo_pending");
         for (const l of lines) if (l.deal) {
           // Atomic: the slot is taken only while sold < total, so concurrent orders can never oversell the deal.
           const r = await q.query("UPDATE deal_slots SET sold = sold + 1 WHERE deal_id=$1 AND sold < total RETURNING deal_id", [l.id]);
@@ -938,14 +938,14 @@ export function createService({
       return one(q, `${SELECT_ORDER} WHERE code=$1`, [code]);
     });
 
-    const NEXT = "Thank you. The OC team will review your registration form. If it passes, you will receive an e-mail with a QR code for your exact order. Do not transfer any money before you receive that e-mail.";
+    const NEXT = "Thank you. The OC team will review your registration form. If it passes, you will receive an e-mail with a QR code for your exact registration. Do not transfer any money before you receive that e-mail.";
     if (review) {
       const updated = await one(db, `${SELECT_ORDER} WHERE code=$1`, [order.code]);
       try {
         await mailer.send({
           to: email,
           subject: `We received your ILEAD 2027 registration ${order.code}`,
-          text: `Hi ${name},\n\nWe received your registration ${order.code} (${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`} for the type you chose).\nThe OC team now reviews your form and confirms whether Early Bird or OCIP applies. If it passes, you will receive another e-mail with a QR code for your exact order, the final amount and the payment deadline.\nDo not transfer any money before you receive that e-mail.\n`
+          text: `Hi ${name},\n\nWe received your registration ${order.code} (${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`} for the type you chose).\nThe OC team now reviews your form and confirms whether Early Bird or OCIP applies. If it passes, you will receive another e-mail with a QR code for your exact registration, the final amount and the payment deadline.\nDo not transfer any money before you receive that e-mail.\n`
         });
       } catch (mailErr) {
         console.error("[mail_error]", mailErr?.message || mailErr);
@@ -991,8 +991,8 @@ export function createService({
     try {
       await mailer.send({
         to: email,
-        subject: `Your ILEAD 2027 order ${order.code}`,
-        text: `Hi ${name},\n\nOrder ${order.code}: ${order.amount} VND.\n${payLine}\nThis order is held for ${ttlMin} minutes and will be confirmed automatically once paid.\nTrack it: ${siteUrl}/#orders\n`
+        subject: `Your ILEAD 2027 ${kind === "merch" ? "order" : "registration"} ${order.code}`,
+        text: `Hi ${name},\n\n${kind === "merch" ? "Order" : "Registration"} ${order.code}: ${order.amount} VND.\n${payLine}\nThis ${kind === "merch" ? "order" : "registration"} is held for ${ttlMin} minutes and will be confirmed automatically once paid.\nTrack it: ${siteUrl}/#orders\n`
       });
     } catch (mailErr) {
       console.error("[mail_error]", mailErr?.message || mailErr);
@@ -1099,7 +1099,7 @@ export function createService({
   }
   async function registrationForAdmin(code) {
     const c = String(code || "").toUpperCase();
-    if (!(await one(db, "SELECT 1 AS x FROM orders WHERE code=$1", [c]))) throw new HttpError(404, "Order not found.", "not_found");
+    if (!(await one(db, "SELECT 1 AS x FROM orders WHERE code=$1", [c]))) throw new HttpError(404, "Registration not found.", "not_found");
     return { code: c, registration: await registrationData(c) };
   }
 
@@ -1158,7 +1158,7 @@ export function createService({
     await expireStale();
     const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code || "").toUpperCase()]);
     // same answer for "missing" and "wrong e-mail": no way to probe which codes exist
-    if (!o || o.email !== normEmail(email)) throw new HttpError(404, "Order not found.", "not_found");
+    if (!o || o.email !== normEmail(email)) throw new HttpError(404, "Registration not found.", "not_found");
     // Unauthenticated lookup intentionally omits checkIn QR payload (delivered via /api/me & confirmation e-mail).
     return publicOrder(o, { includeCheckIn: false });
   }
@@ -1172,7 +1172,7 @@ export function createService({
     const want = Buffer.from(String(o?.email || ""));
     const got = Buffer.from(normEmail(email));
     // same answer for a missing order, a merch order and a wrong e-mail
-    if (!o || o.kind !== "registration" || want.length !== got.length || !crypto.timingSafeEqual(want, got)) throw new HttpError(404, "Order not found.", "not_found");
+    if (!o || o.kind !== "registration" || want.length !== got.length || !crypto.timingSafeEqual(want, got)) throw new HttpError(404, "Registration not found.", "not_found");
     const ticket = crypto.randomBytes(32).toString("hex");
     const expires = Date.now() + DOCS_TICKET_MS;
     await db.query("UPDATE orders SET docs_token_hash=$1, docs_token_expires_at=to_timestamp($2::double precision / 1000) WHERE code=$3", [sha(ticket), expires, c]);
@@ -1196,12 +1196,12 @@ export function createService({
   async function orderByPollToken(code, pollToken) {
     await expireStale();
     const tok = String(pollToken || "");
-    if (!/^[0-9a-f]{64}$/i.test(tok)) throw new HttpError(404, "Order not found.", "not_found");
+    if (!/^[0-9a-f]{64}$/i.test(tok)) throw new HttpError(404, "Registration not found.", "not_found");
     const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code || "").toUpperCase()]);
-    if (!o || !o.poll_token_hash) throw new HttpError(404, "Order not found.", "not_found");
+    if (!o || !o.poll_token_hash) throw new HttpError(404, "Registration not found.", "not_found");
     const want = Buffer.from(o.poll_token_hash, "hex");
     const got = Buffer.from(sha(tok), "hex");
-    if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) throw new HttpError(404, "Order not found.", "not_found");
+    if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) throw new HttpError(404, "Registration not found.", "not_found");
     return o;
   }
 
@@ -1210,7 +1210,7 @@ export function createService({
     const o0 = await orderByPollToken(code, pollToken);
     await tx(async (q) => {
       const o = await one(q, "SELECT code, status, items_json, voucher_code FROM orders WHERE code=$1 FOR UPDATE", [o0.code]);
-      if (o.status !== "PENDING") throw new HttpError(409, "Only an unpaid order can be cancelled.", "not_cancellable");
+      if (o.status !== "PENDING") throw new HttpError(409, "Only an unpaid registration can be cancelled.", "not_cancellable");
       await q.query("UPDATE orders SET status='EXPIRED', idg_early_slot=NULL, note='Cancelled by the customer.' WHERE code=$1", [o.code]);
       await releaseHolds(q, [o]);
     });
@@ -1246,7 +1246,7 @@ export function createService({
   const LOOKUP_MAX = 20;
   async function lookupOrders(pairs, audience) {
     if (!Array.isArray(pairs)) throw bad("\"orders\" must be a list.");
-    if (pairs.length > LOOKUP_MAX) throw new HttpError(400, `At most ${LOOKUP_MAX} orders per request.`, "too_many_orders");
+    if (pairs.length > LOOKUP_MAX) throw new HttpError(400, `At most ${LOOKUP_MAX} registrations per request.`, "too_many_orders");
     await expireStale();
     const dummy = Buffer.alloc(32);
     const out = [];
@@ -1386,7 +1386,7 @@ export function createService({
         } else {
           result = "UNMATCHED";
           mutateOrder = false;
-          if (hit.ambiguous) note = "Transfer content matches several orders; manual review required.";
+          if (hit.ambiguous) note = "Transfer content matches several registrations; manual review required.";
         }
       }
 
@@ -1452,7 +1452,7 @@ export function createService({
         await mailer.send({
           to: outcome.order.email,
           subject: `Payment confirmed for ${outcome.order.code}`,
-          text: `Hi ${outcome.order.name},\n\nWe received your payment for ${outcome.order.code}. Your order is confirmed automatically — no receipt upload needed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
+          text: `Hi ${outcome.order.name},\n\nWe received your payment for ${outcome.order.code}. Your registration is confirmed automatically — no receipt upload needed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
         });
       } catch (mailErr) {
         console.error("[mail_error]", mailErr?.message || mailErr);
@@ -1582,11 +1582,11 @@ export function createService({
     await expireStale();
     const result = await tx(async (q) => {
       const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
-      if (!o || o.payment_method !== "bank") throw new HttpError(404, "Order not found.", "not_found");
-      if (o.status === "PAID") throw new HttpError(409, "This order is already paid.", "already_paid");
-      if (o.status !== "PENDING") throw new HttpError(409, "This order is no longer pending (expired or under review).", "not_pending");
+      if (!o || o.payment_method !== "bank") throw new HttpError(404, "Registration not found.", "not_found");
+      if (o.status === "PAID") throw new HttpError(409, "This registration is already paid.", "already_paid");
+      if (o.status !== "PENDING") throw new HttpError(409, "This registration is no longer pending (expired or under review).", "not_pending");
       if (o.kind === "registration" && o.reviewed_at == null && b.override !== true) {
-        throw new HttpError(409, "This order was never approved. Approve it first, or send override: true.", "not_approved");
+        throw new HttpError(409, "This registration was never approved. Approve it first, or send override: true.", "not_approved");
       }
       const token = o.kind === "registration" ? crypto.randomBytes(16).toString("hex") : null;
       await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, checkin_token=$2, note=$3, confirmed_by=$5, paid_method='manual', paid_reference=$6, paid_note=$7 WHERE code=$4`,
@@ -1599,7 +1599,7 @@ export function createService({
       await mailer.send({
         to: o.email,
         subject: `Payment confirmed for ${o.code}`,
-        text: `Hi ${o.name},\n\nWe received your payment for ${o.code}. Your order is confirmed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
+        text: `Hi ${o.name},\n\nWe received your payment for ${o.code}. Your registration is confirmed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
       });
     } catch (mailErr) {
       console.error("[mail_error]", mailErr?.message || mailErr);
@@ -1612,9 +1612,9 @@ export function createService({
   async function sendPaymentMail(code, { fresh = false } = {}) {
     const c = String(code || "").toUpperCase();
     const o = await one(db, "SELECT code, kind, status, reviewed_at, name, email, amount, package_id, provider, transfer_content, pay_qr FROM orders WHERE code=$1", [c]);
-    if (!o) throw new HttpError(404, "Order not found.", "not_found");
-    if (o.kind !== "registration" || o.package_id === "idg" || o.status !== "PENDING") throw new HttpError(409, "No payment e-mail applies to this order.", "mail_not_applicable");
-    if (o.reviewed_at == null) throw new HttpError(409, "This order must be approved before a payment link can be sent.", "not_approved");
+    if (!o) throw new HttpError(404, "Registration not found.", "not_found");
+    if (o.kind !== "registration" || o.package_id === "idg" || o.status !== "PENDING") throw new HttpError(409, "No payment e-mail applies to this registration.", "mail_not_applicable");
+    if (o.reviewed_at == null) throw new HttpError(409, "This registration must be approved before a payment link can be sent.", "not_approved");
     if (pay2sState(env) !== "on" || !mailTemplates) throw new HttpError(409, "Pay2S or the mail templates are not set up.", "pay2s_off");
     let memo = o.transfer_content, qrData = o.pay_qr;
     if (fresh || o.provider !== "pay2s" || !qrData || !memo) {
@@ -1630,7 +1630,7 @@ export function createService({
       }
       memo = made.memo; qrData = made.qrData;
       const saved = await db.query("UPDATE orders SET provider='pay2s', provider_ref=$1, transfer_content=$2, pay_qr=$3 WHERE code=$1 AND status='PENDING' AND reviewed_at IS NOT NULL RETURNING code", [o.code, memo, qrData]);
-      if (!saved.rowCount) throw new HttpError(409, "This order is no longer approved for payment.", "not_approved");
+      if (!saved.rowCount) throw new HttpError(409, "This registration is no longer approved for payment.", "not_approved");
     }
     const tpl = await mailTemplates.get("payment_request");
     const mail = renderMail(tpl, { name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: env.PAY2S_BANK_ID || env.BANK_ID || "", account: env.PAY2S_ACCOUNT_NO || env.BANK_ACCOUNT_NO || "" }, { qr: qrData ? qrGif(qrData) : null, siteUrl });
@@ -1648,11 +1648,11 @@ export function createService({
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
       const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [c]);
-      if (!o) throw new HttpError(404, "Order not found.", "not_found");
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be reviewed.", "not_registration");
-      if (o.status === "PAID") throw new HttpError(409, "This order is already paid.", "already_paid");
-      if (o.status !== "PENDING") throw new HttpError(409, "This order is no longer pending (expired or under review).", "not_pending");
-      if (o.reviewed_at != null) throw new HttpError(409, "This order is already approved.", "already_reviewed");
+      if (o.status === "PAID") throw new HttpError(409, "This registration is already paid.", "already_paid");
+      if (o.status !== "PENDING") throw new HttpError(409, "This registration is no longer pending (expired or under review).", "not_pending");
+      if (o.reviewed_at != null) throw new HttpError(409, "This registration is already approved.", "already_reviewed");
       await q.query(`UPDATE orders SET reviewed_at=${ts(1)}, reviewed_by=$3 WHERE code=$2`, [now(), o.code, reviewedBy]);
     });
     try { await sendPaymentMail(c); } catch (e) { console.error("[payment_mail_error]", e?.code || e?.message || "failed"); }
@@ -1664,11 +1664,11 @@ export function createService({
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
       const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [c]);
-      if (!o) throw new HttpError(404, "Order not found.", "not_found");
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be reviewed.", "not_registration");
-      if (o.status !== "PENDING") throw new HttpError(409, "Only a pending order can be taken back to review.", "not_pending");
+      if (o.status !== "PENDING") throw new HttpError(409, "Only a pending registration can be taken back to review.", "not_pending");
       if (o.has_proof) throw new HttpError(409, "A payment proof is already uploaded.", "has_proof");
-      if (o.reviewed_at == null) throw new HttpError(409, "This order is not approved.", "not_reviewed");
+      if (o.reviewed_at == null) throw new HttpError(409, "This registration is not approved.", "not_reviewed");
       await q.query("UPDATE orders SET reviewed_at=NULL, reviewed_by=NULL WHERE code=$1", [o.code]);
     });
     return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
@@ -1698,20 +1698,29 @@ export function createService({
 
   /* What the edit window offers: packages the order may move to (same delegate type, no group package) and the half choices. */
   async function adminEditChoices(codeRaw) {
-    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(codeRaw || "").toUpperCase()]);
-    if (!o) throw new HttpError(404, "Order not found.", "not_found");
+    const o = await one(db, `SELECT ${ORDER_COLS}, idg_early_slot FROM orders WHERE code=$1`, [String(codeRaw || "").toUpperCase()]);
+    if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     const cur = packageById(o.package_id);
     const type = cur?.delegateType || "vn";
     const fixed = !cur || cur.groupSize === GROUP_SIZE || type === "idg";
     const packages = fixed ? [] : SITE.packages.filter((p) => (p.delegateType || "vn") === type && p.groupSize !== GROUP_SIZE)
       .map((p) => ({ id: p.id, name: p.name, price: toMajor(priceMinorOf(p), p), currency: pkgCurrency(p), halfChoice: Boolean(p.halfChoice), standalone: Boolean(p.standalone) }));
-    return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
+    /* IDG Early Bird on this order: only for a live (pending or paid, not cancelled) international order, never in the Vietnam payload. */
+    let earlyBird;
+    const eb = earlyBirdCfg();
+    if (isIdgPkg(cur) && eb) {
+      const active = o.idg_early_slot != null;
+      const remaining = await earlyBirdLeft(db);
+      const live = ["PENDING", "PAID"].includes(o.status) && o.cancelled_at == null && o.kind === "registration";
+      earlyBird = { eligible: live && (active || remaining > 0), active, remaining, amount: toMajor(eb.feeVnd, cur), baseAmount: toMajor(priceMinorOf(cur), cur) };
+    }
+    return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, ...(earlyBird ? { earlyBird } : {}), editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
   }
 
   async function adminEditOrder(codeRaw, body, by) {
     const code = String(codeRaw || "").toUpperCase();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
-    for (const k of Object.keys(body)) if (!["fields", "members", "package", "half", "voucherCode", "note"].includes(k)) throw bad(`Unknown field "${String(k).slice(0, 40)}".`);
+    for (const k of Object.keys(body)) if (!["fields", "members", "package", "half", "voucherCode", "earlyBird", "note"].includes(k)) throw bad(`Unknown field "${String(k).slice(0, 40)}".`);
     const actor = String(by || "admin").slice(0, 80);
     const note = body.note == null ? null : (String(body.note).trim().slice(0, 500) || null);
     await expireStale();
@@ -1719,10 +1728,10 @@ export function createService({
     let adjustmentId = null, finalData = null;
     await tx(async (q) => {
       const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [code]);
-      if (!o) throw new HttpError(404, "Order not found.", "not_found");
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be edited.", "not_registration");
       if (!["PENDING", "PAID"].includes(o.status) || (await one(q, "SELECT cancelled_at FROM orders WHERE code=$1", [code])).cancelled_at) {
-        throw new HttpError(409, "This order is expired or cancelled and can no longer be edited.", "not_editable");
+        throw new HttpError(409, "This registration is expired or cancelled and can no longer be edited.", "not_editable");
       }
       const regRow = await one(q, "SELECT data_json FROM registrations WHERE order_code=$1 FOR UPDATE", [code]);
       const before = regRow?.data_json ? JSON.parse(regRow.data_json) : {};
@@ -1747,7 +1756,7 @@ export function createService({
       patch(data, body.fields, LEAD_EDITABLE, "");
       const memberIds = [];
       if (body.members != null) {
-        if (!Array.isArray(body.members) || !Array.isArray(data.members)) throw bad("This order has no group members to edit.");
+        if (!Array.isArray(body.members) || !Array.isArray(data.members)) throw bad("This registration has no group members to edit.");
         if (body.members.length > data.members.length) throw bad("Too many members.");
         body.members.forEach((m, i) => { if (m) { patch(data.members[i], m, MEMBER_EDITABLE, `members.${i + 1}.`); memberIds.push(i); } });
       }
@@ -1757,11 +1766,12 @@ export function createService({
       const wantPkg = body.package !== undefined && body.package !== o.package_id;
       const wantPrice = wantPkg || body.voucherCode !== undefined || body.half !== undefined;
       let target = cur, amount = Number(o.amount), lines = JSON.parse(o.items_json), voucherCode = o.voucher_code || null, priced = false;
+      let earlyChange = null;
       if (wantPrice) {
-        if (!cur || cur.groupSize === GROUP_SIZE || (cur.delegateType || "vn") === "idg") throw new HttpError(409, "The price of a group or international order cannot be changed here.", "package_change_not_supported");
+        if (!cur || cur.groupSize === GROUP_SIZE || (cur.delegateType || "vn") === "idg") throw new HttpError(409, "The price of a group or international registration cannot be changed here.", "package_change_not_supported");
         target = wantPkg ? packageById(body.package) : cur;
         if (!target) throw bad("Choose a valid package.");
-        if ((target.delegateType || "vn") !== (cur.delegateType || "vn") || target.groupSize === GROUP_SIZE) throw new HttpError(409, "This package cannot be chosen for this order.", "package_change_not_supported");
+        if ((target.delegateType || "vn") !== (cur.delegateType || "vn") || target.groupSize === GROUP_SIZE) throw new HttpError(409, "This package cannot be chosen for this registration.", "package_change_not_supported");
         if (target.standalone) for (const k of ["tshirt_size", "half", "group_code", "group_members"]) delete data[k];
         if (target.halfChoice) {
           const half = body.half !== undefined ? body.half : data.half;
@@ -1789,6 +1799,37 @@ export function createService({
         if (data.half) line.half = data.half;
         lines = [line];
         priced = target.id !== cur.id || amount !== Number(o.amount) || voucherCode !== (o.voucher_code || null) || (data.half || null) !== (before.half || null);
+      }
+
+      /* IDG Early Bird on an existing order: apply (claims a slot under the same advisory lock as order creation) or remove (frees the slot).
+         The order is repriced; a paid order (or one with a proof) gets a package_refund / package_topup adjustment below. */
+      if (body.earlyBird !== undefined) {
+        if (typeof body.earlyBird !== "boolean") throw bad("\"earlyBird\" must be true or false.");
+        if (wantPrice) throw bad("Change the Early Bird price on its own, without a package change.");
+        if (!isIdgPkg(cur)) throw new HttpError(409, "The Early Bird price applies to international registrations only.", "early_bird_not_supported");
+        const eb = earlyBirdCfg();
+        if (!eb) throw new HttpError(409, "The Early Bird price is not configured.", "early_bird_unavailable");
+        const held = (await one(q, "SELECT idg_early_slot FROM orders WHERE code=$1", [code])).idg_early_slot;
+        const base = priceMinorOf(cur), qty = Math.max(Number(lines[0]?.qty) || 1, 1);
+        const line = { ...lines[0] };
+        if (body.earlyBird) {
+          if (held != null) throw new HttpError(409, "This registration already has the Early Bird price.", "already_early_bird");
+          const slot = await claimEarlySlot(q);
+          if (!slot) throw new HttpError(409, "No Early Bird slot is left.", "early_bird_full");
+          await q.query("UPDATE orders SET idg_early_slot=$2 WHERE code=$1", [code, slot]);
+          amount = eb.feeVnd * qty;
+          line.price = toMajor(eb.feeVnd, cur); line.earlyBird = true; line.basePrice = toMajor(base, cur);
+          earlyChange = { applied: true, slot };
+        } else {
+          if (held == null) throw new HttpError(409, "This registration does not have the Early Bird price.", "not_early_bird");
+          await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:idg-early-bird"]);
+          await q.query("UPDATE orders SET idg_early_slot=NULL WHERE code=$1", [code]);
+          amount = base * qty;
+          line.price = toMajor(base, cur); delete line.earlyBird; delete line.basePrice;
+          earlyChange = { applied: false, slot: held };
+        }
+        lines = [line, ...lines.slice(1)];
+        priced = true;
       }
 
       /* The ID number must stay unique among live registrations (and members of group orders). */
@@ -1822,7 +1863,7 @@ export function createService({
         if (o.status === "PENDING") {
           const taken = new Set();
           for (const r of (await q.query("SELECT match_keys FROM orders WHERE status='PENDING' AND match_keys IS NOT NULL AND code <> $1", [code])).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
-          let tc = buildTransferContent({ pkg: target, voucherCode, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
+          let tc = buildTransferContent({ pkg: target, voucherCode, earlyTag: earlyChange?.applied ? earlyBirdCfg().transferLabel : null, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
           if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
           params.push(tc.content, JSON.stringify(tc.keys));
           tcSql = ", transfer_content=$7, match_keys=$8";
@@ -1836,11 +1877,13 @@ export function createService({
           await q.query(
             `INSERT INTO order_adjustments (id, order_code, kind, amount, suggested_amount, reason, created_at, created_by, updated_at, updated_by)
              VALUES ($1,$2,$3,$4,$4,$5,${ts(6)},$7,${ts(6)},$7)`,
-            [adjustmentId, code, kind, vnd, `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
+            [adjustmentId, code, kind, vnd, earlyChange
+              ? `Early Bird price ${earlyChange.applied ? "applied" : "removed"} (${cur.id}): ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`
+              : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
           );
           warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
         } else if (diff !== 0 && o.status === "PENDING" && !o.has_proof) warnings.push("amount_changed");
-        edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, voucher: { from: o.voucher_code || null, to: voucherCode }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId }]);
+        edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, voucher: { from: o.voucher_code || null, to: voucherCode }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: earlyChange } : {}) }]);
       }
       for (const [kind, changes] of edits) {
         await q.query(`INSERT INTO order_edits (order_code, at, by_user, kind, changes, note) VALUES ($1,${ts(2)},$3,$4,$5,$6)`, [code, now(), actor, kind, JSON.stringify(changes), note]);
@@ -1887,8 +1930,8 @@ export function createService({
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
       const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [c]);
-      if (!o) throw new HttpError(404, "Order not found.", "not_found");
-      if (o.cancel_requested_at == null) throw new HttpError(409, "There is no cancellation request for this order.", "no_request");
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
+      if (o.cancel_requested_at == null) throw new HttpError(409, "There is no cancellation request for this registration.", "no_request");
       if (o.cancel_request_decision) throw new HttpError(409, "This request was already decided.", "already_decided");
       await q.query(
         `UPDATE orders SET cancel_request_decision=$3, cancel_request_decided_at=${ts(1)}, cancel_request_decided_by=$4, cancel_request_note=$5 WHERE code=$2`,

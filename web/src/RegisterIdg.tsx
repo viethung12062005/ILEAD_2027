@@ -486,7 +486,7 @@ export function RegisterIdg() {
         {long('tribe_expectation', { label: `What are your expectations for tribe activities at ${f.event.name}?`, hint: 'A tribe is a group of delegates from different entities formed into a team, with cross-entity and networking goals. There are tribe activities and challenges you can do together during the conference.' })}
         {radios('accompany_preference', [{ value: 'Accompany Vietnamese AIESEC members', label: 'I would like to travel with Vietnamese AIESEC members' }, { value: 'Accompany other international delegates', label: 'I would like to travel with other international delegates' }, { value: 'No preference', label: 'No preference' }], { label: 'Would you like to be accompanied by Vietnamese AIESEC members or by other international delegates?' })}
         {text('emergency_contact', { full: true, hint: 'Write: [name] - [phone number] - [relationship with you]. If anything happens, we contact this person, so share your schedule with them in advance.' })}
-        <fieldset className="full when">
+        <fieldset className="full trip-when">
           <legend>Arrival in {f.arrivalCity}<Req /></legend>
           <span className="hint block">{f.timezoneNote}. Use the local time of your arrival in Vietnam.</span>
           <div className="when-row">
@@ -494,7 +494,7 @@ export function RegisterIdg() {
             {text('arrive_time', { type: 'time', label: 'Time' })}
           </div>
         </fieldset>
-        <fieldset className="full when">
+        <fieldset className="full trip-when">
           <legend>Departure from {f.arrivalCity}<Req /></legend>
           <span className="hint block">{f.timezoneNote}. Your departure must be after your arrival.</span>
           <div className="when-row">

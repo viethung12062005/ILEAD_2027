@@ -22,24 +22,24 @@ worker loop (in the backend process, every 10 s, advisory lock so one instance r
 Outbox pattern: the job row is written in the same transaction as the business change, so nothing is lost if the process dies. No external queue.
 
 ### Table `sync_jobs` (migration)
-`id bigserial pk, kind text (order_upsert | adjustment_upsert | voucher_upsert | full_resync | file_copy), key text (order code or id, file ID for file_copy), payload_hash text, status text (pending | done | failed), attempts int, next_attempt_at timestamptz, last_error text (truncated, no personal data), created_at, done_at`. Unique on (kind, key) where status = 'pending' so repeated changes collapse into one job.
+`id bigserial pk, kind text (order_upsert | adjustment_upsert | voucher_upsert | full_resync | file_copy), key text (registration code or id, file ID for file_copy), payload_hash text, status text (pending | done | failed), attempts int, next_attempt_at timestamptz, last_error text (truncated, no personal data), created_at, done_at`. Unique on (kind, key) where status = 'pending' so repeated changes collapse into one job.
 
 ### Worker rules
 - Claim with `FOR UPDATE SKIP LOCKED`, batch up to 50. For Sheet writes, group by spreadsheet tab, one `values.batchUpdate` per tab.
-- Upsert by key: a hidden helper column holds the order code. The worker keeps an in-memory map code to row, rebuilt from column A on start and after any "row not found" error. Missing row = append, existing row = update that row.
+- Upsert by key: a hidden helper column holds the registration code. The worker keeps an in-memory map code to row, rebuilt from column A on start and after any "row not found" error. Missing row = append, existing row = update that row.
 - Retry with backoff 30 s, 2 min, 10 min, 1 h, then every hour; after 24 attempts status `failed` and a line on the admin page ("Sync failed: N").
 - 429 and 5xx: honour backoff. 4xx other than 429: mark failed with a short error code, no retry storm.
 - `full_resync` (admin button): rebuild every tab from the database in chunks. Safe to run any time.
 
 ## Spreadsheet layout (one spreadsheet, tabs)
-Orders contains all structured registration fields and file links. Answers contains all long-text registration answers.
+Registrations contains all structured registration fields and file links. Answers contains all long-text registration answers.
 
 | Tab | One row per | Key columns |
 |---|---|---|
-| Orders | order | code, created (VN time), stage, delegate type (VN / IDG), package, voucher, amount VND, full name, date of birth, gender, national ID number, email, phone, Facebook link, LC/OE or nation, function, role, expected role, T-shirt, emergency contact, consent at, proof received (Y/N), confirmed at, confirmed by, host submitted at, cancelled at, ID front, ID back, Payment proof (latest), Files folder link; IDG only: first name, surname, social platform, AIESEC country, citizenship, LC/OE/IG, commission, joins fully, visa needed, invitation letter needed, arrival and departure (Vietnam time, GMT+7, as entered), ID card, passport, portrait and Newbie letter links |
+| Registrations | order | code, created (VN time), stage, delegate type (VN / IDG), package, voucher, amount VND, full name, date of birth, gender, national ID number, email, phone, Facebook link, LC/OE or nation, function, role, expected role, T-shirt, emergency contact, consent at, proof received (Y/N), confirmed at, confirmed by, host submitted at, cancelled at, ID front, ID back, Payment proof (latest), Files folder link; IDG only: first name, surname, social platform, AIESEC country, citizenship, LC/OE/IG, commission, joins fully, visa needed, invitation letter needed, arrival and departure (Vietnam time, GMT+7, as entered), ID card, passport, portrait and Newbie letter links |
 | Answers | order | code, why attend, contribution to next 6 months, agenda expectations, tribe expectations, organizing expectations, food preference, medical conditions, room arrangement, night activity expectations and suggestions, message to the OC (long text cells, wrapped); IDG only: transport support, join-fully reason, visa apply place, tribe and accompany answers |
 | Payments | order | code, amount, transfer content, proof received at, confirmed at, confirmed by, bank reference (admin-entered later) |
-| Adjustments | adjustment | id, order code, kind, amount, suggested amount, status, reason, notified (Y/N), slot released, created by, created at |
+| Adjustments | adjustment | id, registration code, kind, amount, suggested amount, status, reason, notified (Y/N), slot released, created by, created at |
 | Vouchers | voucher | code, type, applies to, LC, quota, used, remaining, valid from/until, active |
 
 The header row is frozen and formatted once by a setup step. Columns are fixed by config (`SITE.sheets.columns`), so adding a column is a code change, not a manual one.
@@ -50,9 +50,9 @@ Protection: the master Sheet is shared view-only (or comment) with OC members; t
 
 ## Drive (copies of every uploaded file)
 - R2 stays the system copy. Copy every ID front, ID back and payment proof to one Shared Drive owned by the OC Workspace. A service account has no storage in a normal My Drive.
-- Folder layout: `ILEAD 2027 / Registrations / <order code> - <full name> /` with `ID front`, `ID back` and `Payment proof`. Name ID files `[full name] - [LC/OE] - Front/Back` using the side in the filename. Keep the original extension on every file.
+- Folder layout: `ILEAD 2027 / Registrations / <registration code> - <full name> /` with `ID front`, `ID back` and `Payment proof`. Name ID files `[full name] - [LC/OE] - Front/Back` using the side in the filename. Keep the original extension on every file.
 - Enqueue a `file_copy` job keyed by file ID. Stream R2 to Drive using a resumable upload (max 10 MB). Make retries idempotent by reusing the Drive copy for the same file ID. Upload a replaced proof as a new numbered version and keep the old copy for audit.
-- Add `drive_file_id`, `drive_url` and `drive_synced_at` to `order_files` in a migration. After upload, store these fields and enqueue `order_upsert` in the same transaction. The Orders row uses the Drive `webViewLink` for ID front, ID back and Payment proof (latest), plus a Files folder link.
+- Add `drive_file_id`, `drive_url` and `drive_synced_at` to `order_files` in a migration. After upload, store these fields and enqueue `order_upsert` in the same transaction. The Registrations row uses the Drive `webViewLink` for ID front, ID back and Payment proof (latest), plus a Files folder link.
 - Inherit Shared Drive permissions only. Keep "anyone with the link" off. Give the service account Content manager access and grant people Viewer or Commenter access through a group. Optionally disable download, print and copy for viewers.
 - Data is kept for internal audit. There is no automatic or scheduled deletion; any deletion is an explicit OC decision recorded in the runbook.
 - Plan for 5 GB (a few hundred files of up to 10 MB). The sync panel warns when the Shared Drive passes 80% (read the Drive usage if available, otherwise count copied bytes).
@@ -92,5 +92,5 @@ Protection: the master Sheet is shared view-only (or comment) with OC members; t
 1. Do LC leaders get any view, and if yes the name, package and stage only?
 2. Who owns the Google Cloud project and the Sheet?
 3. Which Workspace owns the Shared Drive (a shared OC account, not a personal one)?
-4. Confirm the Orders and Answers column list.
+4. Confirm the Registrations and Answers column list.
 Resolved: storage about 5 GB; share list decided by the user; no deletion after the event (kept for internal audit).
