@@ -472,6 +472,10 @@ function OrderUpload({ code, international, onDone }: { code: string; internatio
   )
 }
 
+/* Package names come from the catalogue the registrations list loads; an unknown id falls back to the id itself. */
+const PKG_NAMES: Record<string, string> = {}
+const pkgName = (id?: string | null): string => (id ? PKG_NAMES[id] ?? id : '')
+
 function mailCount(o: Order): number {
   return o.paymentMail?.count ?? o.paymentMailCount ?? 0
 }
@@ -489,9 +493,7 @@ function OrderFacts({ o }: { o: Order }) {
         <StageChip o={o} />
       </dd>
       <dt>Package</dt>
-      <dd>
-        {o.packageId}
-      </dd>
+      <dd>{pkgName(o.packageId)}</dd>
       <dt>Amount</dt>
       <dd>{vnd(o.amount)}</dd>
       <dt>Transfer content</dt>
@@ -1021,7 +1023,10 @@ function Orders() {
   const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
   useEffect(() => {
     api<Opts>('GET', '/api/admin/order-options')
-      .then((r) => setCatalog(r.packages.map((p) => ({ id: p.id, name: p.name }))))
+      .then((r) => {
+        for (const p of r.packages) PKG_NAMES[p.id] = p.name
+        setCatalog(r.packages.map((p) => ({ id: p.id, name: p.name })))
+      })
       .catch(() => {})
   }, [])
   const packages = useMemo(() => {
@@ -1186,7 +1191,7 @@ function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; toggle: ()
         </td>
         <td>{o.nation || ''}</td>
         <td>
-          <div>{o.packageId ?? ''}</div>
+          <div>{pkgName(o.packageId)}</div>
         </td>
         <td className="adm-num">{vnd(o.amount)}</td>
         <td>{dayOf(o.createdAt)}</td>
