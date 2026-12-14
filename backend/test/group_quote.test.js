@@ -59,6 +59,17 @@ const individual = (reg) => {
     registration: { form: "v2", consent: true, ack_english: true, ...rest, ...reg } });
 };
 
+test("group package remains locked before payment mail", async () => {
+  const r = await call("POST", "/api/orders", groupBody());
+  assert.equal(r.status, 200, r.text);
+  const code = r.json.order.code;
+  const choices = await call("GET", `/api/admin/orders/${code}/edit`, null, AUTH);
+  assert.equal(choices.json.packageLocked, true);
+  assert.equal(choices.json.lockReason, "group");
+  const change = await call("PATCH", `/api/admin/orders/${code}`, { package: "full" }, AUTH);
+  assert.equal(change.status, 409); assert.equal(change.json.code, "package_change_not_supported");
+});
+
 test("a valid group is one order with one amount, a server group code and the same amount on the QR", async () => {
   const body = groupBody();
   const r = await call("POST", "/api/orders", body);

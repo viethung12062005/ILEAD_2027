@@ -1349,13 +1349,14 @@ export function createService({
     return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]), { admin: true, ops: true });
   }
 
-  /* OC review: approving a registration form moves it from in_review to awaiting_payment. For a Vietnam registration
-     approving also builds the VietQR payment code and e-mails it (best effort: a failure never undoes the approval, the OC can resend). */
-  async function sendPaymentMail(code) {
+  /* Payment mail is a separate, confirmed admin action for approved registrations. */
+  async function sendPaymentMail(code, by) {
+    await expireStale();
     const c = String(code || "").toUpperCase();
-    const o = await one(db, "SELECT code, kind, status, reviewed_at, name, email, amount, package_id, transfer_content FROM orders WHERE code=$1", [c]);
+    return tx(async (q) => {
+    const o = await one(q, "SELECT code, kind, status, reviewed_at, cancelled_at, name, email, amount, package_id, transfer_content FROM orders WHERE code=$1 FOR UPDATE", [c]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
-    if (o.kind !== "registration" || o.package_id === "idg" || o.status !== "PENDING") throw new HttpError(409, "No payment e-mail applies to this registration.", "mail_not_applicable");
+    if (o.kind !== "registration" || o.status !== "PENDING" || o.cancelled_at != null) throw new HttpError(409, "This registration cannot receive a payment e-mail.", "mail_not_applicable");
     if (o.reviewed_at == null) throw new HttpError(409, "This registration must be approved before a payment link can be sent.", "not_approved");
     /* The QR is built here from our own bank account, the amount and the registration's transfer content. No network call, no gateway. */
     if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
@@ -1368,8 +1369,11 @@ export function createService({
     const tpl = await mailTemplates.get("payment_request");
     const mail = renderMail(tpl, { name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account }, { qr: qrData ? qrGif(qrData) : null, siteUrl });
     await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
-    await db.query(`UPDATE orders SET payment_mail_at=${ts(1)} WHERE code=$2`, [now(), o.code]);
-    return { sent: true, to: o.email, memo };
+    const sentAt = now();
+    await q.query(`UPDATE orders SET payment_mail_at=${ts(1)} WHERE code=$2`, [sentAt, o.code]);
+    await q.query(`INSERT INTO order_edits (order_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'payment_mail',$4)`, [o.code, sentAt, String(by || "admin").slice(0, 80), JSON.stringify({ sent: true })]);
+    return { sent: true, to: o.email, memo, sentAt: new Date(sentAt).toISOString() };
+    });
   }
   const reviewerName = (by) => {
     if (by !== undefined && by !== null && (typeof by !== "string" || by.trim().length > 80)) throw bad("\"by\" must be text of at most 80 characters.");
@@ -1388,7 +1392,6 @@ export function createService({
       if (o.reviewed_at != null) throw new HttpError(409, "This registration is already approved.", "already_reviewed");
       await q.query(`UPDATE orders SET reviewed_at=${ts(1)}, reviewed_by=$3 WHERE code=$2`, [now(), o.code, reviewedBy]);
     });
-    try { await sendPaymentMail(c); } catch (e) { console.error("[payment_mail_error]", e?.code || e?.message || "failed"); }
     return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
   }
   /* Undo a mistaken approval while nothing depends on it: still PENDING and no payment proof yet. */
@@ -1410,7 +1413,7 @@ export function createService({
   /* ---------- admin edit of a registration ----------
      The OC may correct any answer and move the order to another package at every stage (pending or paid). Rules:
      - the package must have the same delegate type and may not be, or become, a group package (those carry members and a x3 price);
-     - while the order is pending its amount, items and transfer content follow the new package; once it is paid (or a proof was uploaded)
+     - while the order is pending its amount, items and transfer content follow the new package; once it is paid
        the amount follows the new package too and the difference lands in the adjustments backlog (package_topup / package_refund)
        for the OC to settle by hand - the system never moves money;
      - every change is logged in order_edits (sensitive answers are logged by key name only). */
@@ -1434,8 +1437,8 @@ export function createService({
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     const cur = packageById(o.package_id);
     const type = cur?.delegateType || "vn";
-    const fixed = !cur || cur.groupSize === GROUP_SIZE || type === "idg";
-    const packages = fixed ? [] : SITE.packages.filter((p) => (p.delegateType || "vn") === type && p.groupSize !== GROUP_SIZE)
+    const fixed = !cur || cur.groupSize === GROUP_SIZE;
+    const packages = fixed || type === "idg" ? [] : SITE.packages.filter((p) => (p.delegateType || "vn") === type && p.groupSize !== GROUP_SIZE)
       .map((p) => ({ id: p.id, name: p.name, price: toMajor(priceMinorOf(p), p), currency: pkgCurrency(p), halfChoice: Boolean(p.halfChoice), standalone: Boolean(p.standalone) }));
     /* IDG Early Bird on this order: only for a live (pending or paid, not cancelled) international order, never in the Vietnam payload. */
     let earlyBird;
@@ -1446,7 +1449,7 @@ export function createService({
       const live = ["PENDING", "PAID"].includes(o.status) && o.cancelled_at == null && o.kind === "registration";
       earlyBird = { eligible: live && (active || remaining > 0), active, remaining, amount: toMajor(eb.feeVnd, cur), baseAmount: toMajor(priceMinorOf(cur), cur) };
     }
-    return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, ...(earlyBird ? { earlyBird } : {}), editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
+    return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, ...(cur?.groupSize === GROUP_SIZE ? { lockReason: "group" } : {}), ...(earlyBird ? { earlyBird } : {}), editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
   }
 
   async function adminEditOrder(codeRaw, body, by) {
@@ -1518,7 +1521,7 @@ export function createService({
       }
 
       /* IDG Early Bird on an existing order: apply (claims a slot under the same advisory lock as order creation) or remove (frees the slot).
-         The order is repriced; a paid order (or one with a proof) gets a package_refund / package_topup adjustment below. */
+         The order is repriced; a paid order gets a package_refund / package_topup adjustment below. */
       if (body.earlyBird !== undefined) {
         if (typeof body.earlyBird !== "boolean") throw bad("\"earlyBird\" must be true or false.");
         if (wantPrice) throw bad("Change the Early Bird price on its own, without a package change.");
@@ -1586,7 +1589,7 @@ export function createService({
           if (diff !== 0 && o.reviewed_at != null) warnings.push("approved_amount_changed");
         }
         await q.query(`UPDATE orders SET package_id=$2, half_choice=$3, amount=$4, provider_amount=$4, items_json=$5${tcSql} WHERE code=$1`, params);
-        if (diff !== 0 && (o.status === "PAID" || o.has_proof)) {
+        if (diff !== 0 && o.status === "PAID") {
           adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
           const vnd = toMajor(Math.abs(diff), target);
           const kind = diff > 0 ? "package_topup" : "package_refund";
@@ -1598,7 +1601,16 @@ export function createService({
               : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
           );
           warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
-        } else if (diff !== 0 && o.status === "PENDING" && !o.has_proof) warnings.push("amount_changed");
+        } else if (o.status === "PENDING" && (wantPkg || earlyChange)) {
+          adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
+          const details = { package: { from: cur.id, to: target.id }, amount: { from: toMajor(Number(o.amount), cur), to: toMajor(amount, target) }, difference: toMajor(diff, target), note, ...(earlyChange ? { earlyBird: { applied: earlyChange.applied } } : {}) };
+          await q.query(
+            `INSERT INTO order_adjustments (id, order_code, kind, amount, suggested_amount, reason, status, change_details, created_at, created_by, updated_at, updated_by)
+             VALUES ($1,$2,'package_change',$3,$3,$4,'waived',$5,${ts(6)},$7,${ts(6)},$7)`,
+            [adjustmentId, code, toMajor(Math.abs(diff), target), earlyChange ? `Early Bird ${earlyChange.applied ? "applied" : "removed"} (${cur.id})` : `Package change ${cur.id} -> ${target.id}`, JSON.stringify(details), now(), actor]
+          );
+          if (diff !== 0) warnings.push("amount_changed");
+        } else if (diff !== 0 && o.status === "PENDING") warnings.push("amount_changed");
         edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: earlyChange } : {}) }]);
       }
       for (const [kind, changes] of edits) {
