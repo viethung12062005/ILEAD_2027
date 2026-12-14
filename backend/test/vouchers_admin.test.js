@@ -77,7 +77,7 @@ test("list shape, create (201), duplicate 409, patch, unknown 404", async () => 
   assert.equal((await call("PATCH", "/api/admin/vouchers/T-DISC", { code: "OTHER" })).status, 400);
 });
 
-test("percent voucher on a Vietnam package prices full and half delegate and group of 3", async () => {
+test("percent voucher on a Vietnam package: validate prices full and half delegate and group of 3", async () => {
   const v = (b) => call("POST", "/api/vouchers/validate", b, {});
   await call("PATCH", "/api/admin/vouchers/T-DISC", { entities: null });
   const full = await v({ code: "T-DISC", package: "full" });
@@ -86,24 +86,24 @@ test("percent voucher on a Vietnam package prices full and half delegate and gro
   await call("PATCH", "/api/admin/vouchers/T-DISC", { appliesTo: ["full", "half", "group3"], type: "price", price: { north: 2000000, south: 1900000 } });
   const south = await v({ code: "T-DISC", package: "full", region: "south" });
   assert.equal(south.json.price, 1900000);
-  const o = await reg("full", "T-DISC");
-  assert.equal(o.status, 200); assert.equal(o.json.order.amount, 2000000);
-  const g = await reg("group3", "T-DISC", { group_code: "GRP1" });
-  assert.equal(g.status, 200); assert.equal(g.json.order.amount, 2000000);
+  const g = await v({ code: "T-DISC", package: "group3" });
+  assert.equal(g.json.valid, true); assert.equal(g.json.price, 2000000);
   await call("PATCH", "/api/admin/vouchers/T-DISC", { type: "percent", percent: 10, price: null, quota: null });
-  const half = await reg("half", "T-DISC", { half: "half1" });
-  assert.equal(half.status, 200); assert.equal(half.json.order.amount, Math.round(1700000 * 0.9));
+  const half = await v({ code: "T-DISC", package: "half" });
+  assert.equal(half.json.valid, true); assert.equal(half.json.price, Math.round(1700000 * 0.9));
+  // registration does not read the code: full price, no slot
+  const o = await reg("full", "T-DISC");
+  assert.equal(o.status, 200); assert.equal(o.json.order.amount, 3100000); assert.equal(o.json.order.voucherCode, null);
 });
 
 test("quota_below_used and exhausted vouchers", async () => {
   await call("POST", "/api/admin/vouchers", mk({ code: "T-QUOTA", quota: 2, appliesTo: ["night"] }));
-  assert.equal((await reg("night", "T-QUOTA")).status, 200);
-  assert.equal((await reg("night", "T-QUOTA")).status, 200);
+  await db.query("UPDATE vouchers SET used=2 WHERE code='T-QUOTA'"); // two orders placed before discount codes were removed
   const low = await call("PATCH", "/api/admin/vouchers/T-QUOTA", { quota: 1 });
   assert.equal(low.status, 409); assert.equal(low.json.code, "quota_below_used");
   assert.equal((await call("PATCH", "/api/admin/vouchers/T-QUOTA", { quota: 2 })).status, 200);
-  const full = await reg("night", "T-QUOTA");
-  assert.equal(full.status, 409); assert.equal(full.json.code, "voucher_exhausted");
+  assert.equal((await call("POST", "/api/vouchers/validate", { code: "T-QUOTA", package: "night" }, {})).json.reason, "voucher_exhausted");
+  assert.equal((await reg("night", "T-QUOTA")).status, 200); // registration ignores the exhausted code
   assert.equal((await call("PATCH", "/api/admin/vouchers/T-QUOTA", { quota: null })).json.voucher.left, null);
 });
 
@@ -113,8 +113,7 @@ test("deactivated voucher answers like an unknown code", async () => {
   await call("PATCH", "/api/admin/vouchers/T-OFF", { active: false });
   const r = await call("POST", "/api/vouchers/validate", { code: "T-OFF", package: "night" }, {});
   assert.equal(r.json.valid, false); assert.equal(r.json.reason, "voucher_unknown");
-  const o = await reg("night", "T-OFF");
-  assert.equal(o.status, 409); assert.equal(o.json.code, "voucher_unknown");
+  assert.equal((await reg("night", "T-OFF")).status, 200);
   assert.equal((await call("GET", "/api/slots", null, {})).json.voucherSlots["T-OFF"], undefined);
   assert.equal((await call("GET", "/api/admin/vouchers")).json.vouchers.find((x) => x.code === "T-OFF").active, false);
 });
@@ -162,18 +161,16 @@ test("early bird, per-LC OCIP, VN discount and IDG discount can all be created; 
   assert.equal((await call("POST", "/api/vouchers/validate", { code: "VN-15", package: "full", entity: "Hanoi" }, {})).json.valid, true);
 });
 
-test("vouchers do not stack: one voucher per order, a second code is refused", async () => {
+test("two codes, a list of codes or a repeated code at registration: none is read, none is refused", async () => {
   await call("POST", "/api/admin/vouchers", mk({ code: "T-ONE", appliesTo: ["night"], quota: null }));
   await call("POST", "/api/admin/vouchers", mk({ code: "T-TWO", appliesTo: ["night"], quota: null }));
   const body = (extra, reg_) => ({ kind: "registration", customer: { name: "Test Person", email: `one${++n}@example.org` }, registration: { package: "night", ...reg_ }, ...extra });
-  const two = await call("POST", "/api/orders", body({ voucherCode: "T-TWO" }, { voucher_code: "T-ONE" }), {});
-  assert.equal(two.status, 400); assert.equal(two.json.code, "voucher_single");
-  const list = await call("POST", "/api/orders", body({}, { voucher_code: "T-ONE, T-TWO" }), {});
-  assert.equal(list.status, 400); assert.equal(list.json.code, "voucher_single");
-  const same = await call("POST", "/api/orders", body({ voucherCode: "t-one" }, { voucher_code: "T-ONE" }), {});
-  assert.equal(same.status, 200); assert.equal(same.json.order.voucherCode, "T-ONE");
+  for (const b of [body({ voucherCode: "T-TWO" }, { voucher_code: "T-ONE" }), body({}, { voucher_code: "T-ONE, T-TWO" }), body({ voucherCode: "t-one" }, { voucher_code: "T-ONE" })]) {
+    const r = await call("POST", "/api/orders", b, {});
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.order.voucherCode, null);
+  }
   const used = async (c) => (await db.query("SELECT used FROM vouchers WHERE code=$1", [c])).rows[0].used;
-  assert.equal(await used("T-TWO"), 0); assert.equal(await used("T-ONE"), 1);
+  assert.equal(await used("T-TWO"), 0); assert.equal(await used("T-ONE"), 0);
 });
 
 test("voucher-options lists packages, entities and types", async () => {

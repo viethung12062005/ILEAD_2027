@@ -4,7 +4,7 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 
 ## Decisions from the user (2026-12-07)
 - Slide `hero2_desktop` was deleted by the user. Do not recreate it.
-- IDG fee, discounts and discount slots: see the private pricing config (`backend/private-config.example.json` shows the shape). Discounts are applied through a voucher code at payment.
+- IDG fee, discounts and discount slots: see the private pricing config (`backend/private-config.example.json` shows the shape). Discount codes were removed from registration (Vietnam and IDG); the IDG discount is now the automatic Early Bird (the first N IDG registrations pay the Early Bird fee, no code, no deadline, slot given back on any cancellation). API fields: `idgEarlyBird` and `discountCodes:false` in `GET /api/registration/config`, `earlyBird` and `earlyBirdRemaining` in the quote, `earlyBird` on IDG orders; see `backend/README.md` "IDG Early Bird".
 - Daily programme: not available yet. Design the Programme page UI/UX now, but do NOT deploy it (placeholder or hidden route until content exists).
 - Merch shop: will exist. Design it, do not deploy yet.
 
@@ -75,5 +75,5 @@ Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file
 - The payment step is information only: amount (from the server quote), the four steps (OC reviews, QR e-mail if it passes, pay using only that e-mail, place confirmed after the OC checks payment), the deadline and late fine, and the notice "Do not transfer money yet". After Register the page shows "Registration received" with the order code. No proof upload, no polling, no countdown.
 - Deadlines, late fines, the IDG fee and the IDG payment window are in the private pricing config, not in this repository (see `backend/README.md`, "Private pricing config"). Discounts stay optional codes.
 - Early Bird and OCIP need no voucher and have no quota: they are requests, the OC confirms who gets the price during review. The package step comes right after About you; OCIP shows "The OC will check OCIP status during form review."
-- Discount codes stay optional on every package.
+- Discount codes are removed (supersedes: they stay optional). The server ignores a `voucher_code` or `voucherCode` in a quote or an order; the form has no code field. The `vouchers` table and the admin voucher API stay but registration does not use them.
 - Which packages are open is one static list, `openPackages` in `backend/site-config.js` (now Early Bird, OCIP and IDG). Full, Half, Group of 3 and Award Night show "closed in this round" and the server refuses them (409 `round_closed`). Edit the list by hand to open packages in waves.

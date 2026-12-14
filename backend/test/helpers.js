@@ -8,6 +8,12 @@ import { SITE } from "../src/catalog.js";
    (no_payment.test.js) set SITE.openPackages themselves. */
 SITE.openPackages = [...new Set(SITE.packages.map((p) => p.base))];
 
+/* Same idea for the IDG Early Bird: the fixture config enables it (3 slots), but only the tests about it want the first three IDG orders
+   to be cheaper, so every test process starts with it OFF (also the "no early-bird key" case). A test that is about it switches it on
+   with SITE.idg.earlyBird = EARLY_BIRD_FIXTURE. */
+export const EARLY_BIRD_FIXTURE = SITE.idg.earlyBird;
+SITE.idg.earlyBird = null;
+
 /* Stand-in for the later OC approval step (not built yet): after a form passes review the OC e-mails a QR for the exact order and
    the order is tied to a gateway. Tests of the payment webhook call this to make an order payable. */
 export async function armPayment(db, code, { provider = "pay2s", memo, method = "vietqr" } = {}) {
@@ -71,4 +77,11 @@ globalThis.fetch = (url, init = {}) => {
 export function signedRegionHeaders(region, secret, atMs = Date.now()) {
   const ts = String(Math.floor(atMs / 1000));
   return { "X-Region": region, "X-Region-Ts": ts, "X-Region-Sig": crypto.createHmac("sha256", secret).update(`${region}.${ts}`).digest("hex") };
+}
+
+/* Discount codes no longer apply to a registration. Voucher machinery that still exists for orders placed before the removal (slot release on
+   cancel and expiry, the admin vouchers API) is tested by giving an existing order a voucher and its quota slot directly in the database. */
+export async function attachLegacyVoucher(db, orderCode, voucherCode) {
+  await db.query("UPDATE orders SET voucher_code=$2 WHERE code=$1", [orderCode, voucherCode]);
+  await db.query("UPDATE vouchers SET used = used + 1 WHERE code=$1", [voucherCode]);
 }

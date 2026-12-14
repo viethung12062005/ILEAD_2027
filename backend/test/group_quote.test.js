@@ -146,28 +146,19 @@ test("duplicate check is atomic across groups that share a member", async () => 
   assert.equal(res.filter((x) => x.status === 200).length, 1, JSON.stringify(res.map((x) => x.status)));
 });
 
-test("voucher on a group: the discount is per person, the total is 3 times, one slot is used", async () => {
+test("a code sent with a group order is ignored: full price per person, nothing used from the voucher", async () => {
   const pct = await mkVoucher({ code: "GRPPCT", type: "percent", percent: 10 });
-  assert.equal(pct.status, 201, JSON.stringify(pct.json));
-  const per = Math.round(PER * 90 / 100);
+  assert.equal(pct.status, 201, JSON.stringify(pct.json)); // the admin API still works
   const r = await call("POST", "/api/orders", groupBody({}, { voucher: "grppct" }));
   assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal(r.json.order.amount, per * 3);
-  assert.equal(r.json.order.voucherCode, "GRPPCT");
-  assert.equal(r.json.order.items[0].price, per);
-  assert.equal(r.json.order.items[0].basePrice, PER);
-  assert.equal(r.json.order.amount, per * 3);
+  assert.equal(r.json.order.amount, PER * 3);
+  assert.equal(r.json.order.voucherCode, null);
+  assert.equal(r.json.order.items[0].price, PER);
+  assert.equal(r.json.order.items[0].basePrice, undefined);
   const list = (await call("GET", "/api/admin/vouchers", null, AUTH)).json.vouchers;
-  assert.equal(list.find((v) => v.code === "GRPPCT").used, 1);
-  await mkVoucher({ code: "GRPOFF", type: "amount", amountOff: 100000 });
-  const off = await call("POST", "/api/orders", groupBody({}, { voucher: "GRPOFF" }));
-  assert.equal(off.json.order.amount, (PER - 100000) * 3);
-  await mkVoucher({ code: "GRPFIX", type: "price", price: { all: 2000000 } });
-  const fix = await call("POST", "/api/orders", groupBody({}, { voucher: "GRPFIX" }));
-  assert.equal(fix.json.order.amount, 6000000);
-  // a voucher that does not apply to the group package is refused
-  const no = await call("POST", "/api/orders", groupBody({}, { voucher: "IDGTIER1" }));
-  assert.equal(no.status, 409);
+  assert.equal(list.find((v) => v.code === "GRPPCT").used, 0);
+  // a code that used to be refused for this package is now just not read
+  assert.equal((await call("POST", "/api/orders", groupBody({}, { voucher: "IDGTIER1" }))).status, 200);
 });
 
 test("member ID photos: kinds id_front_2 / id_back_3 are accepted for a group order, named after the member", async () => {
@@ -202,7 +193,7 @@ test("admin CSV lists the members of a group as extra rows without an amount of 
 /* ---------- quote ---------- */
 const quote = (registration, extra = {}) => call("POST", "/api/quote", { registration, ...extra });
 
-test("quote equals the order amount: no voucher, percent, amount, price", async () => {
+test("quote equals the order amount, and a code sent with it changes nothing", async () => {
   const q0 = await quote({ package: "full", entity: "Hanoi", form: "v2" });
   assert.equal(q0.status, 200, JSON.stringify(q0.json));
   assert.equal(q0.json.amount, 3100000);
@@ -210,52 +201,45 @@ test("quote equals the order amount: no voucher, percent, amount, price", async 
   assert.equal(q0.json.voucher, null);
   assert.equal((await individual({ package: "full", entity: "Hanoi" })).json.order.amount, q0.json.amount);
   await mkVoucher({ code: "QPCT", type: "percent", percent: 15, appliesTo: ["full"] });
-  await mkVoucher({ code: "QOFF", type: "amount", amountOff: 150000, appliesTo: ["full"] });
-  await mkVoucher({ code: "QFIX", type: "price", price: { all: 2000000 }, appliesTo: ["full"] });
-  for (const code of ["QPCT", "QOFF", "QFIX"]) {
-    const q = await quote({ package: "full", entity: "Hanoi", form: "v2" }, { voucherCode: code.toLowerCase() });
+  for (const via of ["top", "inside"]) {
+    const q = via === "top" ? await quote({ package: "full", entity: "Hanoi", form: "v2" }, { voucherCode: "qpct" }) : await quote({ package: "full", entity: "Hanoi", form: "v2", voucher_code: "QPCT" });
     assert.equal(q.status, 200, JSON.stringify(q.json));
-    assert.equal(q.json.voucher.code, code);
-    const o = await individual({ package: "full", entity: "Hanoi" }, code);
-    assert.equal(o.status, 200, JSON.stringify(o.json));
-    assert.equal(o.json.order.amount, q.json.amount, code);
-    assert.equal(q.json.basePerPerson - q.json.discountPerPerson, q.json.perPerson);
+    assert.equal(q.json.voucher, null);
+    assert.equal(q.json.amount, 3100000);
+    assert.equal(q.json.discountPerPerson, 0);
+    assert.equal(q.json.basePerPerson, q.json.perPerson);
   }
-  // a voucher in the registration object works like the top-level field; two different codes are refused
-  assert.equal((await quote({ package: "full", entity: "Hanoi", voucher_code: "QPCT" })).json.voucher.code, "QPCT");
-  assert.equal((await quote({ package: "full", entity: "Hanoi", voucher_code: "QPCT" }, { voucherCode: "QOFF" })).status, 400);
-  // the quote itself never takes a voucher slot: only the three orders did
-  const used = (await call("GET", "/api/admin/vouchers", null, AUTH)).json.vouchers.filter((v) => v.code.startsWith("Q")).map((v) => v.used).sort();
-  assert.deepEqual(used, [1, 1, 1]);
+  const o = await individual({ package: "full", entity: "Hanoi" }, "QPCT");
+  assert.equal(o.status, 200, JSON.stringify(o.json));
+  assert.equal(o.json.order.amount, 3100000);
+  const used = (await call("GET", "/api/admin/vouchers", null, AUTH)).json.vouchers.filter((v) => v.code.startsWith("Q")).map((v) => v.used);
+  assert.deepEqual(used, [0]);
 });
 
-test("quote: south price, half delegate, unknown package, bad vouchers", async () => {
+test("quote: south price, half delegate, unknown package, unknown code ignored", async () => {
   assert.equal((await quote({ package: "full-south", form: "v2" })).json.amount, 3050000);
   assert.equal((await quote({ package: "half", half: "half1", form: "v2" })).json.amount, 1700000);
   assert.equal((await quote({ package: "half", form: "v2" })).json.code, "half_required");
   assert.equal((await quote({ package: "nope" })).status, 400);
   SITE.openPackages = SITE.openPackages.filter((id) => id !== "early");
   try { assert.equal((await quote({ package: "early" })).json.code, "round_closed"); } finally { SITE.openPackages.push("early"); } // closed by the open list
-  assert.equal((await quote({ package: "full", voucher_code: "NOPE" })).json.code, "voucher_unknown");
+  assert.equal((await quote({ package: "full", voucher_code: "NOPE" })).json.amount, 3100000);
   assert.equal((await quote({ package: "full" })).json.amount, 3100000);
   assert.equal((await call("POST", "/api/quote", { registration: "x" })).status, 400);
 });
 
-test("quote: a group (form v2) is 3 times the per-person price, voucher per person, and equals the order", async () => {
+test("quote: a group (form v2) is 3 times the per-person price, and equals the order", async () => {
   const q = await quote({ package: "group3", form: "v2" });
   assert.equal(q.status, 200, JSON.stringify(q.json));
   assert.equal(q.json.group, true); assert.equal(q.json.people, 3);
   assert.equal(q.json.perPerson, PER); assert.equal(q.json.amount, PER * 3);
   assert.equal((await quote({ package: "group3-south", form: "v2" })).json.amount, 2920000 * 3);
-  const withV = await quote({ package: "group3", form: "v2" }, { voucherCode: "GRPPCT" });
-  assert.equal(withV.status, 200, JSON.stringify(withV.json));
-  const o = await call("POST", "/api/orders", groupBody({}, { voucher: "GRPPCT" }));
+  const o = await call("POST", "/api/orders", groupBody({}));
   assert.equal(o.status, 200, JSON.stringify(o.json));
-  assert.equal(withV.json.amount, o.json.order.amount);
-  assert.equal(withV.json.perPerson, Math.round(PER * 0.9));
+  assert.equal(q.json.amount, o.json.order.amount);
 });
 
-test("quote: IDG, with and without a voucher, equals the order amount", async () => {
+test("quote: IDG equals the order amount", async () => {
   const q = await quote({ package: "idg", form: "v2" });
   assert.equal(q.status, 200, JSON.stringify(q.json));
   assert.equal(q.json.currency, "VND");
@@ -273,7 +257,7 @@ test("quote: IDG, with and without a voucher, equals the order amount", async ()
   assert.equal(o.json.order.amount, q.json.amount);
   const qd = await quote({ package: "idg", form: "v2" }, { voucherCode: "IDGTIER2" });
   assert.equal(qd.status, 200, JSON.stringify(qd.json));
-  assert.equal(qd.json.amount, Math.round(q.json.amount * 0.9));
+  assert.equal(qd.json.amount, q.json.amount); // a code is ignored
   const od = await idg("IDGTIER2");
   assert.equal(od.status, 200, JSON.stringify(od.json));
   assert.equal(od.json.order.amount, qd.json.amount);

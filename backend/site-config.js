@@ -73,7 +73,18 @@ window.SITE = {
     methods: { bank: true, card: false },
     account: { beneficiary: "", bank: PI.accountBank || "", accountNo: "", reference: "" },
     /* Pending IDG orders wait for manual confirmation this many days after the confirmation e-mail. */
-    bankHoldDays: PI.bankHoldDays != null ? PI.bankHoldDays : 7
+    bankHoldDays: PI.bankHoldDays != null ? PI.bankHoldDays : 7,
+    /* IDG Early Bird: the first `slots` IDG registrations pay `feeVnd` (below the normal fee) instead of idg.feeVnd. No deadline. All three
+       values come from PRIVATE.idg.earlyBird; without a valid entry this is null and the feature is off. transferLabel is the tag used in
+       the transfer content of an Early Bird order. Later tiers can be added as sibling keys next to earlyBird. */
+    earlyBird: (function () {
+      const e = PI.earlyBird;
+      if (!e || typeof e !== "object") return null;
+      const base = PI.feeVnd != null ? PI.feeVnd : 1000000;
+      if (!Number.isSafeInteger(e.slots) || e.slots < 1 || e.slots > 100) return null;
+      if (!Number.isSafeInteger(e.feeVnd) || e.feeVnd < 1 || e.feeVnd >= base) return null;
+      return { slots: e.slots, feeVnd: e.feeVnd, transferLabel: String(e.transferLabel || "DISC25").slice(0, 40) };
+    })()
   },
 
   /* Fee deadlines for delegates in Vietnam (Delegation Fee Policy), from PRIVATE.vn.feeDeadlines. Shown on the information-only payment step

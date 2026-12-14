@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
-import { openDbForTest as openDb, makeDbForTest as mkDb, closeTestDbs, signedRegionHeaders, armPayment } from "./helpers.js";
+import { openDbForTest as openDb, makeDbForTest as mkDb, closeTestDbs, signedRegionHeaders, armPayment, attachLegacyVoucher } from "./helpers.js";
 const row = async (db, sql, params = []) => (await db.query(sql, params)).rows[0];
 const allRows = async (db, sql, params = []) => (await db.query(sql, params)).rows;
 import { createMailer } from "../src/mail.js";
@@ -555,74 +555,61 @@ test("vouchers/validate: price, reasons and package rules", async () => {
   } finally { ruleClock = R1; }
 });
 
-test("vouchers: price recomputed by the server; OCIP and Early Bird need no code, a code that does not apply is still refused", async () => {
+test("discount codes are gone: a code sent by an old client is ignored, OCIP and Early Bird need no code", async () => {
   const mail = "ocip1@example.org";
   const none = await api("POST", "/api/orders", reg("ocip", {}, { email: mail }));
   assert.equal(none.status, 200, JSON.stringify(none.json)); assert.equal(none.json.order.amount, 2900000); assert.equal(none.json.order.voucherCode, null);
+  // a code that used to be refused is now simply not read
   const wrong = await api("POST", "/api/orders", reg("ocip", { voucher_code: "EARLYBIRD" }, { email: mail }));
-  assert.equal(wrong.status, 409); assert.equal(wrong.json.code, "voucher_not_applicable");
+  assert.equal(wrong.status, 200, JSON.stringify(wrong.json)); assert.equal(wrong.json.order.voucherCode, null); assert.equal(wrong.json.order.amount, 2900000);
   const ok = await api("POST", "/api/orders", { ...reg("ocip-south", {}, { email: mail }), voucherCode: "ocip", client_total: 1 });
   assert.equal(ok.status, 200);
   assert.equal(ok.json.order.amount, 2850000);
-  assert.equal(ok.json.order.voucherCode, "OCIP");
+  assert.equal(ok.json.order.voucherCode, null);
   assert.equal(ok.json.order.packageId, "ocip-south");
+  const stored = JSON.parse((await row(app.db, "SELECT data_json FROM registrations WHERE order_code=$1", [ok.json.order.code])).data_json);
+  assert.equal(stored.voucher_code, undefined);
   // Early Bird: no code, and no quota stops it
   for (let i = 0; i < 6; i++) {
     const e = await api("POST", "/api/orders", reg("early", {}, { name: `Early Person ${i}`, email: `early${i}@example.org` }));
     assert.equal(e.status, 200, JSON.stringify(e.json)); assert.equal(e.json.order.amount, 2900000); assert.equal(e.json.order.packageId, "early");
   }
-  // a voucher on a package without one is just ignored? no: a code that does not apply is refused
-  assert.equal((await api("POST", "/api/orders", reg("full", { voucher_code: "IDGTIER1" }))).json.code, "voucher_not_applicable");
+  assert.equal((await api("POST", "/api/orders", reg("full", { voucher_code: "IDGTIER1" }))).status, 200);
 });
 
-test("vouchers: quota exhaustion, then released on expiry and on cancel", async () => {
+test("a stale IDG code never claims a quota slot, never changes the price and never blocks a second order", async () => {
   const idg = (email) => reg("idg", { nation: "Vietnam", voucher_code: "IDGTIER1" }, { name: "Quota " + email.slice(0, 2), email });
-  const left = async () => (await row(app.db, "SELECT quota - used AS n FROM vouchers WHERE code='IDGTIER1'", [])).n;
-  const used = [];
-  for (let i = 0; i < 4; i++) {
-    const r = await api("POST", "/api/orders", idg(`q${i}@example.org`));
-    assert.equal(r.status, 200); assert.equal(r.json.order.amount, 5600000);
-    assert.equal(r.json.order.orderCurrency, "VND"); assert.equal(r.json.order.currency, "vnd"); assert.equal(r.json.order.chargeAmount, 5600000);
-    used.push(r.json);
+  const usedNow = async () => (await row(app.db, "SELECT used FROM vouchers WHERE code='IDGTIER1'", [])).used;
+  const before = await usedNow();
+  for (let i = 0; i < 6; i++) {
+    const r = await api("POST", "/api/orders", idg(i < 2 ? "same@example.org" : `q${i}@example.org`)); // the same e-mail twice is fine too
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.order.amount, 7000000);
+    assert.equal(r.json.order.voucherCode, null);
+    assert.equal(r.json.order.orderCurrency, "VND"); assert.equal(r.json.order.currency, "vnd"); assert.equal(r.json.order.chargeAmount, 7000000);
   }
-  assert.equal(await left(), 0);
-  const full = await api("POST", "/api/orders", idg("q9@example.org"));
-  assert.equal(full.status, 409); assert.equal(full.json.code, "voucher_exhausted");
-  assert.match(full.json.error, /slots/i);
-  const val = await api("POST", "/api/vouchers/validate", { code: "IDGTIER1", package: "idg" });
-  assert.equal(val.json.valid, false); assert.equal(val.json.reason, "voucher_exhausted");
-  assert.equal((await api("GET", "/api/slots")).json.voucherSlots.IDGTIER1, 0);
+  assert.equal(await usedNow(), before);
+});
 
-  // cancel one pending order: its slot comes back (poll token proves ownership)
-  const c = used[0];
-  assert.equal((await api("POST", `/api/orders/${c.order.code}/cancel`, {}, { "x-order-token": "0".repeat(64) })).status, 404);
-  const cancelled = await api("POST", `/api/orders/${c.order.code}/cancel`, {}, { "x-order-token": c.pollToken });
+test("an order placed before the removal still gives its voucher slot back on customer cancel and on expiry", async () => {
+  const left = async () => (await row(app.db, "SELECT quota - used AS n FROM vouchers WHERE code='IDGTIER1'", [])).n;
+  const start = await left();
+  const mk = async (email) => {
+    const r = await api("POST", "/api/orders", reg("idg", { nation: "Vietnam" }, { name: "Legacy " + email.slice(0, 2), email }));
+    assert.equal(r.status, 200);
+    await attachLegacyVoucher(app.db, r.json.order.code, "IDGTIER1");
+    return r.json;
+  };
+  const a = await mk("la@example.org"), b = await mk("lb@example.org");
+  assert.equal(await left(), start - 2);
+  const cancelled = await api("POST", `/api/orders/${a.order.code}/cancel`, {}, { "x-order-token": a.pollToken });
   assert.equal(cancelled.status, 200); assert.equal(cancelled.json.order.status, "EXPIRED");
-  assert.equal(await left(), 1);
-  assert.equal((await api("POST", "/api/orders", idg("q10@example.org"))).status, 200);
-  assert.equal(await left(), 0);
-
-  // the holds expire: all slots return
+  assert.equal(await left(), start - 1);
   clock += (Number(SITE.reviewHoldDays) + 1) * 86400000; // the review hold ends
   try {
     assert.equal((await api("POST", "/api/orders", reg("night", {}, { email: "tick@example.org" }))).status, 200); // runs expireStale
-    assert.equal(await left(), 4);
+    assert.equal(await left(), start);
   } finally { clock -= (Number(SITE.reviewHoldDays) + 1) * 86400000; }
-});
-
-test("vouchers: a paid order keeps its slot; one pending order per e-mail on a limited voucher", async () => {
-  const email = "d15@example.org";
-  const a = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER2" }, { name: "Dee Fifteen", email }));
-  assert.equal(a.status, 200);
-  const again = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER2" }, { name: "Dee Fifteen", email }));
-  assert.equal(again.json.code, "voucher_pending");
-  await arm(a.json.order.code);
-  await webhook({ txnId: "V-1", amount: a.json.order.chargeAmount, currency: "vnd", content: a.json.order.code });
-  clock += (Number(SITE.reviewHoldDays) + 1) * 86400000; // the review hold ends
-  try {
-    await api("POST", "/api/orders", reg("night", {}, { email: "tick2@example.org" }));
-    assert.equal((await row(app.db, "SELECT used FROM vouchers WHERE code='IDGTIER2'", [])).used, 1);
-  } finally { clock -= (Number(SITE.reviewHoldDays) + 1) * 86400000; }
+  assert.ok(b.order.code);
 });
 
 test("Half Delegate: first or second half is required and stored on the order", async () => {
@@ -650,7 +637,7 @@ test("Award Night is a standalone registration with its own flow", async () => {
   assert.equal(data.tshirt_size, undefined); assert.equal(data.half, undefined); assert.equal(data.group_code, undefined);
   assert.equal(r.json.payment, undefined); assert.equal(r.json.order.transferContent, null);
   await arm(r.json.order.code);
-  assert.equal((await api("POST", "/api/orders", reg("night", { voucher_code: "OCIP" }))).json.code, "voucher_not_applicable");
+  assert.equal((await api("POST", "/api/orders", reg("night", { voucher_code: "OCIP" }))).status, 200); // a code is never read
   // paying it works through the order code
   assert.equal((await webhook({ txnId: "N-1", amount: 700000, content: r.json.order.code })).json.result, "OK");
   // it never replaces a delegate registration in /api/me
@@ -744,7 +731,7 @@ test("content matching: same content twice gets the order code appended; longest
   assert.equal((await row(app.db, "SELECT status FROM orders WHERE code=$1", [t2.order.code])).status, "PENDING");
 });
 
-test("content matching: IDG formats (standard, IDGTIER1, IDGTIER2) and a late repeat payment", async () => {
+test("content matching: IDG standard format, a stale code changes nothing, and a late repeat payment", async () => {
   const std = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara", email: "sok@example.org" }))).json);
   assert.equal(std.payment.accountNo, undefined);
   assert.equal(std.payment.transferContent, "ILEAD 2027 Standard IDG Sok Dara Cambodia");
@@ -756,8 +743,8 @@ test("content matching: IDG formats (standard, IDGTIER1, IDGTIER2) and a late re
   const std2 = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara Two", email: "sok2@example.org" }))).json);
   assert.equal((await webhook({ txnId: "I-1", amount: std2.order.chargeAmount, currency: "vnd", content: "ILEAD 2027 Standard IDG Sok Dara Two Cambodia" })).json.result, "OK");
   const d15 = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Japan", voucher_code: "IDGTIER2" }, { name: "Sato Kenji", email: "sato@example.org" }))).json);
-  assert.equal(d15.payment.transferContent, "ILEAD 2027 IDGTIER2 Sato Kenji Japan");
-  assert.equal(d15.order.amount, 6300000); assert.equal(d15.order.chargeAmount, 6300000);
+  assert.equal(d15.payment.transferContent, "ILEAD 2027 Standard IDG Sato Kenji Japan");
+  assert.equal(d15.order.amount, 7000000); assert.equal(d15.order.chargeAmount, 7000000);
   assert.equal((await webhook({ txnId: "I-2", amount: d15.order.chargeAmount, currency: "vnd", content: d15.payment.transferContent.toLowerCase() })).json.result, "OK");
   // paying the same content again is a duplicate, not a new payment
   assert.equal((await webhook({ txnId: "I-3", amount: d15.order.chargeAmount, currency: "vnd", content: d15.payment.transferContent })).json.result, "DUPLICATE_PAYMENT");
@@ -818,16 +805,16 @@ test("IDG order: VND amount, no payment payload, review message by e-mail, the s
   await startAdminApp();
   try {
     const r = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER1" }, { name: "Mai Lao", email: "bank1@example.org" }, { paymentMethod: "bank" }));
-    assert.equal(r.status, 200);
+    assert.equal(r.status, 200); // the stale code is ignored
     const { order } = r.json;
     assert.equal(r.json.payment, undefined); assert.ok(r.json.next && r.json.pollToken);
     assert.equal(order.status, "PENDING"); assert.equal(order.stage, "in_review"); assert.equal(order.proofSubmitted, false);
-    assert.equal(order.orderCurrency, "VND"); assert.equal(order.amount, 5600000); assert.equal(order.chargeAmount, 5600000);
+    assert.equal(order.orderCurrency, "VND"); assert.equal(order.amount, 7000000); assert.equal(order.chargeAmount, 7000000);
     assert.equal(order.transferContent, null);
-    assert.doesNotMatch(aMailer.sent[0].text, /USD|exchange fee|Account|Transfer to/i); assert.match(aMailer.sent[0].text, /5600000 VND/);
+    assert.doesNotMatch(aMailer.sent[0].text, /USD|exchange fee|Account|Transfer to/i); assert.match(aMailer.sent[0].text, /7000000 VND/);
     assert.match(aMailer.sent[0].text, /Do not transfer any money before you receive that e-mail/);
     const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((o) => o.code === order.code);
-    assert.equal(adminRow.transferContent, "ILEAD 2027 IDGTIER1 Mai Lao Laos");
+    assert.equal(adminRow.transferContent, "ILEAD 2027 Standard IDG Mai Lao Laos");
     // a card order is not a thing for registrations: the method in the body is ignored
     const card = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { email: "bank2@example.org" }, { paymentMethod: "card" }));
     assert.equal(card.status, 200); assert.equal(card.json.payment, undefined);
@@ -888,14 +875,16 @@ test("admin: disabled without ADMIN_TOKEN, refuses a wrong token, lists and conf
   } finally { adminApp.server.close(); }
 });
 
-test("a registration waits for the OC review for the configured days, then expires and gives the voucher slot back", async () => {
+test("a registration waits for the OC review for the configured days, then expires and gives a legacy voucher slot back", async () => {
   await startAdminApp();
   const D = Number(SITE.reviewHoldDays) * 86400000;
   try {
     const before = (await aApi("GET", "/api/slots")).json.voucherSlots.IDGTIER1;
-    const mk = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER1" }, { name: "Late Payer", email: "bank6@example.org" }, { paymentMethod: "bank" }));
+    const mk = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { name: "Late Payer", email: "bank6@example.org" }, { paymentMethod: "bank" }));
     const code = mk.json.order.code, t0 = aClock;
     assert.equal(mk.json.order.expiresAt - t0, D);
+    assert.equal((await aApi("GET", "/api/slots")).json.voucherSlots.IDGTIER1, before); // a new order holds no voucher slot
+    await attachLegacyVoucher(adminApp.db, code, "IDGTIER1"); // as an order placed before the removal of discount codes
     assert.equal((await aApi("GET", "/api/slots")).json.voucherSlots.IDGTIER1, before - 1);
     aClock = t0 + D - 60000;
     assert.equal((await aApi("GET", `/api/orders/${code}?email=bank6@example.org`)).json.order.status, "PENDING");
@@ -932,26 +921,25 @@ test("every package is priced from the server config in both regions (VND, VAT i
   } finally { ruleClock = R1; }
 });
 
-test("Early Bird and OCIP vouchers price at 2,900,000 north and 2,850,000 south", async () => {
+test("Early Bird and OCIP price at 2,900,000 north and 2,850,000 south, with or without an old code", async () => {
   at("2026-12-12T09:00:00+07:00");
   try {
     const eb = await api("POST", "/api/orders", reg("early", { voucher_code: "EARLYBIRD" }));
-    assert.equal(eb.json.order.amount, 2900000); assert.equal(eb.json.order.voucherCode, "EARLYBIRD");
-    const ebS = await api("POST", "/api/orders", reg("early-south", { voucher_code: "EARLYBIRD" }));
+    assert.equal(eb.json.order.amount, 2900000); assert.equal(eb.json.order.voucherCode, null);
+    const ebS = await api("POST", "/api/orders", reg("early-south"));
     assert.equal(ebS.json.order.amount, 2850000);
     const oc = await api("POST", "/api/orders", reg("ocip", { voucher_code: "OCIP" }));
     assert.equal(oc.json.order.amount, 2900000);
-    const ocS = await api("POST", "/api/orders", reg("ocip-south", { voucher_code: "OCIP" }));
+    const ocS = await api("POST", "/api/orders", reg("ocip-south"));
     assert.equal(ocS.json.order.amount, 2850000);
   } finally { ruleClock = R1; }
 });
 
-test("IDG IDGTIER2 and IDGTIER1 orders carry exact VND integers", async () => {
-  const d15 = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER2" }, {}, { paymentMethod: "bank" }));
-  assert.equal(d15.json.order.amount, 6300000); assert.equal(d15.json.order.chargeAmount, 6300000);
-  assert.equal(d15.json.order.items[0].basePrice, 7000000); assert.equal(d15.json.order.items[0].currency, "VND");
-  const d25 = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER1" }, {}, { paymentMethod: "bank" }));
-  assert.equal(d25.json.order.amount, 5600000); assert.equal(d25.json.order.chargeAmount, 5600000);
+test("IDG orders carry exact VND integers and ignore any old tier code", async () => {
+  const withCode = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER2" }, {}, { paymentMethod: "bank" }));
+  assert.equal(withCode.json.order.amount, 7000000); assert.equal(withCode.json.order.chargeAmount, 7000000);
+  assert.equal(withCode.json.order.items[0].price, 7000000); assert.equal(withCode.json.order.items[0].currency, "VND");
+  assert.equal(withCode.json.order.items[0].basePrice, undefined); assert.equal(withCode.json.order.items[0].voucher, undefined);
   const std = await api("POST", "/api/orders", reg("idg", { nation: "Laos" }, {}, { paymentMethod: "bank" }));
   assert.equal(std.json.order.amount, 7000000);
 });

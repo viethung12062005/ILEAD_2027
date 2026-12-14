@@ -5,7 +5,7 @@ import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import fs from "node:fs/promises";
 import { runMigrations, createDb, MIGRATIONS_DIR } from "../src/db.js";
-import { openDbForTest, makeDbForTest, closeTestDbs, TEST_DATABASE_URL } from "./helpers.js";
+import { openDbForTest, makeDbForTest, closeTestDbs, TEST_DATABASE_URL, EARLY_BIRD_FIXTURE } from "./helpers.js";
 
 const N = 20;
 const clock = Date.parse(SITE.promo.startsAt) + 3600000;
@@ -41,15 +41,18 @@ test(`${N} parallel claims on a 1-slot deal: exactly one wins, the rest are clea
   assert.equal((await app.db.query("SELECT sold FROM deal_slots WHERE deal_id='deal-spark'")).rows[0].sold, 1);
 });
 
-test(`${N} parallel claims on a 1-slot voucher: exactly one wins, the rest are cleanly sold out`, async () => {
-  await app.db.query("UPDATE vouchers SET quota=1, used=0 WHERE code='IDGTIER1'");
-  const rs = await Promise.all(Array.from({ length: N }, (_, i) =>
-    post({ kind: "registration", customer: { name: "V", email: `vc${i}@example.org` }, registration: { package: "idg", nation: "Vietnam", voucher_code: "IDGTIER1" } })));
-  assert.equal(rs.filter((r) => r.status === 200).length, 1);
-  const lost = rs.filter((r) => r.status !== 200);
-  assert.equal(lost.length, N - 1);
-  for (const r of lost) { assert.equal(r.status, 409); assert.equal(r.json.code, "voucher_exhausted"); }
-  assert.equal((await app.db.query("SELECT used FROM vouchers WHERE code='IDGTIER1'")).rows[0].used, 1);
+test(`${N} parallel IDG registrations: exactly the Early Bird slots get the Early Bird price, the rest pay the full fee, slots are 1..N once each`, async () => {
+  SITE.idg.earlyBird = EARLY_BIRD_FIXTURE;
+  try {
+    const rs = await Promise.all(Array.from({ length: N }, (_, i) =>
+      post({ kind: "registration", customer: { name: "V", email: `vc${i}@example.org` }, registration: { package: "idg", nation: "Vietnam", voucher_code: "IDGTIER1" } })));
+    assert.ok(rs.every((r) => r.status === 200), JSON.stringify(rs.filter((r) => r.status !== 200)));
+    const early = rs.filter((r) => r.json.order.amount === EARLY_BIRD_FIXTURE.feeVnd);
+    assert.equal(early.length, EARLY_BIRD_FIXTURE.slots);
+    assert.equal(rs.filter((r) => r.json.order.amount === SITE.idg.feeVnd).length, N - EARLY_BIRD_FIXTURE.slots);
+    assert.deepEqual((await app.db.query("SELECT idg_early_slot AS s FROM orders WHERE idg_early_slot IS NOT NULL ORDER BY 1")).rows.map((r) => r.s), [1, 2, 3]);
+    assert.equal((await app.db.query("SELECT used FROM vouchers WHERE code='IDGTIER1'")).rows[0].used, 0); // the stale code claimed nothing
+  } finally { SITE.idg.earlyBird = null; }
 });
 
 test("migrations: running them again is a no-op, also from two callers at once", async () => {

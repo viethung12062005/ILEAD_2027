@@ -162,6 +162,9 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
           }
         }
         await q.query(`UPDATE orders SET cancelled_at=${ts(1)}, cancelled_by=$3 WHERE code=$2`, [now(), code, by]);
+        /* IDG Early Bird: a cancelled order gives its slot back to the next registrant, always (even a paid one, and whatever
+           releaseSlot says, which only concerns promo and voucher slots). Voiding the cancellation later never takes a slot again. */
+        await q.query("UPDATE orders SET idg_early_slot=NULL WHERE code=$1", [code]);
       }
       await q.query(
         `INSERT INTO order_adjustments (id, order_code, kind, amount, suggested_amount, reason, release_slot, slot_released, slot_release_note, created_at, created_by, updated_at, updated_by)

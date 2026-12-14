@@ -17,20 +17,21 @@ function fill(template, vars) {
 }
 
 /* Delegate-facing label for a package ("Full Delegate North", "Early Bird", "DISC25", ...). */
-export function packageLabel(pkg, voucherCode) {
+export function packageLabel(pkg, voucherCode, earlyTag) {
   const T = SITE.transfer;
   const region = pkg.region === "south" ? T.regionNames.south : T.regionNames.north;
   let label;
-  if (pkg.id === "idg" && voucherCode && T.labels[voucherCode]) label = T.labels[voucherCode];
+  if (pkg.id === "idg" && earlyTag) label = String(earlyTag); // IDG Early Bird: the OC policy tag (PRIVATE.idg.earlyBird.transferLabel, DISC25)
+  else if (pkg.id === "idg" && voucherCode && T.labels[voucherCode]) label = T.labels[voucherCode];
   else label = T.labels[pkg.base];
   return label ? fill(label, { region }) : null;
 }
 
 /* Returns { content, keys } or null when the policy has no format for the package (the order code is then the only key).
    kind: "vn" | "late" | "refund". */
-export function buildTransferContent({ pkg, voucherCode, name, lc, fn, nation }, kind = "vn") {
+export function buildTransferContent({ pkg, voucherCode, earlyTag, name, lc, fn, nation }, kind = "vn") {
   const T = SITE.transfer;
-  const label = packageLabel(pkg, voucherCode);
+  const label = packageLabel(pkg, voucherCode, earlyTag);
   if (!label) return null;
   const idg = pkg.delegateType === "idg";
   let tpl;
@@ -41,7 +42,7 @@ export function buildTransferContent({ pkg, voucherCode, name, lc, fn, nation },
   const content = fill(tpl, { ...vars, label });
   const keys = [normalizeContent(content)];
   for (const alt of (T.labelAliases?.[pkg.base] || [])) {
-    if (pkg.id === "idg" && voucherCode && T.labels[voucherCode]) continue; // aliases are for the standard label only
+    if (pkg.id === "idg" && ((voucherCode && T.labels[voucherCode]) || earlyTag)) continue; // aliases are for the standard label only
     keys.push(normalizeContent(fill(tpl, { ...vars, label: alt })));
   }
   return { content, keys: [...new Set(keys)] };
