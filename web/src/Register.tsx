@@ -19,7 +19,7 @@ type Config = {
   halves: { id: string; name: string; dates: string }[]
   openPackages: string[]
   payment?: VnPayment
-  uploads: { idPhoto: { maxFiles: number; maxBytes: number } }
+  uploads: { idPhoto: { maxFiles: number; maxBytes: number }; portrait?: { maxBytes: number } }
   registrationOpen: boolean
   rounds: { id: string; name: string; label: string; open: boolean; packages: string[] }[]
   bookletUrls?: { vn?: string; idg?: string }
@@ -31,7 +31,8 @@ type Quote = {
   data?: { amount: number; perPerson: number; basePerPerson: number; discountPerPerson: number; people: number; group: boolean; voucher: { code: string; label: string } | null }
 }
 type F = Record<string, string>
-type IdFile = { person: number; side: 'front' | 'back'; file: File; type: string }
+type IdSide = 'front' | 'back'
+type IdFile = { person: number; side: IdSide | 'portrait'; file: File; type: string }
 
 const STEPS = ['Introduction','Personal Information', 'Package', 'Registration', 'Organizing Preference', 'Payment']
 const PKG_STEP = 2
@@ -105,7 +106,7 @@ const splitKey = (key: string): { person: number; field: string } => {
   const m = /^p(\d)\.(.+)$/.exec(key)
   return m ? { person: Number(m[1]), field: m[2] } : { person: 0, field: key }
 }
-const kindOf = (person: number, side: 'front' | 'back') => `id_${side}${person === 0 ? '' : `_${person + 1}`}`
+const kindOf = (person: number, side: IdSide | 'portrait') => `${side === 'portrait' ? 'portrait' : `id_${side}`}${person === 0 ? '' : `_${person + 1}`}`
 const emptyPeople = (): F[] => [{}, {}, {}]
 
 function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent: boolean } {
@@ -370,9 +371,10 @@ function RegisterVn() {
           if (!idFiles.some((x) => x.person === i && x.side === 'front')) put('id_photos', idg ? 'Add a photo or scan of your passport photo page.' : 'Add a photo or scan of the front of your ID card.')
           else if (!idFiles.some((x) => x.person === i && x.side === 'back')) put('id_photos', idg ? 'Add a second photo or scan of your passport (any other page).' : 'Add a photo or scan of the back of your ID card.')
           else if (!idg) {
-            const wrong = idFiles.find((x) => x.person === i && idNameOk(x.file.name, expectedIdName(p.full_name || '', p.entity || '', x.side)) === false)
+            const wrong = idFiles.find((x) => x.side !== 'portrait' && x.person === i && idNameOk(x.file.name, expectedIdName(p.full_name || '', p.entity || '', x.side)) === false) as (IdFile & { side: IdSide }) | undefined
             if (wrong) put('id_photos', `Rename "${wrong.file.name}" to "${expectedIdName(p.full_name || '', p.entity || '', wrong.side)}" (keep the extension), then choose it again.`)
           }
+          if (!idg && !idFiles.some((x) => x.person === i && x.side === 'portrait')) put('portrait', 'Add a portrait photo for your namecard.')
         }
       }
       if (s === 1 && group) {
@@ -434,7 +436,7 @@ function RegisterVn() {
   }
 
   const planOf = (files: IdFile[]): PlanItem[] =>
-    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${people > 1 ? `Member ${x.person + 1}, ` : ''}${x.side === 'front' ? (idg ? 'Passport photo page' : 'ID front') : idg ? 'Passport second page' : 'ID back'}`, name: x.file.name, done: false }))
+    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${people > 1 ? `Member ${x.person + 1}, ` : ''}${x.side === 'portrait' ? 'Portrait photo' : x.side === 'front' ? (idg ? 'Passport photo page' : 'ID front') : idg ? 'Passport second page' : 'ID back'}`, name: x.file.name, done: false }))
 
   const setUp = (items: PendingFile[]) => {
     uploadsRef.current = items
@@ -575,15 +577,16 @@ function RegisterVn() {
     removeVoucher()
     go(0)
   }
-  const addId = async (side: 'front' | 'back', list: FileList | null) => {
+  const addId = async (side: IdSide | 'portrait', list: FileList | null) => {
     if (!list || !list[0] || !cfg) return
     const file = list[0]
-    const limit = cfg.uploads.idPhoto.maxBytes
-    const key = ek('id_photos', cur)
+    const portrait = side === 'portrait'
+    const limit = portrait ? cfg.uploads.portrait?.maxBytes ?? cfg.uploads.idPhoto.maxBytes : cfg.uploads.idPhoto.maxBytes
+    const key = ek(portrait ? 'portrait' : 'id_photos', cur)
     const bad = (m: string) => setErrors((p) => ({ ...p, [key]: m }))
     if (file.size > limit) return bad(`${file.name} is larger than ${Math.round(limit / 1048576)} MB.`)
     const type = await sniffType(file)
-    if (!type) return bad(`${file.name} is not a JPG, PNG or PDF file.`)
+    if (!type || (portrait && type === 'application/pdf')) return bad(portrait ? `${file.name} is not a JPG or PNG file.` : `${file.name} is not a JPG, PNG or PDF file.`)
     const who = cur
     setIdFiles((p) => [...p.filter((x) => !(x.person === who && x.side === side)), { person: who, side, file, type }])
     clearErr(key)
@@ -685,8 +688,8 @@ function RegisterVn() {
       </div>
     )
   if (step === 1 && cfg) {
-    const mine = (side: 'front' | 'back') => idFiles.find((x) => x.person === cur && x.side === side)
-    const sideLabel = (side: 'front' | 'back') => (idg ? (side === 'front' ? 'Photo page' : 'Second page') : side === 'front' ? 'Front' : 'Back')
+    const mine = (side: IdSide | 'portrait') => idFiles.find((x) => x.person === cur && x.side === side)
+    const sideLabel = (side: IdSide) => (idg ? (side === 'front' ? 'Photo page' : 'Second page') : side === 'front' ? 'Front' : 'Back')
     body = (
       <div className="form">
         {members}
@@ -727,6 +730,21 @@ function RegisterVn() {
           </div>
           {errMsg('id_photos')}
         </div>
+        {!idg && (
+          <div className="full">
+            <p className="label-like">Portrait photo<Req /></p>
+            <p className="hint">A clear photo of your face for your namecard, JPG or PNG, up to {Math.round((cfg.uploads.portrait?.maxBytes ?? cfg.uploads.idPhoto.maxBytes) / 1048576)} MB. It is uploaded after you submit and is visible only to the OC.</p>
+            <label key={`${cur}-portrait`}>
+              <span>Portrait{group ? `, member ${cur + 1}` : ''}</span>
+              <span className={`file-pick${mine('portrait') ? ' has-file' : ''}`}>
+                <input id={`f-${ek('portrait', cur)}`} type="file" accept=".jpg,.jpeg,.png" onChange={(e) => { void addId('portrait', e.target.files); e.target.value = '' }} aria-describedby={err('portrait') ? `e-${ek('portrait', cur)}` : undefined} aria-invalid={err('portrait') ? true : undefined} />
+                <span className="file-btn" aria-hidden="true">{mine('portrait') ? 'Replace' : 'Choose file'}</span>
+                <span className="file-name">{mine('portrait') ? mine('portrait')?.file.name : 'No file chosen yet'}</span>
+              </span>
+            </label>
+            {errMsg('portrait')}
+          </div>
+        )}
       </div>
     )
   }

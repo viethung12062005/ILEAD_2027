@@ -218,6 +218,14 @@ function SignIn({ onDone }: { onDone: () => void }) {
 }
 
 /* ---------- orders ---------- */
+/* Readable name for an upload kind: id_front, id_back_2, portrait_3 ... Members 2 and 3 carry a _2 or _3 suffix. */
+function fileKindLabel(kind: string): string {
+  const m = /^(id_front|id_back|portrait)(?:_([23]))?$/.exec(kind)
+  if (!m) return kind.replace(/_/g, ' ')
+  const base = m[1] === 'id_front' ? 'ID card, front' : m[1] === 'id_back' ? 'ID card, back' : 'Portrait'
+  return m[2] ? `${base} (member ${m[2]})` : base
+}
+
 function OrderFiles({ code }: { code: string }) {
   const [files, setFiles] = useState<OrderFile[] | null>(null)
   const [err, setErr] = useState('')
@@ -248,7 +256,7 @@ function OrderFiles({ code }: { code: string }) {
           {files.map((f) => (
             <li key={f.id}>
               <a href={f.url} target="_blank" rel="noopener noreferrer">
-                {f.kind === 'id_front' ? 'ID card, front' : f.kind === 'id_back' ? 'ID card, back' : f.kind.replace('_', ' ')}
+                {fileKindLabel(f.kind)}
                 {f.downloadName ? `: ${f.downloadName}` : ''} (opens in a new tab)
               </a>{' '}
               <span className="adm-help">

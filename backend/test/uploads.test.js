@@ -84,6 +84,19 @@ test("rejects empty files, oversize files, bad types and wrong magic bytes", asy
   assert.equal((await upload(code, token, "selfie", JPEG, "image/jpeg")).status, 400);
 });
 
+test("Vietnam portraits: JPG or PNG only, one slot per person", async () => {
+  const { code, token } = await newOrder();
+  for (const kind of ["portrait", "portrait_2", "portrait_3"]) {
+    assert.equal((await upload(code, token, kind, JPEG, "image/jpeg")).status, 200);
+    assert.equal((await upload(code, token, kind, PNG, "image/png")).status, 200);
+    assert.equal((await upload(code, token, kind, PDF, "application/pdf")).status, 415);
+    assert.equal((await upload(code, token, kind, WEBP, "image/webp")).status, 415);
+  }
+  assert.equal((await upload(code, token, "portrait_4", JPEG, "image/jpeg")).status, 400);
+  const list = await json("GET", `/api/admin/orders/${code}/files`, null, { Authorization: `Bearer ${ADMIN}` });
+  assert.equal(list.json.files.filter((f) => f.kind.startsWith("portrait")).length, 6);
+});
+
 test("only the order's owner can upload, and the number of files is capped", async () => {
   const a = await newOrder();
   const b = await newOrder();
