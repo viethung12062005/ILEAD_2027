@@ -120,6 +120,7 @@
         "Sample answer for international delegates: the last day to cancel is 5 January 2027."
       ]
     ],
+    "earlyBird": { "slots": 3, "feeVnd": 5250000, "transferLabel": "DISC25" },
     "vouchers": [
       {
         "code": "IDGTIER1",

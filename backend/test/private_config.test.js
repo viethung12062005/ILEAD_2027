@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { createApp } from "../src/server.js";
 import { createMailer } from "../src/mail.js";
 import { loadPrivateConfig, PRIVATE_CONFIG_PRESENT, SITE } from "../src/catalog.js";
-import { openDbForTest, closeTestDbs } from "./helpers.js";
+import { openDbForTest, closeTestDbs, EARLY_BIRD_FIXTURE } from "./helpers.js";
 
 /* The private pricing config (fees, discount tiers, deadlines, per-audience fee policy) is not in the repo. Tests run on the FAKE fixture. */
 const FIX = JSON.parse(fs.readFileSync(new URL("./private-config.fixture.json", import.meta.url), "utf8"));
@@ -123,4 +123,21 @@ test("production refuses to start without the private pricing config, and starts
 test("the IDG dollar price from the private config reaches the site config", () => {
   assert.equal(FIX.idg.feeUsd, 100);
   assert.equal(SITE.idg.feeUsd, FIX.idg.feeUsd);
+});
+
+test("Early Bird (IDG only): its amount, slot count and tag never appear in a Vietnam response; the fixture keys load into the catalog", async () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(EARLY_BIRD_FIXTURE)), { slots: FIX.idg.earlyBird.slots, feeVnd: FIX.idg.earlyBird.feeVnd, transferLabel: FIX.idg.earlyBird.transferLabel });
+  SITE.idg.earlyBird = EARLY_BIRD_FIXTURE;
+  try {
+    const needles = [String(FIX.idg.earlyBird.feeVnd), "idgEarlyBird", "earlyBirdRemaining", FIX.idg.earlyBird.transferLabel];
+    const vn = [
+      await call("GET", "/api/registration/config", null, { "x-region": "vn" }),
+      await call("POST", "/api/quote", { registration: { package: "early", form: "v2" } }, { "x-region": "vn" }),
+      await call("POST", "/api/quote", { registration: { package: "idg", form: "v2" } }, { "x-region": "vn" }),
+      await call("POST", "/api/orders", { kind: "registration", customer: { name: "Priv Vn", email: `pv${++n}@example.org` }, registration: { package: "early", entity: "Hanoi", role: "Member" } }, { "x-region": "vn" })
+    ];
+    for (const r of vn) for (const x of needles) assert.ok(!r.text.includes(x), `vn response carries ${x}`);
+    const intl = await call("GET", "/api/registration/config", null, { "x-region": "intl" });
+    assert.equal(intl.json.idgEarlyBird.amount, FIX.idg.earlyBird.feeVnd); assert.equal(intl.json.idgEarlyBird.slots, FIX.idg.earlyBird.slots);
+  } finally { SITE.idg.earlyBird = null; }
 });

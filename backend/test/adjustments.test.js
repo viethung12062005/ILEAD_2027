@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
-import { openDbForTest, closeTestDbs } from "./helpers.js";
+import { openDbForTest, closeTestDbs, attachLegacyVoucher } from "./helpers.js";
 
 /* Late fines and cancellations are recorded by hand; every case is kept (no deletes). */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
@@ -39,9 +39,12 @@ const paidOrder = async (pkg = "full", voucher) => {
   try { return await paidOrder0(pkg, voucher); } finally { rulesClock = keep; }
 };
 const paidOrder0 = async (pkg, voucher) => {
-  const o = await place(pkg, voucher);
+  const o = await place(pkg);
   assert.equal(o.status, 200, JSON.stringify(o.json));
   const code = o.json.order.code;
+  /* Discount codes are gone from registration, so an order that holds a voucher slot is an order placed before they were removed:
+     attach the code and its slot by hand to stand in for it. */
+  if (voucher) await attachLegacyVoucher(app.db, code, voucher);
   const c = await admin("POST", `/api/admin/orders/${code}/confirm`, { by: "t", override: true });
   assert.equal(c.status, 200, JSON.stringify(c.json));
   return { code, amount: o.json.order.amount };

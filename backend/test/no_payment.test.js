@@ -78,7 +78,7 @@ test("no bank field in any public response: config, rounds, quote, order, lookup
   for (const m of mail.sent ?? []) assert.doesNotMatch(`${m.subject}\n${m.text}`, BANK_LITERALS);
 });
 
-test("Early Bird and OCIP register without a code and without a quota; a code stays optional and validated", async () => {
+test("Early Bird and OCIP register without a code and without a quota; a code is ignored", async () => {
   for (const pkg of ["early", "ocip", "early-south", "ocip-south"]) {
     for (let i = 0; i < 4; i++) {
       const r = await call("POST", "/api/orders", vnReg(pkg), { "x-region": "vn" });
@@ -89,12 +89,15 @@ test("Early Bird and OCIP register without a code and without a quota; a code st
   }
   const q = await call("POST", "/api/quote", { registration: { package: "early", form: "v2" } }, { "x-region": "vn" });
   assert.equal(q.status, 200, q.text); assert.equal(q.json.amount, 2900000);
-  const bad = await call("POST", "/api/orders", vnReg("early", { voucher_code: "NOPE" }), { "x-region": "vn" });
-  assert.equal(bad.json.code, "voucher_unknown");
-  const wrong = await call("POST", "/api/orders", vnReg("ocip", { voucher_code: "IDGTIER1" }), { "x-region": "vn" });
-  assert.equal(wrong.json.code, "voucher_not_applicable");
-  const ok = await call("POST", "/api/orders", vnReg("early", { voucher_code: "EARLYBIRD" }), { "x-region": "vn" });
-  assert.equal(ok.status, 200); assert.equal(ok.json.order.voucherCode, "EARLYBIRD");
+  for (const [pkg, code] of [["early", "NOPE"], ["ocip", "IDGTIER1"], ["early", "EARLYBIRD"]]) {
+    const r = await call("POST", "/api/orders", vnReg(pkg, { voucher_code: code }), { "x-region": "vn" });
+    assert.equal(r.status, 200, r.text); assert.equal(r.json.order.voucherCode, null); assert.equal(r.json.order.amount, 2900000);
+    assert.equal(r.json.order.packageId, pkg);
+    assert.equal(r.json.order.chargeAmount, 2900000);
+    assert.ok(!r.json.order.earlyBird);
+  }
+  const used = (await app.db.query("SELECT COALESCE(SUM(used),0) AS n FROM vouchers")).rows[0].n;
+  assert.equal(Number(used), 0);
   const cfg = (await call("GET", "/api/registration/config", null, { "x-region": "vn" })).json;
   assert.ok(cfg.packages.every((p) => p.needsVoucher === false));
 });

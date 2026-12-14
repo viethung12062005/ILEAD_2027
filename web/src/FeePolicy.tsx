@@ -11,7 +11,8 @@ type Pkg = { id: string; base: string; name: string; region: string; price: numb
 type Round = { id: string; name: string; from: string; to: string; label: string; open: boolean; packages: string[] }
 type Deadline = { id: string; name: string; label: string; roundIds?: string[] }
 type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineUsdApprox?: number; feeUsd?: number; feePolicyUrl?: string }
-type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment }
+type EarlyBird = { slots: number; remaining: number; amount: number; baseAmount: number; currency: string; active: boolean }
+type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment; idgEarlyBird?: EarlyBird | null }
 
 const REGION_LABEL: Record<string, string> = { north: 'North Region', south: 'Other regions (Ho Chi Minh, Da Nang, Can Tho)', all: 'All regions', intl: 'International Delegate Fee' }
 const money = (n: number, cur: string) => `${new Intl.NumberFormat('vi-VN').format(n)} ${cur}`
@@ -137,6 +138,18 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
           </p>
         )}
         {!vn && !single && pay.dueDaysAfterEmail ? <p className="fee-due">Pay within {pay.dueDaysAfterEmail} days after you receive the confirmation e-mail.</p> : null}
+
+        {!vn && cfg.idgEarlyBird && (
+          <section className="fee-group" aria-labelledby="fee-eb-h" aria-disabled={!cfg.idgEarlyBird.active} style={cfg.idgEarlyBird.active ? undefined : { opacity: 0.45, filter: 'grayscale(1)' }}>
+            <h3 id="fee-eb-h">Early Bird</h3>
+            <div className="fee-tiles">
+              <div className="fee-tile">
+                <small>Early Bird</small>
+                <strong>{cfg.idgEarlyBird.slots} slots</strong>
+              </div>
+            </div>
+          </section>
+        )}
 
         {groups.map((g) => (
           <section key={g.base} className="fee-group">

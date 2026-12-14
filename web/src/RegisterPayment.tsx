@@ -127,7 +127,7 @@ function Terms({ idg, vn, intl }: { idg: boolean; vn?: VnPayment; intl?: IntlPay
 }
 
 /* Numbers of the server quote (POST /api/quote). Nothing here is computed on the client. */
-export type QuoteLines = { base: number; discount: number; code?: string; amount: number; people: number }
+export type QuoteLines = { base: number; discount: number; label?: string; amount: number; people: number }
 
 /* Info-only payment step. The amount is the server quote for the chosen type. Early Bird and OCIP are requests: the OC confirms who gets that price. */
 export function PaymentStep({ idg, quote, packageName, early, vn, intl }: {
@@ -147,7 +147,7 @@ export function PaymentStep({ idg, quote, packageName, early, vn, intl }: {
         {quote ? (
           <dl className="pay-rows">
             <div className={showTotal ? undefined : 'pay-single'}><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}</dd></div>
-            {quote.discount > 0 && <div><dt>Discount code {quote.code ?? ''}</dt><dd>-{vnd(quote.discount)}</dd></div>}
+            {quote.discount > 0 && <div><dt>{quote.label ?? 'Discount'}</dt><dd>-{vnd(quote.discount)}</dd></div>}
             {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? `Total, all ${quote.people} members` : 'Total'}</dt><dd>{vnd(quote.amount)}</dd></div>}
           </dl>
         ) : (

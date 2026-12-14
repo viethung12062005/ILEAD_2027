@@ -528,7 +528,7 @@ export function createService({
 
   /* group = true: a Group of 3 order (form v2). One order for three people: the amount is three times the per-person price
      (voucher rules apply per person, see README), and the group code is made by the server. */
-  async function priceRegistration(data, { group = false } = {}) {
+  async function priceRegistration(data, { group = false, early = false } = {}) {
     const pkg = packageById(data?.package);
     if (!pkg) throw bad("Choose a valid package.");
     assertPackageOpen(pkg);
@@ -544,33 +544,51 @@ export function createService({
     else { delete data.group_code; delete data.group_members; }
     if (!groupOrder) delete data.members;
 
-    let amount = priceMinorOf(pkg), voucher = null; // minor units
-    const code = normVoucher(data.voucher_code);
-    if (code) {
-      const r = await evaluateVoucher(code, pkg, undefined, data.entity);
-      if (!r.valid) throw new HttpError(409, r.message, r.reason);
-      amount = r.priceMinor; voucher = r;
-      data.voucher_code = r.code;
-    } else delete data.voucher_code;
+    /* Discount codes are no longer used for registration (owner decision): any code a client still sends is dropped, never read. */
+    delete data.voucher_code;
+    /* IDG Early Bird: `early` is decided by the caller (the order claims a slot in its own transaction, the quote only looks). */
+    const earlyBird = early && isIdgPkg(pkg) && SITE.idg.earlyBird ? SITE.idg.earlyBird : null;
+    const amount = earlyBird ? earlyBird.feeVnd : priceMinorOf(pkg); // minor units
     const perPerson = amount, qty = groupOrder ? GROUP_SIZE : 1;
     const line = { id: pkg.id, name: pkg.name, price: toMajor(perPerson, pkg), currency: pkgCurrency(pkg), qty };
-    if (voucher) { line.voucher = voucher.code; line.basePrice = toMajor(priceMinorOf(pkg), pkg); }
+    if (earlyBird) { line.earlyBird = true; line.basePrice = toMajor(priceMinorOf(pkg), pkg); }
     if (data.half) line.half = data.half;
-    return { amount: perPerson * qty, perPerson, lines: [line], pkg, voucher, groupOrder };
+    return { amount: perPerson * qty, perPerson, lines: [line], pkg, voucher: null, earlyBird: !!earlyBird, groupOrder };
   }
 
-  /* Vouchers never stack: an order carries at most one code. A second, different code (top-level voucherCode next to
-     registration.voucher_code, or several codes in one field) is refused, never summed. Shared by createOrder and quote. */
-  function mergeVoucherInput(body, cleanReg) {
-    const given = [body.voucherCode, cleanReg.voucher_code].filter((x) => x != null && String(x).trim() !== "").map((x) => String(x));
-    if (given.some((x) => /[,;+&/\s]/.test(x.trim())) || new Set(given.map(normVoucher)).size > 1) {
-      throw new HttpError(400, "Only one voucher can be used per order.", "voucher_single");
-    }
-    if (body.voucherCode && !cleanReg.voucher_code) cleanReg.voucher_code = String(body.voucherCode).slice(0, 40);
+  /* ---------- IDG Early Bird slots ----------
+     The first SITE.idg.earlyBird.slots IDG registrations get the Early Bird price. A slot is a number 1..slots held in orders.idg_early_slot
+     (partial UNIQUE index, migration 023) and set back to NULL when the order expires or is cancelled. Without the key in the private
+     pricing config the feature is off: no price, field or slot changes anywhere. */
+  const earlyBirdCfg = () => SITE.idg.earlyBird || null;
+  async function earlyBirdLeft(q) {
+    const eb = earlyBirdCfg();
+    if (!eb) return null;
+    const used = (await one(q, "SELECT COUNT(*)::int AS n FROM orders WHERE idg_early_slot IS NOT NULL")).n;
+    return Math.max(eb.slots - used, 0);
+  }
+  /* Takes the lowest free slot inside the order's transaction (null when none is left). The per-feature advisory lock serialises
+     claims, so two concurrent orders never choose the same number; the unique index is the backstop. Released with the transaction. */
+  async function claimEarlySlot(q) {
+    const eb = earlyBirdCfg();
+    if (!eb) return null;
+    await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:idg-early-bird"]);
+    const r = await one(q,
+      `SELECT s FROM generate_series(1, $1::int) s WHERE s NOT IN (SELECT idg_early_slot FROM orders WHERE idg_early_slot IS NOT NULL) ORDER BY s LIMIT 1`,
+      [eb.slots]);
+    return r ? Number(r.s) : null;
+  }
+  /* What the website may show for the IDG audience only. */
+  async function idgEarlyBirdInfo() {
+    const eb = earlyBirdCfg();
+    if (!eb) return null;
+    const remaining = await earlyBirdLeft(db);
+    return { slots: eb.slots, remaining, amount: eb.feeVnd, baseAmount: SITE.idg.feeVnd, currency: "VND", active: remaining > 0 };
   }
 
   /* Public price quote: the same pricing code as createOrder (priceRegistration), without creating anything or taking a slot.
-     Send the registration the way an order would carry it: { registration: { package, form: "v2", voucher_code, entity, half }, voucherCode }.
+     Send the registration the way an order would carry it: { registration: { package, form: "v2", entity, half } }. A voucher_code / voucherCode
+     sent by an old client is ignored (discount codes are gone). For IDG the Early Bird price is quoted while a slot is left; nothing is claimed.
      A Group of 3 is priced as a group only with form "v2" (exactly like the order). */
   async function quote(body, audience) {
     const reg = sanitizeRegistration(body?.registration);
@@ -579,14 +597,14 @@ export function createService({
     assertAudience(p0, audience);
     const group = reg.form === "v2" && p0.groupSize === GROUP_SIZE;
     delete reg.form;
-    mergeVoucherInput(body || {}, reg);
-    const r = await priceRegistration(reg, { group });
+    const left = isIdgPkg(p0) ? await earlyBirdLeft(db) : null;
+    const r = await priceRegistration(reg, { group, early: left != null && left > 0 });
     const pkg = r.pkg, base = priceMinorOf(pkg), people = r.groupOrder ? GROUP_SIZE : 1;
-    const v = r.voucher;
     return {
       package: pkg.id, name: pkg.name, currency: pkgCurrency(pkg), minorUnit: pkgMinor(pkg), people, group: r.groupOrder,
       basePerPerson: toMajor(base, pkg), perPerson: toMajor(r.perPerson, pkg), discountPerPerson: toMajor(base - r.perPerson, pkg),
-      amount: toMajor(r.amount, pkg), amountMinor: r.amount, voucher: v ? { code: v.code, label: v.voucher.label || v.code, type: v.type } : null,
+      amount: toMajor(r.amount, pkg), amountMinor: r.amount, voucher: null,
+      ...(isIdgPkg(pkg) && SITE.idg.earlyBird ? { earlyBird: r.earlyBird, earlyBirdRemaining: left } : {}),
       lines: r.lines
     };
   }
@@ -596,7 +614,7 @@ export function createService({
     await tx(async (q) => {
       const o = await one(q, "SELECT code, status, items_json, voucher_code FROM orders WHERE code=$1 FOR UPDATE", [code]);
       if (!o || o.status !== "PENDING") return;
-      await q.query("UPDATE orders SET status='EXPIRED', note='Payment gateway initialization failed.' WHERE code=$1", [code]);
+      await q.query("UPDATE orders SET status='EXPIRED', idg_early_slot=NULL, note='Payment gateway initialization failed.' WHERE code=$1", [code]);
       await releaseHolds(q, [o]);
     });
   }
@@ -623,7 +641,7 @@ export function createService({
     await tx(async (q) => {
       /* One statement flips and returns the stale orders: a concurrent expiry or payment cannot take the same row twice. */
       const stale = (await q.query(
-        `UPDATE orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)}
+        `UPDATE orders SET status='EXPIRED', idg_early_slot=NULL WHERE status='PENDING' AND expires_at < ${ts(1)}
            AND NOT (payment_method='bank' AND EXISTS (SELECT 1 FROM order_files f WHERE f.order_code = orders.code AND f.kind='payment_proof'))
          RETURNING code, items_json, voucher_code`, [t]
       )).rows;
@@ -675,6 +693,8 @@ export function createService({
     orderCurrency: pkgCurrency(orderPkg(o)),
     packageId: o.package_id || null,
     voucherCode: o.voucher_code || null,
+    /* IDG only: true when the order was priced at the Early Bird amount (stays true after a cancellation; the slot itself is given back). */
+    ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true) } : {}),
     half: o.half_choice || null,
     transferContent: (o.payment_method === "card" || o.provider === "payos" || (o.kind === "registration" && !admin)) ? null : (o.transfer_content || o.code),
     paymentMethod: o.payment_method || "vietqr",
@@ -769,12 +789,16 @@ export function createService({
       cleanReg.email = email;
       if (c.phone) cleanReg.phone = String(c.phone).trim().slice(0, 30);
     }
-    if (cleanReg) mergeVoucherInput(body, cleanReg);
-    const { amount, lines, pkg, voucher } = kind === "merch" ? priceMerch(body.items) : await priceRegistration(cleanReg, { group: groupOrder });
+    /* Discount codes were removed from registration: voucher_code / voucherCode from an old client is never read or stored. */
+    if (cleanReg) delete cleanReg.voucher_code;
+    let { amount, lines, pkg } = kind === "merch" ? priceMerch(body.items) : await priceRegistration(cleanReg, { group: groupOrder });
     if (groupOrder) cleanReg.group_code = newGroupCode();
-    const transfer = pkg
-      ? buildTransferContent({ pkg, voucherCode: voucher?.code, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation })
-      : null;
+    const transferFor = (earlyTag) => (pkg
+      ? buildTransferContent({ pkg, earlyTag, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation })
+      : null);
+    let transfer = transferFor(null);
+    /* IDG Early Bird: this order tries to take a slot inside its transaction (below); the price is final only after that. */
+    const tryEarly = kind === "registration" && isIdgPkg(pkg) && !!earlyBirdCfg();
 
     let provider, providerCurrency, providerAmount, initProviderRef = null;
     const hasPayos = Boolean(env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY);
@@ -853,7 +877,7 @@ export function createService({
         const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW')";
         await assertNotAnotherGroupsMember(q, live, email, normId(cleanReg.id_number));
       }
-      if (hasDeal || voucher) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:order-email:${email}`]);
+      if (hasDeal) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:order-email:${email}`]);
       if (transfer) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:transfer-content"]);
       if (pkg?.groupSize && cleanReg.group_code) {
         // The member cap must hold under concurrency: one lock per group code, then count on this transaction's connection.
@@ -871,14 +895,15 @@ export function createService({
           if (!r.rowCount) throw new HttpError(409, "This deal is sold out.", "sold_out");
         }
       }
-      if (voucher) {
-        if (voucher.slotsLeft !== null) {
-          const dup = await one(q, "SELECT 1 FROM orders WHERE email=$1 AND status='PENDING' AND voucher_code=$2", [email, voucher.code]);
-          if (dup) throw new HttpError(409, "You already have a pending order with this voucher. Complete it or wait for it to expire.", "voucher_pending");
+      let earlySlot = null;
+      if (tryEarly) {
+        earlySlot = await claimEarlySlot(q);
+        if (earlySlot) {
+          /* Got a slot: reprice this order at the Early Bird amount (same rules, same transaction as the insert). */
+          const eb = await priceRegistration(cleanReg, { group: groupOrder, early: true });
+          amount = eb.amount; lines = eb.lines; providerAmount = amount;
+          transfer = transferFor(earlyBirdCfg().transferLabel);
         }
-        // Atomic: the slot is taken only while used < quota, so concurrent orders can never oversell it.
-        const r = await q.query("UPDATE vouchers SET used = used + 1 WHERE code=$1 AND (quota IS NULL OR used < quota) RETURNING code", [voucher.code]);
-        if (!r.rowCount) throw new HttpError(409, "All slots of this voucher have been used.", "voucher_exhausted");
       }
       let code; do { code = newCode(); } while (await one(q, "SELECT 1 FROM orders WHERE code=$1", [code]));
       let tc = transfer;
@@ -895,12 +920,12 @@ export function createService({
       }
       const reg = kind === "registration";
       await q.query(
-        `INSERT INTO orders (code,kind,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING',${ts(8)},${ts(9)},$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+        `INSERT INTO orders (code,kind,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys,idg_early_slot)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING',${ts(8)},${ts(9)},$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
         [code, kind, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, storedMethod, provider,
           initProviderRef, providerCurrency, providerAmount, sha(pollToken),
-          reg ? pkg.id : null, reg ? (voucher?.code ?? null) : null, reg ? (cleanReg.half ?? null) : null,
-          reg && tc ? tc.content : null, reg && tc ? JSON.stringify(tc.keys) : null]
+          reg ? pkg.id : null, null, reg ? (cleanReg.half ?? null) : null,
+          reg && tc ? tc.content : null, reg && tc ? JSON.stringify(tc.keys) : null, earlySlot]
       );
       if (reg) {
         await q.query(`INSERT INTO registrations (order_code,email,data_json,created_at) VALUES ($1,$2,$3,${ts(4)})`, [code, email, JSON.stringify(cleanReg), t]);
@@ -1022,6 +1047,10 @@ export function createService({
         },
         packages,
         /* Information-only payment step: no bank, QR or account is ever sent. IDG pays after the OC review, using the confirmation e-mail. */
+        /* IDG Early Bird (null when the feature is off): slots = how many in total, remaining = how many are left now, amount = Early Bird fee,
+           baseAmount = normal fee, all VND. Discount codes no longer exist for registration: discountCodes is always false. */
+        idgEarlyBird: await idgEarlyBirdInfo(),
+        discountCodes: false,
         payment: { dueDaysAfterEmail: Number(SITE.idg.bankHoldDays) || 7, lateFineVnd: SITE.idg.lateFineVnd, lateFineUsdApprox: SITE.idg.lateFineUsdApprox || 0, feeVnd: SITE.idg.feeVnd, feeUsd: SITE.idg.feeUsd || 0, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || "" },
         uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] }},
         ...roundsStatus("intl")
@@ -1032,6 +1061,7 @@ export function createService({
       const openNow = SITE.registrationOpen ? SITE.openRoundIds(ruleNow()) : [];
       return {
         region: "vn",
+        discountCodes: false, // discount codes no longer exist for registration
         bookletUrls: { vn: settings.bookletUrlVn },
         form: {
           functions: rf.functions || [], roles: rf.roles || [], expectedRoles: expectedRoleList(), expectedTerm: rf.expectedTerm || "",
@@ -1181,7 +1211,7 @@ export function createService({
     await tx(async (q) => {
       const o = await one(q, "SELECT code, status, items_json, voucher_code FROM orders WHERE code=$1 FOR UPDATE", [o0.code]);
       if (o.status !== "PENDING") throw new HttpError(409, "Only an unpaid order can be cancelled.", "not_cancellable");
-      await q.query("UPDATE orders SET status='EXPIRED', note='Cancelled by the customer.' WHERE code=$1", [o.code]);
+      await q.query("UPDATE orders SET status='EXPIRED', idg_early_slot=NULL, note='Cancelled by the customer.' WHERE code=$1", [o.code]);
       await releaseHolds(q, [o]);
     });
     return pollOrderStatus(code, pollToken);
@@ -1529,6 +1559,7 @@ export function createService({
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
         reviewedAt: isoOrNull(o.reviewed_at), reviewedBy: o.reviewed_by || null,
         cancelledAt: o.cancelled_at || null,
+        ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true) } : {}),
         adjustments: counts.get(o.code) || { total: 0, active: 0, cancellations: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
         ...opsFields(o)
       };
