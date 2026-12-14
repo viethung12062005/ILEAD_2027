@@ -1044,39 +1044,17 @@ test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate,
   } finally { adminApp.server.close(); }
 });
 
-test("manual mode: host-submitted needs a paid registration and is set once", async () => {
-  await startAdminApp({ PAYMENT_MODE: "manual" });
-  try {
-    const o = await manualOrder("man4@example.org");
-    const code = o.order.code, path = `/api/admin/orders/${code}/host-submitted`;
-    assert.equal((await aApi("POST", path, {}, { Authorization: "Bearer wrong" })).status, 401);
-    const early = await aApi("POST", path, {}, adminH);
-    assert.equal(early.status, 409); assert.equal(early.json.code, "not_paid");
-    assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, { override: true }, adminH)).status, 200);
-    const ok = await aApi("POST", path, {}, adminH);
-    assert.equal(ok.status, 200); assert.equal(ok.json.order.stage, "submitted_to_host"); assert.ok(ok.json.order.hostSubmittedAt);
-    const again = await aApi("POST", path, {}, adminH);
-    assert.equal(again.status, 409); assert.equal(again.json.code, "already_host_submitted");
-    const listed = (await aApi("GET", "/api/admin/orders?stage=submitted_to_host", null, adminH)).json.orders.find((x) => x.code === code);
-    assert.ok(listed.hostSubmittedAt);
-    assert.ok(!(await aApi("GET", "/api/admin/orders?stage=paid", null, adminH)).json.orders.some((x) => x.code === code));
-    assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/host-submitted", {}, adminH)).status, 404);
-  } finally { adminApp.server.close(); }
-});
-
 test("manual mode: admin routes are 404 without ADMIN_TOKEN and 401 with a wrong one", async () => {
   await startAdminApp({ PAYMENT_MODE: "manual", ADMIN_TOKEN: "" });
   try {
     assert.equal((await aApi("GET", "/api/admin/orders?stage=paid", null, adminH)).status, 404);
     assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/confirm", {}, adminH)).status, 404);
-    assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/host-submitted", {}, adminH)).status, 404);
   } finally { adminApp.server.close(); }
   await startAdminApp({ PAYMENT_MODE: "manual" });
   try {
     const bad = { Authorization: "Bearer wrong" };
     assert.equal((await aApi("GET", "/api/admin/orders?stage=paid", null, bad)).status, 401);
     assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/confirm", {}, bad)).status, 401);
-    assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/host-submitted", {}, bad)).status, 401);
   } finally { adminApp.server.close(); }
 });
 

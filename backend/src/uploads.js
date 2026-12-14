@@ -52,7 +52,7 @@ export function createUploads({ db, storage, svc, now }) {
   async function attach(code, pollToken, kind, buf, declaredType, fileNameHeader) {
     const store = need();
     if (!Object.hasOwn(KINDS, kind)) throw new HttpError(400, "Unknown file kind.", "bad_request");
-    const order = await svc.orderByPollToken(code, pollToken);
+    const order = await svc.orderByUploadToken(code, pollToken);
     /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
     const idg = packageById(order.package_id)?.delegateType === "idg";
     if (IDG_ONLY_KINDS.includes(kind) ? !idg : idg && /^(id_(back|front_|back_)|portrait_)/.test(kind)) throw new HttpError(400, "This file kind is not used for your delegate type.", "kind_not_allowed");
@@ -133,5 +133,25 @@ export function createUploads({ db, storage, svc, now }) {
     }));
   }
 
-  return { attach, listForAdmin };
+  /* What the order still needs, one block per person: `have` is true once at least one file of that kind exists. The order's poll token or an upload ticket opens it. */
+  async function checklist(code, token) {
+    const order = await svc.orderByUploadToken(code, token);
+    const idg = packageById(order.package_id)?.delegateType === "idg";
+    const d = JSON.parse((await db.query("SELECT data_json FROM registrations WHERE order_code=$1", [order.code])).rows[0]?.data_json || "{}");
+    const clean = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    let names = [d.full_name, ...(Array.isArray(d.members) ? d.members.map((m) => m?.full_name) : [])].map(clean).filter(Boolean);
+    if (names.length === 1 && Array.isArray(d.group_members) && d.group_members.length) names = d.group_members.map(clean).filter(Boolean);
+    names = (names.length ? names : [clean(order.name)]).slice(0, 3);
+    const have = new Set((await db.query("SELECT DISTINCT kind FROM order_files WHERE order_code=$1", [order.code])).rows.map((r) => r.kind));
+    const item = (kind, label, optional = false) => ({ kind, label, optional, have: have.has(kind) });
+    const people = idg
+      ? [{ no: 1, name: names[0], items: [item("id_front", "Identity card"), item("passport", "Passport"), item("portrait", "Portrait photo"), item("newbie_letter", "Newbie letter (only if you are a Newbie)", true)] }]
+      : names.map((name, i) => {
+        const s = i ? `_${i + 1}` : "";
+        return { no: i + 1, name, items: [item(`id_front${s}`, "ID card, front"), item(`id_back${s}`, "ID card, back"), item(`portrait${s}`, "Portrait photo")] };
+      });
+    return { ok: true, code: order.code, idg, people, complete: people.every((p) => p.items.every((it) => it.optional || it.have)) };
+  }
+
+  return { attach, listForAdmin, checklist };
 }

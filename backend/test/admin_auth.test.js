@@ -95,7 +95,8 @@ test("create account: owner only, validation, e-mail normalised, duplicate is 40
   const dup = await call("POST", "/api/admin/users", { email: u.email.toUpperCase(), name: "Dup", role: "oc", password: PW }, legacyH);
   assert.equal(dup.status, 409); assert.equal(dup.json.code, "email_taken");
   for (const bad of [
-    { email: "not-an-email", name: "A", role: "oc", password: PW },
+    { email: "not valid", name: "A", role: "oc", password: PW },
+    { email: "ab", name: "A", role: "oc", password: PW }, // too short
     { email: "x1@example.org", name: "", role: "oc", password: PW },
     { email: "x2@example.org", name: "A", role: "root", password: PW },
     { email: "x3@example.org", name: "A", role: "oc" },
@@ -104,6 +105,7 @@ test("create account: owner only, validation, e-mail normalised, duplicate is 40
     { email: "x6@example.org", name: "A", role: "oc", password: PW, admin: true },
     { email: "x7@example.org", name: "A", role: "oc", password: "x".repeat(201) }
   ]) assert.equal((await call("POST", "/api/admin/users", bad, legacyH)).status, 400, JSON.stringify(bad).slice(0, 60));
+  assert.equal((await call("POST", "/api/admin/users", { email: "Hung.Admin", name: "A", role: "oc", password: PW }, legacyH)).status, 201); // a user name, lower-cased
   assert.equal((await call("POST", "/api/admin/users", { email: "x8@example.org", name: "A", role: "oc", password: "123456789012" }, legacyH)).status, 201); // exactly 12
   assert.equal((await call("POST", "/api/admin/users", { email: "x9@example.org", name: "A", role: "oc", password: PW })).status, 401);
   const list = await call("GET", "/api/admin/users", null, legacyH);

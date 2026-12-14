@@ -12,6 +12,9 @@ export const MIN_PASSWORD = 12;
 const MAX_PASSWORD = 200; // scrypt cost grows with input length only through the HMAC prefix, but keep the body bounded anyway
 const ROLES = ["owner", "oc"];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/* An account is named by a short user name (letters, digits, dot, underscore, hyphen) or, as before, by an e-mail address. */
+const USER_RE = /^[a-z0-9][a-z0-9._-]{2,39}$/;
+export const validAdminLogin = (v) => USER_RE.test(v) || (EMAIL_RE.test(v) && v.length <= 254);
 const TOKEN_PREFIX = "ils1";
 const b64u = (buf) => Buffer.from(buf).toString("base64url");
 
@@ -52,7 +55,7 @@ const bad = (m) => new HttpError(400, m, "bad_request");
 export function createAdminAuth({ db, secret, now, sessionHours = 12 }) {
   const ttlMs = Math.max(1, Number(sessionHours) || 12) * 3600 * 1000;
   const sign = (body) => crypto.createHmac("sha256", secret).update(body).digest();
-  /* A hash of a throwaway password: an unknown e-mail still pays for one scrypt, so response time does not reveal accounts. */
+  /* A hash of a throwaway password: an unknown user still pays for one scrypt, so response time does not reveal accounts. */
   let dummyHash = null;
   const dummy = async () => (dummyHash ||= await hashPassword(crypto.randomBytes(12).toString("hex")));
 
@@ -83,11 +86,11 @@ export function createAdminAuth({ db, secret, now, sessionHours = 12 }) {
   async function login(emailRaw, password) {
     const email = normAdminEmail(emailRaw);
     if (typeof password !== "string" || !email || email.length > 254 || password.length > MAX_PASSWORD) {
-      throw new HttpError(401, "Wrong e-mail or password.", "invalid_credentials");
+      throw new HttpError(401, "Wrong user or password.", "invalid_credentials");
     }
     const row = (await db.query(`SELECT ${COLS} FROM admin_users WHERE lower(email)=$1`, [email])).rows[0];
     const ok = await verifyPassword(password, row ? row.password_hash : await dummy());
-    if (!row || !ok || !row.active) throw new HttpError(401, "Wrong e-mail or password.", "invalid_credentials");
+    if (!row || !ok || !row.active) throw new HttpError(401, "Wrong user or password.", "invalid_credentials");
     await db.query(`UPDATE admin_users SET last_login_at=${ts(1)} WHERE id=$2`, [now(), row.id]);
     return { ...issue(row.id), user: pub(row) };
   }
@@ -113,7 +116,7 @@ export function createAdminAuth({ db, secret, now, sessionHours = 12 }) {
   async function create(body, by) {
     checkKeys(body, ["email", "name", "role", "password"]);
     const email = normAdminEmail(body.email);
-    if (!EMAIL_RE.test(email) || email.length > 254) throw bad("\"email\" must be a valid e-mail address.");
+    if (!validAdminLogin(email)) throw bad("\"email\" must be a user name (3 to 40 letters, digits, dots, underscores or hyphens) or an e-mail address.");
     const name = vName(body.name), role = vRole(body.role), password = vPassword(body.password);
     const hash = await hashPassword(password);
     try {
@@ -123,7 +126,7 @@ export function createAdminAuth({ db, secret, now, sessionHours = 12 }) {
       );
       return pub(r.rows[0]);
     } catch (e) {
-      if (e?.code === "23505") throw new HttpError(409, "An account with this e-mail already exists.", "email_taken");
+      if (e?.code === "23505") throw new HttpError(409, "An account with this user name already exists.", "email_taken");
       throw e;
     }
   }

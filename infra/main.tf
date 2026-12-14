@@ -110,6 +110,30 @@ resource "google_secret_manager_secret_iam_member" "runtime" {
   member    = "serviceAccount:${google_service_account.runtime.email}"
 }
 
+# The shared OC Google account (Gmail sending, later Drive). These three secrets are created by hand in Secret Manager so their
+# values never pass through Terraform state; Terraform only reads their names, lets the runtime account read them, and maps them to env.
+locals {
+  google_secrets = {
+    GOOGLE_CLIENT_ID     = "ilead-google-client-id"
+    GOOGLE_CLIENT_SECRET = "ilead-google-client-secret"
+    GOOGLE_REFRESH_TOKEN = "ilead-google-refresh-token"
+  }
+}
+
+data "google_secret_manager_secret" "google" {
+  for_each  = local.google_secrets
+  project   = google_project.this.project_id
+  secret_id = each.value
+}
+
+resource "google_secret_manager_secret_iam_member" "google" {
+  for_each  = local.google_secrets
+  project   = google_project.this.project_id
+  secret_id = data.google_secret_manager_secret.google[each.key].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.runtime.email}"
+}
+
 # ---------- Deployer used by the GitHub "Deploy" button ----------
 resource "google_service_account" "deployer" {
   project      = google_project.this.project_id
@@ -204,6 +228,19 @@ resource "google_cloud_run_v2_service" "backend" {
           }
         }
       }
+
+      dynamic "env" {
+        for_each = local.google_secrets
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = data.google_secret_manager_secret.google[env.key].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
     }
   }
 
@@ -212,7 +249,7 @@ resource "google_cloud_run_v2_service" "backend" {
     ignore_changes = [template[0].containers[0].image, client, client_version]
   }
 
-  depends_on = [google_secret_manager_secret_version.s, google_secret_manager_secret_iam_member.runtime]
+  depends_on = [google_secret_manager_secret_version.s, google_secret_manager_secret_iam_member.runtime, google_secret_manager_secret_iam_member.google]
 }
 
 # The API is public (delegates call it from the browser); the app has its own admin token and rate limits.

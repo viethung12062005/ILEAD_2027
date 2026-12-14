@@ -628,10 +628,9 @@ export function createService({
   }
 
   /* Computed stage (orders.status keeps its vocabulary): in_review (PENDING, the OC has not approved the form yet), awaiting_payment
-     (approved, no proof), proof_submitted, paid (confirmed), submitted_to_host, expired, review. */
+     (approved, no proof), proof_submitted, paid (confirmed), expired, review. */
   const stageOf = (o) => {
     if (o.status === "PENDING" && o.payment_method === "bank") return o.has_proof ? "proof_submitted" : (o.reviewed_at != null ? "awaiting_payment" : "in_review");
-    if (o.status === "PAID" && o.host_submitted_at) return "submitted_to_host";
     return String(o.status).toLowerCase();
   };
   const orderPkg = (o) => (o.package_id ? packageById(o.package_id) : null);
@@ -687,7 +686,6 @@ export function createService({
     ...(ops ? opsFields(o) : {}),
     proofSubmitted: Boolean(o.has_proof),
     note: o.note,
-    hostSubmittedAt: o.host_submitted_at || null,
     createdAt: o.created_at,
     paidAt: o.paid_at,
     expiresAt: o.expires_at,
@@ -1083,7 +1081,7 @@ export function createService({
     if (stage !== "all" && !Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
     const where = stage === "all" ? "TRUE" : ADMIN_STAGES[stage];
     const rows = stageRows((await db.query(`${SELECT_ORDER} WHERE kind='registration' AND ${where} ORDER BY created_at ASC`)).rows, stage);
-    const cols = ["order_code", "stage", "created_at", "paid_at", "host_submitted_at", "package", "voucher", "amount_vnd", "name", "email", "phone", "entity", "nation",
+    const cols = ["order_code", "stage", "created_at", "paid_at", "package", "voucher", "amount_vnd", "name", "email", "phone", "entity", "nation",
       "function", "role", "expected_role", "gender", "tshirt_size", "half", "food_preference", "room_arrangement", "facebook", "consent_at"];
     const tailCols = ["group_code", "member_no"];
     const payCols = ["paidMethod", "dueAt", "overdue", "latePaid"]; // appended after every older column, in the plain and the full export
@@ -1099,7 +1097,7 @@ export function createService({
     for (const o of rows) {
       const d = (await registrationData(o.code)) || {};
       const grp = Array.isArray(d.members) && d.members.length > 0;
-      const cells = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), iso(o.host_submitted_at), o.package_id, o.voucher_code, o.amount, o.name, o.email, o.phone || d.phone,
+      const cells = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), o.package_id, o.voucher_code, o.amount, o.name, o.email, o.phone || d.phone,
         d.entity, d.nation, d.function || d.role, d.function ? d.role : "", d.expected_role, genderOf(d), d.tshirt_size, o.half_choice, d.food_preference, d.room_arrangement,
         d.social_link, d.consent_at, ...idgCells(d), d.group_code, grp ? 1 : ""];
       if (full) cells.push(d.date_of_birth, d.id_number, d.emergency_contact, d.medical, ...idgFullCells(d));
@@ -1108,7 +1106,7 @@ export function createService({
       out.push(cells.map((x) => (x instanceof Date ? x.toISOString() : x)));
       /* A group is one order and one amount: the other members follow as extra rows, with no amount of their own. */
       if (grp) d.members.forEach((m, i) => {
-        const mc = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), iso(o.host_submitted_at), o.package_id, "", "", m.full_name, m.email, m.phone,
+        const mc = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), o.package_id, "", "", m.full_name, m.email, m.phone,
           m.entity, m.nation, m.function || m.role, m.function ? m.role : "", m.expected_role, genderOf(m), m.tshirt_size, "", m.food_preference, m.room_arrangement,
           m.social_link, d.consent_at, ...idgCells({}), d.group_code, i + 2];
         if (full) mc.push(m.date_of_birth, m.id_number, m.emergency_contact, m.medical, ...idgFullCells({}));
@@ -1129,6 +1127,36 @@ export function createService({
     if (!o || o.email !== normEmail(email)) throw new HttpError(404, "Order not found.", "not_found");
     // Unauthenticated lookup intentionally omits checkIn QR payload (delivered via /api/me & confirmation e-mail).
     return publicOrder(o, { includeCheckIn: false });
+  }
+
+  /* "Add documents": code + the registration e-mail give a one-hour upload ticket (only its hash is stored, apart from the poll token). */
+  const DOCS_TICKET_MS = 60 * 60 * 1000;
+  async function documentsTicket(code, email) {
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]);
+    const want = Buffer.from(String(o?.email || ""));
+    const got = Buffer.from(normEmail(email));
+    // same answer for a missing order, a merch order and a wrong e-mail
+    if (!o || o.kind !== "registration" || want.length !== got.length || !crypto.timingSafeEqual(want, got)) throw new HttpError(404, "Order not found.", "not_found");
+    const ticket = crypto.randomBytes(32).toString("hex");
+    const expires = Date.now() + DOCS_TICKET_MS;
+    await db.query("UPDATE orders SET docs_token_hash=$1, docs_token_expires_at=to_timestamp($2::double precision / 1000) WHERE code=$3", [sha(ticket), expires, c]);
+    return { code: c, ticket, expiresAt: new Date(expires).toISOString() };
+  }
+  /* The order's poll token or an unexpired upload ticket opens the order for uploads and the checklist. */
+  async function orderByUploadToken(code, token) {
+    const tok = String(token || "");
+    const c = String(code || "").toUpperCase();
+    if (/^[0-9a-f]{64}$/i.test(tok)) {
+      const t = await one(db, "SELECT docs_token_hash AS h FROM orders WHERE code=$1 AND docs_token_expires_at > to_timestamp($2::double precision / 1000)", [c, Date.now()]);
+      if (t?.h) {
+        const want = Buffer.from(t.h, "hex");
+        const got = Buffer.from(sha(tok), "hex");
+        if (want.length === got.length && crypto.timingSafeEqual(want, got)) return one(db, `${SELECT_ORDER} WHERE code=$1`, [c]);
+      }
+    }
+    return orderByPollToken(code, token);
   }
 
   async function orderByPollToken(code, pollToken) {
@@ -1471,8 +1499,7 @@ export function createService({
     in_review: `status='PENDING' AND NOT ${PROOF} AND reviewed_at IS NULL`,
     awaiting_payment: `status='PENDING' AND NOT ${PROOF} AND reviewed_at IS NOT NULL`,
     proof_submitted: `status='PENDING' AND ${PROOF}`,
-    paid: "status='PAID' AND host_submitted_at IS NULL",
-    submitted_to_host: "status='PAID' AND host_submitted_at IS NOT NULL",
+    paid: "status='PAID'",
     expired: "status='EXPIRED'",
     /* PENDING, approved and past its due moment. The due moment depends on the round (VN) or the approval time (IDG), so SQL only
        pre-selects approved unpaid orders and STAGE_FILTER finishes the job. */
@@ -1497,7 +1524,7 @@ export function createService({
         packageId: o.package_id || null, voucherCode: o.voucher_code || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
         reviewedAt: isoOrNull(o.reviewed_at), reviewedBy: o.reviewed_by || null,
-        hostSubmittedAt: o.host_submitted_at || null, cancelledAt: o.cancelled_at || null,
+        cancelledAt: o.cancelled_at || null,
         adjustments: counts.get(o.code) || { total: 0, active: 0, cancellations: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
         ...opsFields(o)
       };
@@ -1580,18 +1607,6 @@ export function createService({
       await q.query("UPDATE orders SET reviewed_at=NULL, reviewed_by=NULL WHERE code=$1", [o.code]);
     });
     return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
-  }
-
-  /* After confirming, the OC registers the delegate on the AIESEC host platform and marks it here. Set once. */
-  async function markHostSubmitted(code) {
-    await tx(async (q) => {
-      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
-      if (!o) throw new HttpError(404, "Order not found.", "not_found");
-      if (o.status !== "PAID" || o.kind !== "registration") throw new HttpError(409, "Only a paid registration can be submitted to the host.", "not_paid");
-      if (o.host_submitted_at) throw new HttpError(409, "This order is already marked as submitted to the host.", "already_host_submitted");
-      await q.query(`UPDATE orders SET host_submitted_at=${ts(1)} WHERE code=$2`, [now(), o.code]);
-    });
-    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code).toUpperCase()]), { admin: true, ops: true });
   }
 
   /* ---------- cancellation request (the delegate asks, the OC decides) ----------
@@ -1696,5 +1711,5 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, markHostSubmitted, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }
