@@ -91,30 +91,18 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     return { lateFine, cancellation };
   }
 
-  /* What a cancellation may give back. A voucher slot returns only while the voucher still has effect (active, today <= validUntil,
-     same rule clock as voucher validation); a promo deal slot only while the promotion window is open. Nothing is released twice:
+  /* What a cancellation may give back: a promo deal slot, only while the promotion window is open. Nothing is released twice:
      an expired order already gave its slots back, and orders.slots_released_at marks an earlier release. */
   async function slotPlan(q, o) {
     if (o.status === "EXPIRED" || o.slots_released_at) return { release: null, note: "already released" };
     let deals = []; try { deals = JSON.parse(o.items_json).filter((l) => l.deal); } catch { deals = []; }
-    if (!o.voucher_code && !deals.length) return { release: null, note: "no voucher" };
-    const part = { items_json: "[]", voucher_code: null }, done = [], skipped = [];
-    if (o.voucher_code) {
-      const v = await one(q, "SELECT active, valid_until::text AS valid_until FROM vouchers WHERE code=$1", [o.voucher_code]);
-      if (v && v.active && !(v.valid_until && ruleNow() > SITE.dayEnd(v.valid_until))) { part.voucher_code = o.voucher_code; done.push("voucher slot"); }
-      else skipped.push(v && !v.active ? "voucher inactive" : "voucher expired");
-    }
-    if (deals.length) {
-      if (now() < Date.parse(SITE.promo.endsAt)) { part.items_json = JSON.stringify(deals); done.push("promo slot"); }
-      else skipped.push("promo ended");
-    }
-    const release = done.length ? part : null;
-    const note = (done.length ? "released: " + done.join(" and ") : "") + (done.length && skipped.length ? "; " : "") + skipped.join(", ");
-    return { release, note };
+    if (!deals.length) return { release: null, note: "no promo slot" };
+    if (now() < Date.parse(SITE.promo.endsAt)) return { release: { items_json: JSON.stringify(deals) }, note: "released: promo slot" };
+    return { release: null, note: "promo ended" };
   }
 
   async function orderOr404(q, code, lock = false) {
-    const o = await one(q, `SELECT code, kind, status, amount, package_id, ${ms("created_at")} AS created_at, items_json, voucher_code, ${ms("cancelled_at")} AS cancelled_at, ${ms("slots_released_at")} AS slots_released_at
+    const o = await one(q, `SELECT code, kind, status, amount, package_id, ${ms("created_at")} AS created_at, items_json, ${ms("cancelled_at")} AS cancelled_at, ${ms("slots_released_at")} AS slots_released_at
       FROM orders WHERE code=$1${lock ? " FOR UPDATE" : ""}`, [code]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     return o;

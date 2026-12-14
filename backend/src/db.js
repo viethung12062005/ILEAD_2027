@@ -66,31 +66,10 @@ export async function runMigrations(pool, dir = MIGRATIONS_DIR) {
   }
 }
 
-/* The config is the source of truth for deal totals (inserted once) and voucher codes and quotas (synced); the sold / used counts live in the database and are kept. */
+/* The config is the source of truth for deal totals (inserted once); the sold counts live in the database and are kept. */
 export async function seed(db) {
   for (const d of SITE.promo.deals) {
     await db.query("INSERT INTO deal_slots (deal_id, total) VALUES ($1, $2) ON CONFLICT (deal_id) DO NOTHING", [d.id, d.slots]);
-  }
-  /* SITE.vouchers is only a seed. A code that does not exist yet is inserted. A row that exists is never overwritten (admin edits win,
-     `used` is kept); the one exception is a legacy row from before migration 004 (type IS NULL), which only gets its descriptive
-     columns filled in: its quota and used count stay. */
-  for (const v of SITE.vouchers || []) {
-    const code = String(v.code).trim().toUpperCase();
-    const quota = v.quota == null ? null : Number(v.quota);
-    const json = (x) => (x == null ? null : JSON.stringify(x));
-    await db.query(
-      `INSERT INTO vouchers (code, quota, label, type, percent, price_json, applies_to, delegate_types, regions, entities,
-                             valid_from, valid_until, active, updated_at, updated_by, amount_off)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $12::date, true, now(), 'seed', $13)
-       ON CONFLICT (code) DO UPDATE SET label = EXCLUDED.label, type = EXCLUDED.type, percent = EXCLUDED.percent, amount_off = EXCLUDED.amount_off,
-         price_json = EXCLUDED.price_json, applies_to = EXCLUDED.applies_to, delegate_types = EXCLUDED.delegate_types,
-         regions = EXCLUDED.regions, entities = EXCLUDED.entities, valid_from = EXCLUDED.valid_from,
-         valid_until = EXCLUDED.valid_until, active = true, updated_at = now(), updated_by = 'seed'
-       WHERE vouchers.type IS NULL`,
-      [code, quota, v.label || code, v.type, v.type === "percent" ? Number(v.percent) : null, json(v.price),
-        JSON.stringify(v.appliesTo || []), JSON.stringify(v.delegateTypes || ["vn", "idg"]), json(v.regions),
-        json(Array.isArray(v.entities) && v.entities.length ? v.entities : null), v.validFrom || null, v.validUntil || null, v.type === "amount" ? Number(v.amountOff) : null]
-    );
   }
 }
 
@@ -134,7 +113,7 @@ export function createDb({ connectionString = process.env.DATABASE_URL, schema =
   return db;
 }
 
-/* Connects, applies pending migrations and seeds deal slots and vouchers. */
+/* Connects, applies pending migrations and seeds deal slots. */
 export async function openDb(opts = {}) {
   const db = createDb(opts);
   try { return await db.init(); } catch (e) { await db.close().catch(() => {}); throw e; }

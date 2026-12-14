@@ -1,150 +1,210 @@
-import { test, before, after } from "node:test";
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
-import { openDbForTest, closeTestDbs } from "./helpers.js";
+import { closeTestDbs, EARLY_BIRD_FIXTURE, openDbForTest } from "./helpers.js";
 
-/* Vouchers that discount: percent, amount (new) and price. For each one, on a Vietnam package and on IDG, the validated price,
-   the validate endpoint still reports the discounted figure (kept for the admin and old clients), but registration no longer reads any code. */
-SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
-const ADMIN = "admin-token-for-tests";
-const AUTH = { Authorization: `Bearer ${ADMIN}` };
-let app, base, n = 0;
+const IDG_FEE = SITE.idg.feeVnd;
+const EB = EARLY_BIRD_FIXTURE;
+const CODES = { voucherCode: "IDGTIER1", discountCode: "DISC25" };
+const REG_CODES = { voucher_code: "GRPPCT", discount_code: "QPCT" };
+let app, base, nextPerson = 0;
 
 before(async () => {
   app = createApp({
-    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", PAYMENT_MODE: "manual", BANK_ACCOUNT_NO: "0000000000", BANK_ACCOUNT_NAME: "TEST ACCOUNT",
-      ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000", ADMIN_RATE_LIMIT: "1000" },
-    db: await openDbForTest(), mailer: createMailer(), now: () => NOW, roundsNow: () => NOW
+    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", ORDER_RATE_LIMIT: "200" },
+    db: await openDbForTest(),
+    mailer: createMailer(),
+    now: () => NOW,
+    roundsNow: () => NOW
   });
-  await new Promise((r) => app.server.listen(0, r));
+  await new Promise((resolve) => app.server.listen(0, resolve));
   base = `http://127.0.0.1:${app.server.address().port}`;
 });
-after(async () => { app.server.close(); await closeTestDbs(); });
 
-const call = async (method, path, body, headers = {}) => {
-  const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
-  return { status: r.status, json: await r.json() };
-};
-const admin = (method, path, body) => call(method, path, body, AUTH);
-const mk = (over) => ({ label: "T", appliesTo: ["full"], delegateTypes: ["vn"], quota: 5, validFrom: "2026-12-12", validUntil: "2026-12-31", ...over });
-const place = (pkg, code, { name, ...extra } = {}) => call("POST", "/api/orders", {
-  kind: "registration", ...(pkg === "idg" ? { paymentMethod: "bank" } : {}),
-  customer: { name: name || "Test Person", email: `amt${++n}@example.org` },
-  registration: { package: pkg, voucher_code: code, ...(pkg === "idg" ? { nation: "Laos" } : { entity: "Test LC", role: "Member" }), ...extra }
+after(async () => {
+  app?.server.close();
+  await closeTestDbs();
 });
-const pkgPrice = (id) => SITE.packages.find((p) => p.id === id).price;
 
-const CASES = [
-  { pkg: "full", dt: "vn", code: "T-PCT-VN", rec: { type: "percent", percent: 10 }, final: Math.round(pkgPrice("full") * 0.9) },
-  { pkg: "full", dt: "vn", code: "T-AMT-VN", rec: { type: "amount", amountOff: 300000 }, final: pkgPrice("full") - 300000 },
-  { pkg: "full", dt: "vn", code: "T-PRC-VN", rec: { type: "price", price: { all: 2000000 } }, final: 2000000 },
-  { pkg: "idg", dt: "idg", code: "T-PCT-IDG", rec: { type: "percent", percent: 20 }, final: Math.round(pkgPrice("idg") * 0.8) },
-  { pkg: "idg", dt: "idg", code: "T-AMT-IDG", rec: { type: "amount", amountOff: 300000 }, final: pkgPrice("idg") - 300000 },
-  { pkg: "idg", dt: "idg", code: "T-PRC-IDG", rec: { type: "price", price: { all: 5000000 } }, final: 5000000 }
-];
+async function post(path, body) {
+  const response = await fetch(base + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const json = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(json));
+  assert.equal(json.error, undefined);
+  return json;
+}
 
-for (const c of CASES) {
-  test(`${c.rec.type} voucher on ${c.pkg}: validate still prices it, but the order ignores the code (full price, standard transfer content)`, async () => {
-    const created = await admin("POST", "/api/admin/vouchers", mk({ code: c.code, delegateTypes: [c.dt], appliesTo: [c.pkg], ...c.rec }));
-    assert.equal(created.status, 201, JSON.stringify(created.json));
-    if (c.rec.type === "amount") assert.equal(created.json.voucher.amountOff, c.rec.amountOff);
+function person(entity = "Hanoi") {
+  const n = ++nextPerson;
+  return {
+    full_name: `Price Tester ${n}`, email: `price${n}@example.org`, phone: "0900000000",
+    date_of_birth: "2003-05-17", gender: "Female", id_number: `0020${String(n).padStart(8, "0")}`,
+    social_link: "https://facebook.com/someone", entity, function: "iGV", role: "Team Member",
+    expected_role: "Team Leader", tshirt_size: "M", why_attend: "To learn.", contribution: "Plan.",
+    agenda_expectation: "Good.", tribe_expectation: "People.", food_preference: "None", medical: "N/A",
+    room_arrangement: "No preference", emergency_contact: "A Parent - 0900000000 - Mother", night_expectation: "Fun."
+  };
+}
 
-    const v = (await call("POST", "/api/vouchers/validate", { code: c.code.toLowerCase(), package: c.pkg, entity: "Test LC" })).json;
-    assert.equal(v.valid, true);
-    assert.equal(v.type, c.rec.type); assert.equal(v.currency, "VND");
-    assert.equal(v.basePrice, pkgPrice(c.pkg)); assert.equal(v.price, c.final); assert.equal(v.priceMinor, c.final);
-    assert.equal(v.discount, pkgPrice(c.pkg) - c.final); assert.equal(v.basePrice - v.discount, v.price);
-    if (c.rec.type === "amount") assert.equal(v.amountOff, c.rec.amountOff);
-    assert.ok(Number.isInteger(v.price) && v.price > 0);
+function expectedLine(pkg, price, qty, half, early) {
+  return {
+    id: pkg.id, name: pkg.name, price, currency: "VND", qty,
+    ...(half ? { half } : {}),
+    ...(early ? { earlyBird: true, basePrice: IDG_FEE } : {})
+  };
+}
 
-    const who = `Tester ${c.code}`; // unique name: two pending orders with the same policy content get the order code appended
-    const o = await place(c.pkg, c.code, { name: who });
-    assert.equal(o.status, 200, JSON.stringify(o.json));
-    const { order } = o.json;
-    assert.equal(o.json.payment, undefined); // no payment payload at registration: the OC e-mails the QR after review
-    const full = pkgPrice(c.pkg);
-    assert.equal(order.amount, full); assert.equal(order.chargeAmount, full); assert.equal(order.voucherCode, null);
-    assert.equal(order.transferContent, null);
-    const row = (await app.db.query("SELECT amount, provider_amount, transfer_content FROM orders WHERE code=$1", [order.code])).rows[0];
-    assert.equal(Number(row.amount), full); assert.equal(Number(row.provider_amount), full);
+async function quote(registration, pkg, { price = pkg.price, qty = 1, early = false } = {}) {
+  const clean = await post("/api/quote", { registration });
+  const coded = await post("/api/quote", { ...CODES, registration: { ...registration, ...REG_CODES } });
+  assert.deepEqual(coded, clean);
+  assert.equal(coded.package, pkg.id);
+  assert.equal(coded.name, pkg.name);
+  assert.equal(coded.currency, "VND");
+  assert.equal(coded.people, qty);
+  assert.equal(coded.group, qty > 1);
+  assert.equal(coded.basePerPerson, pkg.price);
+  assert.equal(coded.perPerson, price);
+  assert.equal(coded.discountPerPerson, pkg.price - price);
+  assert.equal(coded.amount, price * qty);
+  assert.equal(coded.amountMinor, coded.amount);
+  assert.equal(coded.voucher, undefined);
+  assert.equal(coded.discountCode, undefined);
+  assert.deepEqual(coded.lines, [expectedLine(pkg, price, qty, registration.half, early)]);
+  return coded;
+}
 
-    // stored transfer content (used by the admin and the e-mailed QR): policy format with the package label
-    const expect = c.pkg === "idg" ? `ILEAD 2027 Standard IDG ${who} Laos` : `ILEAD 2027 Full Delegate North ${who} Test LC Member`;
-    assert.equal(row.transfer_content, expect);
+async function place(customer, registration, priced, memo) {
+  const result = await post("/api/orders", {
+    ...CODES, kind: "registration", client_total: 1, customer, registration: { ...registration, ...REG_CODES }
+  });
+  const { order } = result;
+  assert.equal(result.payment, undefined);
+  assert.equal(order.packageId, priced.package);
+  assert.equal(order.orderCurrency, priced.currency);
+  assert.equal(order.amount, priced.amount);
+  assert.equal(order.amountMinor, priced.amountMinor);
+  assert.equal(order.chargeAmount, priced.amountMinor);
+  assert.deepEqual(order.items, priced.lines);
+  assert.equal(order.items.reduce((sum, item) => sum + item.price * item.qty, 0), order.amount);
+  assert.equal(order.half, registration.half ?? null);
+  assert.equal(order.transferContent, null);
+  assert.equal(order.voucherCode, undefined);
+  assert.equal(order.discountCode, undefined);
+
+  const { rows: [stored] } = await app.db.query(
+    `SELECT o.amount, o.provider_amount, o.provider_currency, o.package_id, o.items_json,
+            o.transfer_content, o.half_choice, o.voucher_code, o.idg_early_slot, r.data_json
+     FROM orders o JOIN registrations r ON r.order_code = o.code WHERE o.code = $1`,
+    [order.code]
+  );
+  assert.equal(Number(stored.amount), priced.amountMinor);
+  assert.equal(Number(stored.provider_amount), priced.amountMinor);
+  assert.equal(stored.provider_currency, "vnd");
+  assert.equal(stored.package_id, priced.package);
+  assert.deepEqual(JSON.parse(stored.items_json), priced.lines);
+  assert.equal(stored.half_choice, order.half);
+  assert.equal(stored.transfer_content, memo);
+  assert.equal(stored.voucher_code, null);
+  const data = JSON.parse(stored.data_json);
+  assert.equal(data.package, priced.package);
+  assert.equal(data.half, registration.half);
+  assert.equal(data.voucher_code, undefined);
+  assert.equal(data.discount_code, undefined);
+  assert.equal(data.voucherCode, undefined);
+  assert.equal(data.discountCode, undefined);
+  return { order, stored, data };
+}
+
+const labels = { full: "Full Delegate", half: "Half Delegate", early: "Early Bird", ocip: "OCIP" };
+for (const pkg of SITE.packages.filter((p) => p.delegateType !== "idg" && !p.groupSize)) {
+  for (const half of pkg.halfChoice ? SITE.halves.map((choice) => choice.id) : [undefined]) {
+    test(`${pkg.id}${half ? ` (${half})` : ""} uses the Vietnam package price`, async () => {
+      const south = pkg.region === "south";
+      const entity = south ? "Danang" : "Hanoi";
+      const { full_name: name, email } = person(entity);
+      const registration = { package: pkg.id, entity, role: "Member", half };
+      const label = pkg.halfChoice || pkg.base === "full"
+        ? `${labels[pkg.base]} ${south ? "South" : "North"}`
+        : labels[pkg.base];
+      const priced = await quote(registration, pkg);
+      const memo = label ? `ILEAD 2027 ${label} ${name} ${entity} Member` : null;
+      const { order, stored } = await place({ name, email }, registration, priced, memo);
+      assert.equal(order.earlyBird, undefined);
+      assert.equal(stored.idg_early_slot, null);
+    });
+  }
+}
+
+for (const pkg of SITE.packages.filter((p) => p.groupSize)) {
+  test(`${pkg.id} quotes and charges the undiscounted price for all three members`, async () => {
+    const entity = pkg.region === "south" ? "Danang" : "Hanoi";
+    const { full_name: name, email, phone, ...lead } = person(entity);
+    const members = [person(entity), person(entity)];
+    const registration = {
+      ...lead, package: pkg.id, form: "v2", consent: true, ack_english: true, members
+    };
+    const priced = await quote(registration, pkg, { qty: 3 });
+    const memo = `ILEAD 2027 Group 3 ${name} ${entity} ${lead.function}`;
+    const { order, data } = await place({ name, email, phone }, registration, priced, memo);
+    assert.equal(priced.discountPerPerson, 0);
+    assert.equal(order.items[0].qty, 3);
+    assert.equal(order.items[0].basePrice, undefined);
+    assert.equal(order.amount, pkg.price * 3);
+    assert.match(data.group_code, /^GRP[A-Z0-9]{6}$/);
+    assert.deepEqual(data.members.map((member) => member.email), members.map((member) => member.email));
   });
 }
 
-test("IDG with a stale IDGTIER1 code: full price and the standard transfer content", async () => {
-  const o = await place("idg", "IDGTIER1");
-  assert.equal(o.status, 200);
-  assert.equal(o.json.order.amount, pkgPrice("idg")); assert.equal(o.json.payment, undefined);
-  const row = (await app.db.query("SELECT transfer_content FROM orders WHERE code=$1", [o.json.order.code])).rows[0];
-  assert.equal(row.transfer_content, "ILEAD 2027 Standard IDG Test Person Laos");
+test("a half delegate quote still requires a half choice when a code is sent", async () => {
+  const response = await fetch(base + "/api/quote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...CODES, registration: { package: "half", ...REG_CODES } })
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).code, "half_required");
 });
 
-test("amount voucher: strict validation, patch, bulk, list and options", async () => {
-  const bad = async (rec, field) => {
-    const r = await admin("POST", "/api/admin/vouchers", mk({ code: "T-BAD", type: "amount", ...rec }));
-    assert.equal(r.status, 400, JSON.stringify(rec)); assert.match(r.json.error, new RegExp(field));
-  };
-  await bad({}, "amountOff"); await bad({ amountOff: 0 }, "amountOff"); await bad({ amountOff: -5 }, "amountOff");
-  await bad({ amountOff: 1.5 }, "amountOff"); await bad({ amountOff: "100000" }, "amountOff");
-  await bad({ amountOff: pkgPrice("full") }, "amountOff"); await bad({ amountOff: 99999999 }, "amountOff");
-  await bad({ amountOff: 100000, percent: 10 }, "percent");
-  const pct = await admin("POST", "/api/admin/vouchers", mk({ code: "T-BAD", type: "percent", percent: 10, amountOff: 5 }));
-  assert.equal(pct.status, 400); assert.match(pct.json.error, /amountOff/);
-  assert.equal((await admin("POST", "/api/admin/vouchers", mk({ code: "T-BAD", type: "percent", percent: 100 }))).status, 201); // 100 percent passes admin rules ...
-  const zero = await call("POST", "/api/vouchers/validate", { code: "T-BAD", package: "full" });
-  assert.equal(zero.json.valid, false); assert.equal(zero.json.reason, "voucher_misconfigured"); // ... but can never produce a zero price
-  assert.equal((await place("full", "T-BAD")).status, 200); // registration never reads the code
-
-  const lowest = Math.min(...SITE.packages.filter((p) => p.base === "full").map((p) => p.price));
-  assert.equal((await admin("POST", "/api/admin/vouchers", mk({ code: "T-EDGE", type: "amount", amountOff: lowest - 1 }))).status, 201);
-  const edge = (await call("POST", "/api/vouchers/validate", { code: "T-EDGE", package: "full", region: "south" })).json;
-  assert.equal(edge.price, 1); // never zero or negative
-
-  const p = await admin("PATCH", "/api/admin/vouchers/T-AMT-VN", { amountOff: 100000 });
-  assert.equal(p.status, 200); assert.equal(p.json.voucher.amountOff, 100000); assert.equal(p.json.voucher.type, "amount");
-  assert.equal((await call("POST", "/api/vouchers/validate", { code: "T-AMT-VN", package: "full" })).json.price, pkgPrice("full") - 100000);
-  const toPct = await admin("PATCH", "/api/admin/vouchers/T-AMT-VN", { type: "percent", percent: 5 });
-  assert.equal(toPct.status, 200); assert.equal(toPct.json.voucher.amountOff, null);
-  assert.equal((await admin("PATCH", "/api/admin/vouchers/T-AMT-VN", { amountOff: 5 })).status, 400); // amountOff on a percent voucher
-
-  const bulk = await admin("POST", "/api/admin/vouchers/bulk", { vouchers: [mk({ code: "T-B1", type: "amount", amountOff: 100000 }), mk({ code: "T-B2", type: "amount", amountOff: 200000 })] });
-  assert.equal(bulk.status, 201); assert.equal(bulk.json.created, 2);
-  assert.equal((await admin("POST", "/api/admin/vouchers/bulk", { vouchers: [mk({ code: "T-B3", type: "amount", amountOff: 100000 }), mk({ code: "T-B4", type: "amount" })] })).status, 400);
-  const list = (await admin("GET", "/api/admin/vouchers")).json.vouchers;
-  assert.equal(list.find((x) => x.code === "T-B2").amountOff, 200000);
-  assert.equal(list.find((x) => x.code === "T-B3"), undefined);
-  assert.deepEqual((await admin("GET", "/api/admin/voucher-options")).json.types, ["unlock", "percent", "price", "amount"]);
+test("IDG uses the regular fee when Early Bird is disabled", async () => {
+  const pkg = SITE.packages.find((p) => p.id === "idg");
+  const { full_name: name, email } = person();
+  const registration = { package: pkg.id, nation: "Laos" };
+  const priced = await quote(registration, pkg, { price: IDG_FEE });
+  const { order, stored } = await place({ name, email }, registration, priced, `ILEAD 2027 Standard IDG ${name} Laos`);
+  assert.equal(priced.earlyBird, undefined);
+  assert.equal(priced.earlyBirdRemaining, undefined);
+  assert.equal(order.earlyBird, false);
+  assert.equal(order.items[0].basePrice, undefined);
+  assert.equal(stored.idg_early_slot, null);
 });
 
-test("amount voucher refusals are still reported by validate; registration ignores all of them", async () => {
-  const LC = SITE.entities[0];
-  const val = (b) => call("POST", "/api/vouchers/validate", { package: "full", ...b });
-  assert.equal((await admin("POST", "/api/admin/vouchers", mk({ code: "T-Q1", type: "amount", amountOff: 100000, quota: 1 }))).status, 201);
-  assert.equal((await val({ code: "T-Q1" })).json.valid, true);
-  assert.equal((await place("full", "T-Q1")).status, 200);
-  const again = await place("full", "T-Q1");
-  assert.equal(again.status, 200); assert.equal(again.json.order.amount, pkgPrice("full")); // not exhausted: nothing was claimed
-  assert.equal((await val({ code: "T-Q1" })).json.valid, true);
-
-  assert.equal((await admin("POST", "/api/admin/vouchers", mk({ code: "T-ENT", type: "amount", amountOff: 100000, entities: [LC] }))).status, 201);
-  assert.equal((await val({ code: "T-ENT", entity: SITE.entities[1] })).json.reason, "voucher_wrong_entity");
-  const ok = await place("full", "T-ENT", { entity: LC });
-  assert.equal(ok.status, 200); assert.equal(ok.json.order.amount, pkgPrice("full"));
-
-  assert.equal((await admin("POST", "/api/admin/vouchers", mk({ code: "T-OFF", type: "amount", amountOff: 100000, active: false }))).status, 201);
-  assert.equal((await val({ code: "T-OFF" })).json.reason, "voucher_unknown");
-  assert.equal((await admin("POST", "/api/admin/vouchers", mk({ code: "T-OLD", type: "amount", amountOff: 100000, validFrom: "2026-12-01", validUntil: "2026-12-05" }))).status, 201);
-  assert.equal((await val({ code: "T-OLD" })).json.reason, "voucher_expired");
-  assert.equal((await val({ code: "T-AMT-VN", package: "half" })).json.reason, "voucher_not_applicable");
-  assert.equal((await place("half", "T-AMT-VN", { half: "half1" })).status, 200);
-
-  // two different codes are no longer a conflict: neither is read
-  const two = await call("POST", "/api/orders", { kind: "registration", voucherCode: "T-PRC-VN", customer: { name: "Test Person", email: "two@example.org" }, registration: { package: "full", voucher_code: "T-ENT", entity: LC, role: "Member" } });
-  assert.equal(two.status, 200, JSON.stringify(two.json));
+test("IDG uses the configured Early Bird fee and memo only while slots remain", async () => {
+  SITE.idg.earlyBird = EB;
+  try {
+    const pkg = SITE.packages.find((p) => p.id === "idg");
+    for (let claimed = 0; claimed <= EB.slots; claimed++) {
+      const { full_name: name, email } = person();
+      const registration = { package: pkg.id, nation: "Laos" };
+      const early = claimed < EB.slots;
+      const priced = await quote(registration, pkg, { price: early ? EB.feeVnd : IDG_FEE, early });
+      const label = early ? EB.transferLabel : "Standard IDG";
+      const { order, stored } = await place({ name, email }, registration, priced, `ILEAD 2027 ${label} ${name} Laos`);
+      assert.equal(priced.earlyBird, early);
+      assert.equal(priced.earlyBirdRemaining, EB.slots - claimed);
+      assert.equal(order.earlyBird, early);
+      assert.equal(order.items[0].earlyBird, early || undefined);
+      assert.equal(order.items[0].basePrice, early ? IDG_FEE : undefined);
+      assert.equal(stored.idg_early_slot, early ? claimed + 1 : null);
+    }
+  } finally {
+    SITE.idg.earlyBird = null;
+  }
 });

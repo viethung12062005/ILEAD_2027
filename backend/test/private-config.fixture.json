@@ -121,40 +121,6 @@
       ]
     ],
     "earlyBird": { "slots": 3, "feeVnd": 5250000, "transferLabel": "DISC25" },
-    "vouchers": [
-      {
-        "code": "IDGTIER1",
-        "label": "IDG tier 1 discount",
-        "type": "percent",
-        "percent": 20,
-        "appliesTo": [
-          "idg"
-        ],
-        "delegateTypes": [
-          "idg"
-        ],
-        "regions": null,
-        "quota": 4,
-        "validFrom": "2026-12-12",
-        "validUntil": "2026-12-31"
-      },
-      {
-        "code": "IDGTIER2",
-        "label": "IDG tier 2 discount",
-        "type": "percent",
-        "percent": 10,
-        "appliesTo": [
-          "idg"
-        ],
-        "delegateTypes": [
-          "idg"
-        ],
-        "regions": null,
-        "quota": 7,
-        "validFrom": "2026-12-12",
-        "validUntil": "2026-12-31"
-      }
-    ],
     "transferLabels": {
       "IDGTIER1": "IDGTIER1",
       "IDGTIER2": "IDGTIER2"

@@ -13,8 +13,6 @@ export const PERMISSIONS = {
   "orders.manage": ["dele"],                  // approve, unapprove, edit, upload files, decide cancellation requests
   "payments.manage": ["fl"],                  // confirm payment, resend payment mail, adjustments (fines, refunds), finance summary
   "adjustments.view": ["dele", "fl"],
-  "vouchers.view": ["promo", "dele", "fl"],
-  "vouchers.manage": ["promo"],
   "analytics.view": ["promo"],                // visit analytics and UTM links
   "analytics.manage": ["promo"],
   "mail.manage": ["dele"],                    // payment mail template
@@ -37,6 +35,7 @@ const RULES = [
   ["GET", /^\/api\/admin\/orders\/export\.csv$/, "orders.view"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/registration$`), "orders.view"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/files$`), "orders.view"],
+  ["GET", /^\/api\/admin\/order-options$/, "orders.manage"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/edit$`), "orders.manage"],
   ["PATCH", new RegExp(`^/api/admin/orders/${P}$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/files/[a-z0-9_]+$`), "orders.manage"],
@@ -50,11 +49,6 @@ const RULES = [
   ["POST", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "payments.manage"],
   ["PATCH", /^\/api\/admin\/adjustments\/[A-Za-z0-9_]+$/, "payments.manage"],
   ["POST", /^\/api\/admin\/adjustments\/[A-Za-z0-9_]+\/(void|notified)$/, "payments.manage"],
-
-  ["GET", /^\/api\/admin\/vouchers$/, "vouchers.view"],
-  ["GET", /^\/api\/admin\/voucher-options$/, "vouchers.view"],
-  ["POST", /^\/api\/admin\/vouchers(\/bulk)?$/, "vouchers.manage"],
-  ["PATCH", /^\/api\/admin\/vouchers\/[A-Za-z0-9_-]{1,40}$/, "vouchers.manage"],
 
   ["GET", /^\/api\/admin\/analytics$/, "analytics.view"],
   ["GET", /^\/api\/admin\/utm-links$/, "analytics.view"],

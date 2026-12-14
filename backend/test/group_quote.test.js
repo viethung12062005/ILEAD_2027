@@ -44,20 +44,19 @@ const person = (over = {}) => {
   };
 };
 /* One group order: the first person is the one who registers, the others go in registration.members. */
-const groupBody = (over = {}, { lead = person(), members = [person(), person()], voucher } = {}) => {
+const groupBody = (over = {}, { lead = person(), members = [person(), person()]} = {}) => {
   const { full_name, email, phone, ...leadRest } = lead;
   return {
     kind: "registration", paymentMethod: "vietqr", customer: { name: full_name, email, phone },
-    registration: { form: "v2", package: "group3", consent: true, ack_english: true, ...leadRest, members, ...(voucher ? { voucher_code: voucher } : {}), ...over }
+    registration: { form: "v2", package: "group3", consent: true, ack_english: true, ...leadRest, members, ...over }
   };
 };
-const mkVoucher = (over) => call("POST", "/api/admin/vouchers", { label: "Group test", appliesTo: ["group3"], delegateTypes: ["vn"], quota: 5, validFrom: "2026-12-12", validUntil: "2026-12-31", ...over }, AUTH);
-/* An individual v2 registration; `reg` overrides the answers, `voucher` goes in registration.voucher_code. */
-const individual = (reg, voucher) => {
+/* An individual v2 registration; `reg` overrides the answers, */
+const individual = (reg) => {
   const p = person();
   const { full_name, email, phone, ...rest } = p;
   return call("POST", "/api/orders", { kind: "registration", customer: { name: full_name, email, phone },
-    registration: { form: "v2", consent: true, ack_english: true, ...rest, ...reg, ...(voucher ? { voucher_code: voucher } : {}) } });
+    registration: { form: "v2", consent: true, ack_english: true, ...rest, ...reg } });
 };
 
 test("a valid group is one order with one amount, a server group code and the same amount on the QR", async () => {
@@ -140,25 +139,20 @@ test("duplicates across orders: a registered member, another group and a duplica
   assert.equal((await call("POST", "/api/orders", groupBody({}, { lead, members }))).status, 200);
 });
 
+test("a voucher_code sent with a group order is ignored: full price per person, no discount", async () => {
+  const r = await call("POST", "/api/orders", groupBody({ voucher_code: "GRPPCT" }));
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.order.amount, PER * 3);
+  assert.equal(r.json.order.voucherCode, undefined);
+  assert.equal(r.json.order.items[0].price, PER);
+  assert.equal(r.json.order.items[0].basePrice, undefined);
+  assert.equal((await call("POST", "/api/orders", groupBody({ voucher_code: "IDGTIER1" }))).status, 200);
+});
+
 test("duplicate check is atomic across groups that share a member", async () => {
   const shared = person();
   const res = await Promise.all([1, 2, 3].map(() => call("POST", "/api/orders", groupBody({}, { members: [shared, person()] }))));
   assert.equal(res.filter((x) => x.status === 200).length, 1, JSON.stringify(res.map((x) => x.status)));
-});
-
-test("a code sent with a group order is ignored: full price per person, nothing used from the voucher", async () => {
-  const pct = await mkVoucher({ code: "GRPPCT", type: "percent", percent: 10 });
-  assert.equal(pct.status, 201, JSON.stringify(pct.json)); // the admin API still works
-  const r = await call("POST", "/api/orders", groupBody({}, { voucher: "grppct" }));
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal(r.json.order.amount, PER * 3);
-  assert.equal(r.json.order.voucherCode, null);
-  assert.equal(r.json.order.items[0].price, PER);
-  assert.equal(r.json.order.items[0].basePrice, undefined);
-  const list = (await call("GET", "/api/admin/vouchers", null, AUTH)).json.vouchers;
-  assert.equal(list.find((v) => v.code === "GRPPCT").used, 0);
-  // a code that used to be refused for this package is now just not read
-  assert.equal((await call("POST", "/api/orders", groupBody({}, { voucher: "IDGTIER1" }))).status, 200);
 });
 
 test("member ID photos: kinds id_front_2 / id_back_3 are accepted for a group order, named after the member", async () => {
@@ -198,32 +192,29 @@ test("quote equals the order amount, and a code sent with it changes nothing", a
   assert.equal(q0.status, 200, JSON.stringify(q0.json));
   assert.equal(q0.json.amount, 3100000);
   assert.equal(q0.json.people, 1);
-  assert.equal(q0.json.voucher, null);
-  assert.equal((await individual({ package: "full", entity: "Hanoi" })).json.order.amount, q0.json.amount);
-  await mkVoucher({ code: "QPCT", type: "percent", percent: 15, appliesTo: ["full"] });
+  assert.equal(q0.json.voucher, undefined);
   for (const via of ["top", "inside"]) {
     const q = via === "top" ? await quote({ package: "full", entity: "Hanoi", form: "v2" }, { voucherCode: "qpct" }) : await quote({ package: "full", entity: "Hanoi", form: "v2", voucher_code: "QPCT" });
     assert.equal(q.status, 200, JSON.stringify(q.json));
-    assert.equal(q.json.voucher, null);
+    assert.equal(q.json.voucher, undefined);
     assert.equal(q.json.amount, 3100000);
     assert.equal(q.json.discountPerPerson, 0);
     assert.equal(q.json.basePerPerson, q.json.perPerson);
   }
-  const o = await individual({ package: "full", entity: "Hanoi" }, "QPCT");
-  assert.equal(o.status, 200, JSON.stringify(o.json));
-  assert.equal(o.json.order.amount, 3100000);
-  const used = (await call("GET", "/api/admin/vouchers", null, AUTH)).json.vouchers.filter((v) => v.code.startsWith("Q")).map((v) => v.used);
-  assert.deepEqual(used, [0]);
+  const withCode = await individual({ package: "full", entity: "Hanoi", voucher_code: "QPCT" });
+  assert.equal(withCode.status, 200, JSON.stringify(withCode.json));
+  assert.equal(withCode.json.order.amount, 3100000);
+  assert.equal((await individual({ package: "full", entity: "Hanoi" })).json.order.amount, q0.json.amount);
 });
 
-test("quote: south price, half delegate, unknown package, unknown code ignored", async () => {
+test("quote: south price, half delegate, unknown package", async () => {
   assert.equal((await quote({ package: "full-south", form: "v2" })).json.amount, 3050000);
   assert.equal((await quote({ package: "half", half: "half1", form: "v2" })).json.amount, 1700000);
   assert.equal((await quote({ package: "half", form: "v2" })).json.code, "half_required");
   assert.equal((await quote({ package: "nope" })).status, 400);
   SITE.openPackages = SITE.openPackages.filter((id) => id !== "early");
   try { assert.equal((await quote({ package: "early" })).json.code, "round_closed"); } finally { SITE.openPackages.push("early"); } // closed by the open list
-  assert.equal((await quote({ package: "full", voucher_code: "NOPE" })).json.amount, 3100000);
+  assert.equal((await quote({ package: "full", voucher_code: "NOPE" })).json.amount, 3100000); // an unknown code is not read
   assert.equal((await quote({ package: "full" })).json.amount, 3100000);
   assert.equal((await call("POST", "/api/quote", { registration: "x" })).status, 400);
 });
@@ -243,22 +234,21 @@ test("quote: IDG equals the order amount", async () => {
   const q = await quote({ package: "idg", form: "v2" });
   assert.equal(q.status, 200, JSON.stringify(q.json));
   assert.equal(q.json.currency, "VND");
-  const idg = (voucher, over = {}) => {
+  const idg = (_unused, over = {}) => {
     const { full_name, email, phone, ...rest } = person({ entity: undefined, tshirt_size: "M", id_number: undefined });
     return call("POST", "/api/orders", { kind: "registration", paymentMethod: "bank", customer: { name: full_name, email, phone },
       registration: { ...rest, form: "v2", consent: true, ack_english: true, package: "idg", first_name: "Ida", surname: `Test${n}`, social_platform: "Facebook",
         aiesec_country: "Laos", citizenship: "Lao", lc_oe_ig: "Vientiane", commission: "iGT", role: "Junior", join_fully: "yes", transport_support: "N/A",
         needs_visa: "No", needs_invitation_letter: "No", visa_apply_place: "N/A", organizing_expectation: "Good.", accompany_preference: "Anyone",
         room_arrangement: "I don't have any preference", arrive_date: "2027-01-26", arrive_time: "10:00", leave_date: "2027-01-31", leave_time: "18:00",
-        ...over, ...(voucher ? { voucher_code: voucher } : {}) } });
+        ...over } });
   };
   const o = await idg();
   assert.equal(o.status, 200, JSON.stringify(o.json));
   assert.equal(o.json.order.amount, q.json.amount);
   const qd = await quote({ package: "idg", form: "v2" }, { voucherCode: "IDGTIER2" });
-  assert.equal(qd.status, 200, JSON.stringify(qd.json));
   assert.equal(qd.json.amount, q.json.amount); // a code is ignored
-  const od = await idg("IDGTIER2");
+  const od = await idg(undefined, { voucher_code: "IDGTIER2" });
   assert.equal(od.status, 200, JSON.stringify(od.json));
   assert.equal(od.json.order.amount, qd.json.amount);
   // IDG: the AIESEC country is required; there is no ID or passport number any more
@@ -268,21 +258,19 @@ test("quote: IDG equals the order amount", async () => {
 test("quote and order for a group agree field by field, whatever code the client sends", async () => {
   const qg = await quote({ package: "group3", form: "v2" }, { voucherCode: "GRPPCT" });
   assert.equal(qg.status, 200, JSON.stringify(qg.json));
-  assert.equal(qg.json.voucher, null);
+  assert.equal(qg.json.voucher, undefined);
   assert.equal(qg.json.group, true);
   assert.equal(qg.json.people, 3);
   assert.equal(qg.json.perPerson, PER);
   assert.equal(qg.json.discountPerPerson, 0);
   assert.equal(qg.json.amount, PER * 3);
-  const og = await call("POST", "/api/orders", groupBody({}, { voucher: "GRPPCT" }));
+  const og = await call("POST", "/api/orders", groupBody({ voucher_code: "GRPPCT" }));
   assert.equal(og.status, 200, JSON.stringify(og.json));
   assert.equal(og.json.order.amount, qg.json.amount);
   assert.equal(og.json.order.items.length, 1);
   const stored = JSON.parse((await db.query("SELECT data_json FROM registrations WHERE order_code=$1", [og.json.order.code])).rows[0].data_json);
   assert.equal(stored.voucher_code, undefined);
   assert.equal(stored.members.length, 2);
-  const used = (await db.query("SELECT used FROM vouchers WHERE code='GRPPCT'")).rows[0].used;
-  assert.equal(used, 0);
 });
 
 /* ---------- required-ness audit ---------- */

@@ -83,7 +83,6 @@ type Order = {
   transferContent: string
   amount: number
   packageId: string
-  voucherCode: string | null
   name: string
   email: string
   createdAt: string | number
@@ -136,7 +135,7 @@ const STAGES = [
 const STAGE_LABEL: Record<string, string> = Object.fromEntries(STAGES)
 /* Which stage tab carries which number from GET /api/admin/counts */
 const COUNT_KEY: Record<string, string> = { in_review: 'inReview', awaiting_payment: 'awaitingPayment', proof_submitted: 'proofSubmitted', overdue: 'overdue', cancel_requested: 'cancelRequested' }
-type Opts = { packages: { id: string; name: string; delegateType: string; needsVoucher: boolean }[]; entities: string[]; types: string[] }
+type Opts = { packages: { id: string; name: string; delegateType: string }[]; entities: string[]; types: string[] }
 type Preset = 'early' | 'ocip' | 'discountVn' | 'discountIdg' | 'discountAmount' | 'price' | 'custom'
 const PRESETS: [Preset, string][] = [
   ['early', 'Early Bird'],
@@ -207,7 +206,7 @@ type Role = 'owner' | 'promo' | 'dele' | 'fl'
 const ROLE_LABEL: Record<Role, string> = { owner: 'Admin', promo: 'OC Promo', dele: 'OC Dele', fl: 'OC F&L' }
 const ROLE_NOTE: Record<Role, string> = {
   owner: 'Everything, including settings and accounts',
-  promo: 'Dashboard, analytics and vouchers',
+  promo: 'Dashboard and analytics',
   dele: 'Registrations, approvals, documents and the payment mail',
   fl: 'Registrations and finance: confirm payments, fines and refunds'
 }
@@ -481,7 +480,6 @@ function OrderFacts({ o }: { o: Order }) {
       <dt>Package</dt>
       <dd>
         {o.packageId}
-        {o.voucherCode ? `, voucher ${o.voucherCode}` : ''}
       </dd>
       <dt>Amount</dt>
       <dd>{vnd(o.amount)}</dd>
@@ -552,7 +550,6 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [pkg, setPkg] = useState('')
   const [half, setHalf] = useState('')
-  const [voucher, setVoucher] = useState('')
   const [eb, setEb] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -586,7 +583,6 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
       setDraft(next)
       setPkg(o.packageId)
       setHalf(d.half ? String(d.half) : '')
-      setVoucher(o.voucherCode ?? '')
       setEb(Boolean(c.earlyBird?.active))
       setReason('')
       setEditing(true)
@@ -607,7 +603,6 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
     if (!choices.packageLocked) {
       if (pkg !== o.packageId) body.package = pkg
       if (chosen?.halfChoice && (pkg !== o.packageId || half !== String(data.half ?? ''))) body.half = half
-      if (voucher.trim() !== (o.voucherCode ?? '')) body.voucherCode = voucher.trim() || null
     }
     if (!Object.keys(body).length) {
       setErr('Nothing changed yet.')
@@ -691,12 +686,9 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
                   </select>
                 </Field>
               )}
-              <Field id={`adm-e-voucher-${code}`} label="Voucher code" help="Leave empty to remove the voucher.">
-                <input id={`adm-e-voucher-${code}`} type="text" autoCapitalize="characters" spellCheck={false} value={voucher} onChange={(e) => setVoucher(e.target.value)} />
-              </Field>
               {pkg !== o.packageId && chosen && (
                 <p className="adm-summary">
-                  Now {vnd(o.amount)}, new price {money(chosen.price, chosen.currency)} before any voucher. If the registration is paid or has a proof, the difference is added to Adjustments as a refund or an extra payment, handled by hand.
+                  Now {vnd(o.amount)}, new price {money(chosen.price, chosen.currency)}. If the registration is paid or has a proof, the difference is added to Adjustments as a refund or an extra payment, handled by hand.
                 </p>
               )}
             </fieldset>
@@ -836,7 +828,7 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
       const r = await api<{ to: string }>('POST', `${base}/payment-mail`, {})
       onChanged(`${order.code}: payment mail sent to ${r.to}.`)
     } catch (x) {
-      onChanged(`${order.code}: ${x instanceof ApiError && x.code === 'pay2s_off' ? 'Pay2S is not switched on, so no payment mail was sent.' : errText(x)}`)
+      onChanged(`${order.code}: ${x instanceof ApiError && x.code === 'bank_unconfigured' ? 'The bank account is not set up, so no payment mail was sent.' : errText(x)}`)
     } finally {
       setBusy(false)
     }
@@ -1001,7 +993,7 @@ function Orders() {
   /* Every package of the catalogue, so the filter does not depend on which orders happen to be loaded. */
   const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
   useEffect(() => {
-    api<Opts>('GET', '/api/admin/voucher-options')
+    api<Opts>('GET', '/api/admin/order-options')
       .then((r) => setCatalog(r.packages.map((p) => ({ id: p.id, name: p.name }))))
       .catch(() => {})
   }, [])
@@ -1168,7 +1160,6 @@ function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; toggle: ()
         <td>{o.nation || ''}</td>
         <td>
           <div>{o.packageId ?? ''}</div>
-          {o.voucherCode && <div className="adm-sub">Voucher {o.voucherCode}</div>}
         </td>
         <td className="adm-num">{vnd(o.amount)}</td>
         <td>{dayOf(o.createdAt)}</td>
@@ -1256,7 +1247,7 @@ const MAIL_TOKENS: [string, string][] = [
   ['{code}', 'Registration code'],
   ['{amount}', 'Amount to pay'],
   ['{memo}', 'Transfer content'],
-  ['{qr}', 'Pay2S QR code image'],
+  ['{qr}', 'Payment QR code image'],
 ]
 
 /* An image chosen in the editor is shrunk and re-encoded in the browser, then embedded in the mail itself. */
@@ -1449,98 +1440,6 @@ function MailEditor({ me }: { me: Me }) {
   )
 }
 
-/* ---------- vouchers ---------- */
-type Form = {
-  code: string
-  label: string
-  type: 'unlock' | 'percent' | 'price' | 'amount'
-  percent: string
-  amountOff: string
-  priceAll: string
-  priceNorth: string
-  priceSouth: string
-  appliesTo: string[]
-  delegateTypes: string[]
-  regions: string[]
-  entities: string
-  quota: string
-  validFrom: string
-  validUntil: string
-  active: boolean
-  preset: Preset
-}
-const emptyForm: Form = {
-  code: '',
-  label: '',
-  type: 'unlock',
-  percent: '',
-  amountOff: '',
-  priceAll: '',
-  priceNorth: '',
-  priceSouth: '',
-  appliesTo: [],
-  delegateTypes: ['vn'],
-  regions: [],
-  entities: '',
-  quota: '',
-  validFrom: '2026-12-12',
-  validUntil: '2026-12-20',
-  active: true,
-  preset: 'custom',
-}
-const posInt = (s: string) => /^\d+$/.test(s.trim()) && Number(s) > 0
-const splitList = (s: string) => s.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean)
-
-function validate(f: Form, creating: boolean): Record<string, string> {
-  const e: Record<string, string> = {}
-  if (creating && !/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(f.code.trim().toUpperCase())) e.code = 'Use 2 to 40 letters, digits, dash or underscore.'
-  if (!f.label.trim()) e.label = 'Enter a label.'
-  else if (f.label.length > 80) e.label = 'Keep the label under 80 characters.'
-  if (creating) {
-    if (f.type === 'percent' && !(posInt(f.percent) && Number(f.percent) <= 100)) e.percent = 'Enter a whole percent from 1 to 100.'
-    if (f.type === 'amount' && !posInt(f.amountOff)) e.amountOff = 'Enter the discount as a whole number of VND, 1 or more.'
-    if (f.type === 'price') {
-      const hasAll = f.priceAll.trim() !== ''
-      const hasReg = f.priceNorth.trim() !== '' || f.priceSouth.trim() !== ''
-      if (hasAll === hasReg) e.price = 'Enter one price for all regions, or both north and south.'
-      else if (hasAll && !posInt(f.priceAll)) e.price = 'Price must be a positive whole number of VND.'
-      else if (hasReg && !(posInt(f.priceNorth) && posInt(f.priceSouth))) e.price = 'Enter both north and south as positive whole numbers.'
-    }
-    if (f.appliesTo.length === 0) e.appliesTo = 'Pick at least one package.'
-    if (f.delegateTypes.length === 0) e.delegateTypes = 'Pick at least one delegate type.'
-  }
-  if (creating && f.preset === 'ocip' && !posInt(f.quota)) e.quota = 'OCIP slots need a quota (whole number, 1 or more).'
-  if (creating && f.preset === 'ocip' && splitList(f.entities).length !== 1) e.entities = 'Pick the LC this voucher is for.'
-  if (f.quota.trim() !== '' && !/^\d+$/.test(f.quota.trim())) e.quota = 'Whole number, or leave empty for unlimited.'
-  if (f.validFrom && f.validUntil && f.validUntil < f.validFrom) e.validUntil = 'End date is before the start date.'
-  return e
-}
-
-function toPayload(f: Form, creating: boolean) {
-  const entities = splitList(f.entities)
-  const base = {
-    label: f.label.trim(),
-    quota: f.quota.trim() === '' ? null : Number(f.quota),
-    validFrom: f.validFrom || null,
-    validUntil: f.validUntil || null,
-    entities: entities.length ? entities : null,
-    active: f.active,
-  }
-  if (!creating) return base
-  const regions = f.regions.length === 0 || f.regions.length === 2 ? null : f.regions
-  return {
-    ...base,
-    code: f.code.trim().toUpperCase(),
-    type: f.type,
-    ...(f.type === 'percent' ? { percent: Number(f.percent) } : {}),
-    ...(f.type === 'amount' ? { amountOff: Number(f.amountOff) } : {}),
-    ...(f.type === 'price' ? { price: f.priceAll.trim() ? { all: Number(f.priceAll) } : { north: Number(f.priceNorth), south: Number(f.priceSouth) } } : {}),
-    appliesTo: f.appliesTo,
-    delegateTypes: f.delegateTypes,
-    regions,
-  }
-}
-
 function Field({ id, label, error, help, children }: { id: string; label: string; error?: string; help?: string; children: ReactNode }) {
   return (
     <div className="adm-field">
@@ -1558,450 +1457,6 @@ function Field({ id, label, error, help, children }: { id: string; label: string
         </p>
       )}
     </div>
-  )
-}
-
-function Checks({ legend, name, options, labels, value, onChange, error }: { legend: string; name: string; options: string[]; labels?: Record<string, string>; value: string[]; onChange: (v: string[]) => void; error?: string }) {
-  return (
-    <fieldset className="adm-field">
-      <legend>{legend}</legend>
-      <div className="adm-checks">
-        {options.map((o) => (
-          <label key={o} className="adm-check">
-            <input type="checkbox" name={name} checked={value.includes(o)} onChange={(e) => onChange(e.target.checked ? [...value, o] : value.filter((x) => x !== o))} /> {labels?.[o] ?? o}
-          </label>
-        ))}
-      </div>
-      {error && (
-        <p className="adm-msg adm-error">
-          <span className="adm-vh">Error: </span>
-          {error}
-        </p>
-      )}
-    </fieldset>
-  )
-}
-
-const DM = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const shortDate = (d: string) => (/^\d{4}-\d\d-\d\d$/.test(d) ? `${Number(d.slice(8))} ${DM[Number(d.slice(5, 7)) - 1]}` : d)
-function summary(f: Form, creating: boolean, opts: Opts | null): string {
-  const name = (id: string) => opts?.packages.find((p) => p.id === id)?.name ?? id
-  const pk = f.appliesTo.map(name).join(', ') || 'no package yet'
-  const what =
-    f.type === 'percent' ? `${f.percent || '?'}% off ${pk}` : f.type === 'amount' ? `${f.amountOff && posInt(f.amountOff) ? vnd(Number(f.amountOff)) : '? VND'} off ${pk}` : f.type === 'price' ? `fixed price for ${pk}` : `unlocks ${pk}`
-  const ents = splitList(f.entities)
-  const who = ents.length ? `, only for ${ents.join(', ')}` : ''
-  const slots = f.quota.trim() === '' ? 'unlimited slots' : `${f.quota} slot${f.quota.trim() === '1' ? '' : 's'}`
-  const dates = f.validFrom || f.validUntil ? `${f.validFrom ? shortDate(f.validFrom) : 'any time'} to ${f.validUntil ? shortDate(f.validUntil) : 'no end'}` : 'no date limit'
-  return `${f.label.trim() || f.code.trim().toUpperCase() || 'This voucher'}: ${creating ? what : 'changes apply to label, slots, dates, LCs and status'}${creating ? who : ''}, ${slots}, ${dates}${f.active ? '' : ', inactive'}.`
-}
-
-function applyPreset(p: Preset, opts: Opts | null, prev: Form): Form {
-  const vnPk = opts ? opts.packages.filter((x) => x.delegateType !== 'idg' && !x.needsVoucher && x.id !== 'night').map((x) => x.id) : []
-  const base: Form = { ...emptyForm, validFrom: prev.validFrom, validUntil: prev.validUntil, active: prev.active, preset: p }
-  switch (p) {
-    case 'early':
-      return { ...base, code: 'EARLYBIRD', label: 'Early Bird', type: 'unlock', appliesTo: ['early'], delegateTypes: ['vn'] }
-    case 'ocip':
-      return { ...base, type: 'unlock', appliesTo: ['ocip'], delegateTypes: ['vn'] }
-    case 'discountVn':
-      return { ...base, type: 'percent', appliesTo: vnPk, delegateTypes: ['vn'] }
-    case 'discountIdg':
-      return { ...base, type: 'percent', appliesTo: ['idg'], delegateTypes: ['idg'] }
-    case 'discountAmount':
-      return { ...base, type: 'amount', appliesTo: vnPk, delegateTypes: ['vn'] }
-    case 'price':
-      return { ...base, type: 'price', delegateTypes: ['vn'] }
-    default:
-      return base
-  }
-}
-
-function VoucherForm({ initial, creating, onSaved, onCancel, code, opts }: { initial: Form; creating: boolean; onSaved: (m: string) => void; onCancel?: () => void; code?: string; opts?: Opts | null }) {
-  const [f, setF] = useState<Form>(initial)
-  const [touched, setTouched] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  const errors = validate(f, creating)
-  const upd = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }))
-  const show = (k: string) => (touched ? errors[k] : undefined)
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    setTouched(true)
-    setErr('')
-    if (Object.keys(errors).length) return
-    setBusy(true)
-    try {
-      const by = (() => {
-        try {
-          return sessionStorage.getItem(NAME_KEY) ?? undefined
-        } catch {
-          return undefined
-        }
-      })()
-      if (creating) await api('POST', '/api/admin/vouchers', { ...toPayload(f, true), ...(by ? { by } : {}) })
-      else await api('PATCH', `/api/admin/vouchers/${encodeURIComponent(code!)}`, { ...toPayload(f, false), ...(by ? { by } : {}) })
-      onSaved(creating ? `Voucher ${f.code.trim().toUpperCase()} created.` : `Voucher ${code} saved.`)
-      if (creating) {
-        setF(emptyForm)
-        setTouched(false)
-      }
-    } catch (x) {
-      if (x instanceof ApiError && x.status === 409) {
-        setErr(x.code === 'voucher_exists' ? 'A voucher with this code already exists.' : x.code === 'quota_below_used' ? `${x.message} Quota cannot go below the number already used.` : x.message)
-      } else setErr(errText(x))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const p = creating ? 'new' : `ed-${code}`
-  return (
-    <form onSubmit={submit} noValidate className="adm-form">
-      {creating && (
-        <Field id="new-preset" label="Start from" help="Pre-fills the form. You can change every field after.">
-          <select id="new-preset" value={f.preset} onChange={(e) => { setF((prev) => applyPreset(e.target.value as Preset, opts ?? null, prev)); setTouched(false); setErr('') }} aria-describedby="new-preset-d">
-            {PRESETS.map(([id, l]) => (
-              <option key={id} value={id}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <div className="adm-grid">
-        {creating && (
-          <Field id={`${p}-code`} label="Code" error={show('code')} help="Stored in capitals.">
-            <input id={`${p}-code`} value={f.code} onChange={(e) => upd('code', e.target.value)} autoComplete="off" aria-invalid={!!show('code')} aria-describedby={`${p}-code-d`} />
-          </Field>
-        )}
-        <Field id={`${p}-label`} label="Label" error={show('label')}>
-          <input id={`${p}-label`} value={f.label} onChange={(e) => upd('label', e.target.value)} aria-invalid={!!show('label')} aria-describedby={`${p}-label-d`} />
-        </Field>
-        {creating && (
-          <Field id={`${p}-type`} label="Type" help="Unlock: lets the buyer take a voucher-only package. Percent: percent off. Amount: fixed amount off in VND. Price: fixed price.">
-            <select id={`${p}-type`} value={f.type} onChange={(e) => upd('type', e.target.value as Form['type'])} aria-describedby={`${p}-type-d`}>
-              <option value="unlock">unlock</option>
-              <option value="percent">percent</option>
-              <option value="amount">amount off (VND)</option>
-              <option value="price">price</option>
-            </select>
-          </Field>
-        )}
-        {creating && f.type === 'percent' && (
-          <Field id={`${p}-pct`} label="Percent off" error={show('percent')}>
-            <input id={`${p}-pct`} inputMode="numeric" value={f.percent} onChange={(e) => upd('percent', e.target.value)} aria-invalid={!!show('percent')} aria-describedby={`${p}-pct-d`} />
-          </Field>
-        )}
-        {creating && f.type === 'amount' && (
-          <Field id={`${p}-amt`} label="Amount off (VND)" error={show('amountOff')} help="Taken off the package price. It must stay below the lowest package price, so the final price is above 0.">
-            <input id={`${p}-amt`} inputMode="numeric" value={f.amountOff} onChange={(e) => upd('amountOff', e.target.value)} aria-invalid={!!show('amountOff')} aria-describedby={`${p}-amt-d`} />
-          </Field>
-        )}
-        {creating && f.type === 'price' && (
-          <Field id={`${p}-pall`} label="Price, all regions (VND)" error={show('price')} help="Or fill north and south below, not both.">
-            <input id={`${p}-pall`} inputMode="numeric" value={f.priceAll} onChange={(e) => upd('priceAll', e.target.value)} aria-invalid={!!show('price')} aria-describedby={`${p}-pall-d`} />
-            <label htmlFor={`${p}-pn`}>Price north (VND)</label>
-            <input id={`${p}-pn`} inputMode="numeric" value={f.priceNorth} onChange={(e) => upd('priceNorth', e.target.value)} />
-            <label htmlFor={`${p}-ps`}>Price south (VND)</label>
-            <input id={`${p}-ps`} inputMode="numeric" value={f.priceSouth} onChange={(e) => upd('priceSouth', e.target.value)} />
-          </Field>
-        )}
-        <Field id={`${p}-quota`} label="Quota" error={show('quota')} help="Empty means unlimited.">
-          <input id={`${p}-quota`} inputMode="numeric" value={f.quota} onChange={(e) => upd('quota', e.target.value)} aria-invalid={!!show('quota')} aria-describedby={`${p}-quota-d`} />
-        </Field>
-        <Field id={`${p}-from`} label="Valid from">
-          <input id={`${p}-from`} type="date" value={f.validFrom} onChange={(e) => upd('validFrom', e.target.value)} />
-        </Field>
-        <Field id={`${p}-until`} label="Valid until" error={show('validUntil')}>
-          <input id={`${p}-until`} type="date" value={f.validUntil} onChange={(e) => upd('validUntil', e.target.value)} aria-invalid={!!show('validUntil')} aria-describedby={`${p}-until-d`} />
-        </Field>
-        {!(opts && opts.entities.length) && (
-          <Field id={`${p}-ent`} label="Entities (LC names)" error={show('entities')} help="Comma or one per line. Empty means any LC. Write each LC as in the registration form.">
-            <textarea id={`${p}-ent`} rows={2} value={f.entities} onChange={(e) => upd('entities', e.target.value)} aria-describedby={`${p}-ent-d`} />
-          </Field>
-        )}
-      </div>
-      {opts && opts.entities.length > 0 &&
-        (f.preset === 'ocip' ? (
-          <Field id={`${p}-lc`} label="Local committee (LC)" error={show('entities')}>
-            <select id={`${p}-lc`} value={splitList(f.entities)[0] ?? ''} onChange={(e) => setF((prev) => ({ ...prev, entities: e.target.value, label: prev.label || (e.target.value ? `OCIP ${e.target.value}` : '') }))} aria-describedby={`${p}-lc-d`}>
-              <option value="">Choose an LC</option>
-              {opts.entities.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </Field>
-        ) : (
-          <Checks legend="Limit to LCs (none ticked means any LC)" name="entities" options={opts.entities} value={splitList(f.entities)} onChange={(v) => upd('entities', v.join('\n'))} />
-        ))}
-      {creating &&
-        (opts ? (
-          <>
-            <Checks legend="Applies to packages" name="appliesTo" options={opts.packages.map((x) => x.id)} labels={Object.fromEntries(opts.packages.map((x) => [x.id, x.name]))} value={f.appliesTo} onChange={(v) => upd('appliesTo', v)} error={show('appliesTo')} />
-            <Checks legend="Delegate types" name="delegateTypes" options={['vn', 'idg']} value={f.delegateTypes} onChange={(v) => upd('delegateTypes', v)} error={show('delegateTypes')} />
-            <Checks legend="Regions (none ticked means all)" name="regions" options={['north', 'south']} value={f.regions} onChange={(v) => upd('regions', v)} />
-          </>
-        ) : (
-          <>
-            <Field id={`${p}-pk`} label="Applies to packages (package ids, comma separated)" error={show('appliesTo')} help="The package list could not be loaded from the server, so type the ids, for example ocip, early.">
-              <input id={`${p}-pk`} value={f.appliesTo.join(', ')} onChange={(e) => upd('appliesTo', splitList(e.target.value))} aria-invalid={!!show('appliesTo')} aria-describedby={`${p}-pk-d`} />
-            </Field>
-            <Checks legend="Delegate types" name="delegateTypes" options={['vn', 'idg']} value={f.delegateTypes} onChange={(v) => upd('delegateTypes', v)} error={show('delegateTypes')} />
-            <Checks legend="Regions (none ticked means all)" name="regions" options={['north', 'south']} value={f.regions} onChange={(v) => upd('regions', v)} />
-          </>
-        ))}
-      <label className="adm-check">
-        <input type="checkbox" checked={f.active} onChange={(e) => upd('active', e.target.checked)} /> Active
-      </label>
-      <p className="adm-summary" aria-live="polite">
-        <strong>Summary:</strong> {summary(f, creating, opts ?? null)}
-      </p>
-      {err && <Status kind="error">{err}</Status>}
-      <div className="adm-actions">
-        <button className="adm-btn adm-primary" disabled={busy}>
-          {busy ? 'Saving' : creating ? 'Create voucher' : 'Save changes'}
-        </button>
-        {onCancel && (
-          <button type="button" className="adm-btn" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
-        )}
-      </div>
-    </form>
-  )
-}
-
-const formFromVoucher = (v: Voucher): Form => ({
-  ...emptyForm,
-  code: v.code,
-  label: v.label,
-  type: v.type,
-  quota: v.quota === null ? '' : String(v.quota),
-  validFrom: v.validFrom ?? '',
-  validUntil: v.validUntil ?? '',
-  entities: (v.entities ?? []).join('\n'),
-  active: v.active,
-})
-
-type BulkRow = { line: number; lc: string; code: string; quota: string; error?: string }
-function parseBulk(text: string): BulkRow[] {
-  const rows: BulkRow[] = []
-  const seen = new Set<string>()
-  text.split(/\r?\n/).forEach((raw, i) => {
-    if (!raw.trim()) return
-    const parts = (raw.includes('\t') ? raw.split('\t') : raw.split(',')).map((x) => x.trim())
-    if (i === 0 && parts.length >= 3 && !/^\d+$/.test(parts[parts.length - 1]) && /quota/i.test(parts[parts.length - 1])) return
-    const row: BulkRow = { line: i + 1, lc: '', code: '', quota: '' }
-    if (parts.length < 3) {
-      rows.push({ ...row, lc: raw.trim(), error: 'Expected: LC name, CODE, quota.' })
-      return
-    }
-    row.quota = parts[parts.length - 1]
-    row.code = parts[parts.length - 2].toUpperCase()
-    row.lc = parts.slice(0, -2).join(', ')
-    if (!row.lc) row.error = 'LC name is empty.'
-    else if (!/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(row.code)) row.error = 'Code: 2 to 40 letters, digits, dash or underscore.'
-    else if (!/^\d+$/.test(row.quota)) row.error = 'Quota must be a whole number.'
-    else if (seen.has(row.code)) row.error = 'Duplicate code in this list.'
-    seen.add(row.code)
-    rows.push(row)
-  })
-  return rows
-}
-
-function BulkAdd({ onSaved }: { onSaved: (m: string) => void }) {
-  const [text, setText] = useState('')
-  const [from, setFrom] = useState('2026-12-12')
-  const [until, setUntil] = useState('2026-12-20')
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  const rows = useMemo(() => parseBulk(text), [text])
-  const bad = rows.some((r) => r.error) || (from && until && until < from)
-  const flagged = useMemo(() => (err ? rows.filter((r) => err.toUpperCase().includes(r.code) && r.code).map((r) => r.line) : []), [err, rows])
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!rows.length || bad) return
-    setBusy(true)
-    setErr('')
-    try {
-      const vouchers = rows.map((r) => ({
-        code: r.code,
-        label: `OCIP ${r.lc}`,
-        type: 'unlock',
-        appliesTo: ['ocip'],
-        delegateTypes: ['vn'],
-        regions: null,
-        entities: [r.lc],
-        quota: Number(r.quota),
-        validFrom: from || null,
-        validUntil: until || null,
-        active: true,
-      }))
-      const r = await api<{ created: number }>('POST', '/api/admin/vouchers/bulk', { vouchers })
-      setText('')
-      onSaved(`${r.created} OCIP vouchers created.`)
-    } catch (x) {
-      setErr(errText(x))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <form onSubmit={submit} noValidate className="adm-form">
-      <Field id="bulk-text" label="One line per LC: LC name, CODE, quota" help="Comma or tab separated, so you can paste from a Sheet. Each line becomes an OCIP voucher limited to that LC.">
-        <textarea id="bulk-text" rows={6} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} aria-describedby="bulk-text-d" />
-      </Field>
-      <div className="adm-grid">
-        <Field id="bulk-from" label="Valid from">
-          <input id="bulk-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </Field>
-        <Field id="bulk-until" label="Valid until" error={from && until && until < from ? 'End date is before the start date.' : undefined}>
-          <input id="bulk-until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} aria-describedby="bulk-until-d" />
-        </Field>
-      </div>
-      {rows.length > 0 && (
-        <div className="adm-scroll">
-          <table className="adm-table">
-            <caption className="adm-vh">Preview of vouchers to create</caption>
-            <thead>
-              <tr>
-                {['Line', 'LC', 'Code', 'Quota', 'Check'].map((h) => (
-                  <th key={h} scope="col">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.line}>
-                  <th scope="row">{r.line}</th>
-                  <td>{r.lc}</td>
-                  <td>{r.code}</td>
-                  <td>{r.quota}</td>
-                  <td>{r.error ? `Problem: ${r.error}` : flagged.includes(r.line) ? 'Problem: named in the server error' : 'OK'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {err && <Status kind="error">{err}</Status>}
-      <button className="adm-btn adm-primary" disabled={busy || !rows.length || !!bad}>
-        {busy ? 'Creating' : rows.length ? `Create ${rows.length} vouchers` : 'Create vouchers'}
-      </button>
-    </form>
-  )
-}
-
-function Vouchers() {
-  const [rows, setRows] = useState<Voucher[] | null>(null)
-  const [err, setErr] = useState('')
-  const [note, setNote] = useState('')
-  const [edit, setEdit] = useState<string | null>(null)
-  const [opts, setOpts] = useState<Opts | null>(null)
-  const [optsMissing, setOptsMissing] = useState(false)
-  useEffect(() => {
-    api<Opts>('GET', '/api/admin/voucher-options').then(
-      (o) => setOpts(o),
-      () => setOptsMissing(true),
-    )
-  }, [])
-  const load = useCallback(async () => {
-    setErr('')
-    try {
-      const r = await api<{ vouchers: Voucher[] }>('GET', '/api/admin/vouchers')
-      setRows(r.vouchers)
-    } catch (x) {
-      setErr(errText(x))
-    }
-  }, [])
-  useEffect(() => {
-    void load()
-  }, [load])
-  const saved = (m: string) => {
-    setNote(m)
-    setEdit(null)
-    void load()
-  }
-  const price = (v: Voucher) => (v.type === 'percent' ? `${v.percent}% off` : v.type === 'amount' && v.amountOff ? `${vnd(v.amountOff)} off` : v.type === 'price' && v.price ? Object.entries(v.price).map(([k, n]) => `${k} ${vnd(n as number)}`).join(', ') : 'unlock')
-  return (
-    <section aria-labelledby="adm-v-h">
-      <h2 id="adm-v-h" className="adm-h2">
-        Vouchers
-      </h2>
-      <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
-      {err && <Status kind="error">{err}</Status>}
-      {!err && rows === null && <p className="adm-help adm-block">Loading vouchers</p>}
-      {rows && rows.length === 0 && <p className="adm-help adm-block">No vouchers yet.</p>}
-      {rows && rows.length > 0 && (
-        <div className="adm-scroll">
-          <table className="adm-table">
-            <caption className="adm-vh">All vouchers</caption>
-            <thead>
-              <tr>
-                {['Code', 'Label', 'Type', 'Packages', 'Entities', 'Quota', 'Used', 'Left', 'Valid', 'Active', 'Edit'].map((h) => (
-                  <th key={h} scope="col">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((v) => (
-                <VoucherRow key={v.code} v={v} price={price(v)} editing={edit === v.code} onEdit={() => setEdit(edit === v.code ? null : v.code)} onSaved={saved} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {may('vouchers.manage') && <details className="adm-card">
-        <summary>New voucher</summary>
-        {optsMissing && <Status kind="info">Package and LC lists could not be loaded from the server. Type package ids and LC names by hand.</Status>}
-        {!opts && !optsMissing ? <p className="adm-help">Loading options</p> : <VoucherForm initial={emptyForm} creating onSaved={saved} opts={opts} />}
-      </details>}
-      {may('vouchers.manage') && <details className="adm-card">
-        <summary>Bulk add OCIP vouchers per LC</summary>
-        <BulkAdd onSaved={saved} />
-      </details>}
-    </section>
-  )
-}
-
-function VoucherRow({ v, price, editing, onEdit, onSaved }: { v: Voucher; price: string; editing: boolean; onEdit: () => void; onSaved: (m: string) => void }) {
-  return (
-    <>
-      <tr>
-        <th scope="row">{v.code}</th>
-        <td>{v.label}</td>
-        <td>{price}</td>
-        <td>{v.appliesTo.join(', ')}</td>
-        <td>{v.entities?.length ? v.entities.join(', ') : 'any'}</td>
-        <td className="adm-num">{v.quota ?? 'unlimited'}</td>
-        <td className="adm-num">{v.used}</td>
-        <td className="adm-num">{v.left ?? 'unlimited'}</td>
-        <td>
-          {v.validFrom ?? '?'} to {v.validUntil ?? '?'}
-        </td>
-        <td>{v.active ? 'Active' : 'Inactive'}</td>
-        <td>
-          <button type="button" className="adm-btn adm-small" aria-expanded={editing} onClick={onEdit} hidden={!may('vouchers.manage')}>
-            {editing ? 'Close' : 'Edit'}
-            <span className="adm-vh"> {v.code}</span>
-          </button>
-        </td>
-      </tr>
-      {editing && (
-        <tr>
-          <td colSpan={11} className="adm-detail">
-            <p className="adm-help">Used so far: {v.used}. Quota cannot go below this.</p>
-            <VoucherForm initial={formFromVoucher(v)} creating={false} code={v.code} onSaved={onSaved} onCancel={onEdit} />
-          </td>
-        </tr>
-      )}
-    </>
   )
 }
 
@@ -3084,7 +2539,7 @@ function AnalyticsTab() {
 }
 
 type DashData = {
-  totals: { registrations: number; approved: number; paid: number; cancelled: number; voucherUsed: number; cancelRequestsPending: number }
+  totals: { registrations: number; approved: number; paid: number; cancelled: number; cancelRequestsPending: number }
   funnel: { key: string; label: string; n: number }[]
   byStage: Record<string, number>
   byAudience: Record<'vn' | 'intl', { total: number; paid: number }>
@@ -3112,8 +2567,7 @@ function Dashboard() {
     ['Registrations', fmt(t.registrations)],
     ['Approved', fmt(t.approved), pct(t.approved, t.registrations) + ' of registered'],
     ['Paid', fmt(t.paid), pct(t.paid, t.registrations) + ' of registered'],
-    ['Cancelled', fmt(t.cancelled)],
-    ['Voucher used', fmt(t.voucherUsed)]
+    ['Cancelled', fmt(t.cancelled)]
   ]
   if (d.money) tiles.push(['Collected', fmt(d.money.paidVnd) + ' VND'])
   return (
@@ -3193,8 +2647,8 @@ function Dashboard() {
   )
 }
 
-type View = 'dashboard' | 'mail' | 'orders' | 'analytics' | 'vouchers' | 'adjustments' | 'settings' | 'team'
-const VIEW_TITLE: Record<View, string> = { dashboard: 'Dashboard', mail: 'Payment mail', orders: 'Registrations', analytics: 'Analytics', vouchers: 'Vouchers', adjustments: 'Adjustments', settings: 'Settings', team: 'Team' }
+type View = 'dashboard' | 'mail' | 'orders' | 'analytics' | 'adjustments' | 'settings' | 'team'
+const VIEW_TITLE: Record<View, string> = { dashboard: 'Dashboard', mail: 'Payment mail', orders: 'Registrations', analytics: 'Analytics', adjustments: 'Adjustments', settings: 'Settings', team: 'Team' }
 
 export function AdminPage() {
   const [me, setMe] = useState<Me | null>(null)
@@ -3242,7 +2696,7 @@ export function AdminPage() {
       </div>
     )
   }
-  const NEED: Record<View, string> = { dashboard: 'dashboard.view', mail: 'mail.manage', orders: 'orders.view', analytics: 'analytics.view', vouchers: 'vouchers.view', adjustments: 'adjustments.view', settings: 'settings.manage', team: 'users.manage' }
+  const NEED: Record<View, string> = { dashboard: 'dashboard.view', mail: 'mail.manage', orders: 'orders.view', analytics: 'analytics.view', adjustments: 'adjustments.view', settings: 'settings.manage', team: 'users.manage' }
   activeMe = me
   const views = (Object.keys(NEED) as View[]).filter((v) => can(me, NEED[v]))
   const current: View | null = view && views.includes(view) ? view : views[0] || null
@@ -3271,7 +2725,7 @@ export function AdminPage() {
             <h1 className="adm-h1">{current ? VIEW_TITLE[current] : 'No access'}</h1>
           </header>
           <main className="adm-main">
-            {current === 'dashboard' ? <Dashboard /> : current === 'orders' ? <Orders /> : current === 'mail' ? <MailEditor me={me} /> : current === 'analytics' ? <AnalyticsTab /> : current === 'vouchers' ? <Vouchers /> : current === 'settings' ? <SettingsTab me={me} /> : current === 'team' ? <TeamTab me={me} /> : current === 'adjustments' ? <AdjustmentsTab /> : <p className="adm-help">This account has no sections yet. Ask an Admin to check its role.</p>}
+            {current === 'dashboard' ? <Dashboard /> : current === 'orders' ? <Orders /> : current === 'mail' ? <MailEditor me={me} /> : current === 'analytics' ? <AnalyticsTab /> : current === 'settings' ? <SettingsTab me={me} /> : current === 'team' ? <TeamTab me={me} /> : current === 'adjustments' ? <AdjustmentsTab /> : <p className="adm-help">This account has no sections yet. Ask an Admin to check its role.</p>}
           </main>
         </div>
       </div>

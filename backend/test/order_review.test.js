@@ -198,7 +198,7 @@ test("device lookup: at most 20 orders per request (21 is 400), 20 is fine", asy
 });
 
 test("device lookup: leaks no ID photo, phone, amount, bank, voucher or admin field", async () => {
-  const o = await vn({ voucher_code: "" });
+  const o = await vn({});
   await call("POST", `/api/admin/orders/${o.code}/approve`, { by: "Secret Reviewer Name" }, adminH);
   const r = await lookup([{ code: o.code, token: o.token }]);
   assert.deepEqual(Object.keys(r.json.orders[0]).sort(), ["cancel", "code", "createdAt", "email", "names", "packageName", "people", "reviewedAt", "state"]);

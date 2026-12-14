@@ -10,6 +10,27 @@ export const BANK_BINS = {
   HDB: "970437", HDBANK: "970437", OCB: "970448", SHB: "970443", MSB: "970426", VIB: "970441", SEAB: "970440", SEABANK: "970440"
 };
 
+export const MEMO_MAX = 50;
+
+/* Bank, account and holder for the QR. Names already deployed: BANK_ID (then BANK_CODE, then the site config bankCode),
+   BANK_ACCOUNT_NO, BANK_ACCOUNT_NAME. Nothing is invented: a missing value stays empty and the caller sends the mail without a QR. */
+export function vietqrConfig(env = {}, site = {}) {
+  const bankId = String(env.BANK_ID || env.BANK_CODE || site.bankCode || "").trim();
+  return { bankId, bin: bankBin(bankId), accountNo: String(env.BANK_ACCOUNT_NO || "").replace(/\s+/g, ""), accountName: String(env.BANK_ACCOUNT_NAME || "").trim() };
+}
+
+/* Transfer memo for the QR: ASCII only (accents dropped, d-bar becomes d), letters, digits and single spaces, at most `max` characters.
+   Cutting is deterministic: the head is kept, so the normalized memo is a prefix of the order's match key (contentMatches prefix rule).
+   When the content ends with the order code (added to tell two equal contents apart) the code is kept and the middle is cut instead. */
+export function qrMemo(content, max = MEMO_MAX, code = "") {
+  const ascii = String(content ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u0111/g, "d").replace(/\u0110/g, "D")
+    .replace(/[^A-Za-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  if (ascii.length <= max) return ascii;
+  const c = String(code || "");
+  if (c && ascii.endsWith(` ${c}`) && c.length + 2 < max) return `${ascii.slice(0, max - c.length - 1).trim()} ${c}`;
+  return ascii.slice(0, max).trim();
+}
+
 export function bankBin(bankId) {
   const v = String(bankId ?? "").trim();
   if (/^\d{6}$/.test(v)) return v;
@@ -33,7 +54,7 @@ export function vietQrPayload({ bankId, accountNo, amount, memo }) {
   const bin = bankBin(bankId);
   const account = String(accountNo ?? "").replace(/\s+/g, "");
   const money = Number(amount);
-  const note = String(memo ?? "").replace(/[^A-Za-z0-9 ]/g, "").slice(0, 25);
+  const note = qrMemo(memo);
   if (!bin || !/^[0-9A-Za-z]{4,19}$/.test(account) || !Number.isSafeInteger(money) || money <= 0) return null;
   const consumer = tlv("00", bin) + tlv("01", account);
   const merchant = tlv("00", "A000000727") + tlv("01", consumer) + tlv("02", "QRIBFTTA");

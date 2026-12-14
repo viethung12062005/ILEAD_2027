@@ -4,8 +4,7 @@ import { ts, ms, ORDER_COLS } from "./db.js";
 import { createAdjustments } from "./adjustments.js";
 import { dueAtFor, paidState } from "./paid.js";
 import { buildTransferContent, normalizeContent, contentMatches } from "./transfer.js";
-import { createPay2sCollection, pay2sState } from "./pay2s.js";
-import { qrGif } from "./vietqr.js";
+import { qrGif, vietQrPayload, vietqrConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import {
   createPayosCheckout,
@@ -30,7 +29,7 @@ const REG_FIELDS = [
   "consent", "full_name", "date_of_birth", "gender", "phone", "email", "social_link",
   "entity", "role", "tshirt_size", "package", "why_attend", "contribution",
   "food_preference", "arrival", "departure", "vat_invoice", "vat_information", "message",
-  "half", "voucher_code", "group_code", "nation",
+  "half", "group_code", "nation",
   /* Registration form v2 (design/REGISTRATION.md) */
   "form", "ack_english", "gender_other", "id_number", "function", "expected_role", "agenda_expectation", "tribe_expectation",
   "organizing_expectation", "medical", "room_arrangement", "emergency_contact", "night_expectation", "night_suggestion",
@@ -40,7 +39,7 @@ const REG_FIELDS = [
   "arrive_date", "arrive_time", "leave_date", "leave_time"
 ];
 /* Answers that describe one person; each extra member of a group carries them (same rules as the lead). */
-const MEMBER_FIELDS = REG_FIELDS.filter((k) => !["package", "voucher_code", "group_code", "form", "half", "vat_invoice", "vat_information", "message"].includes(k));
+const MEMBER_FIELDS = REG_FIELDS.filter((k) => !["package", "group_code", "form", "half", "vat_invoice", "vat_information", "message"].includes(k));
 
 /* Full registration form (form: "v2", sent by the website): required fields, option lists from SITE.registrationForm.
    The older minimal payload (no "form") is still accepted, so integrations and tests that predate the form keep working. */
@@ -259,252 +258,6 @@ export function createService({
   };
   const fmtMoney = (minor, pkg) => pkgCurrency(pkg) === "USD" ? `USD ${toMajor(minor, pkg).toFixed(2)}` : `${minor} VND`;
 
-  /* ---------- vouchers ---------- */
-  const normVoucher = (c) => String(c || "").replace(/\s+/g, "").toUpperCase().slice(0, 40);
-  const voucherNo = (reason, message) => ({ valid: false, reason, message });
-
-  function resolvePackage(id, region) {
-    const def = SITE.packageDefs.find((d) => d.id === id);
-    if (def && region) return packageById(String(region).toLowerCase() === "south" && def.prices.south != null ? id + "-south" : id) || null;
-    return packageById(id) || null;
-  }
-
-  /* Pure check + price. Quota is read here for the answer; createOrder takes the slot atomically. */
-  const normEntity = (e) => String(e || "").replace(/\s+/g, " ").trim().toLowerCase();
-  async function evaluateVoucher(rawCode, pkg, delegateType, entity) {
-    const code = normVoucher(rawCode);
-    if (!code) return voucherNo("voucher_missing", "Enter a voucher code.");
-    const row = await one(db, `${VOUCHER_SELECT} WHERE code=$1`, [code]);
-    /* An inactive voucher answers exactly like a code that does not exist. */
-    if (!row || !row.type || !row.active) return voucherNo("voucher_unknown", "This voucher code does not exist.");
-    const v = rowToVoucher(row);
-    if (!(v.appliesTo || []).includes(pkg.base)) return voucherNo("voucher_not_applicable", `This voucher does not apply to ${pkg.name}.`);
-    const dt = delegateType || pkg.delegateType;
-    if (dt !== pkg.delegateType || (v.delegateTypes && !v.delegateTypes.includes(dt))) {
-      return voucherNo("voucher_wrong_delegate", "This voucher is not valid for this type of delegate.");
-    }
-    if (v.regions && (pkg.region === "north" || pkg.region === "south") && !v.regions.includes(pkg.region)) {
-      return voucherNo("voucher_wrong_region", "This voucher is not valid in your region.");
-    }
-    if (Array.isArray(v.entities) && v.entities.length && !v.entities.some((e) => normEntity(e) === normEntity(entity))) {
-      return voucherNo("voucher_wrong_entity", "This voucher is not valid for your local committee.");
-    }
-    const t = ruleNow();
-    if (v.validFrom && t < SITE.dayStart(v.validFrom)) return voucherNo("voucher_not_started", `This voucher is valid from ${v.validFrom}.`);
-    if (v.validUntil && t > SITE.dayEnd(v.validUntil)) return voucherNo("voucher_expired", "This voucher has expired.");
-    const quota = v.quota, used = v.used;
-    if (quota != null && used >= quota) return voucherNo("voucher_exhausted", "All slots of this voucher have been used.");
-    const baseMinor = priceMinorOf(pkg);
-    /* Minor units of the package currency (VND, minorUnit 1, for every package). Rounding rule: a percent discount leaves
-       round(base * (100 - percent) / 100) whole VND, halves rounded up, so the final price is always a whole number of VND and
-       the discount is base minus final. An amount voucher takes amountOff VND off. The final price must stay above zero. */
-    let price = baseMinor;
-    if (v.type === "percent") price = Math.round(baseMinor * (100 - Number(v.percent)) / 100);
-    else if (v.type === "amount") price = baseMinor - Number(v.amountOff);
-    else if (v.type === "price") price = (v.price?.[pkg.region] ?? v.price?.all ?? baseMinor);
-    else if (v.type !== "unlock") return voucherNo("voucher_misconfigured", "This voucher is not configured correctly.");
-    if (!Number.isSafeInteger(price) || price <= 0) return voucherNo("voucher_misconfigured", "This voucher is not configured correctly.");
-    return {
-      valid: true, voucher: v, code: normVoucher(v.code), type: v.type, percent: v.type === "percent" ? Number(v.percent) : undefined, amountOff: v.type === "amount" ? Number(v.amountOff) : undefined,
-      priceMinor: price, basePriceMinor: baseMinor, discountMinor: baseMinor - price,
-      basePrice: toMajor(baseMinor, pkg), price: toMajor(price, pkg), discount: toMajor(baseMinor - price, pkg),
-      currency: pkgCurrency(pkg), slotsLeft: quota == null ? null : quota - used
-    };
-  }
-
-  async function validateVoucher(body, audience) {
-    const pkg = resolvePackage(String(body?.package || ""), body?.region);
-    if (!pkg) throw bad("Choose a valid package.");
-    assertAudience(pkg, audience);
-    const r = await evaluateVoucher(body?.code, pkg, body?.delegateType ? String(body.delegateType).toLowerCase() : undefined, body?.entity);
-    if (!r.valid) return { valid: false, reason: r.reason, message: r.message, package: pkg.id };
-    return {
-      valid: true, code: r.code, label: r.voucher.label || r.code, type: r.type, percent: r.percent, amountOff: r.amountOff, package: pkg.id,
-      currency: r.currency, minorUnit: pkgMinor(pkg), basePrice: r.basePrice, price: r.price, discount: r.discount,
-      basePriceMinor: r.basePriceMinor, priceMinor: r.priceMinor, discountMinor: r.discountMinor, slotsLeft: r.slotsLeft
-    };
-  }
-
-  async function voucherSlots() {
-    const out = {};
-    for (const r of (await db.query("SELECT code, quota, used FROM vouchers WHERE active AND type IS NOT NULL")).rows) out[r.code] = r.quota == null ? null : Math.max(r.quota - r.used, 0);
-    return out;
-  }
-
-  /* ---------- voucher administration (database is the source of truth; SITE.vouchers only seeds) ---------- */
-  const jsonCol = (s) => (s == null ? null : JSON.parse(s));
-  const VOUCHER_SELECT = `SELECT code, label, type, percent, amount_off, price_json, applies_to, delegate_types, regions, entities, quota, used,
-    to_char(valid_from, 'YYYY-MM-DD') AS valid_from, to_char(valid_until, 'YYYY-MM-DD') AS valid_until, active,
-    ${ms("updated_at")} AS updated_at, updated_by FROM vouchers`;
-  const rowToVoucher = (r) => ({
-    code: r.code, label: r.label || r.code, type: r.type, percent: r.percent ?? null, amountOff: r.amount_off == null ? null : Number(r.amount_off), price: jsonCol(r.price_json),
-    appliesTo: jsonCol(r.applies_to) || [], delegateTypes: jsonCol(r.delegate_types) || [], regions: jsonCol(r.regions), entities: jsonCol(r.entities),
-    quota: r.quota ?? null, used: r.used, left: r.quota == null ? null : Math.max(r.quota - r.used, 0),
-    validFrom: r.valid_from || null, validUntil: r.valid_until || null, active: !!r.active,
-    updatedAt: r.updated_at == null ? null : new Date(Number(r.updated_at)).toISOString(), updatedBy: r.updated_by || null
-  });
-
-  const vErr = (field, msg) => new HttpError(400, `${field}: ${msg}`, "invalid_voucher");
-  const VOUCHER_FIELDS = ["code", "label", "type", "percent", "amountOff", "price", "appliesTo", "delegateTypes", "regions", "entities", "quota", "validFrom", "validUntil", "active", "by"];
-  const READ_ONLY_ECHO = ["left", "updatedAt", "updatedBy"]; // a client may send back a whole row; these are ignored
-  const isoDate = (s) => {
-    if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-    const d = new Date(`${s}T00:00:00Z`);
-    return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s ? null : s;
-  };
-  const strList = (v, field, { max = 200, itemMax = 120 } = {}) => {
-    if (!Array.isArray(v)) throw vErr(field, "must be a list.");
-    if (v.length > max) throw vErr(field, `at most ${max} items.`);
-    return v.map((x) => {
-      if (typeof x !== "string" || !x.trim() || x.length > itemMax) throw vErr(field, "items must be non-empty text.");
-      return x.trim();
-    });
-  };
-
-  /* Strict validation of one complete voucher (merged with the current row on update). Returns the normalized record. */
-  function validateVoucherRecord(raw, prefix = "") {
-    const E = (f, m) => vErr(prefix + f, m);
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw vErr(prefix || "body", "must be an object.");
-    for (const k of Object.keys(raw)) if (!VOUCHER_FIELDS.includes(k) && !READ_ONLY_ECHO.includes(k)) throw E(k, "unknown field.");
-    const code = String(raw.code ?? "").trim().toUpperCase();
-    if (!/^[A-Z0-9_-]{3,40}$/.test(code)) throw E("code", "3 to 40 characters: letters, digits, underscore or hyphen.");
-    const label = raw.label == null || raw.label === "" ? code : raw.label;
-    if (typeof label !== "string" || label.length > 120) throw E("label", "text of at most 120 characters.");
-    if (!["unlock", "percent", "price", "amount"].includes(raw.type)) throw E("type", "must be unlock, percent, price or amount.");
-    let percent = null, price = null, amountOff = null;
-    if (raw.type === "percent") {
-      percent = raw.percent;
-      if (!Number.isInteger(percent) || percent < 1 || percent > 100) throw E("percent", "whole number from 1 to 100.");
-    } else if (raw.percent != null) throw E("percent", "only allowed for type percent.");
-    if (raw.type === "amount") {
-      amountOff = raw.amountOff;
-      if (!Number.isSafeInteger(amountOff) || amountOff < 1) throw E("amountOff", "whole number of VND, 1 or more.");
-    } else if (raw.amountOff != null) throw E("amountOff", "only allowed for type amount.");
-    if (raw.type === "price") {
-      const p = raw.price;
-      if (!p || typeof p !== "object" || Array.isArray(p)) throw E("price", "required for type price: { north, south } or { all } in VND.");
-      const keys = Object.keys(p);
-      if (!keys.length || keys.some((k) => !["north", "south", "all"].includes(k))) throw E("price", "keys must be north, south or all.");
-      for (const k of keys) if (!Number.isSafeInteger(p[k]) || p[k] <= 0) throw E("price", `${k} must be a positive whole number of VND.`);
-      price = Object.fromEntries(keys.map((k) => [k, p[k]]));
-    } else if (raw.price != null) throw E("price", "only allowed for type price.");
-    const baseIds = new Set(SITE.packages.map((p) => p.base));
-    const appliesTo = strList(raw.appliesTo, prefix + "appliesTo", { max: 20 });
-    if (!appliesTo.length) throw E("appliesTo", "choose at least one package.");
-    for (const id of appliesTo) if (!baseIds.has(id)) throw E("appliesTo", `unknown package "${id.slice(0, 40)}".`);
-    if (amountOff != null) {
-      /* The discount must leave a price above zero on every package the voucher applies to (lowest price of any region). */
-      const floor = Math.min(...SITE.packages.filter((p) => appliesTo.includes(p.base)).map((p) => priceMinorOf(p)));
-      if (amountOff >= floor) throw E("amountOff", `must be less than the lowest package price (${floor} VND), so the final price stays above 0.`);
-    }
-    const delegateTypes = raw.delegateTypes == null ? ["vn", "idg"] : strList(raw.delegateTypes, prefix + "delegateTypes", { max: 2 });
-    if (!delegateTypes.length || delegateTypes.some((d) => !["vn", "idg"].includes(d))) throw E("delegateTypes", "use vn and/or idg.");
-    let regions = null;
-    if (raw.regions != null) {
-      regions = strList(raw.regions, prefix + "regions", { max: 2 });
-      if (regions.some((r) => !["north", "south"].includes(r))) throw E("regions", "use north and/or south.");
-      if (!regions.length) regions = null;
-    }
-    let entities = null;
-    if (raw.entities != null) {
-      entities = strList(raw.entities, prefix + "entities");
-      /* Names must match the registration form's list (SITE.entities); stored with the form's spelling. */
-      const known = new Map((SITE.entities || []).map((e) => [normEntity(e), e]));
-      entities = entities.map((e) => {
-        const canon = known.get(normEntity(e));
-        if (!canon) throw E("entities", `unknown local committee "${e.slice(0, 60)}".`);
-        return canon;
-      });
-      entities = [...new Set(entities)];
-      if (!entities.length) entities = null;
-    }
-    let quota = null;
-    if (raw.quota != null) {
-      quota = raw.quota;
-      if (!Number.isSafeInteger(quota) || quota < 0) throw E("quota", "empty (unlimited) or a whole number of 0 or more.");
-    }
-    const validFrom = raw.validFrom == null || raw.validFrom === "" ? null : isoDate(raw.validFrom);
-    const validUntil = raw.validUntil == null || raw.validUntil === "" ? null : isoDate(raw.validUntil);
-    if (raw.validFrom != null && raw.validFrom !== "" && !validFrom) throw E("validFrom", "date as YYYY-MM-DD.");
-    if (raw.validUntil != null && raw.validUntil !== "" && !validUntil) throw E("validUntil", "date as YYYY-MM-DD.");
-    if (validFrom && validUntil && validFrom > validUntil) throw E("validUntil", "must not be before validFrom.");
-    if (raw.active != null && typeof raw.active !== "boolean") throw E("active", "true or false.");
-    const by = raw.by == null ? "admin" : String(raw.by).trim().slice(0, 80) || "admin";
-    return { code, label, type: raw.type, percent, amountOff, price, appliesTo, delegateTypes, regions, entities, quota, validFrom, validUntil, active: raw.active !== false, by };
-  }
-
-  const INSERT_VOUCHER = `INSERT INTO vouchers (code, label, type, percent, price_json, applies_to, delegate_types, regions, entities, quota, valid_from, valid_until, active, updated_at, updated_by, amount_off)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $12::date, $13, ${ts(14)}, $15, $16) ON CONFLICT (code) DO NOTHING RETURNING code`;
-  const js = (x) => (x == null ? null : JSON.stringify(x));
-  const insertVoucher = (q, v) => q.query(INSERT_VOUCHER, [v.code, v.label, v.type, v.percent, js(v.price), JSON.stringify(v.appliesTo), JSON.stringify(v.delegateTypes),
-    js(v.regions), js(v.entities), v.quota, v.validFrom, v.validUntil, v.active, now(), v.by, v.amountOff]);
-  const exists = (code) => new HttpError(409, `Voucher ${code} already exists.`, "voucher_exists");
-  const fetchVoucher = async (q, code) => { const r = await one(q, `${VOUCHER_SELECT} WHERE code=$1`, [code]); return r && r.type ? rowToVoucher(r) : null; };
-
-  /* Admin overview: every voucher with its quota and used count (left = null when unlimited). */
-  async function listVouchers() {
-    return (await db.query(`${VOUCHER_SELECT} WHERE type IS NOT NULL ORDER BY code`)).rows.map(rowToVoucher);
-  }
-
-  /* Everything the admin form needs to build its choices. */
-  function voucherOptions() {
-    return {
-      packages: SITE.packageDefs.map((d) => ({ id: d.id, name: d.name, delegateType: "vn", needsVoucher: !!d.needsVoucher }))
-        .concat([{ id: "idg", name: "International delegate", delegateType: "idg", needsVoucher: false }]),
-      entities: [...(SITE.entities || [])],
-      types: ["unlock", "percent", "price", "amount"]
-    };
-  }
-
-  async function createVoucher(body) {
-    const v = validateVoucherRecord(body);
-    const r = await insertVoucher(db, v);
-    if (!r.rowCount) throw exists(v.code);
-    return fetchVoucher(db, v.code);
-  }
-
-  async function createVouchersBulk(body) {
-    const list = body?.vouchers;
-    if (!Array.isArray(list) || !list.length) throw vErr("vouchers", "a non-empty list is required.");
-    if (list.length > 200) throw vErr("vouchers", "at most 200 vouchers per request.");
-    const recs = list.map((raw, i) => validateVoucherRecord(raw, `vouchers[${i}].`));
-    const seen = new Set();
-    recs.forEach((v, i) => { if (seen.has(v.code)) throw vErr(`vouchers[${i}].code`, "duplicate code in this request."); seen.add(v.code); });
-    await tx(async (q) => {
-      for (const v of [...recs].sort((a, b) => (a.code < b.code ? -1 : 1))) {
-        if (!(await insertVoucher(q, v)).rowCount) throw exists(v.code);
-      }
-    });
-    return { created: recs.length };
-  }
-
-  async function updateVoucher(rawCode, body) {
-    const code = normVoucher(rawCode);
-    if (!body || typeof body !== "object" || Array.isArray(body)) throw vErr("body", "must be an object.");
-    if ("used" in body) throw vErr("used", "cannot be changed.");
-    if (body.code != null && normVoucher(body.code) !== code) throw vErr("code", "cannot be changed.");
-    return tx(async (q) => {
-      const row = await one(q, `${VOUCHER_SELECT} WHERE code=$1 FOR UPDATE`, [code]);
-      if (!row || !row.type) throw new HttpError(404, "Voucher not found.", "not_found");
-      const cur = rowToVoucher(row);
-      const merged = Object.fromEntries(VOUCHER_FIELDS.filter((k) => k in cur).map((k) => [k, cur[k]]));
-      for (const k of VOUCHER_FIELDS) if (k !== "code" && k !== "by" && k in body) merged[k] = body[k];
-      if (merged.type !== "percent" && !("percent" in body)) merged.percent = null;
-      if (merged.type !== "price" && !("price" in body)) merged.price = null;
-      if (merged.type !== "amount" && !("amountOff" in body)) merged.amountOff = null;
-      merged.by = body.by;
-      const v = validateVoucherRecord(merged);
-      if (v.quota != null && v.quota < row.used) throw new HttpError(409, `Quota ${v.quota} is below the ${row.used} slots already used.`, "quota_below_used");
-      await q.query(
-        `UPDATE vouchers SET label=$2, type=$3, percent=$4, price_json=$5, applies_to=$6, delegate_types=$7, regions=$8, entities=$9, quota=$10,
-           valid_from=$11::date, valid_until=$12::date, active=$13, updated_at=${ts(14)}, updated_by=$15, amount_off=$16 WHERE code=$1`,
-        [code, v.label, v.type, v.percent, js(v.price), JSON.stringify(v.appliesTo), JSON.stringify(v.delegateTypes), js(v.regions), js(v.entities),
-          v.quota, v.validFrom, v.validUntil, v.active, now(), v.by, v.amountOff]
-      );
-      return fetchVoucher(q, code);
-    });
-  }
-
   async function checkGroup(cleanReg) {
     const members = cleanReg.group_members || [];
     const code = String(cleanReg.group_code || "").toUpperCase().replace(/\s+/g, "");
@@ -527,7 +280,7 @@ export function createService({
   }
 
   /* group = true: a Group of 3 order (form v2). One order for three people: the amount is three times the per-person price
-     (voucher rules apply per person, see README), and the group code is made by the server. */
+     and the group code is made by the server. */
   async function priceRegistration(data, { group = false, early = false } = {}) {
     const pkg = packageById(data?.package);
     if (!pkg) throw bad("Choose a valid package.");
@@ -544,8 +297,6 @@ export function createService({
     else { delete data.group_code; delete data.group_members; }
     if (!groupOrder) delete data.members;
 
-    /* Discount codes are no longer used for registration (owner decision): any code a client still sends is dropped, never read. */
-    delete data.voucher_code;
     /* IDG Early Bird: `early` is decided by the caller (the order claims a slot in its own transaction, the quote only looks). */
     const earlyBird = early && isIdgPkg(pkg) && SITE.idg.earlyBird ? SITE.idg.earlyBird : null;
     const amount = earlyBird ? earlyBird.feeVnd : priceMinorOf(pkg); // minor units
@@ -553,7 +304,7 @@ export function createService({
     const line = { id: pkg.id, name: pkg.name, price: toMajor(perPerson, pkg), currency: pkgCurrency(pkg), qty };
     if (earlyBird) { line.earlyBird = true; line.basePrice = toMajor(priceMinorOf(pkg), pkg); }
     if (data.half) line.half = data.half;
-    return { amount: perPerson * qty, perPerson, lines: [line], pkg, voucher: null, earlyBird: !!earlyBird, groupOrder };
+    return { amount: perPerson * qty, perPerson, lines: [line], pkg, earlyBird: !!earlyBird, groupOrder };
   }
 
   /* ---------- IDG Early Bird slots ----------
@@ -587,8 +338,8 @@ export function createService({
   }
 
   /* Public price quote: the same pricing code as createOrder (priceRegistration), without creating anything or taking a slot.
-     Send the registration the way an order would carry it: { registration: { package, form: "v2", entity, half } }. A voucher_code / voucherCode
-     sent by an old client is ignored (discount codes are gone). For IDG the Early Bird price is quoted while a slot is left; nothing is claimed.
+     Send the registration the way an order would carry it: { registration: { package, form: "v2", entity, half } }.
+     For IDG the Early Bird price is quoted while a slot is left; nothing is claimed.
      A Group of 3 is priced as a group only with form "v2" (exactly like the order). */
   async function quote(body, audience) {
     const reg = sanitizeRegistration(body?.registration);
@@ -603,7 +354,7 @@ export function createService({
     return {
       package: pkg.id, name: pkg.name, currency: pkgCurrency(pkg), minorUnit: pkgMinor(pkg), people, group: r.groupOrder,
       basePerPerson: toMajor(base, pkg), perPerson: toMajor(r.perPerson, pkg), discountPerPerson: toMajor(base - r.perPerson, pkg),
-      amount: toMajor(r.amount, pkg), amountMinor: r.amount, voucher: null,
+      amount: toMajor(r.amount, pkg), amountMinor: r.amount,
       ...(isIdgPkg(pkg) && SITE.idg.earlyBird ? { earlyBird: r.earlyBird, earlyBirdRemaining: left } : {}),
       lines: r.lines
     };
@@ -612,27 +363,23 @@ export function createService({
   /* ---------- orders ---------- */
   async function releaseOrder(code) {
     await tx(async (q) => {
-      const o = await one(q, "SELECT code, status, items_json, voucher_code FROM orders WHERE code=$1 FOR UPDATE", [code]);
+      const o = await one(q, "SELECT code, status, items_json FROM orders WHERE code=$1 FOR UPDATE", [code]);
       if (!o || o.status !== "PENDING") return;
       await q.query("UPDATE orders SET status='EXPIRED', idg_early_slot=NULL, note='Payment gateway initialization failed.' WHERE code=$1", [code]);
       await releaseHolds(q, [o]);
     });
   }
 
-  /* Give back the promo slots and the voucher slots held by orders. Call inside a transaction, after the orders were set to
-     EXPIRED by this same transaction (so a held order is released exactly once). Rows are touched in sorted key order, deals
-     before vouchers, so two concurrent releases and a concurrent claim can never deadlock. */
+  /* Give back the promo slots held by orders. Call inside a transaction, after the orders were set to EXPIRED by this same
+     transaction (so a held order is released exactly once). Rows are touched in sorted key order, so two concurrent releases
+     and a concurrent claim can never deadlock. */
   async function releaseHolds(q, orders) {
-    const deals = new Map(), vouchers = new Map();
+    const deals = new Map();
     for (const o of orders) {
       for (const l of JSON.parse(o.items_json)) if (l.deal) deals.set(l.id, (deals.get(l.id) || 0) + 1);
-      if (o.voucher_code) vouchers.set(o.voucher_code, (vouchers.get(o.voucher_code) || 0) + 1);
     }
     for (const id of [...deals.keys()].sort()) {
       await q.query("UPDATE deal_slots SET sold = GREATEST(sold - $2::int, 0) WHERE deal_id=$1", [id, deals.get(id)]);
-    }
-    for (const code of [...vouchers.keys()].sort()) {
-      await q.query("UPDATE vouchers SET used = GREATEST(used - $2::int, 0) WHERE code=$1", [code, vouchers.get(code)]);
     }
   }
 
@@ -643,7 +390,7 @@ export function createService({
       const stale = (await q.query(
         `UPDATE orders SET status='EXPIRED', idg_early_slot=NULL WHERE status='PENDING' AND expires_at < ${ts(1)}
            AND NOT (payment_method='bank' AND EXISTS (SELECT 1 FROM order_files f WHERE f.order_code = orders.code AND f.kind='payment_proof'))
-         RETURNING code, items_json, voucher_code`, [t]
+         RETURNING code, items_json`, [t]
       )).rows;
       if (stale.length) await releaseHolds(q, stale);
     });
@@ -692,7 +439,6 @@ export function createService({
     amountMinor: o.amount,
     orderCurrency: pkgCurrency(orderPkg(o)),
     packageId: o.package_id || null,
-    voucherCode: o.voucher_code || null,
     /* IDG only: true when the order was priced at the Early Bird amount (stays true after a cancellation; the slot itself is given back). */
     ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true) } : {}),
     half: o.half_choice || null,
@@ -789,8 +535,6 @@ export function createService({
       cleanReg.email = email;
       if (c.phone) cleanReg.phone = String(c.phone).trim().slice(0, 30);
     }
-    /* Discount codes were removed from registration: voucher_code / voucherCode from an old client is never read or stored. */
-    if (cleanReg) delete cleanReg.voucher_code;
     let { amount, lines, pkg } = kind === "merch" ? priceMerch(body.items) : await priceRegistration(cleanReg, { group: groupOrder });
     if (groupOrder) cleanReg.group_code = newGroupCode();
     const transferFor = (earlyTag) => (pkg
@@ -806,7 +550,7 @@ export function createService({
     const hasStripe = Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
 
     /* Registrations (Vietnam and IDG) never start a payment: the order waits PENDING for the OC to review the form. After approval the OC
-       e-mails a QR code for the exact order (admin approval action, not built yet). No gateway, bank or Pay2S setting is read here. */
+       e-mails a VietQR code for the exact order (sendPaymentMail). No gateway or bank setting is read here, and no QR is in the response. */
     const review = kind === "registration";
     let storedMethod = paymentMethod;
     if (review) {
@@ -961,7 +705,7 @@ export function createService({
         } else {
           pay = staticVietQrPayment(order, provider, env);
         }
-      } else if (provider === "stripe" || provider === "pay2s") {
+      } else if (provider === "stripe") {
         pay = await createStripeCheckout(order, env, now(), fetchImpl);
         await db.query("UPDATE orders SET provider_ref=$1 WHERE code=$2", [pay.sessionId, order.code]);
       } else {
@@ -1050,7 +794,6 @@ export function createService({
         /* IDG Early Bird (null when the feature is off): slots = how many in total, remaining = how many are left now, amount = Early Bird fee,
            baseAmount = normal fee, all VND. Discount codes no longer exist for registration: discountCodes is always false. */
         idgEarlyBird: await idgEarlyBirdInfo(),
-        discountCodes: false,
         payment: { dueDaysAfterEmail: Number(SITE.idg.bankHoldDays) || 7, lateFineVnd: SITE.idg.lateFineVnd, lateFineUsdApprox: SITE.idg.lateFineUsdApprox || 0, feeVnd: SITE.idg.feeVnd, feeUsd: SITE.idg.feeUsd || 0, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || "" },
         uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] }},
         ...roundsStatus("intl")
@@ -1061,7 +804,6 @@ export function createService({
       const openNow = SITE.registrationOpen ? SITE.openRoundIds(ruleNow()) : [];
       return {
         region: "vn",
-        discountCodes: false, // discount codes no longer exist for registration
         bookletUrls: { vn: settings.bookletUrlVn },
         form: {
           functions: rf.functions || [], roles: rf.roles || [], expectedRoles: expectedRoleList(), expectedTerm: rf.expectedTerm || "",
@@ -1115,7 +857,7 @@ export function createService({
     if (stage !== "all" && !Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
     const where = stage === "all" ? "TRUE" : ADMIN_STAGES[stage];
     const rows = stageRows((await db.query(`${SELECT_ORDER} WHERE kind='registration' AND ${where} ORDER BY created_at ASC`)).rows, stage);
-    const cols = ["order_code", "stage", "created_at", "paid_at", "package", "voucher", "amount_vnd", "name", "email", "phone", "entity", "nation",
+    const cols = ["order_code", "stage", "created_at", "paid_at", "package", "amount_vnd", "name", "email", "phone", "entity", "nation",
       "function", "role", "expected_role", "gender", "tshirt_size", "half", "food_preference", "room_arrangement", "facebook", "consent_at"];
     const tailCols = ["group_code", "member_no"];
     const payCols = ["paidMethod", "dueAt", "overdue", "latePaid"]; // appended after every older column, in the plain and the full export
@@ -1131,7 +873,7 @@ export function createService({
     for (const o of rows) {
       const d = (await registrationData(o.code)) || {};
       const grp = Array.isArray(d.members) && d.members.length > 0;
-      const cells = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), o.package_id, o.voucher_code, o.amount, o.name, o.email, o.phone || d.phone,
+      const cells = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), o.package_id, o.amount, o.name, o.email, o.phone || d.phone,
         d.entity, d.nation, d.function || d.role, d.function ? d.role : "", d.expected_role, genderOf(d), d.tshirt_size, o.half_choice, d.food_preference, d.room_arrangement,
         d.social_link, d.consent_at, ...idgCells(d), d.group_code, grp ? 1 : ""];
       if (full) cells.push(d.date_of_birth, d.id_number, d.emergency_contact, d.medical, ...idgFullCells(d));
@@ -1205,11 +947,11 @@ export function createService({
     return o;
   }
 
-  /* Customer cancels a still unpaid order: it expires at once and its voucher / promo slot is given back. */
+  /* Customer cancels a still unpaid order: it expires at once and its promo slot is given back. */
   async function cancelOrder(code, pollToken) {
     const o0 = await orderByPollToken(code, pollToken);
     await tx(async (q) => {
-      const o = await one(q, "SELECT code, status, items_json, voucher_code FROM orders WHERE code=$1 FOR UPDATE", [o0.code]);
+      const o = await one(q, "SELECT code, status, items_json FROM orders WHERE code=$1 FOR UPDATE", [o0.code]);
       if (o.status !== "PENDING") throw new HttpError(409, "Only an unpaid registration can be cancelled.", "not_cancellable");
       await q.query("UPDATE orders SET status='EXPIRED', idg_early_slot=NULL, note='Cancelled by the customer.' WHERE code=$1", [o.code]);
       await releaseHolds(q, [o]);
@@ -1555,7 +1297,7 @@ export function createService({
       const data = reg ? JSON.parse(reg.data_json) : {};
       return {
         code: o.code, status: stageOf(o), stage: stageOf(o), proofSubmitted: Boolean(o.has_proof), name: o.name, email: o.email, nation: data.nation || "",
-        packageId: o.package_id || null, voucherCode: o.voucher_code || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
+        packageId: o.package_id || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
         reviewedAt: isoOrNull(o.reviewed_at), reviewedBy: o.reviewed_by || null,
         cancelledAt: o.cancelled_at || null,
@@ -1607,36 +1349,27 @@ export function createService({
     return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]), { admin: true, ops: true });
   }
 
-  /* OC review: approving a registration form moves it from in_review to awaiting_payment. For a Vietnam registration with Pay2S switched on,
-     approving also asks Pay2S for this order's own QR and e-mails it (best effort: a failure never undoes the approval, the OC can resend). */
-  async function sendPaymentMail(code, { fresh = false } = {}) {
+  /* OC review: approving a registration form moves it from in_review to awaiting_payment. For a Vietnam registration
+     approving also builds the VietQR payment code and e-mails it (best effort: a failure never undoes the approval, the OC can resend). */
+  async function sendPaymentMail(code) {
     const c = String(code || "").toUpperCase();
-    const o = await one(db, "SELECT code, kind, status, reviewed_at, name, email, amount, package_id, provider, transfer_content, pay_qr FROM orders WHERE code=$1", [c]);
+    const o = await one(db, "SELECT code, kind, status, reviewed_at, name, email, amount, package_id, transfer_content FROM orders WHERE code=$1", [c]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     if (o.kind !== "registration" || o.package_id === "idg" || o.status !== "PENDING") throw new HttpError(409, "No payment e-mail applies to this registration.", "mail_not_applicable");
     if (o.reviewed_at == null) throw new HttpError(409, "This registration must be approved before a payment link can be sent.", "not_approved");
-    if (pay2sState(env) !== "on" || !mailTemplates) throw new HttpError(409, "Pay2S or the mail templates are not set up.", "pay2s_off");
-    let memo = o.transfer_content, qrData = o.pay_qr;
-    if (fresh || o.provider !== "pay2s" || !qrData || !memo) {
-      let made;
-      try {
-        made = await createPay2sCollection({ code: o.code, amount: o.amount }, env, fetchImpl);
-      } catch (e) {
-        if (e?.pay2sCode !== undefined) {
-          const why = e.pay2sMessage ? ` Pay2S said: ${e.pay2sMessage}` : "";
-          throw new HttpError(502, `Pay2S rejected the payment request (code ${e.pay2sCode}).${why}`, "pay2s_rejected");
-        }
-        throw e;
-      }
-      memo = made.memo; qrData = made.qrData;
-      const saved = await db.query("UPDATE orders SET provider='pay2s', provider_ref=$1, transfer_content=$2, pay_qr=$3 WHERE code=$1 AND status='PENDING' AND reviewed_at IS NOT NULL RETURNING code", [o.code, memo, qrData]);
-      if (!saved.rowCount) throw new HttpError(409, "This registration is no longer approved for payment.", "not_approved");
-    }
+    /* The QR is built here from our own bank account, the amount and the registration's transfer content. No network call, no gateway. */
+    if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
+    const cfg = vietqrConfig(env, SITE.bank);
+    if (!cfg.bin || !cfg.accountNo) throw new HttpError(409, "Set BANK_ACCOUNT_NO (and BANK_ID if the bank is not the one in the site config) to e-mail a payment QR.", "bank_unconfigured");
+    const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
+    const qrData = vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
+    if (!qrData) throw new HttpError(409, "The bank account or the amount cannot be used for a QR.", "bank_unconfigured");
+    const bank = cfg.bankId, account = cfg.accountNo;
     const tpl = await mailTemplates.get("payment_request");
-    const mail = renderMail(tpl, { name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: env.PAY2S_BANK_ID || env.BANK_ID || "", account: env.PAY2S_ACCOUNT_NO || env.BANK_ACCOUNT_NO || "" }, { qr: qrData ? qrGif(qrData) : null, siteUrl });
+    const mail = renderMail(tpl, { name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account }, { qr: qrData ? qrGif(qrData) : null, siteUrl });
     await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
     await db.query(`UPDATE orders SET payment_mail_at=${ts(1)} WHERE code=$2`, [now(), o.code]);
-    return { sent: true, to: o.email };
+    return { sent: true, to: o.email, memo };
   }
   const reviewerName = (by) => {
     if (by !== undefined && by !== null && (typeof by !== "string" || by.trim().length > 80)) throw bad("\"by\" must be text of at most 80 characters.");
@@ -1680,9 +1413,8 @@ export function createService({
      - while the order is pending its amount, items and transfer content follow the new package; once it is paid (or a proof was uploaded)
        the amount follows the new package too and the difference lands in the adjustments backlog (package_topup / package_refund)
        for the OC to settle by hand - the system never moves money;
-     - a voucher is kept when it still fits the new package, otherwise dropped with a warning; its slot is released and taken again atomically;
      - every change is logged in order_edits (sensitive answers are logged by key name only). */
-  const EDIT_BLOCKED = new Set(["package", "voucher_code", "half", "group_code", "group_members", "form", "consent", "consent_at", "members"]);
+  const EDIT_BLOCKED = new Set(["package", "half", "group_code", "group_members", "form", "consent", "consent_at", "members"]);
   const SENSITIVE_KEYS = new Set(["id_number", "date_of_birth", "medical", "emergency_contact"]);
   const LEAD_EDITABLE = new Set([...REG_FIELDS].filter((k) => !EDIT_BLOCKED.has(k)));
   const MEMBER_EDITABLE = new Set([...MEMBER_FIELDS]);
@@ -1720,7 +1452,7 @@ export function createService({
   async function adminEditOrder(codeRaw, body, by) {
     const code = String(codeRaw || "").toUpperCase();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
-    for (const k of Object.keys(body)) if (!["fields", "members", "package", "half", "voucherCode", "earlyBird", "note"].includes(k)) throw bad(`Unknown field "${String(k).slice(0, 40)}".`);
+    for (const k of Object.keys(body)) if (!["fields", "members", "package", "half", "earlyBird", "note"].includes(k)) throw bad(`Unknown field "${String(k).slice(0, 40)}".`);
     const actor = String(by || "admin").slice(0, 80);
     const note = body.note == null ? null : (String(body.note).trim().slice(0, 500) || null);
     await expireStale();
@@ -1761,11 +1493,11 @@ export function createService({
         body.members.forEach((m, i) => { if (m) { patch(data.members[i], m, MEMBER_EDITABLE, `members.${i + 1}.`); memberIds.push(i); } });
       }
 
-      /* Package, half and voucher. */
+      /* Package and half. */
       const cur = packageById(o.package_id);
       const wantPkg = body.package !== undefined && body.package !== o.package_id;
-      const wantPrice = wantPkg || body.voucherCode !== undefined || body.half !== undefined;
-      let target = cur, amount = Number(o.amount), lines = JSON.parse(o.items_json), voucherCode = o.voucher_code || null, priced = false;
+      const wantPrice = wantPkg || body.half !== undefined;
+      let target = cur, amount = Number(o.amount), lines = JSON.parse(o.items_json), priced = false;
       let earlyChange = null;
       if (wantPrice) {
         if (!cur || cur.groupSize === GROUP_SIZE || (cur.delegateType || "vn") === "idg") throw new HttpError(409, "The price of a group or international registration cannot be changed here.", "package_change_not_supported");
@@ -1778,27 +1510,11 @@ export function createService({
           if (!SITE.halves.some((h) => h.id === half)) throw new HttpError(400, "Choose the first half or the second half.", "half_required");
           data.half = half;
         } else delete data.half;
-        if (o.voucher_code) await q.query("UPDATE vouchers SET used = GREATEST(used - 1, 0) WHERE code=$1", [o.voucher_code]);
-        const wanted = body.voucherCode !== undefined ? normVoucher(body.voucherCode) : normVoucher(o.voucher_code);
-        let v = null;
-        if (wanted) {
-          v = await evaluateVoucher(wanted, target, undefined, data.entity);
-          if (!v.valid) {
-            if (body.voucherCode !== undefined) throw new HttpError(409, v.message, v.reason);
-            warnings.push("voucher_dropped");
-            v = null;
-          } else if (!(await q.query("UPDATE vouchers SET used = used + 1 WHERE code=$1 AND (quota IS NULL OR used < quota) RETURNING code", [v.code])).rowCount) {
-            throw new HttpError(409, "All slots of this voucher have been used.", "voucher_exhausted");
-          }
-        }
-        amount = v ? v.priceMinor : priceMinorOf(target);
-        voucherCode = v ? v.code : null;
-        if (v) data.voucher_code = v.code; else delete data.voucher_code;
+        amount = priceMinorOf(target);
         const line = { id: target.id, name: target.name, price: toMajor(amount, target), currency: pkgCurrency(target), qty: 1 };
-        if (v) { line.voucher = v.code; line.basePrice = toMajor(priceMinorOf(target), target); }
         if (data.half) line.half = data.half;
         lines = [line];
-        priced = target.id !== cur.id || amount !== Number(o.amount) || voucherCode !== (o.voucher_code || null) || (data.half || null) !== (before.half || null);
+        priced = target.id !== cur.id || amount !== Number(o.amount) || (data.half || null) !== (before.half || null);
       }
 
       /* IDG Early Bird on an existing order: apply (claims a slot under the same advisory lock as order creation) or remove (frees the slot).
@@ -1859,17 +1575,17 @@ export function createService({
       if (priced) {
         const diff = amount - Number(o.amount);
         let tcSql = "";
-        const params = [code, target.id, voucherCode, data.half || null, amount, JSON.stringify(lines)];
+        const params = [code, target.id, data.half || null, amount, JSON.stringify(lines)];
         if (o.status === "PENDING") {
           const taken = new Set();
           for (const r of (await q.query("SELECT match_keys FROM orders WHERE status='PENDING' AND match_keys IS NOT NULL AND code <> $1", [code])).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
-          let tc = buildTransferContent({ pkg: target, voucherCode, earlyTag: earlyChange?.applied ? earlyBirdCfg().transferLabel : null, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
+          let tc = buildTransferContent({ pkg: target, earlyTag: earlyChange?.applied ? earlyBirdCfg().transferLabel : null, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
           if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
           params.push(tc.content, JSON.stringify(tc.keys));
-          tcSql = ", transfer_content=$7, match_keys=$8";
+          tcSql = ", transfer_content=$6, match_keys=$7";
           if (diff !== 0 && o.reviewed_at != null) warnings.push("approved_amount_changed");
         }
-        await q.query(`UPDATE orders SET package_id=$2, voucher_code=$3, half_choice=$4, amount=$5, provider_amount=$5, items_json=$6${tcSql} WHERE code=$1`, params);
+        await q.query(`UPDATE orders SET package_id=$2, half_choice=$3, amount=$4, provider_amount=$4, items_json=$5${tcSql} WHERE code=$1`, params);
         if (diff !== 0 && (o.status === "PAID" || o.has_proof)) {
           adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
           const vnd = toMajor(Math.abs(diff), target);
@@ -1883,7 +1599,7 @@ export function createService({
           );
           warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
         } else if (diff !== 0 && o.status === "PENDING" && !o.has_proof) warnings.push("amount_changed");
-        edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, voucher: { from: o.voucher_code || null, to: voucherCode }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: earlyChange } : {}) }]);
+        edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: earlyChange } : {}) }]);
       }
       for (const [kind, changes] of edits) {
         await q.query(`INSERT INTO order_edits (order_code, at, by_user, kind, changes, note) VALUES ($1,${ts(2)},$3,$4,$5,$6)`, [code, now(), actor, kind, JSON.stringify(changes), note]);
@@ -1994,7 +1710,7 @@ export function createService({
     await expireStale();
     const rows = (await db.query(`${SELECT_ORDER} WHERE kind='registration'`)).rows;
     const byStage = {}, byAudience = { vn: { total: 0, paid: 0 }, intl: { total: 0, paid: 0 } }, byPackage = {}, series = {};
-    let approved = 0, paid = 0, cancelled = 0, vouchers = 0, paidVnd = 0, cancelPending = 0;
+    let approved = 0, paid = 0, cancelled = 0, paidVnd = 0, cancelPending = 0;
     const dayKey = (ms) => new Date(Number(ms) + 7 * 3600e3).toISOString().slice(0, 10); // Vietnam time
     for (const o of rows) {
       const st = stageOf(o);
@@ -2005,7 +1721,6 @@ export function createService({
       p.total += 1;
       if (o.reviewed_at != null) approved += 1;
       if (o.cancelled_at != null) cancelled += 1;
-      if (o.voucher_code) vouchers += 1;
       if (o.cancel_requested_at != null && !o.cancel_request_decision) cancelPending += 1;
       const d = dayKey(o.created_at);
       (series[d] ||= { day: d, registered: 0, paid: 0 }).registered += 1;
@@ -2017,7 +1732,7 @@ export function createService({
     }
     const from = dayKey(now() - days * 86400e3);
     const out = {
-      totals: { registrations: rows.length, approved, paid, cancelled, voucherUsed: vouchers, cancelRequestsPending: cancelPending },
+      totals: { registrations: rows.length, approved, paid, cancelled, cancelRequestsPending: cancelPending },
       funnel: [
         { key: "submitted", label: "Submitted", n: rows.length },
         { key: "approved", label: "Approved by OC", n: approved },
@@ -2038,5 +1753,15 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, sendPaymentMail, unapproveOrder, adminEditOrder, adminEditChoices, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, dashboard, confirmManual, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  /* Choices for the admin order editor: packages (with who they are for), local entities and the order types. */
+  function orderOptions() {
+    return {
+      packages: SITE.packageDefs.map((d) => ({ id: d.id, name: d.name, delegateType: "vn" }))
+        .concat([{ id: "idg", name: "International delegate", delegateType: "idg" }]),
+      entities: [...(SITE.entities || [])],
+      types: ["unlock", "percent", "price", "amount"]
+    };
+  }
+
+  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, sendPaymentMail, unapproveOrder, adminEditOrder, adminEditChoices, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, orderOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, dashboard, confirmManual, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

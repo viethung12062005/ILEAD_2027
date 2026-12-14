@@ -122,40 +122,6 @@
       ]
     ],
     "earlyBird": { "slots": 3, "feeVnd": 750000, "transferLabel": "DISC25" },
-    "vouchers": [
-      {
-        "code": "TIER1",
-        "label": "Tier 1 discount",
-        "type": "percent",
-        "percent": 10,
-        "appliesTo": [
-          "idg"
-        ],
-        "delegateTypes": [
-          "idg"
-        ],
-        "regions": null,
-        "quota": 1,
-        "validFrom": "2026-12-12",
-        "validUntil": "2026-12-31"
-      },
-      {
-        "code": "TIER2",
-        "label": "Tier 2 discount",
-        "type": "percent",
-        "percent": 5,
-        "appliesTo": [
-          "idg"
-        ],
-        "delegateTypes": [
-          "idg"
-        ],
-        "regions": null,
-        "quota": 1,
-        "validFrom": "2026-12-12",
-        "validUntil": "2026-12-31"
-      }
-    ],
     "transferLabels": {
       "TIER1": "TIER1",
       "TIER2": "TIER2"

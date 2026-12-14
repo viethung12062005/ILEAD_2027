@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
-import { openDbForTest, closeTestDbs, attachLegacyVoucher } from "./helpers.js";
+import { openDbForTest, closeTestDbs } from "./helpers.js";
 
 /* Late fines and cancellations are recorded by hand; every case is kept (no deletes). */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
@@ -29,22 +29,19 @@ const call = async (method, path, body, headers = {}) => {
   return { status: r.status, json: await r.json(), headers: r.headers };
 };
 const admin = (method, path, body) => call(method, path, body, AUTH);
-const place = (pkg, voucher) => call("POST", "/api/orders", {
+const place = (pkg) => call("POST", "/api/orders", {
   kind: "registration", ...(pkg === "idg" ? { paymentMethod: "bank" } : {}),
   customer: { name: `Adj Person ${++n}`, email: `adj${n}@example.org` },
-  registration: { package: pkg, ...(voucher ? { voucher_code: voucher } : {}), ...(pkg === "idg" ? { nation: "Laos" } : { entity: "Test LC", role: "Member" }) }
+  registration: { package: pkg, ...(pkg === "idg" ? { nation: "Laos" } : { entity: "Test LC", role: "Member" }) }
 });
-const paidOrder = async (pkg = "full", voucher) => {
+const paidOrder = async (pkg = "full") => {
   const keep = rulesClock; rulesClock = NOW; // orders are placed in an open round, whatever date the test is probing
-  try { return await paidOrder0(pkg, voucher); } finally { rulesClock = keep; }
+  try { return await paidOrder0(pkg); } finally { rulesClock = keep; }
 };
-const paidOrder0 = async (pkg, voucher) => {
+const paidOrder0 = async (pkg) => {
   const o = await place(pkg);
   assert.equal(o.status, 200, JSON.stringify(o.json));
   const code = o.json.order.code;
-  /* Discount codes are gone from registration, so an order that holds a voucher slot is an order placed before they were removed:
-     attach the code and its slot by hand to stand in for it. */
-  if (voucher) await attachLegacyVoucher(app.db, code, voucher);
   const c = await admin("POST", `/api/admin/orders/${code}/confirm`, { by: "t", override: true });
   assert.equal(c.status, 200, JSON.stringify(c.json));
   return { code, amount: o.json.order.amount };
@@ -154,59 +151,19 @@ test("cancellation tiers (free, half, full_fee) for a domestic and an IDG order"
   rulesClock = NOW;
 });
 
-test("releaseSlot gives the voucher slot back exactly once", async () => {
-  const v = await admin("POST", "/api/admin/vouchers", { code: "ADJ-REL", label: "T", type: "percent", percent: 10, appliesTo: ["full"], delegateTypes: ["vn"], quota: 1, validFrom: "2026-12-12", validUntil: "2026-12-31" });
-  assert.equal(v.status, 201, JSON.stringify(v.json));
-  const used = async () => (await admin("GET", "/api/admin/vouchers")).json.vouchers.find((x) => x.code === "ADJ-REL").used;
-  const { code } = await paidOrder("full", "ADJ-REL");
-  assert.equal(await used(), 1);
-  const a = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation", amount: 0, reason: "Cancelled, free window" }); // releaseSlot defaults to true
+test("cancellation of an order with no promo slot says so; the admin opt-out is recorded", async () => {
+  const { code } = await paidOrder("full");
+  const pre = (await list(code)).json.suggestions.cancellation.slotRelease;
+  assert.equal(pre.willRelease, false);
+  assert.equal(pre.note, "no promo slot");
+  const a = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation", amount: 0, reason: "Withdrawal" });
   assert.equal(a.status, 201, JSON.stringify(a.json));
-  assert.equal(a.json.slotReleased, true);
-  assert.equal(a.json.adjustment.releaseSlot, true);
-  assert.equal(a.json.adjustment.slotReleased, true);
-  assert.match(a.json.adjustment.slotReleaseNote, /^released: voucher slot/);
-  assert.equal(await used(), 0);
-  /* Void the cancellation and cancel again with releaseSlot: the guard prevents a second release. */
-  const other = await paidOrder("full", "ADJ-REL"); // takes the slot again
-  assert.equal(await used(), 1);
-  const vd = await admin("POST", `/api/admin/adjustments/${a.json.adjustment.id}/void`, { reason: "Entered by mistake" });
-  assert.equal(vd.status, 200);
-  const again = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation", amount: 0, reason: "Again", releaseSlot: true });
-  assert.equal(again.status, 201);
-  assert.equal(again.json.slotReleased, false);
-  assert.equal(again.json.adjustment.slotReleaseNote, "already released");
-  assert.equal(await used(), 1, "the other order's slot is untouched");
-  assert.ok(other.code);
-});
-
-test("expired voucher: cancellation does not release the slot, and says so; no voucher; admin opt-out", async () => {
-  const v = await admin("POST", "/api/admin/vouchers", { code: "ADJ-EXP", label: "T", type: "percent", percent: 10, appliesTo: ["full"], delegateTypes: ["vn"], quota: 3, validFrom: "2026-12-12", validUntil: "2026-12-31" });
-  assert.equal(v.status, 201);
-  const used = async (c) => (await admin("GET", "/api/admin/vouchers")).json.vouchers.find((x) => x.code === c).used;
-  const { code } = await paidOrder("full", "ADJ-EXP");
-  assert.equal(await used("ADJ-EXP"), 1);
-  rulesClock = Date.parse("2027-01-01T00:30:00+07:00"); // the day after validUntil
-  try {
-    const pre = (await list(code)).json.suggestions.cancellation.slotRelease;
-    assert.equal(pre.willRelease, false);
-    assert.match(pre.note, /voucher expired/);
-    const a = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation", amount: 0, reason: "Late withdrawal" });
-    assert.equal(a.status, 201);
-    assert.equal(a.json.slotReleased, false);
-    assert.equal(a.json.adjustment.slotReleased, false);
-    assert.equal(a.json.adjustment.slotReleaseNote, "voucher expired");
-    assert.equal(await used("ADJ-EXP"), 1);
-    const plain = await paidOrder("full");
-    const p = await admin("POST", `/api/admin/orders/${plain.code}/adjustments`, { kind: "cancellation", amount: 0, reason: "No voucher" });
-    assert.equal(p.json.adjustment.slotReleaseNote, "no voucher");
-  } finally { rulesClock = NOW; }
-  const { code: c2 } = await paidOrder("full", "ADJ-EXP");
-  assert.equal(await used("ADJ-EXP"), 2);
+  assert.equal(a.json.slotReleased, false);
+  assert.equal(a.json.adjustment.slotReleaseNote, "no promo slot");
+  const { code: c2 } = await paidOrder("full");
   const o = await admin("POST", `/api/admin/orders/${c2}/adjustments`, { kind: "cancellation", amount: 0, reason: "Keep slot", releaseSlot: false });
   assert.equal(o.json.adjustment.releaseSlot, false);
   assert.equal(o.json.adjustment.slotReleased, false);
-  assert.equal(await used("ADJ-EXP"), 2);
 });
 
 test("void keeps the row, history is never deleted, void frees the cancellation", async () => {

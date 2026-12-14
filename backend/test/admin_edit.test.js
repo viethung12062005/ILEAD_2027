@@ -146,3 +146,19 @@ test("the edit window lists the packages an order may move to", async () => {
   assert.ok(r.json.packages.some((p) => p.id === "full") && !r.json.packages.some((p) => p.id === "group3" || p.id === "idg"));
   assert.equal(r.json.packageLocked, false);
 });
+
+test("GET /api/admin/order-options returns the editor choices without voucher fields", async () => {
+  const r = await call("GET", "/api/admin/order-options", null, adminH);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.ok, true);
+  assert.ok(r.json.packages.length > 0);
+  for (const p of r.json.packages) {
+    assert.deepEqual(Object.keys(p).sort(), ["delegateType", "id", "name"]);
+    assert.ok(["vn", "idg"].includes(p.delegateType));
+  }
+  assert.ok(r.json.packages.some((p) => p.id === "idg" && p.delegateType === "idg"));
+  assert.ok(Array.isArray(r.json.entities));
+  assert.ok(Array.isArray(r.json.types));
+  assert.ok(!JSON.stringify(r.json).includes("needsVoucher"));
+  assert.equal((await call("GET", "/api/admin/order-options")).status, 401);
+});

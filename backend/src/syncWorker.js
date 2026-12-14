@@ -15,7 +15,7 @@ const IDG_ONLY_COLS = ["social_platform", "aiesec_country", "citizenship", "lc_o
   "needs_visa", "needs_invitation_letter", "visa_apply_place", "arrive_at", "leave_at"];
 /* Columns the organisers do not want in the Sheet. They are still read from the export (the order code joins the answers, the member number
    marks a group member row); they are only left out of what is written. */
-const HIDDEN_COLS = ["order_code", "stage", "paid_at", "voucher", "group_code", "member_no", "paidMethod"];
+const HIDDEN_COLS = ["order_code", "stage", "paid_at", "group_code", "member_no", "paidMethod"];
 const VN_ONLY_COLS = ["entity", "nation", "id_number", "expected_role", "half", "group_code", "member_no"];
 
 const ANSWER_KEYS = {

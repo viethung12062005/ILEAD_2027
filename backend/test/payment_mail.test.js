@@ -4,36 +4,26 @@ import { createApp } from "../src/server.js";
 import { createMailer, buildRawMessage } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { sanitizeHtml, renderMail, formatVnd, DEFAULTS } from "../src/mail_template.js";
-import { signPay2sIpn } from "../src/pay2s.js";
+import { crc16, vietQrPayload, qrGif } from "../src/vietqr.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
-/* Approving a Vietnam registration asks Pay2S for its own QR and e-mails it; the OC edits the mail text in the admin. */
+/* Approving a Vietnam registration builds a VietQR code from our own bank account and e-mails it (no network call, no gateway).
+   The QR exists nowhere else: not in the order, the create response or the "received" mail. The OC edits the mail text in the admin. */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
 const ADMIN = "payment-mail-admin-token";
 const adminH = { Authorization: `Bearer ${ADMIN}` };
-const KEYS = {
-  PAY2S_PARTNER_CODE: "PTEST", PAY2S_ACCESS_KEY: "access_test_key", PAY2S_SECRET_KEY: "secret_test_key",
-  PAY2S_BANK_ID: "TCB", PAY2S_ACCOUNT_NO: "19037000001", PAY2S_IPN_URL: "https://example.org/api/payments/webhook/pay2s"
-};
-const QR_TEXT = "00020101021238570010A000000727012700069704070113190370000010208QRIBFTTA53037045802VN6304ABCD";
-let payFails = false;
-const stubFetch = async (_url, init) => {
-  if (payFails) return new Response("{}", { status: 500 });
-  const sent = JSON.parse(init.body);
-  return new Response(JSON.stringify({
-    resultCode: 0, message: "ok", partnerCode: sent.partnerCode, orderId: sent.orderId, requestId: sent.requestId, amount: sent.amount,
-    orderInfo: "P2SMEMO" + sent.orderId.slice(-6), qrList: [{ account_number: KEYS.PAY2S_ACCOUNT_NO, bank_id: "TCB", qrData: QR_TEXT }]
-  }), { status: 200, headers: { "Content-Type": "application/json" } });
-};
+const noNetwork = async () => { throw new Error("unexpected network call"); };
 
 let app, base, mailer, n = 0;
+const imageOf = new Map(); // mail record -> the inline image bytes, which the recorded mail itself does not keep
+const capture = (m) => { const orig = m.send; m.send = async (msg) => { await orig(msg); imageOf.set(m.sent[m.sent.length - 1], msg.images?.[0]?.data); }; return m; };
 before(async () => {
-  mailer = createMailer();
+  mailer = capture(createMailer());
   app = createApp({
-    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", BANK_ACCOUNT_NO: "0000000000", BANK_ACCOUNT_NAME: "TEST", SITE_URL: "https://example.org",
-      ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000", ADMIN_RATE_LIMIT: "1000", PAY2S_IPN_RATE_LIMIT: "1000", ...KEYS },
-    db: await openDbForTest(), mailer, now: () => NOW, roundsNow: () => NOW, fetchImpl: stubFetch
+    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", BANK_ID: "TCB", BANK_ACCOUNT_NO: "0000000000", BANK_ACCOUNT_NAME: "TEST", SITE_URL: "https://example.org",
+      ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000" },
+    db: await openDbForTest(), mailer, now: () => NOW, roundsNow: () => NOW, fetchImpl: noNetwork
   });
   await new Promise((r) => app.server.listen(0, r));
   base = `http://127.0.0.1:${app.server.address().port}`;
@@ -52,60 +42,130 @@ const place = async (pkg = "early", region = "vn") => {
     registration: { package: pkg, entity: "Hanoi", role: "Member" }
   }, { "x-region": region });
   assert.equal(r.status, 200, r.text);
-  return r.json.order;
+  return r;
 };
-const row = async (code) => (await app.db.query("SELECT status, provider, provider_ref, transfer_content, pay_qr, payment_mail_at FROM orders WHERE code=$1", [code])).rows[0];
+const row = async (code) => (await app.db.query("SELECT status, provider, transfer_content, payment_mail_at FROM orders WHERE code=$1", [code])).rows[0];
 /* The order confirmation goes to the same address; the payment mail is the one with an HTML body. */
 const mailsTo = (email) => mailer.sent.filter((m) => m.to === email && m.html);
 
-test("approve: Pay2S collection, mail with inline QR and the memo, order tied to Pay2S", async () => {
-  const o = await place();
+test("registering sends no QR: no payment payload in the response and no payment mail", async () => {
+  const r = await place();
+  assert.ok(!/000201|qrPayload|qrData|payQr|pay_qr|"qr"/i.test(JSON.stringify({ ...r.json, next: undefined })), r.text);
+  assert.equal(mailsTo(`pm${n}@example.org`).length, 0);
+  assert.equal(mailer.sent.filter((m) => m.to === `pm${n}@example.org`).some((m) => (m.images || []).length), false);
+  assert.equal((await row(r.json.order.code)).payment_mail_at, null);
+});
+
+test("approve: the mail carries the inline VietQR image and the transfer content; the order stays manual", async () => {
+  const o = (await place()).json.order;
   const r = await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   assert.equal(r.status, 200, r.text);
+  assert.ok(!/000201|qrPayload|qrData/.test(r.text), "no QR in the admin response");
   const db = await row(o.code);
-  assert.equal(db.provider, "pay2s");
-  assert.equal(db.provider_ref, o.code);
-  assert.ok(db.transfer_content.startsWith("P2SMEMO"));
-  assert.equal(db.pay_qr, QR_TEXT);
+  assert.equal(db.provider, "manual");
+  assert.equal(db.status, "PENDING");
   assert.ok(db.payment_mail_at);
   const [m] = mailsTo(`pm${n}@example.org`);
   assert.ok(m, "a mail was sent");
   assert.match(m.html, /src="cid:qr"/);
   assert.deepEqual(m.images, ["qr"]);
   assert.ok(m.text.includes(o.code));
+  assert.ok(m.text.includes("ILEAD 2027"), m.text);
+  assert.ok(m.text.includes("0000000000") && m.text.includes("TCB"));
 });
 
-test("approve still succeeds when Pay2S fails; the resend route sends the mail later", async () => {
-  const o = await place();
-  payFails = true;
-  const r = await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
-  payFails = false;
-  assert.equal(r.status, 200, r.text);
-  assert.equal(mailsTo(`pm${n}@example.org`).length, 0);
-  assert.equal((await row(o.code)).payment_mail_at, null);
+test("the QR in the payment mail is built by vietqr.js from our bank, the order amount and the memo", async () => {
+  const o = (await place()).json.order;
+  await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
+  const again = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, {}, adminH);
+  const sent = mailsTo(`pm${n}@example.org`);
+  assert.equal(sent.length, 2);
+  const want = qrGif(vietQrPayload({ bankId: "TCB", accountNo: "0000000000", amount: o.amount, memo: again.json.memo }));
+  for (const m of sent) assert.ok(Buffer.from(imageOf.get(m)).equals(want), "the inline image is the QR of the order amount and the memo");
+  assert.ok(again.json.memo.startsWith("ILEAD 2027 Early Bird"), again.json.memo);
+  assert.ok(sent[0].text.includes(String(o.amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",")), "the mail text names the amount");
+  // a different amount or memo would give a different image
+  assert.ok(!qrGif(vietQrPayload({ bankId: "TCB", accountNo: "0000000000", amount: o.amount + 1, memo: again.json.memo })).equals(want));
+});
+
+test("the received/confirmation mail and the public order JSON carry no QR, before and after approval", async () => {
+  const placed = await place();
+  const o = placed.json.order;
+  const email = `pm${n}@example.org`;
+  await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
+  const plain = mailer.sent.filter((m) => m.to === email && !m.html);
+  assert.ok(plain.length >= 1, "the order confirmation went out as plain text");
+  for (const m of plain) { assert.equal(m.images, undefined); assert.ok(!/000201|cid:qr/.test(`${m.subject}\n${m.text}`)); }
+  const look = await call("GET", `/api/orders/${o.code}?email=${email}`, undefined, { "x-region": "vn" });
+  assert.equal(look.status, 200, look.text);
+  assert.ok(!/000201|qrPayload|qrData|payQr|pay_qr|"qr"|cid:qr/i.test(look.text), "no QR in the public lookup");
+});
+
+test("BANK_CODE alone picks the bank of the QR; BANK_ID wins over it", async () => {
+  for (const [env, bankId] of [[{ BANK_CODE: "ACB" }, "ACB"], [{ BANK_ID: "VCB", BANK_CODE: "ACB" }, "VCB"]]) {
+    const m2 = capture(createMailer());
+    const app2 = createApp({ env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", ...env, BANK_ACCOUNT_NO: "0000000000", SITE_URL: "https://example.org", ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000" },
+      db: await openDbForTest(), mailer: m2, now: () => NOW, roundsNow: () => NOW, fetchImpl: noNetwork });
+    await new Promise((r) => app2.server.listen(0, r));
+    const b2 = `http://127.0.0.1:${app2.server.address().port}`, hdr = { "Content-Type": "application/json", ...adminH };
+    try {
+      const mk = await fetch(b2 + "/api/orders", { method: "POST", headers: { "Content-Type": "application/json", "x-region": "vn" }, body: JSON.stringify({
+        kind: "registration", customer: { name: "Bank Pick", email: "bankpick@example.org", phone: "0900000000" }, registration: { package: "early", entity: "Hanoi", role: "Member" } }) });
+      const { order } = await mk.json();
+      await fetch(`${b2}/api/admin/orders/${order.code}/approve`, { method: "POST", headers: hdr, body: "{}" });
+      const resend = await (await fetch(`${b2}/api/admin/orders/${order.code}/payment-mail`, { method: "POST", headers: hdr, body: "{}" })).json();
+      const [mail] = m2.sent.filter((x) => x.html);
+      assert.ok(mail, "a QR mail was sent");
+      assert.ok(Buffer.from(imageOf.get(mail)).equals(qrGif(vietQrPayload({ bankId, accountNo: "0000000000", amount: order.amount, memo: resend.memo }))), bankId);
+    } finally { app2.server.close(); }
+  }
+});
+
+test("resend: the admin answer is ok, sent, to, memo; the memo is ASCII and at most 50 characters", async () => {
+  const o = (await place()).json.order;
+  await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   const again = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, {}, adminH);
   assert.equal(again.status, 200, again.text);
-  assert.equal(mailsTo(`pm${n}@example.org`).length, 1);
+  assert.deepEqual(Object.keys(again.json).sort(), ["memo", "ok", "sent", "to"]);
+  assert.match(again.json.memo, /^[\x20-\x7e]{1,50}$/);
+  assert.equal(mailsTo(`pm${n}@example.org`).length, 2);
+  assert.equal((await call("POST", `/api/admin/orders/${o.code}/payment-mail`, {})).status, 401);
 });
 
-test("the Pay2S webhook still moves the approved order to paid", async () => {
-  const o = await place();
-  await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
-  const db = await row(o.code);
-  const body = signPay2sIpn({
-    accessKey: KEYS.PAY2S_ACCESS_KEY, amount: o.amountMinor, extraData: "", message: "Success", orderId: o.code, orderInfo: db.transfer_content,
-    orderType: "pay2s", partnerCode: KEYS.PAY2S_PARTNER_CODE, payType: "qr", requestId: "REQ" + o.code, responseTime: "1765000000000", resultCode: 0, transId: "TM" + n
-  }, KEYS.PAY2S_SECRET_KEY);
-  const w = await call("POST", "/api/payments/webhook/pay2s", body);
-  assert.equal(w.status, 200, w.text);
-  assert.equal((await row(o.code)).status, "PAID");
-});
-
-test("IDG orders get no payment mail", async () => {
-  const o = await place("idg", "intl");
+test("payment-mail guards: unknown order, not approved, IDG", async () => {
+  assert.equal((await call("POST", "/api/admin/orders/ZZZZZZZZZZ/payment-mail", {}, adminH)).status, 404);
+  const o = (await place()).json.order;
   const r = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, {}, adminH);
-  assert.equal(r.status, 409);
+  assert.equal(r.status, 409); assert.equal(r.json.code, "not_approved");
+  const idg = (await place("idg", "intl")).json.order;
+  assert.equal((await call("POST", `/api/admin/orders/${idg.code}/payment-mail`, {}, adminH)).status, 409);
 });
+
+test("without a bank account the mail is refused and nothing is marked sent", async () => {
+  const mail2 = createMailer();
+  const app2 = createApp({ env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", SITE_URL: "https://example.org", ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000" },
+    db: await openDbForTest(), mailer: mail2, now: () => NOW, roundsNow: () => NOW, fetchImpl: noNetwork });
+  await new Promise((r) => app2.server.listen(0, r));
+  const b2 = `http://127.0.0.1:${app2.server.address().port}`;
+  const hdr = { "Content-Type": "application/json", ...adminH };
+  try {
+    const mk = await fetch(b2 + "/api/orders", { method: "POST", headers: { "Content-Type": "application/json", "x-region": "vn" }, body: JSON.stringify({
+      kind: "registration", customer: { name: "No Bank", email: "nobank@example.org", phone: "0900000000" }, registration: { package: "early", entity: "Hanoi", role: "Member" } }) });
+    const code = (await mk.json()).order.code;
+    await fetch(`${b2}/api/admin/orders/${code}/approve`, { method: "POST", headers: hdr, body: "{}" });
+    assert.equal(mail2.sent.filter((m) => m.html).length, 0);
+    const r = await fetch(`${b2}/api/admin/orders/${code}/payment-mail`, { method: "POST", headers: hdr, body: "{}" });
+    assert.equal(r.status, 409);
+  } finally { app2.server.close(); }
+});
+
+test("payment mail text lists bank, account, amount and the exact transfer content", () => {
+  const mail = renderMail(DEFAULTS.payment_request, { name: "Test", code: "ILD23456789", amount: "1,000 VND", memo: "ILEAD 2027 Early Bird A B", bank: "TCB", account: "1234567890" });
+  for (const value of ["TCB", "1234567890", "1,000 VND", "ILEAD 2027 Early Bird A B"]) assert.ok(mail.text.includes(value), value);
+  assert.equal(mail.images.length, 0);
+  assert.equal(crc16("123456789"), "29B1");
+});
+
 
 test("admin templates: needs sign-in, save with history, preview, reset", async () => {
   assert.equal((await call("GET", "/api/admin/mail-templates/payment_request")).status, 401);
