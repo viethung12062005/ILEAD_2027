@@ -210,7 +210,7 @@ export function createApp(opts = {}) {
      POST /api/admin/login. ADMIN_TOKEN is compared in constant time (hashed to equal length). With neither ADMIN_TOKEN nor
      ADMIN_SESSION_SECRET set the admin API is off (404). Session tokens are signed with ADMIN_SESSION_SECRET, or else with a key
      derived from ADMIN_TOKEN (rotating ADMIN_TOKEN then ends every session). */
-  const limitAdmin = createRateLimiter(Number(env.ADMIN_RATE_LIMIT || 60), 10 * 60 * 1000, now);
+  const limitAdmin = createRateLimiter(Number(env.ADMIN_RATE_LIMIT || 600), 10 * 60 * 1000, now);
   const limitAdminLogin = createRateLimiter(Number(env.ADMIN_LOGIN_RATE_LIMIT || 10), 10 * 60 * 1000, now);
   const limitAdminLoginEmail = createRateLimiter(Number(env.ADMIN_LOGIN_EMAIL_RATE_LIMIT || 10), 10 * 60 * 1000, now);
   const limitCancelRequest = createRateLimiter(Number(env.CANCEL_REQUEST_RATE_LIMIT || 10), 10 * 60 * 1000, now);

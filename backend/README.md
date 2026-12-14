@@ -237,7 +237,7 @@ The `user` in the `POST /api/admin/login` reply includes `roleLabel` and `permis
 | `MAIL_TRANSPORT` | `resend` | `resend` (the default, Resend API) or `smtp` (Gmail SMTP, see below). With `smtp`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` must be set or the server refuses to start |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | `smtp.gmail.com` / `465` / — / — | Used only when `MAIL_TRANSPORT=smtp`. Port 465 uses implicit TLS, other ports use STARTTLS. `SMTP_USER` is the Gmail address; `SMTP_PASS` is a Google App Password (secret, never logged). Connect and socket timeouts are 10 s |
 | `DOCS_ACCESS_RATE_LIMIT` | `10` | "Add documents" ticket requests per IP per 10 minutes |
-| `ADMIN_TOKEN`, `ADMIN_RATE_LIMIT` | — / `60` | Shared admin token (break-glass owner credential) and admin requests per IP per 10 minutes. With neither `ADMIN_TOKEN` nor `ADMIN_SESSION_SECRET` the admin API answers 404 |
+| `ADMIN_TOKEN`, `ADMIN_RATE_LIMIT` | — / `600` | Shared admin token (break-glass owner credential) and admin requests per IP per 10 minutes. With neither `ADMIN_TOKEN` nor `ADMIN_SESSION_SECRET` the admin API answers 404 |
 | `ADMIN_SESSION_SECRET` | derived from `ADMIN_TOKEN` | Optional. Key that signs admin session tokens. Leave it unset and a key is derived from `ADMIN_TOKEN` (rotating `ADMIN_TOKEN` then ends every session). Set it to decouple sessions from the shared token |
 | `ADMIN_SESSION_HOURS` | `12` | Lifetime of an admin session token |
 | `ADMIN_LOGIN_RATE_LIMIT`, `ADMIN_LOGIN_EMAIL_RATE_LIMIT` | `10` / `10` | Login attempts per IP and per e-mail address per 10 minutes |
