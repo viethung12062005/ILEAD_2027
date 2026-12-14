@@ -178,17 +178,24 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   )
 }
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current
     if (d && !d.open) d.showModal()
   }, [])
   return (
-    <dialog ref={ref} className="adm-dialog" aria-labelledby="adm-dlg-title" onClose={onClose}>
-      <h2 id="adm-dlg-title" className="adm-h2">
-        {title}
-      </h2>
+    <dialog ref={ref} className={wide ? 'adm-dialog adm-dialog-wide' : 'adm-dialog'} aria-labelledby="adm-dlg-title" onClose={onClose}>
+      <div className="adm-dlg-head">
+        <h2 id="adm-dlg-title" className="adm-h2">
+          {title}
+        </h2>
+        {wide && (
+          <button type="button" className="adm-btn adm-small" onClick={() => ref.current?.close()}>
+            Close
+          </button>
+        )}
+      </div>
       {children}
     </dialog>
   )
@@ -260,7 +267,7 @@ function fileKindLabel(kind: string): string {
   return m[2] ? `${base} (member ${m[2]})` : base
 }
 
-function OrderFiles({ code }: { code: string }) {
+function OrderFiles({ code, refresh }: { code: string; refresh?: number }) {
   const [files, setFiles] = useState<OrderFile[] | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -278,7 +285,7 @@ function OrderFiles({ code }: { code: string }) {
   }, [code])
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, refresh])
   return (
     <div className="adm-files">
       <h3 className="adm-h3">Files</h3>
@@ -322,16 +329,70 @@ const ANSWER_LABELS: [string, string][] = [
   ['room_arrangement', 'Room arrangement'], ['emergency_contact', 'Emergency contact'], ['night_expectation', 'Night expectations'], ['night_suggestion', 'Night suggestion'],
   ['message', 'Message to the OC'], ['consent_at', 'Consent recorded at'],
 ]
-function OrderAnswers({ code }: { code: string }) {
-  const [data, setData] = useState<Record<string, string> | null | undefined>(undefined)
-  const [err, setErr] = useState('')
+/* The order window: everything about one order in one dialog. Facts, actions, files (with upload), answers (editable) and adjustments. */
+const CORE_FIELDS = ['full_name', 'email', 'phone', 'entity', 'nation', 'role', 'tshirt_size', 'arrival', 'departure']
+const LONG_FIELDS = new Set(['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'medical', 'emergency_contact', 'night_expectation', 'night_suggestion', 'join_fully_reason', 'newbie_letter', 'vat_information', 'message'])
+const HIDE_FIELDS = new Set(['consent', 'form', 'ack_english', 'package', 'voucher_code', 'half', 'group_code'])
+const FIELD_LABEL: Record<string, string> = {
+  ...Object.fromEntries(ANSWER_LABELS),
+  full_name: 'Full name', email: 'E-mail', phone: 'Phone', entity: 'Entity', nation: 'Nation', tshirt_size: 'T-shirt size', arrival: 'Arrival', departure: 'Departure',
+  first_name: 'First name', surname: 'Surname', citizenship: 'Citizenship', aiesec_country: 'AIESEC country',
+  arrive_date: 'Arrival date', arrive_time: 'Arrival time', leave_date: 'Departure date', leave_time: 'Departure time',
+}
+const labelOf = (k: string) => FIELD_LABEL[k] ?? k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, ' ')
+const WARN_TEXT: Record<string, string> = {
+  topup_needed: 'The new package costs more. An "extra payment" entry was added to Adjustments for the OC to collect.',
+  refund_needed: 'The new package costs less. A "refund" entry was added to Adjustments for the OC to pay back.',
+  amount_changed: 'The order amount changed.',
+  approved_amount_changed: 'This order was already approved. Check the new amount before confirming payment.',
+  voucher_dropped: 'The voucher no longer applies to the new package and was removed.',
+}
+type EditChoices = {
+  packages: { id: string; name: string; price: number; currency: string; halfChoice: boolean; standalone: boolean }[]
+  halves: { id: string; name: string }[]
+  packageLocked: boolean
+  editableFields: string[]
+  memberFields: string[]
+}
+const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US').format(n)} ${cur}`
+
+const UPLOAD_KINDS: [string, string][] = [
+  ['payment_proof', 'Payment proof'], ['id_front', 'ID card, front'], ['id_back', 'ID card, back'], ['portrait', 'Portrait'],
+  ['passport', 'Passport (international)'], ['newbie_letter', 'Newbie letter (international)'],
+  ['id_front_2', 'ID card, front (member 2)'], ['id_back_2', 'ID card, back (member 2)'], ['portrait_2', 'Portrait (member 2)'],
+  ['id_front_3', 'ID card, front (member 3)'], ['id_back_3', 'ID card, back (member 3)'], ['portrait_3', 'Portrait (member 3)'],
+]
+
+function OrderUpload({ code, onDone }: { code: string; onDone: () => void }) {
+  const [kind, setKind] = useState('payment_proof')
   const [busy, setBusy] = useState(false)
-  const load = async () => {
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const send = async () => {
+    const f = input.current?.files?.[0]
+    if (!f) {
+      setErr('Choose a file first.')
+      return
+    }
     setBusy(true)
     setErr('')
+    setMsg('')
     try {
-      const r = await api<{ registration: Record<string, string> | null }>('GET', `/api/admin/orders/${encodeURIComponent(code)}/registration`)
-      setData(r.registration)
+      const headers: Record<string, string> = { Authorization: `Bearer ${memoryToken}`, 'Content-Type': f.type || 'application/octet-stream' }
+      if (/^[\x20-\x7e]{1,200}$/.test(f.name)) headers['X-File-Name'] = f.name
+      const res = await fetch(`${API_ORIGIN}/api/admin/orders/${encodeURIComponent(code)}/files/${kind}`, { method: 'POST', headers, body: f, cache: 'no-store' })
+      if (res.status === 401) {
+        onUnauthorized()
+        throw new ApiError(401, 'unauthorized', 'Your session ended. Sign in again.')
+      }
+      const data = await res.json().catch(() => null)
+      if (!res.ok || (data && data.ok === false)) {
+        throw new ApiError(res.status, 'error', data && typeof data.error === 'string' ? data.error : `Upload failed (status ${res.status}).`)
+      }
+      setMsg('File added.')
+      if (input.current) input.current.value = ''
+      onDone()
     } catch (x) {
       setErr(errText(x))
     } finally {
@@ -339,26 +400,298 @@ function OrderAnswers({ code }: { code: string }) {
     }
   }
   return (
-    <div className="adm-files">
-      <h3 className="adm-h3">Registration answers</h3>
-      {err && <Status kind="error">{err}</Status>}
-      {data === undefined && (
-        <button type="button" className="adm-btn adm-small" onClick={load} disabled={busy}>
-          {busy ? 'Loading' : 'Show answers'}
+    <div className="adm-upload">
+      <h3 className="adm-h3">Add a file</h3>
+      <p className="adm-help">JPG, PNG or PDF, up to 10 MB. The file is stored with the order and the change is written to its history.</p>
+      <div className="adm-bar">
+        <label htmlFor={`adm-up-kind-${code}`}>Type</label>
+        <select id={`adm-up-kind-${code}`} value={kind} onChange={(e) => setKind(e.target.value)}>
+          {UPLOAD_KINDS.map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
+        </select>
+        <label htmlFor={`adm-up-file-${code}`}>File</label>
+        <input id={`adm-up-file-${code}`} ref={input} type="file" accept="image/jpeg,image/png,application/pdf" />
+        <button type="button" className="adm-btn adm-small" onClick={send} disabled={busy}>
+          {busy ? 'Uploading' : 'Upload'}
         </button>
+      </div>
+      {err && <Status kind="error">{err}</Status>}
+      {msg && <Status kind="ok">{msg}</Status>}
+    </div>
+  )
+}
+
+function OrderFacts({ o }: { o: Order }) {
+  return (
+    <dl className="adm-dl adm-facts">
+      <dt>Stage</dt>
+      <dd>
+        <StageChip o={o} />
+      </dd>
+      <dt>Package</dt>
+      <dd>
+        {o.packageId}
+        {o.voucherCode ? `, voucher ${o.voucherCode}` : ''}
+      </dd>
+      <dt>Amount</dt>
+      <dd>{vnd(o.amount)}</dd>
+      <dt>Transfer content</dt>
+      <dd>
+        <span className="adm-tc">{o.transferContent}</span> <CopyButton text={o.transferContent} label={`transfer content for ${o.code}`} />
+      </dd>
+      {o.reviewedAt && (
+        <>
+          <dt>Approved</dt>
+          <dd>
+            {when(o.reviewedAt)}
+            {o.reviewedBy ? ` by ${o.reviewedBy}` : ''}
+          </dd>
+        </>
       )}
+      {o.dueAt && o.stage !== 'paid' && (
+        <>
+          <dt>Payment due</dt>
+          <dd>{when(o.dueAt)}</dd>
+        </>
+      )}
+      {o.paidAt && (
+        <>
+          <dt>Paid</dt>
+          <dd>
+            {when(o.paidAt)}
+            {o.paidMethod ? ` (${o.paidMethod})` : ''}
+            {o.confirmedBy ? ` confirmed by ${o.confirmedBy}` : ''}
+            {o.paidReference ? `, ref ${o.paidReference}` : ''}
+          </dd>
+        </>
+      )}
+      {o.cancelRequestStatus && (
+        <>
+          <dt>Cancellation request</dt>
+          <dd>
+            {o.cancelRequestStatus}
+            {o.cancelRequestedAt ? `, asked ${when(o.cancelRequestedAt)}` : ''}
+            {o.cancelRequestReason ? `: ${o.cancelRequestReason}` : ''}
+          </dd>
+        </>
+      )}
+      {o.cancelledAt ? (
+        <>
+          <dt>Cancelled</dt>
+          <dd>{when(o.cancelledAt)} (recorded by the OC; the order itself is unchanged)</dd>
+        </>
+      ) : null}
+      {o.adjustments && o.adjustments.total > 0 && (
+        <>
+          <dt>Adjustments</dt>
+          <dd>
+            {o.adjustments.active} active of {o.adjustments.total}
+          </dd>
+        </>
+      )}
+    </dl>
+  )
+}
+
+function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void }) {
+  const code = o.code
+  const base = `/api/admin/orders/${encodeURIComponent(code)}`
+  const [data, setData] = useState<Record<string, string> | null | undefined>(undefined)
+  const [choices, setChoices] = useState<EditChoices | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [pkg, setPkg] = useState('')
+  const [half, setHalf] = useState('')
+  const [voucher, setVoucher] = useState('')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [saved, setSaved] = useState<string[] | null>(null)
+
+  const loadAnswers = useCallback(async () => {
+    try {
+      const r = await api<{ registration: Record<string, string> | null }>('GET', `${base}/registration`)
+      setData(r.registration)
+    } catch (x) {
+      setErr(errText(x))
+    }
+  }, [base])
+  useEffect(() => {
+    void loadAnswers()
+  }, [loadAnswers])
+
+  const startEdit = async () => {
+    setBusy(true)
+    setErr('')
+    setSaved(null)
+    try {
+      const c = await api<EditChoices>('GET', `${base}/edit`)
+      const d = data ?? {}
+      const rank = (k: string) => (CORE_FIELDS.includes(k) ? CORE_FIELDS.indexOf(k) : 99)
+      const keys = c.editableFields.filter((k) => CORE_FIELDS.includes(k) || (d[k] != null && d[k] !== '')).sort((a, b) => rank(a) - rank(b))
+      const next: Record<string, string> = {}
+      for (const k of keys) next[k] = d[k] == null ? '' : String(d[k])
+      setChoices(c)
+      setDraft(next)
+      setPkg(o.packageId)
+      setHalf(d.half ? String(d.half) : '')
+      setVoucher(o.voucherCode ?? '')
+      setReason('')
+      setEditing(true)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const chosen = choices?.packages.find((p) => p.id === pkg)
+  const save = async () => {
+    if (!data || !choices) return
+    const fields: Record<string, string> = {}
+    for (const [k, v] of Object.entries(draft)) if (v !== String(data[k] ?? '')) fields[k] = v
+    const body: Record<string, unknown> = {}
+    if (Object.keys(fields).length) body.fields = fields
+    if (!choices.packageLocked) {
+      if (pkg !== o.packageId) body.package = pkg
+      if (chosen?.halfChoice && (pkg !== o.packageId || half !== String(data.half ?? ''))) body.half = half
+      if (voucher.trim() !== (o.voucherCode ?? '')) body.voucherCode = voucher.trim() || null
+    }
+    if (!Object.keys(body).length) {
+      setErr('Nothing changed yet.')
+      return
+    }
+    if (reason.trim()) body.note = reason.trim()
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await api<{ warnings?: string[] }>('PATCH', base, body)
+      setSaved(r.warnings ?? [])
+      setEditing(false)
+      await loadAnswers()
+      onEdited(`Order ${code} updated.`)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const shownKeys = data ? [...CORE_FIELDS.filter((k) => data[k]), ...ANSWER_LABELS.map(([k]) => k).filter((k) => data[k] && !CORE_FIELDS.includes(k)), ...Object.keys(data).filter((k) => data[k] && !CORE_FIELDS.includes(k) && !ANSWER_LABELS.some(([x]) => x === k) && !HIDE_FIELDS.has(k))] : []
+
+  return (
+    <div className="adm-files">
+      <div className="adm-dlg-head">
+        <h3 className="adm-h3">Registration answers</h3>
+        {!editing && data && (
+          <button type="button" className="adm-btn adm-small" onClick={startEdit} disabled={busy}>
+            {busy ? 'Loading' : 'Edit order'}
+          </button>
+        )}
+      </div>
+      {err && <Status kind="error">{err}</Status>}
+      {saved && <Status kind="ok">Saved. The change is in the order history.</Status>}
+      {saved && saved.map((w) => <Status key={w} kind="info">{WARN_TEXT[w] ?? w}</Status>)}
+      {data === undefined && !err && <p className="adm-help">Loading answers</p>}
       {data === null && <p className="adm-help">No answers stored for this order.</p>}
-      {data && (
+      {data && !editing && (
         <dl className="adm-dl">
-          {ANSWER_LABELS.filter(([k]) => data[k]).map(([k, l]) => (
+          {shownKeys.map((k) => (
             <Fragment key={k}>
-              <dt>{l}</dt>
+              <dt>{labelOf(k)}</dt>
               <dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{String(data[k])}</dd>
             </Fragment>
           ))}
         </dl>
       )}
+      {data && editing && choices && (
+        <form
+          className="adm-edit"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void save()
+          }}
+        >
+          {choices.packageLocked ? (
+            <p className="adm-help">The package of a group or international order cannot be changed here.</p>
+          ) : (
+            <fieldset className="adm-fieldset">
+              <legend>Package</legend>
+              <Field id={`adm-e-pkg-${code}`} label="Package">
+                <select id={`adm-e-pkg-${code}`} value={pkg} onChange={(e) => setPkg(e.target.value)}>
+                  {choices.packages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({money(p.price, p.currency)})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {chosen?.halfChoice && (
+                <Field id={`adm-e-half-${code}`} label="Half choice">
+                  <select id={`adm-e-half-${code}`} value={half} onChange={(e) => setHalf(e.target.value)}>
+                    <option value="">Choose</option>
+                    {choices.halves.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              <Field id={`adm-e-voucher-${code}`} label="Voucher code" help="Leave empty to remove the voucher.">
+                <input id={`adm-e-voucher-${code}`} type="text" autoCapitalize="characters" spellCheck={false} value={voucher} onChange={(e) => setVoucher(e.target.value)} />
+              </Field>
+              {pkg !== o.packageId && chosen && (
+                <p className="adm-summary">
+                  Now {vnd(o.amount)}, new price {money(chosen.price, chosen.currency)} before any voucher. If the order is paid or has a proof, the difference is added to Adjustments as a refund or an extra payment, handled by hand.
+                </p>
+              )}
+            </fieldset>
+          )}
+          {Object.keys(draft).map((k) => (
+            <Field key={k} id={`adm-e-${k}-${code}`} label={labelOf(k)}>
+              {LONG_FIELDS.has(k) || draft[k].length > 80 ? (
+                <textarea id={`adm-e-${k}-${code}`} rows={4} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} />
+              ) : (
+                <input id={`adm-e-${k}-${code}`} type="text" value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} />
+              )}
+            </Field>
+          ))}
+          <Field id={`adm-e-reason-${code}`} label="Reason for the change (optional)" help="Kept in the order history, not shown to the delegate.">
+            <input id={`adm-e-reason-${code}`} type="text" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <div className="adm-actions">
+            <button className="adm-btn adm-primary" disabled={busy}>
+              {busy ? 'Saving' : 'Save changes'}
+            </button>
+            <button type="button" className="adm-btn" onClick={() => setEditing(false)} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
     </div>
+  )
+}
+
+function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onClose: () => void; onChanged: (m: string) => void; onEdited: (m: string) => void }) {
+  const [files, setFiles] = useState(0)
+  return (
+    <Modal wide title={`Order ${o.code}`} onClose={onClose}>
+      <p className="adm-sub">
+        {o.name} · {o.email}
+        {o.nation ? ` · ${o.nation}` : ''}
+      </p>
+      <OrderFacts o={o} />
+      <OrderActions order={o} onChanged={onChanged} />
+      <OrderDetails o={o} onEdited={onEdited} />
+      <OrderFiles code={o.code} refresh={files} />
+      <OrderUpload code={o.code} onDone={() => setFiles((n) => n + 1)} />
+      <OrderAdjustments code={o.code} />
+    </Modal>
   )
 }
 
@@ -551,6 +884,7 @@ function Orders() {
   const [pkg, setPkg] = useState('')
   const [newest, setNewest] = useState(true)
   const [open, setOpen] = useState<string | null>(null)
+  const snap = useRef<Order | null>(null)
   const [note, setNote] = useState('')
   const reqId = useRef(0)
 
@@ -592,6 +926,7 @@ function Orders() {
   }, [rows, q, pkg, newest])
   const total = useMemo(() => (shown ?? []).reduce((n, o) => n + (o.amount || 0), 0), [shown])
 
+  const winOrder = open ? ((rows ?? []).find((x) => x.code === open) ?? (snap.current?.code === open ? snap.current : null)) : null
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const onTabKey = (e: React.KeyboardEvent, i: number) => {
     const n = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -1
@@ -691,11 +1026,9 @@ function Orders() {
                       key={o.code}
                       o={o}
                       isOpen={open === o.code}
-                      toggle={() => setOpen(open === o.code ? null : o.code)}
-                      onChanged={(m) => {
-                        setNote(m)
-                        setOpen(null)
-                        void load(stage)
+                      toggle={() => {
+                        snap.current = o
+                        setOpen(open === o.code ? null : o.code)
                       }}
                     />
                   ))}
@@ -704,13 +1037,29 @@ function Orders() {
             </div>
           </>
         )}
+        {winOrder && (
+          <OrderWindow
+            key={winOrder.code}
+            o={winOrder}
+            onClose={() => setOpen(null)}
+            onChanged={(m) => {
+              setNote(m)
+              setOpen(null)
+              void load(stage)
+            }}
+            onEdited={(m) => {
+              setNote(m)
+              void load(stage)
+            }}
+          />
+        )}
         <CsvDownload />
       </div>
     </section>
   )
 }
 
-function OrderRow({ o, isOpen, toggle, onChanged }: { o: Order; isOpen: boolean; toggle: () => void; onChanged: (m: string) => void }) {
+function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; toggle: () => void }) {
   return (
     <>
       <tr className={isOpen ? 'adm-row-open' : undefined}>
@@ -739,78 +1088,12 @@ function OrderRow({ o, isOpen, toggle, onChanged }: { o: Order; isOpen: boolean;
           </div>
         </td>
         <td className="adm-row-actions">
-          <button type="button" className="adm-btn adm-small" aria-expanded={isOpen} onClick={toggle}>
-            {isOpen ? 'Close' : 'Open'}
+          <button type="button" className="adm-btn adm-small" aria-haspopup="dialog" onClick={toggle}>
+            Open
             <span className="adm-vh"> details for {o.code}</span>
           </button>
         </td>
       </tr>
-      {isOpen && (
-        <tr>
-          <td colSpan={8} className="adm-detail">
-            <dl className="adm-dl adm-facts">
-              <dt>Transfer content</dt>
-              <dd>
-                <span className="adm-tc">{o.transferContent}</span> <CopyButton text={o.transferContent} label={`transfer content for ${o.code}`} />
-              </dd>
-              {o.reviewedAt && (
-                <>
-                  <dt>Approved</dt>
-                  <dd>
-                    {when(o.reviewedAt)}
-                    {o.reviewedBy ? ` by ${o.reviewedBy}` : ''}
-                  </dd>
-                </>
-              )}
-              {o.dueAt && o.stage !== 'paid' && (
-                <>
-                  <dt>Payment due</dt>
-                  <dd>{when(o.dueAt)}</dd>
-                </>
-              )}
-              {o.paidAt && (
-                <>
-                  <dt>Paid</dt>
-                  <dd>
-                    {when(o.paidAt)}
-                    {o.paidMethod ? ` (${o.paidMethod})` : ''}
-                    {o.confirmedBy ? ` confirmed by ${o.confirmedBy}` : ''}
-                    {o.paidReference ? `, ref ${o.paidReference}` : ''}
-                  </dd>
-                </>
-              )}
-              {o.cancelRequestStatus && (
-                <>
-                  <dt>Cancellation request</dt>
-                  <dd>
-                    {o.cancelRequestStatus}
-                    {o.cancelRequestedAt ? `, asked ${when(o.cancelRequestedAt)}` : ''}
-                    {o.cancelRequestReason ? `: ${o.cancelRequestReason}` : ''}
-                  </dd>
-                </>
-              )}
-              {o.cancelledAt ? (
-                <>
-                  <dt>Cancelled</dt>
-                  <dd>{when(o.cancelledAt)} (recorded by the OC; the order itself is unchanged)</dd>
-                </>
-              ) : null}
-              {o.adjustments && o.adjustments.total > 0 && (
-                <>
-                  <dt>Adjustments</dt>
-                  <dd>
-                    {o.adjustments.active} active of {o.adjustments.total}
-                  </dd>
-                </>
-              )}
-            </dl>
-            <OrderActions order={o} onChanged={onChanged} />
-            <OrderFiles code={o.code} />
-            <OrderAnswers code={o.code} />
-            <OrderAdjustments code={o.code} />
-          </td>
-        </tr>
-      )}
     </>
   )
 }
@@ -1425,7 +1708,7 @@ function VoucherRow({ v, price, editing, onEdit, onSaved }: { v: Voucher; price:
 type Adj = {
   id: string
   orderCode: string
-  kind: 'late_fine' | 'cancellation' | 'other'
+  kind: 'late_fine' | 'cancellation' | 'other' | 'package_refund' | 'package_topup'
   amount: number
   suggestedAmount: number | null
   reason: string
@@ -1456,7 +1739,7 @@ type CancelSuggestion = {
 }
 type LateSuggestion = { amount: number; baseAmount: number; merchAmount: number; withMerchAmount?: number; delegateType: string }
 type Suggestions = { lateFine: LateSuggestion | null; cancellation: CancelSuggestion | null }
-const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other' }
+const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other', package_refund: 'Package change: refund', package_topup: 'Package change: extra payment' }
 const STATUS_LABEL: Record<string, string> = { recorded: 'Recorded', collected: 'Collected', refunded: 'Refunded', waived: 'Waived', voided: 'Voided' }
 const TIER_LABEL: Record<string, string> = { free: 'Free cancellation', half: '50% cancellation fee', full_fee: '100% fee (nothing to refund)' }
 const readBy = () => {
@@ -1864,6 +2147,8 @@ function AdjustmentsTab() {
           <option value="late_fine">Late fine</option>
           <option value="cancellation">Cancellation</option>
           <option value="other">Other</option>
+          <option value="package_refund">Package change: refund</option>
+          <option value="package_topup">Package change: extra payment</option>
         </select>
         <label htmlFor="adm-f-status">Status</label>
         <select id="adm-f-status" value={status} onChange={(e) => setStatus(e.target.value)}>

@@ -4,7 +4,7 @@ import { ts, ms } from "./db.js";
 
 /* Late fines and cancellations are recorded BY HAND by the OC. The system never charges or refunds anything and never e-mails
    the delegate (that is a later step). Every case is stored for good: rows are never deleted, voiding is a status change. */
-const KINDS = ["late_fine", "cancellation", "other"];
+const KINDS = ["late_fine", "cancellation", "other", "package_refund", "package_topup"];
 const STATUSES = ["recorded", "collected", "refunded", "waived", "voided"];
 const MAX_AMOUNT = 1e11;
 const ID_RE = /^adj_[0-9a-f]{32}$/;
@@ -136,7 +136,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
   async function record(codeRaw, body) {
     const code = vCode(codeRaw);
     checkKeys(body, ["kind", "amount", "reason", "releaseSlot", "by"]);
-    if (!KINDS.includes(body.kind)) throw bad("\"kind\" must be late_fine, cancellation or other.");
+    if (!KINDS.includes(body.kind)) throw bad("\"kind\" must be late_fine, cancellation, other, package_refund or package_topup.");
     const amount = vAmount(body.amount), reason = vReason(body.reason), by = vBy(body.by);
     if (body.releaseSlot !== undefined && typeof body.releaseSlot !== "boolean") throw bad("\"releaseSlot\" must be true or false.");
     if (body.releaseSlot !== undefined && body.kind !== "cancellation") throw bad("\"releaseSlot\" only applies to a cancellation.");

@@ -2202,3 +2202,14 @@ ol.symbols .sym-copy p:last-child { font-family: 'Plus Jakarta Sans', 'Montserra
 .adm-facts { max-width: 760px; }
 .adm-detail > * + * { margin-top: 12px; }
 .adm-bar select { width: auto; min-width: 150px; }
+
+/* Order window: one dialog per order (facts, actions, answers with editing, files with upload, adjustments) */
+.adm-dialog-wide { max-width: min(920px, 96vw); max-height: 92vh; overflow-y: auto; }
+.adm-dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.adm-dlg-head .adm-h2, .adm-dlg-head .adm-h3 { margin: 0; }
+.adm-dialog-wide > .adm-sub { margin: 4px 0 12px; }
+.adm-dialog-wide .adm-files, .adm-dialog-wide .adm-upload { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--a-line); }
+.adm-edit { display: grid; gap: 12px; margin-top: 10px; }
+.adm-edit textarea { width: 100%; }
+.adm-fieldset { display: grid; gap: 10px; margin: 0; padding: 12px 14px; border: 1px solid var(--a-line); border-radius: 8px; }
+.adm-fieldset legend { padding: 0 6px; font-weight: 600; color: var(--a-muted); }
