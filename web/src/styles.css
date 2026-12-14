@@ -819,7 +819,7 @@ img[src$='stars.webp'] { opacity: 0.6; }
 .backdrop img { width: 100%; height: 100%; object-fit: cover; }
 .backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(8 31 51 / 0.68), rgb(8 31 51 / 0.28) 55%, rgb(8 31 51 / 0.05)); }
 .scene:has(> .backdrop) { color: var(--color-ivory); --heading: #ffe9a8; text-shadow: 0 1px 12px rgb(8 31 51 / 0.55); }
-.scene:has(> .backdrop) :is(.card, .panorama, .rail li) { text-shadow: none; }
+.scene:has(> .backdrop) :is(.card, .panorama, .rail li, .register) { text-shadow: none; }
 .page-head:has(> .backdrop) { min-height: 820px; }
 
 /* Why join and the five days */

@@ -516,7 +516,7 @@ export function RegisterIdg() {
   if (step === PAY && phase === 'form')
     body = (
       <div>
-        <PaymentStep idg quote={quote.amount != null ? { base: quote.base ?? quote.amount, discount: 0, amount: quote.base ?? quote.amount, people: 1 } : null} packageName={pkg?.name ?? 'International delegate'} early={false} intl={cfg?.payment} />
+        <PaymentStep idg quote={quote.amount != null ? { base: quote.base ?? quote.amount, discount: quote.earlyBird ? quote.discount ?? 0 : 0, label: quote.earlyBird && quote.base && quote.discount ? `Early Bird ${Math.round((quote.discount / quote.base) * 100)}% off` : undefined, amount: quote.amount, people: 1, usd: cfg?.payment?.feeUsd && quote.base ? { base: cfg.payment.feeUsd, discount: Math.round(cfg.payment.feeUsd * ((quote.earlyBird ? quote.discount ?? 0 : 0) / quote.base) * 100) / 100, amount: Math.round(cfg.payment.feeUsd * (quote.amount / quote.base) * 100) / 100 } : undefined } : null} packageName={pkg?.name ?? 'International delegate'} early={false} intl={cfg?.payment} />
         {quote.state === 'error' && <p className="field-err" role="alert">{quote.message}</p>}
         {formError && <p className="field-err" role="alert">{formError}</p>}
       </div>
