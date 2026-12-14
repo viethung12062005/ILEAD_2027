@@ -761,7 +761,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
 function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onClose: () => void; onChanged: (m: string) => void; onEdited: (m: string) => void }) {
   const [files, setFiles] = useState(0)
   return (
-    <Modal wide title={`Order ${o.code}`} onClose={onClose}>
+    <Modal wide title={`Registration ${o.code}`} onClose={onClose}>
       <p className="adm-sub">
         {o.name} · {o.email}
         {o.nation ? ` · ${o.nation}` : ''}
@@ -1821,7 +1821,7 @@ function OrderAdjustments({ code }: { code: string }) {
           <div className="adm-summary">
             <strong>Suggestions (server time, you can override)</strong>
             <ul>
-              <li>{l ? `Late fine: ${vnd(l.amount)}${l.merchAmount ? ` (plus ${vnd(l.merchAmount)} if merchandise is late too, ${vnd(l.withMerchAmount ?? l.amount)})` : ''}.` : 'Late fine: no suggestion for this order.'}</li>
+              <li>{l ? `Late fine: ${vnd(l.amount)}${l.merchAmount ? ` (plus ${vnd(l.merchAmount)} if merchandise is late too, ${vnd(l.withMerchAmount ?? l.amount)})` : ''}.` : 'Late fine: no suggestion for this registration.'}</li>
               <li>
                 {c
                   ? c.tier
