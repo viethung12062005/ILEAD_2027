@@ -41,9 +41,9 @@ function leaves(v, out = { numbers: new Set(), strings: [] }) {
 }
 const flat = (o) => Object.values(o).flatMap((x) => (typeof x === "object" && x ? flat(x) : [x]));
 const vnNumbers = [...Object.values(FIX.vn.prices).flatMap(flat), FIX.vn.lateFine.baseVnd, FIX.vn.lateFine.merchVnd, FIX.vn.feeDeadlines.lateFineVnd];
-const idgNumbers = [FIX.idg.feeVnd, FIX.idg.lateFineVnd, FIX.idg.lateFineUsdApprox, FIX.idg.bankHoldDays, ...FIX.idg.vouchers.flatMap((v) => [v.percent, v.quota])];
+const idgNumbers = [FIX.idg.feeVnd, FIX.idg.lateFineVnd, FIX.idg.lateFineUsdApprox, FIX.idg.bankHoldDays];
 const vnPhrases = [...FIX.vn.policy.late, ...FIX.vn.policy.cancellation, ...FIX.vn.policy.substitution, FIX.vn.policy.transfer, ...FIX.vn.faq.flat(), ...FIX.vn.paymentDeadlines.flat(), ...FIX.vn.feeDeadlines.rounds.map((r) => r.label)];
-const idgPhrases = [...FIX.idg.policy.late, ...FIX.idg.policy.cancellation, FIX.idg.policy.transfer, ...FIX.idg.faq.flat(), FIX.idg.deadline, FIX.idg.noCancelAfter, FIX.idg.cancelFreeUntil, FIX.idg.method, ...FIX.idg.vouchers.map((v) => v.code), ...FIX.idg.vouchers.map((v) => v.label)];
+const idgPhrases = [...FIX.idg.policy.late, ...FIX.idg.policy.cancellation, FIX.idg.policy.transfer, ...FIX.idg.faq.flat(), FIX.idg.deadline, FIX.idg.noCancelAfter, FIX.idg.cancelFreeUntil, FIX.idg.method];
 
 /* `res` must carry none of the numbers or phrases of the other audience. */
 function assertNoLeak(res, otherNumbers, otherPhrases, what) {
@@ -58,7 +58,6 @@ test("the catalog runs on the fixture pricing config, not on the placeholders", 
   assert.equal(pkg("full").price, FIX.vn.prices.full.north); assert.equal(pkg("full-south").price, FIX.vn.prices.full.south);
   assert.equal(pkg("night").price, FIX.vn.prices.night.all);
   assert.equal(pkg("idg").price, FIX.idg.feeVnd);
-  assert.deepEqual([...SITE.vouchers.filter((v) => /^IDGTIER/.test(v.code)).map((v) => v.code)], FIX.idg.vouchers.map((v) => v.code));
   assert.deepEqual([...SITE.policy.vn.late], FIX.vn.policy.late); assert.deepEqual([...SITE.policy.idg.late], FIX.idg.policy.late);
 });
 

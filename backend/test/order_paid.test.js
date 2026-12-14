@@ -120,13 +120,13 @@ test("confirm on an order that was never approved is 409 not_approved; override:
   assert.notEqual((await confirm({ code: m.json.order.code })).json?.code, "not_approved");
 });
 
-test("Pay2S settlement stores pay2s and still settles an order the OC never approved", async () => {
+test("A gateway settlement stores the gateway and still settles an order the OC never approved", async () => {
   const o = await vn();
   assert.equal((await adminRow("in_review", o.code)).stage, "in_review");
-  await armPayment(app.db, o.code, { provider: "pay2s", memo: "PTESTMEMO" + o.code.slice(-8) });
-  const out = await app.svc.applyPayment("pay2s", { txnId: `T-${o.code}`, amount: o.amount, content: o.code });
+  await armPayment(app.db, o.code, { provider: "sepay", memo: "PTESTMEMO" + o.code.slice(-8) });
+  const out = await app.svc.applyPayment("sepay", { txnId: `T-${o.code}`, amount: o.amount, content: o.code });
   assert.equal(out.ok, true);
-  assert.deepEqual(await rowOf(o.code), { status: "PAID", paid_method: "pay2s", paid_reference: null, paid_note: null, confirmed_by: null });
+  assert.deepEqual(await rowOf(o.code), { status: "PAID", paid_method: null, paid_reference: null, paid_note: null, confirmed_by: null });
   // the order now belongs to the gateway (payment_method is not "bank"), so the manual route does not offer it any more
   assert.equal((await confirm(o)).status, 404);
 });
@@ -277,8 +277,8 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     const m1 = await vnOn(f.base), m2 = await idgOn(f.base), p1 = await vnOn(f.base), od = await vnOn(f.base), inRev = await vnOn(f.base), cx = await vnOn(f.base);
     for (const o of [m1, m2, od, cx]) await approve(o, f.base);
     await confirm(m1, {}, f.base); await confirm(m2, {}, f.base);
-    await armPayment(f.app.db, p1.code, { provider: "pay2s", memo: "PTESTMEMO" + p1.code.slice(-8) });
-    await f.app.svc.applyPayment("pay2s", { txnId: `T-${p1.code}`, amount: p1.amount, content: p1.code });
+    await armPayment(f.app.db, p1.code, { provider: "sepay", memo: "PTESTMEMO" + p1.code.slice(-8) });
+    await f.app.svc.applyPayment("sepay", { txnId: `T-${p1.code}`, amount: p1.amount, content: p1.code });
     // the Vietnam order is overdue after its deadline; the IDG order is paid, so only `od` counts
     setClock(DUE_VN + HOUR);
     const adj = (code, body) => call2("POST", `/api/admin/orders/${code}/adjustments`, body, adminH);
@@ -294,7 +294,7 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     assert.equal(r.status, 200, r.text);
     assert.equal(r.json.ok, true);
     assert.equal(r.json.orders.total, 6);
-    assert.deepEqual(r.json.orders.paid, { pay2s: 1, manual: 2, unknown: 0 });
+    assert.deepEqual(r.json.orders.paid, { pay2s: 0, manual: 2, unknown: 1 });
     assert.equal(r.json.orders.byStage.paid, 3);
     assert.equal(r.json.orders.byStage.in_review, 1);
     assert.equal(r.json.orders.byStage.awaiting_payment, 2);

@@ -10,7 +10,7 @@ after(async () => { await closeTestDbs(); });
 const PROD = { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), PAYMENT_MODE: "manual", SITE_URL: "https://example.org", ALLOWED_ORIGINS: "https://example.org" };
 const SENTINEL = "7777000011112222"; // fake value used to prove that error text never echoes env values
 
-test("production and PAYMENT_MODE=manual start with no BANK_* and no PAY2S_* variable (registration needs no payment setting)", async () => {
+test("production and PAYMENT_MODE=manual start with no BANK_* variable (registration needs no payment setting)", async () => {
   for (const env of [PROD, { NODE_ENV: "test", PAYMENT_MODE: "manual" }]) {
     const app = createApp({ env, db: makeDbForTest(), mailer: createMailer(), storage: null });
     await app.ready; await app.close();

@@ -14,13 +14,13 @@ SITE.openPackages = [...new Set(SITE.packages.map((p) => p.base))];
 export const EARLY_BIRD_FIXTURE = SITE.idg.earlyBird;
 SITE.idg.earlyBird = null;
 
-/* Stand-in for the later OC approval step (not built yet): after a form passes review the OC e-mails a QR for the exact order and
-   the order is tied to a gateway. Tests of the payment webhook call this to make an order payable. */
-export async function armPayment(db, code, { provider = "pay2s", memo, method = "vietqr" } = {}) {
+/* Stand-in for the OC approval step: after a form passes review the order is tied to a gateway and gets its transfer content.
+   Tests of the payment webhooks call this to make an order payable. */
+export async function armPayment(db, code, { provider = "mock", memo, method = "vietqr" } = {}) {
   const r = await db.query("SELECT transfer_content FROM orders WHERE code=$1", [code]);
   await db.query(
-    "UPDATE orders SET payment_method=$2, provider=$3, provider_ref=$4, transfer_content=$5, match_keys=CASE WHEN $6 THEN NULL ELSE match_keys END WHERE code=$1",
-    [code, method, provider, provider === "pay2s" ? code : null, memo || r.rows[0].transfer_content, provider === "pay2s"]
+    "UPDATE orders SET payment_method=$2, provider=$3, transfer_content=$4 WHERE code=$1",
+    [code, method, provider, memo || r.rows[0].transfer_content]
   );
 }
 
@@ -77,11 +77,4 @@ globalThis.fetch = (url, init = {}) => {
 export function signedRegionHeaders(region, secret, atMs = Date.now()) {
   const ts = String(Math.floor(atMs / 1000));
   return { "X-Region": region, "X-Region-Ts": ts, "X-Region-Sig": crypto.createHmac("sha256", secret).update(`${region}.${ts}`).digest("hex") };
-}
-
-/* Discount codes no longer apply to a registration. Voucher machinery that still exists for orders placed before the removal (slot release on
-   cancel and expiry, the admin vouchers API) is tested by giving an existing order a voucher and its quota slot directly in the database. */
-export async function attachLegacyVoucher(db, orderCode, voucherCode) {
-  await db.query("UPDATE orders SET voucher_code=$2 WHERE code=$1", [orderCode, voucherCode]);
-  await db.query("UPDATE vouchers SET used = used + 1 WHERE code=$1", [voucherCode]);
 }

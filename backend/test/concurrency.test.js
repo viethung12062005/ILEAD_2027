@@ -45,13 +45,12 @@ test(`${N} parallel IDG registrations: exactly the Early Bird slots get the Earl
   SITE.idg.earlyBird = EARLY_BIRD_FIXTURE;
   try {
     const rs = await Promise.all(Array.from({ length: N }, (_, i) =>
-      post({ kind: "registration", customer: { name: "V", email: `vc${i}@example.org` }, registration: { package: "idg", nation: "Vietnam", voucher_code: "IDGTIER1" } })));
+      post({ kind: "registration", customer: { name: "V", email: `vc${i}@example.org` }, registration: { package: "idg", nation: "Vietnam"} })));
     assert.ok(rs.every((r) => r.status === 200), JSON.stringify(rs.filter((r) => r.status !== 200)));
     const early = rs.filter((r) => r.json.order.amount === EARLY_BIRD_FIXTURE.feeVnd);
     assert.equal(early.length, EARLY_BIRD_FIXTURE.slots);
     assert.equal(rs.filter((r) => r.json.order.amount === SITE.idg.feeVnd).length, N - EARLY_BIRD_FIXTURE.slots);
     assert.deepEqual((await app.db.query("SELECT idg_early_slot AS s FROM orders WHERE idg_early_slot IS NOT NULL ORDER BY 1")).rows.map((r) => r.s), [1, 2, 3]);
-    assert.equal((await app.db.query("SELECT used FROM vouchers WHERE code='IDGTIER1'")).rows[0].used, 0); // the stale code claimed nothing
   } finally { SITE.idg.earlyBird = null; }
 });
 

@@ -3,7 +3,6 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createDb } from "./db.js";
 import { createMailer, mailTransportConfig } from "./mail.js";
-import { pay2sState, pay2sConfig, verifyPay2sIpn, parsePay2sIpn } from "./pay2s.js";
 import { createAdminAuth } from "./admin_auth.js";
 import { createService, HttpError, isProdEnv, normEmail } from "./service.js";
 import { SITE, PRIVATE_CONFIG_PRESENT } from "./catalog.js";
@@ -57,17 +56,8 @@ export function validateProductionConfig(env) {
   if (anyStripe && !fullStripe) {
     throw new Error("Incomplete Stripe configuration: both STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are required.");
   }
-  /* Pay2S: if any PAY2S_* variable is set, every required one must be set and well-formed (no half-configured gateway). */
-  const anyPay2s = Object.keys(env).some((k) => k.startsWith("PAY2S_") && String(env[k] ?? "").trim());
-  if (anyPay2s) {
-    const required = ["PAY2S_PARTNER_CODE", "PAY2S_ACCESS_KEY", "PAY2S_SECRET_KEY", "PAY2S_BANK_ID", "PAY2S_IPN_URL"];
-    const missing = required.filter((k) => !String(env[k] || "").trim());
-    if (!String(env.PAY2S_ACCOUNT_NO || env.BANK_ACCOUNT_NO || "").trim()) missing.push("PAY2S_ACCOUNT_NO");
-    if (missing.length) throw new Error(`Incomplete Pay2S configuration: set ${missing.join(", ")}.`);
-    try { pay2sConfig(env); } catch (e) { throw new Error(`Invalid Pay2S configuration: ${e.message}`); }
-  }
   /* Registration orders never touch a gateway (the OC reviews the form first and e-mails the QR), so no gateway
-     or bank variable is required to start. A gateway that is configured must still be complete (checked above). */
+     or bank variable is required to start. A Stripe gateway that is configured must still be complete (checked above). */
   if (fullStripe && String(env.STRIPE_CURRENCY || "usd").toLowerCase() === "usd") {
     parseUsdVndRate(env.USD_VND_RATE);
   }
@@ -158,7 +148,6 @@ export function createApp(opts = {}) {
   const limitOrder = createRateLimiter(Number(env.ORDER_RATE_LIMIT || 30), 10 * 60 * 1000, now);
   const limitLookup = createRateLimiter(Number(env.LOOKUP_RATE_LIMIT || 120), 10 * 60 * 1000, now);
   const limitUpload = createRateLimiter(Number(env.UPLOAD_RATE_LIMIT || 30), 10 * 60 * 1000, now);
-  const limitPay2sIpn = createRateLimiter(Number(env.PAY2S_IPN_RATE_LIMIT || 120), 10 * 60 * 1000, now);
   const limitTrack = createRateLimiter(Number(env.TRACK_RATE_LIMIT || 240), 10 * 60 * 1000, now);
   const limitAuthIp = createRateLimiter(Number(env.AUTH_IP_RATE_LIMIT || 30), 10 * 60 * 1000, now);
 
@@ -249,11 +238,10 @@ export function createApp(opts = {}) {
   /* Route entries: [method, regex, { auth, jsonOnly, limiter, rawBody (max bytes; body is not parsed) }, handler] */
   const routes = [
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
-    ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots(), voucherSlots: await svc.voucherSlots() })],
+    ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots() })],
     ["GET", /^\/api\/rounds$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...svc.roundsStatus(region) })],
     ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...(await svc.registrationConfig(region)) })],
     ["POST", /^\/api\/quote$/, { jsonOnly: true, limiter: limitLookup, region: true }, async ({ body, region }) => ({ ok: true, ...(await svc.quote(body, region)) })],
-    ["POST", /^\/api\/vouchers\/validate$/, { jsonOnly: true, limiter: limitLookup, region: true }, async ({ body, region }) => ({ ok: true, ...(await svc.validateVoucher(body, region)) })],
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel-request$/, { jsonOnly: true, limiter: limitCancelRequest, region: true, status: 201 }, async ({ req, m, body, region }) => ({
       ok: true,
       ...(await svc.requestCancel(m[1], req.headers["x-order-token"], body, region))
@@ -271,6 +259,10 @@ export function createApp(opts = {}) {
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       await requireAdmin(req);
       return { ok: true, orders: await svc.listAdminOrders(url.searchParams.get("stage") || url.searchParams.get("status") || "proof_submitted") };
+    }],
+    ["GET", /^\/api\/admin\/order-options$/, { limiter: limitAdmin }, async ({ req }) => {
+      await requireAdmin(req);
+      return { ok: true, ...svc.orderOptions() };
     }],
     ["GET", /^\/api\/admin\/finance-summary$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
@@ -343,26 +335,6 @@ export function createApp(opts = {}) {
       await requireAdmin(req);
       return { ok: true, ...(await svc.updateSettings(body)) };
     }],
-    ["GET", /^\/api\/admin\/vouchers$/, { limiter: limitAdmin }, async ({ req }) => {
-      await requireAdmin(req);
-      return { ok: true, vouchers: await svc.listVouchers() };
-    }],
-    ["GET", /^\/api\/admin\/voucher-options$/, { limiter: limitAdmin }, async ({ req }) => {
-      await requireAdmin(req);
-      return { ok: true, ...svc.voucherOptions() };
-    }],
-    ["POST", /^\/api\/admin\/vouchers$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => {
-      await requireAdmin(req);
-      return { ok: true, voucher: await svc.createVoucher(body) };
-    }],
-    ["POST", /^\/api\/admin\/vouchers\/bulk$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => {
-      await requireAdmin(req);
-      return { ok: true, ...(await svc.createVouchersBulk(body)) };
-    }],
-    ["PATCH", /^\/api\/admin\/vouchers\/([A-Za-z0-9_-]{1,40})$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
-      await requireAdmin(req);
-      return { ok: true, voucher: await svc.updateVoucher(m[1], body) };
-    }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
       return { ok: true, order: await svc.confirmManual(m[1], withBy(body, admin)) };
@@ -373,7 +345,7 @@ export function createApp(opts = {}) {
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/payment-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       await requireAdmin(req);
-      return { ok: true, ...(await svc.sendPaymentMail(m[1], { fresh: body?.fresh === true })) };
+      return { ok: true, ...(await svc.sendPaymentMail(m[1])) };
     }],
     ["GET", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
@@ -542,20 +514,6 @@ export function createApp(opts = {}) {
       if (parsed.ignored) return { ok: true, success: true, ignored: true };
       const r = await svc.applyPayment("sepay", parsed);
       return { ...r, success: true }; // SePay expects { success: true }
-    }],
-    /* Pay2S IPN: signature first (no DB access before it passes), 200 {"success":true} only after the durable write. */
-    ["POST", /^\/api\/payments\/webhook\/pay2s$/, { limiter: limitPay2sIpn }, async ({ body }) => {
-      if (pay2sState(env) !== "on") throw new HttpError(503, "Pay2S webhook not configured.", "unconfigured");
-      if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "Invalid Pay2S payload.", "bad_request");
-      const v = verifyPay2sIpn(body, env);
-      if (!v.ok) {
-        if (v.reason === "bad_request") throw new HttpError(400, "Invalid Pay2S payload.", "bad_request");
-        return { __status: 401, ok: false, error: "bad_signature" };
-      }
-      const parsed = parsePay2sIpn(body);
-      if (!parsed || parsed.cancelled) return { success: true };
-      await svc.applyPayment("pay2s", parsed); // a throw here becomes 500, so Pay2S retries
-      return { success: true };
     }],
     ["POST", /^\/api\/payments\/webhook\/stripe$/, {}, async ({ req, raw, body }) => {
       if (!env.STRIPE_WEBHOOK_SECRET) throw new HttpError(503, "Stripe webhook not configured.", "unconfigured");

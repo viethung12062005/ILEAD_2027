@@ -51,7 +51,7 @@ window.SITE = {
      BANK_ACCOUNT_NO and BANK_ACCOUNT_NAME (BANK_CODE may override bankCode). See backend/.env.example. */
   bank: { bankCode: "TCB", template: "qr_only" },
 
-  /* Local committees offered by the registration form's "LC / OE" field (web/src/Pages.tsx). The admin voucher API only accepts these names in a voucher's entities. */
+  /* Local committees offered by the registration form's "LC / OE" field (web/src/Pages.tsx). */
   entities: ["Hanoi", "FHN", "NEU", "Danang", "HCMC", "FHCMC", "HCME", "HCMS", "Cantho", "International entity"],
 
   /* International delegates (IDG), paid in VND by bank transfer after the confirmation e-mail. Every value here is a placeholder: the fee,
@@ -230,34 +230,6 @@ window.SITE = {
       dates: "29 to 31 January 2027 (Day 3 to Day 5)",
       transport: "Venue back to Hanoi on Day 5 (31 January). Hanoi to the venue on Day 3 (29 January) is not included." }
   ],
-
-  /* Vouchers, applied at registration (field "voucherCode"). The server recomputes the price; the browser never decides it.
-     This list is only a SEED: at start, codes that do not exist in the database are inserted. A row that exists is never overwritten
-     (the admin API edits win, the used count is kept). Manage vouchers through /api/admin/vouchers.
-       code          upper case, matched ignoring case and spaces
-       type          "unlock"  = lets the buyer take a package that needs a voucher, at the package price
-                     "percent" = percent off the package price (field percent)
-                     "price"   = fixed price instead of the package price (field price: { north, south } or { all })
-                      "amount"  = fixed amount off the package price, whole VND (field amountOff, below the lowest package price)
-       appliesTo     package base ids (no "-south" suffix)
-       delegateTypes "vn" and/or "idg"
-       regions       null or ["north","south"]: regions the voucher is valid for
-       quota         maximum number of uses, null = unlimited. A slot is held while an order is PENDING or PAID and
-                     given back when the order expires or is cancelled
-       entities      optional list of local committees (LC), written exactly as the registration form's "entity" field.
-                     Absent or null = any entity. When set, only a registration whose entity is listed can use the voucher
-                     (409 voucher_wrong_entity otherwise), so one LC cannot use another LC's code.
-       validFrom, validUntil   inclusive dates, Vietnam time
-
-     OCIP slots per LC: add one voucher per LC (own code, own quota, entities: ["<that LC>"]) next to the generic "OCIP" one.
-     The owner fills in the real codes and numbers; none are set here. Example shape (do not enable as is):
-       { code: "OCIP-<LC>", label: "OCIP <LC>", type: "unlock", appliesTo: ["ocip"], delegateTypes: ["vn"], regions: null,
-         entities: ["<LC name as in the form>"], quota: null, validFrom: "2026-12-12", validUntil: "2026-12-20" }
-     Each such voucher uses the same atomic quota claim and release (cancel, expiry) as every other voucher. */
-  vouchers: [
-    { code: "OCIP",     label: "OCIP member",    type: "unlock",  appliesTo: ["ocip"],  delegateTypes: ["vn"],  regions: null, quota: null, validFrom: "2026-12-12", validUntil: "2026-12-20" },
-    { code: "EARLYBIRD", label: "Early Bird",     type: "unlock",  appliesTo: ["early"], delegateTypes: ["vn"],  regions: null, quota: null, validFrom: "2026-12-12", validUntil: "2026-12-12" }
-  ].concat(PI.vouchers || []), /* the IDG discount tiers (codes, percent, slot counts) live in PRIVATE.idg.vouchers */
 
   /* Transfer content (fee policy, "Noi dung chuyen khoan"). Placeholders: {prefix} {label} {name} {lc} {function} {nation} {region}.
      Missing parts are left out. Matching ignores case, accents and punctuation. The Award Night has no format in the policy:

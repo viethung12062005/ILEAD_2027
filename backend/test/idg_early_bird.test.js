@@ -50,7 +50,7 @@ test("the fixture has fake numbers: the early fee is below the full fee", () => 
 test("feature off (no early-bird key): IDG pays the full fee, config and quote carry no Early Bird data", async () => {
   SITE.idg.earlyBird = null;
   const c = await cfg("intl");
-  assert.equal(c.json.idgEarlyBird, null); assert.equal(c.json.discountCodes, false);
+  assert.equal(c.json.idgEarlyBird, null);
   const q = await call("POST", "/api/quote", { registration: { package: "idg", form: "v2" } }, { "x-region": "intl" });
   assert.equal(q.json.amount, FEE); assert.equal(q.json.earlyBird, undefined); assert.equal(q.json.earlyBirdRemaining, undefined);
   const o = await place();
@@ -70,7 +70,7 @@ test("the first 3 get the Early Bird price (slots 1..3), the 4th pays the full f
     const o = await place();
     assert.equal(o.status, 200, o.text);
     assert.equal(o.json.order.amount, i < 3 ? EB.feeVnd : FEE); assert.equal(o.json.order.chargeAmount, o.json.order.amount);
-    assert.equal(o.json.order.earlyBird, i < 3); assert.equal(o.json.order.voucherCode, null);
+    assert.equal(o.json.order.earlyBird, i < 3);
     if (i < 3) { assert.equal(o.json.order.items[0].earlyBird, true); assert.equal(o.json.order.items[0].basePrice, FEE); }
     placed.push(o);
     assert.equal((await remaining()).remaining, Math.max(0, 2 - i));
@@ -152,20 +152,6 @@ test("the database refuses two orders on one slot", async () => {
   await cancel(a); await cancel(b);
 });
 
-test("discount codes are ignored: a stale code, in any field, claims nothing and Early Bird still applies", async () => {
-  SITE.idg.earlyBird = EB;
-  const before = (await app.db.query("SELECT used FROM vouchers WHERE code='IDGTIER1'")).rows[0].used;
-  await app.db.query("UPDATE orders SET idg_early_slot=NULL");
-  const o = await place({ voucherCode: "IDGTIER1" }, { voucher_code: "IDGTIER2" });
-  assert.equal(o.status, 200, o.text); assert.equal(o.json.order.amount, EB.feeVnd); assert.equal(o.json.order.voucherCode, null);
-  assert.equal((await app.db.query("SELECT used FROM vouchers WHERE code='IDGTIER1'")).rows[0].used, before);
-  const q = await call("POST", "/api/quote", { registration: { package: "idg", form: "v2" }, voucherCode: "IDGTIER1" }, { "x-region": "intl" });
-  assert.equal(q.json.voucher, null);
-  const unknown = await place({ voucherCode: "NOPE" });
-  assert.equal(unknown.status, 200, unknown.text); assert.equal(unknown.json.order.voucherCode, null);
-  await app.db.query("UPDATE orders SET idg_early_slot=NULL");
-});
-
 test("Vietnam isolation: no Early Bird amount, slot count or flag in any Vietnam response, and a Vietnam order never takes a slot", async () => {
   SITE.idg.earlyBird = EB;
   await app.db.query("UPDATE orders SET idg_early_slot=NULL");
@@ -179,6 +165,5 @@ test("Vietnam isolation: no Early Bird amount, slot count or flag in any Vietnam
   for (const r of res) {
     for (const needle of [String(EB.feeVnd), "idgEarlyBird", "earlyBirdRemaining", "DISC25"]) assert.ok(!r.text.includes(needle), `${needle} in ${r.text.slice(0, 120)}`);
   }
-  assert.equal(res[0].json.discountCodes, false);
   assert.deepEqual(await slotsHeld(), []);
 });

@@ -7,8 +7,7 @@
 #       ADMIN_TOKEN / WEBHOOK_SECRET secrets. No Cloud Run service is created yet.
 #   (b) Build DATABASE_URL from the new project (Supabase dashboard, connection string; the database password is
 #       the staging db password output by Terraform state) and put it in staging_secrets in terraform.tfvars,
-#       together with BANK_ACCOUNT_NO, BANK_ACCOUNT_NAME, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and optional
-#       PAY2S_* demo keys.
+#       together with BANK_ACCOUNT_NO, BANK_ACCOUNT_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 #   (c) Apply again. The staging secrets are stored under the ilead-staging- prefix, readable only by the staging
 #       service account, and the Cloud Run service ilead-backend-staging is created (needs var.image and
 #       DATABASE_URL in staging_secrets).
@@ -26,7 +25,7 @@ variable "staging_secrets" {
   description = <<-EOT
     Staging secret values (Secret Manager, prefix ilead-staging-). Empty values are skipped.
     Needed: DATABASE_URL, PRIVATE_CONFIG_JSON (same JSON text as production), R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
-    Optional: PAY2S_* demo keys. ADMIN_TOKEN, WEBHOOK_SECRET and REGION_SECRET are generated.
+    ADMIN_TOKEN, WEBHOOK_SECRET and REGION_SECRET are generated.
     Mail (when staging_mail_disabled = false): RESEND_API_KEY when mail_transport = resend; SMTP_PASS (Google App Password) when mail_transport = smtp.
   EOT
 }
@@ -167,19 +166,18 @@ resource "google_cloud_run_v2_service" "staging" {
 
       dynamic "env" {
         for_each = {
-          NODE_ENV           = "production"
-          HOST               = "0.0.0.0"
-          TRUST_PROXY        = "true"
-          PAY2S_REDIRECT_URL = "${var.staging_site_url}/register"
-          MAIL_DISABLED      = tostring(var.staging_mail_disabled)
-          MAIL_FROM          = var.mail_from
-          MAIL_TRANSPORT     = var.mail_transport
-          SMTP_USER          = var.smtp_user
-          BANK_CODE          = "TCB"
-          SITE_URL           = var.staging_site_url
-          ALLOWED_ORIGINS    = join(",", var.staging_origins)
-          R2_ACCOUNT_ID      = var.cloudflare_account_id
-          R2_BUCKET          = var.staging_r2_bucket_name
+          NODE_ENV        = "production"
+          HOST            = "0.0.0.0"
+          TRUST_PROXY     = "true"
+          MAIL_DISABLED   = tostring(var.staging_mail_disabled)
+          MAIL_FROM       = var.mail_from
+          MAIL_TRANSPORT  = var.mail_transport
+          SMTP_USER       = var.smtp_user
+          BANK_CODE       = "TCB"
+          SITE_URL        = var.staging_site_url
+          ALLOWED_ORIGINS = join(",", var.staging_origins)
+          R2_ACCOUNT_ID   = var.cloudflare_account_id
+          R2_BUCKET       = var.staging_r2_bucket_name
           # A separate Sheet for staging so test orders never mix with real ones; the id is not a secret.
           SHEETS_SYNC           = "on"
           SHEETS_SPREADSHEET_ID = "1gV5FhDRAiJlGLAOhrITVSe6YmCFxD6BekYqd1ChwkDY"

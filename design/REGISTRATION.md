@@ -31,16 +31,16 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 - Multi-step wizard with progress, back/next, per-step validation, autosave of drafts, review step before submit.
 - Dropdowns (LC/OE, function, role, expected role) with option lists managed in config, not hard-coded; dependent logic (OCIP-only package, region from LC).
 - File upload with storage: ID photos (JPG/PNG/PDF, max 10 MB, up to 5 files), payment-proof upload, preview, rename by rule, private storage with restricted access (sensitive personal data; retention policy).
-- Voucher code field with server-side validation (percent or fixed, slot limits, expiry, one use per person), live price summary for IDG (VND amount from the server quote).
+- (Superseded, see 'Payment and package decisions' below: there is no voucher code field.) Live price summary for IDG (VND amount from the server quote).
 - Round logic: which round is open, deadline countdown, closed state, late-fee warning.
 - Payment: bank info and transfer-content generator ("ILEAD 2027 <package> [Full Name] [LC] [Function]" or "[Nation]" for IDG), proof upload, status (pending, paid, late), confirmation email (serves as proof of submission).
-- Admin side: review and approve registrations, export, voucher management, email templates.
+- Admin side: review and approve registrations, export, email templates.
 - Duplicate detection (same email or ID number), spam protection, language note (form in English), privacy consent stored with timestamp.
 
 ## Confirmed 2026-12-07 (later)
-- Early Bird and OCIP are NOT separate package pickers with their own slot rules: they are vouchers. The user enters a voucher code; when the slots for that voucher (Early Bird, OCIP) are used up, the code stops working. UI/UX must handle states: valid, applied (price updates), exhausted ("slots are full"), expired, invalid, already used, plus the fallback to the regular round price.
+- (Superseded, see 'Payment and package decisions' below.) Early Bird and OCIP are requests with no code and no quota; the OC confirms who gets the price during review.
 - Expected-role term: "Summer 26.27".
-- Group of 3 on the website: Vietnam only, one wizard, one registration, one payment. The registering person fills in the questions for all three members (member switcher on steps 1 to 3, each with ID photos), each needs their own e-mail and ID number, the server generates the group code, and a voucher applies to each person (per-person discount, order amount = per person x 3).
+- Group of 3 on the website: Vietnam only, one wizard, one registration, one payment. The registering person fills in the questions for all three members (member switcher on steps 1 to 3, each with ID photos), each needs their own e-mail and ID number, the server generates the group code, with a registration amount equal to the per-person price times 3.
 - Tribe concept stays.
 
 ## Open questions
@@ -72,8 +72,9 @@ Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file
 
 ## Payment and package decisions (2026-12-12), supersede earlier payment and voucher notes above
 - Review first. Delegates (Vietnam and IDG) do not pay on the website. The OC reviews each registration form; only if it passes, an e-mail with a ready-made QR for the exact registration is sent. The QR, bank account, account name, transfer content and payment-proof upload never appear on the web.
+- The e-mail QR is a VietQR code built by our own backend (`backend/src/vietqr.js`, from the OC bank account, the registration amount and the OC transfer content with the `ILEAD 2027` prefix, memo ASCII and at most 50 characters). No payment provider creates it. It exists only in the e-mail sent when the OC approves the form.
 - The payment step is information only: amount (from the server quote), the four steps (OC reviews, QR e-mail if it passes, pay using only that e-mail, place confirmed after the OC checks payment), the deadline and late fine, and the notice "Do not transfer money yet". After Register the page shows "Registration received" with the order code. No proof upload, no polling, no countdown.
-- Deadlines, late fines, the IDG fee and the IDG payment window are in the private pricing config, not in this repository (see `backend/README.md`, "Private pricing config"). Discounts stay optional codes.
+- Deadlines, late fines, the IDG fee and the IDG payment window are in the private pricing config, not in this repository (see `backend/README.md`, "Private pricing config").
 - Early Bird and OCIP need no voucher and have no quota: they are requests, the OC confirms who gets the price during review. The package step comes right after About you; OCIP shows "The OC will check OCIP status during form review."
-- Discount codes are removed (supersedes: they stay optional). The server ignores a `voucher_code` or `voucherCode` in a quote or a registration; the form has no code field. The `vouchers` table and the admin voucher API stay but registration does not use them.
+- Discount codes are removed for good: the form has no code field, the server reads no `voucher_code` or `voucherCode`, and the voucher endpoints and admin API are gone. The `vouchers` table and `orders.voucher_code` column are left in the database, unused.
 - Which packages are open is one static list, `openPackages` in `backend/site-config.js` (now Early Bird, OCIP and IDG). Full, Half, Group of 3 and Award Night show "closed in this round" and the server refuses them (409 `round_closed`). Edit the list by hand to open packages in waves.
