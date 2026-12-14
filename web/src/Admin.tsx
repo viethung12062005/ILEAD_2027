@@ -1459,7 +1459,7 @@ function Field({ id, label, error, help, children }: { id: string; label: string
 type Adj = {
   id: string
   orderCode: string
-  kind: 'late_fine' | 'cancellation' | 'other' | 'package_refund' | 'package_topup'
+  kind: 'late_fine' | 'cancellation' | 'other' | 'package_refund' | 'package_topup' | 'package_change'
   amount: number
   suggestedAmount: number | null
   reason: string
@@ -1490,7 +1490,7 @@ type CancelSuggestion = {
 }
 type LateSuggestion = { amount: number; baseAmount: number; merchAmount: number; withMerchAmount?: number; delegateType: string }
 type Suggestions = { lateFine: LateSuggestion | null; cancellation: CancelSuggestion | null }
-const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other', package_refund: 'Package change: refund', package_topup: 'Package change: extra payment' }
+const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other', package_refund: 'Package change: refund', package_topup: 'Package change: extra payment', package_change: 'Package change (log only)' }
 const STATUS_LABEL: Record<string, string> = { recorded: 'Recorded', collected: 'Collected', refunded: 'Refunded', waived: 'Waived', voided: 'Voided' }
 const TIER_LABEL: Record<string, string> = { free: 'Free cancellation', half: '50% cancellation fee', full_fee: '100% fee (nothing to refund)' }
 const readBy = () => {
@@ -1550,9 +1550,10 @@ function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: string) =>
     return n
   }
   const voided = a.status === 'voided'
+  const logOnly = a.kind === 'package_change'
   return (
     <div className="adm-actions">
-      {!voided && may('payments.manage') && (
+      {!voided && !logOnly && may('payments.manage') && (
         <button type="button" className="adm-btn adm-small" onClick={() => setDlg('edit')}>
           Edit<span className="adm-vh"> case {a.id}</span>
         </button>
@@ -1562,7 +1563,7 @@ function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: string) =>
           Void<span className="adm-vh"> case {a.id}</span>
         </button>
       )}
-      {!a.notifiedAt && may('payments.manage') && (
+      {!a.notifiedAt && !logOnly && may('payments.manage') && (
         <button
           type="button"
           className="adm-btn adm-small"
@@ -1900,6 +1901,7 @@ function AdjustmentsTab() {
           <option value="other">Other</option>
           <option value="package_refund">Package change: refund</option>
           <option value="package_topup">Package change: extra payment</option>
+          <option value="package_change">Package change (log only)</option>
         </select>
         <label htmlFor="adm-f-status">Status</label>
         <select id="adm-f-status" value={status} onChange={(e) => setStatus(e.target.value)}>
