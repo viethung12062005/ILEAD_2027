@@ -1,5 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createApp } from "../src/server.js";
 import { createMailer, buildRawMessage } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
@@ -50,13 +51,25 @@ const mailsTo = (email) => mailer.sent.filter((m) => m.to === email && m.html);
 
 test("payment mail requires confirmation after approval", async () => {
   const o = (await place()).json.order;
+  assert.equal(mailer.sent.filter((m) => m.to === `pm${n}@example.org`).length, 0);
   await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
+  assert.equal(mailer.sent.filter((m) => m.to === `pm${n}@example.org`).length, 0);
   assert.equal(mailsTo(`pm${n}@example.org`).length, 0);
   const denied = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, {}, adminH);
   assert.equal(denied.status, 400);
   assert.equal(denied.json.code, "confirmation_required");
   const sent = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
   assert.equal(sent.status, 200, sent.text);
+  assert.equal(sent.json.count, 1);
+  const detail = await call("GET", `/api/admin/orders/${o.code}/registration`, undefined, adminH);
+  assert.equal(detail.json.paymentMail.count, 1);
+  assert.equal(detail.json.paymentMail.sent, true);
+  assert.equal(detail.json.paymentMail.lastAt, sent.json.sentAt);
+  assert.ok(detail.json.paymentMail.lastBy);
+  const list = await call("GET", "/api/admin/orders?stage=awaiting_payment", undefined, adminH);
+  const listed = list.json.orders.find((x) => x.code === o.code);
+  assert.equal(listed.paymentMailCount, 1);
+  assert.equal(listed.paymentMailAt, sent.json.sentAt);
   assert.ok(sent.json.sentAt);
   assert.equal(mailsTo(`pm${n}@example.org`).length, 1);
   assert.equal(new Date((await row(o.code)).payment_mail_at).toISOString(), sent.json.sentAt);
@@ -125,6 +138,7 @@ test("the QR in the payment mail is built by vietqr.js from our bank, the order 
   await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
   const again = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
+  assert.equal(again.json.count, 2);
   const sent = mailsTo(`pm${n}@example.org`);
   assert.equal(sent.length, 2);
   const want = qrGif(vietQrPayload({ bankId: "TCB", accountNo: "0000000000", amount: o.amount, memo: again.json.memo }));
@@ -141,7 +155,7 @@ test("the received/confirmation mail and the public order JSON carry no QR, befo
   const email = `pm${n}@example.org`;
   await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   const plain = mailer.sent.filter((m) => m.to === email && !m.html);
-  assert.ok(plain.length >= 1, "the order confirmation went out as plain text");
+  assert.equal(plain.length, 0, "creation and approval send no mail");
   for (const m of plain) { assert.equal(m.images, undefined); assert.ok(!/000201|cid:qr/.test(`${m.subject}\n${m.text}`)); }
   const look = await call("GET", `/api/orders/${o.code}?email=${email}`, undefined, { "x-region": "vn" });
   assert.equal(look.status, 200, look.text);
@@ -174,7 +188,7 @@ test("resend: the admin answer is ok, sent, to, memo; the memo is ASCII and at m
   await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
   const again = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
   assert.equal(again.status, 200, again.text);
-  assert.deepEqual(Object.keys(again.json).sort(), ["memo", "ok", "sent", "sentAt", "to"]);
+  assert.deepEqual(Object.keys(again.json).sort(), ["count", "memo", "ok", "sent", "sentAt", "to"]);
   assert.match(again.json.memo, /^[\x20-\x7e]{1,50}$/);
   assert.equal(mailsTo(`pm${n}@example.org`).length, 2);
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/payment-mail`, {})).status, 401);
@@ -191,7 +205,7 @@ test("payment-mail guards: unknown order, not approved, IDG", async () => {
   assert.equal((await call("POST", `/api/admin/orders/${idg.code}/payment-mail`, { confirm: true }, adminH)).status, 200);
 });
 
-test("without a bank account the mail is refused and nothing is marked sent", async () => {
+test("without a bank account the mail includes details without a QR", async () => {
   const mail2 = createMailer();
   const app2 = createApp({ env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", SITE_URL: "https://example.org", ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000" },
     db: await openDbForTest(), mailer: mail2, now: () => NOW, roundsNow: () => NOW, fetchImpl: noNetwork });
@@ -205,8 +219,34 @@ test("without a bank account the mail is refused and nothing is marked sent", as
     await fetch(`${b2}/api/admin/orders/${code}/approve`, { method: "POST", headers: hdr, body: "{}" });
     assert.equal(mail2.sent.filter((m) => m.html).length, 0);
     const r = await fetch(`${b2}/api/admin/orders/${code}/payment-mail`, { method: "POST", headers: hdr, body: JSON.stringify({ confirm: true }) });
-    assert.equal(r.status, 409);
+    assert.equal(r.status, 200);
+    assert.doesNotMatch(mail2.sent.find((m) => m.html).html, /cid:qr/);
   } finally { app2.server.close(); }
+});
+
+test("a failed payment send does not change the count", async () => {
+  const o = (await place()).json.order;
+  await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
+  const send = mailer.send;
+  mailer.send = async () => { throw new Error("delivery failed"); };
+  try {
+    const result = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
+    assert.equal(result.status, 500);
+    const state = (await app.db.query("SELECT payment_mail_count, payment_mail_at FROM orders WHERE code=$1", [o.code])).rows[0];
+    assert.equal(state.payment_mail_count, 0);
+    assert.equal(state.payment_mail_at, null);
+  } finally { mailer.send = send; }
+});
+
+test("migration backfills existing sent orders only", async () => {
+  const sql = await readFile(new URL("../migrations/026_payment_mail_count.sql", import.meta.url), "utf8");
+  await app.db.tx(async (q) => {
+    await q.query("CREATE TEMP TABLE orders (payment_mail_at timestamptz) ON COMMIT DROP");
+    await q.query("INSERT INTO orders VALUES (now()), (NULL)");
+    await q.query(sql);
+    const { rows } = await q.query("SELECT payment_mail_count FROM orders ORDER BY payment_mail_count DESC");
+    assert.deepEqual(rows.map((r) => r.payment_mail_count), [1, 0]);
+  });
 });
 
 test("payment mail text lists bank, account, amount and the exact transfer content", () => {

@@ -100,6 +100,8 @@ type Order = {
   cancelRequestStatus?: 'pending' | 'approved' | 'declined' | null
   cancelRequestedAt?: string | null
   cancelRequestReason?: string | null
+  paymentMail?: { sent: boolean; count: number; lastAt: string | number | null; lastBy: string | null }
+  paymentMailCount?: number
 }
 type OrderFile = { id: string | number; kind: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string; originalName?: string | null; nameOk?: boolean | null; expectedName?: string | null }
 type Voucher = {
@@ -470,6 +472,19 @@ function OrderUpload({ code, international, onDone }: { code: string; internatio
   )
 }
 
+/* Package names come from the catalogue the registrations list loads; an unknown id falls back to the id itself. */
+const PKG_NAMES: Record<string, string> = {}
+const pkgName = (id?: string | null): string => (id ? PKG_NAMES[id] ?? id : '')
+
+function mailCount(o: Order): number {
+  return o.paymentMail?.count ?? o.paymentMailCount ?? 0
+}
+
+function MailChip({ o }: { o: Order }) {
+  const n = mailCount(o)
+  return n > 0 ? <span className="adm-chip adm-chip-ok">Mail sent ×{n}</span> : <span className="adm-chip adm-chip-warn">Mail not sent</span>
+}
+
 function OrderFacts({ o }: { o: Order }) {
   return (
     <dl className="adm-dl adm-facts">
@@ -478,9 +493,7 @@ function OrderFacts({ o }: { o: Order }) {
         <StageChip o={o} />
       </dd>
       <dt>Package</dt>
-      <dd>
-        {o.packageId}
-      </dd>
+      <dd>{pkgName(o.packageId)}</dd>
       <dt>Amount</dt>
       <dd>{vnd(o.amount)}</dd>
       <dt>Transfer content</dt>
@@ -500,6 +513,15 @@ function OrderFacts({ o }: { o: Order }) {
         <>
           <dt>Payment due</dt>
           <dd>{when(o.dueAt)}</dd>
+        </>
+      )}
+      {o.reviewedAt && o.stage !== 'paid' && (
+        <>
+          <dt>Payment mail</dt>
+          <dd>
+            <MailChip o={o} />
+            {o.paymentMail?.lastAt ? <span className="adm-sub"> Last sent {when(o.paymentMail.lastAt)}{o.paymentMail.lastBy ? ` by ${o.paymentMail.lastBy}` : ''}</span> : null}
+          </dd>
         </>
       )}
       {o.paidAt && (
@@ -739,7 +761,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
 function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onClose: () => void; onChanged: (m: string) => void; onEdited: (m: string) => void }) {
   const [files, setFiles] = useState(0)
   return (
-    <Modal wide title={`Order ${o.code}`} onClose={onClose}>
+    <Modal wide title={`Registration ${o.code}`} onClose={onClose}>
       <p className="adm-sub">
         {o.name} · {o.email}
         {o.nation ? ` · ${o.nation}` : ''}
@@ -880,8 +902,8 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
         </button>
       )}
       {st === 'awaiting_payment' && may('payments.manage') && (
-        <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('send-mail')}>
-          Send payment mail
+        <button type="button" className={mailCount(order) > 0 ? 'adm-btn' : 'adm-btn adm-primary'} onClick={() => setDlg('send-mail')}>
+          {mailCount(order) > 0 ? `Send payment mail again (sent ×${mailCount(order)})` : 'Send payment mail'}
         </button>
       )}
       {pendingCancel && may('orders.manage') && (
@@ -903,6 +925,12 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
             <dd>{order.name}</dd>
             <dt>Amount</dt>
             <dd>{vnd(order.amount)}</dd>
+            {dlg === 'send-mail' && (
+              <>
+                <dt>To</dt>
+                <dd>{order.email}</dd>
+              </>
+            )}
             {(dlg === 'confirm' || dlg === 'send-mail') && (
               <>
                 <dt>Transfer content</dt>
@@ -922,11 +950,17 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
               <input id="adm-act-note" value={note} maxLength={500} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
             </>
           )}
+          {dlg === 'send-mail' && mailCount(order) > 0 && (
+            <Status kind="info">
+              A payment mail was already sent {mailCount(order)} {mailCount(order) === 1 ? 'time' : 'times'}
+              {order.paymentMail?.lastAt ? `, last on ${when(order.paymentMail.lastAt)}` : ''}. Sending again gives the delegate another copy.
+            </Status>
+          )}
           <p className="adm-help">{ACT_HELP[dlg]}</p>
           {err && <Status kind="error">{err}</Status>}
           <div className="adm-actions">
             <button type="button" className="adm-btn adm-primary" onClick={run} disabled={busy}>
-              {busy ? (dlg === 'send-mail' ? 'Sending' : 'Saving') : ACT_TITLE[dlg]}
+              {busy ? (dlg === 'send-mail' ? 'Sending' : 'Saving') : dlg === 'send-mail' && mailCount(order) > 0 ? 'Send again' : ACT_TITLE[dlg]}
             </button>
             <button type="button" className="adm-btn" onClick={close} disabled={busy}>
               Cancel
@@ -989,7 +1023,10 @@ function Orders() {
   const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
   useEffect(() => {
     api<Opts>('GET', '/api/admin/order-options')
-      .then((r) => setCatalog(r.packages.map((p) => ({ id: p.id, name: p.name }))))
+      .then((r) => {
+        for (const p of r.packages) PKG_NAMES[p.id] = p.name
+        setCatalog(r.packages.map((p) => ({ id: p.id, name: p.name })))
+      })
       .catch(() => {})
   }, [])
   const packages = useMemo(() => {
@@ -1154,7 +1191,7 @@ function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; toggle: ()
         </td>
         <td>{o.nation || ''}</td>
         <td>
-          <div>{o.packageId ?? ''}</div>
+          <div>{pkgName(o.packageId)}</div>
         </td>
         <td className="adm-num">{vnd(o.amount)}</td>
         <td>{dayOf(o.createdAt)}</td>
@@ -1162,6 +1199,7 @@ function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; toggle: ()
           <div className="adm-flags">
             <StageChip o={o} />
             {o.proofSubmitted && o.stage !== 'proof_submitted' && o.stage !== 'paid' && <span className="adm-chip adm-chip-warn">Proof</span>}
+            {o.stage === 'awaiting_payment' && <MailChip o={o} />}
             {o.overdue && o.stage !== 'overdue' && <span className="adm-chip adm-chip-bad">Overdue</span>}
             {o.cancelRequestStatus === 'pending' && <span className="adm-chip adm-chip-bad">Cancel request</span>}
             {o.cancelledAt ? <span className="adm-chip adm-chip-off">Cancelled</span> : null}
@@ -1783,7 +1821,7 @@ function OrderAdjustments({ code }: { code: string }) {
           <div className="adm-summary">
             <strong>Suggestions (server time, you can override)</strong>
             <ul>
-              <li>{l ? `Late fine: ${vnd(l.amount)}${l.merchAmount ? ` (plus ${vnd(l.merchAmount)} if merchandise is late too, ${vnd(l.withMerchAmount ?? l.amount)})` : ''}.` : 'Late fine: no suggestion for this order.'}</li>
+              <li>{l ? `Late fine: ${vnd(l.amount)}${l.merchAmount ? ` (plus ${vnd(l.merchAmount)} if merchandise is late too, ${vnd(l.withMerchAmount ?? l.amount)})` : ''}.` : 'Late fine: no suggestion for this registration.'}</li>
               <li>
                 {c
                   ? c.tier
