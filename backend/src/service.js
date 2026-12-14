@@ -4,6 +4,9 @@ import { ts, ms, ORDER_COLS } from "./db.js";
 import { createAdjustments } from "./adjustments.js";
 import { dueAtFor, paidState } from "./paid.js";
 import { buildTransferContent, normalizeContent, contentMatches } from "./transfer.js";
+import { createPay2sCollection, pay2sState } from "./pay2s.js";
+import { qrGif } from "./vietqr.js";
+import { renderMail, formatVnd } from "./mail_template.js";
 import {
   createPayosCheckout,
   createStripeCheckout,
@@ -164,6 +167,7 @@ export function isProdEnv(env = {}) {
 export function createService({
   db,
   mailer,
+  mailTemplates = null,
   secret,
   env = {},
   fetchImpl = fetch,
@@ -932,7 +936,7 @@ export function createService({
         } else {
           pay = staticVietQrPayment(order, provider, env);
         }
-      } else if (provider === "stripe") {
+      } else if (provider === "stripe" || provider === "pay2s") {
         pay = await createStripeCheckout(order, env, now(), fetchImpl);
         await db.query("UPDATE orders SET provider_ref=$1 WHERE code=$2", [pay.sessionId, order.code]);
       } else {
@@ -1572,8 +1576,28 @@ export function createService({
     return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]), { admin: true, ops: true });
   }
 
-  /* OC review: approving a registration form moves it from in_review to awaiting_payment. No e-mail yet (mail is off for this launch).
-     TODO(mail): the approval e-mail with the QR for the exact order goes here once mail is switched on. */
+  /* OC review: approving a registration form moves it from in_review to awaiting_payment. For a Vietnam registration with Pay2S switched on,
+     approving also asks Pay2S for this order's own QR and e-mails it (best effort: a failure never undoes the approval, the OC can resend). */
+  async function sendPaymentMail(code, { fresh = false } = {}) {
+    const c = String(code || "").toUpperCase();
+    const o = await one(db, "SELECT code, kind, status, reviewed_at, name, email, amount, package_id, provider, transfer_content, pay_qr FROM orders WHERE code=$1", [c]);
+    if (!o) throw new HttpError(404, "Order not found.", "not_found");
+    if (o.kind !== "registration" || o.package_id === "idg" || o.status !== "PENDING") throw new HttpError(409, "No payment e-mail applies to this order.", "mail_not_applicable");
+    if (o.reviewed_at == null) throw new HttpError(409, "This order must be approved before a payment link can be sent.", "not_approved");
+    if (pay2sState(env) !== "on" || !mailTemplates) throw new HttpError(409, "Pay2S or the mail templates are not set up.", "pay2s_off");
+    let memo = o.transfer_content, qrData = o.pay_qr;
+    if (fresh || o.provider !== "pay2s" || !qrData || !memo) {
+      const made = await createPay2sCollection({ code: o.code, amount: o.amount }, env, fetchImpl);
+      memo = made.memo; qrData = made.qrData;
+      const saved = await db.query("UPDATE orders SET provider='pay2s', provider_ref=$1, transfer_content=$2, pay_qr=$3 WHERE code=$1 AND status='PENDING' AND reviewed_at IS NOT NULL RETURNING code", [o.code, memo, qrData]);
+      if (!saved.rowCount) throw new HttpError(409, "This order is no longer approved for payment.", "not_approved");
+    }
+    const tpl = await mailTemplates.get("payment_request");
+    const mail = renderMail(tpl, { name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: env.PAY2S_BANK_ID || env.BANK_ID || "", account: env.PAY2S_ACCOUNT_NO || env.BANK_ACCOUNT_NO || "" }, { qr: qrData ? qrGif(qrData) : null, siteUrl });
+    await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
+    await db.query(`UPDATE orders SET payment_mail_at=${ts(1)} WHERE code=$2`, [now(), o.code]);
+    return { sent: true, to: o.email };
+  }
   const reviewerName = (by) => {
     if (by !== undefined && by !== null && (typeof by !== "string" || by.trim().length > 80)) throw bad("\"by\" must be text of at most 80 characters.");
     return by ? by.trim() || null : null;
@@ -1591,6 +1615,7 @@ export function createService({
       if (o.reviewed_at != null) throw new HttpError(409, "This order is already approved.", "already_reviewed");
       await q.query(`UPDATE orders SET reviewed_at=${ts(1)}, reviewed_by=$3 WHERE code=$2`, [now(), o.code, reviewedBy]);
     });
+    try { await sendPaymentMail(c); } catch (e) { console.error("[payment_mail_error]", e?.code || e?.message || "failed"); }
     return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
   }
   /* Undo a mistaken approval while nothing depends on it: still PENDING and no payment proof yet. */
@@ -1880,6 +1905,49 @@ export function createService({
     };
   }
 
+  /* Dashboard numbers for the OC: registrations only, counts by stage, audience and package, a daily series and the funnel.
+     No names, e-mails or order codes. VND sums only when money is true (roles that may see payments). */
+  async function dashboard({ money = false, days = 45 } = {}) {
+    await expireStale();
+    const rows = (await db.query(`${SELECT_ORDER} WHERE kind='registration'`)).rows;
+    const byStage = {}, byAudience = { vn: { total: 0, paid: 0 }, intl: { total: 0, paid: 0 } }, byPackage = {}, series = {};
+    let approved = 0, paid = 0, cancelled = 0, vouchers = 0, paidVnd = 0, cancelPending = 0;
+    const dayKey = (ms) => new Date(Number(ms) + 7 * 3600e3).toISOString().slice(0, 10); // Vietnam time
+    for (const o of rows) {
+      const st = stageOf(o);
+      byStage[st] = (byStage[st] || 0) + 1;
+      const pkg = orderPkg(o), aud = pkg ? pkgAudience(pkg) : "vn", id = o.package_id || "unknown";
+      byAudience[aud].total += 1;
+      const p = (byPackage[id] ||= { id, name: pkg?.name || pkg?.label || id, audience: aud, total: 0, paid: 0 });
+      p.total += 1;
+      if (o.reviewed_at != null) approved += 1;
+      if (o.cancelled_at != null) cancelled += 1;
+      if (o.voucher_code) vouchers += 1;
+      if (o.cancel_requested_at != null && !o.cancel_request_decision) cancelPending += 1;
+      const d = dayKey(o.created_at);
+      (series[d] ||= { day: d, registered: 0, paid: 0 }).registered += 1;
+      if (o.status === "PAID") {
+        paid += 1; byAudience[aud].paid += 1; p.paid += 1;
+        paidVnd += Number(o.amount) || 0;
+        if (o.paid_at != null) (series[dayKey(o.paid_at)] ||= { day: dayKey(o.paid_at), registered: 0, paid: 0 }).paid += 1;
+      }
+    }
+    const from = dayKey(now() - days * 86400e3);
+    const out = {
+      totals: { registrations: rows.length, approved, paid, cancelled, voucherUsed: vouchers, cancelRequestsPending: cancelPending },
+      funnel: [
+        { key: "submitted", label: "Submitted", n: rows.length },
+        { key: "approved", label: "Approved by OC", n: approved },
+        { key: "paid", label: "Paid", n: paid }
+      ],
+      byStage, byAudience, byPackage: Object.values(byPackage).sort((a, b) => b.total - a.total),
+      series: Object.values(series).filter((s) => s.day >= from).sort((a, b) => (a.day < b.day ? -1 : 1)),
+      slots: await slots()
+    };
+    if (money) out.money = { paidVnd };
+    return out;
+  }
+
   async function slots() {
     await expireStale();
     return Object.fromEntries((await db.query("SELECT deal_id, total - sold AS slots_left FROM deal_slots")).rows.map((r) => [r.deal_id, r.slots_left]));
@@ -1887,5 +1955,5 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, adminEditOrder, adminEditChoices, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, sendPaymentMail, unapproveOrder, adminEditOrder, adminEditChoices, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, dashboard, confirmManual, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

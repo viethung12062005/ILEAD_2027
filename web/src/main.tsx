@@ -1,10 +1,11 @@
-import { StrictMode, type ComponentType } from 'react'
+import { StrictMode, useEffect, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AdminPage } from './Admin'
 import { Home } from './Home'
 import { About, Ilead } from './Chapters'
 import { FaqPage, Register, Store } from './Pages'
 import { Footer, Header, NextStep, useMotion, useRoute } from './ui'
+import { startTracking, trackView } from './track'
 import './styles.css'
 
 const PAGES: Record<string, ComponentType> = {
@@ -18,6 +19,12 @@ const PAGES: Record<string, ComponentType> = {
 function App() {
   const route = useRoute()
   useMotion(route)
+  useEffect(() => {
+    startTracking()
+  }, [])
+  useEffect(() => {
+    trackView()
+  }, [route])
   if (route === 'admin') return <AdminPage />
   const Page = PAGES[route] ?? Home
   return (

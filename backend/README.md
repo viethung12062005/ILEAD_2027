@@ -19,7 +19,7 @@ Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recor
 Product decision (2026-12-12): delegates do not pay on the website. The web shows no QR code, no bank account, no account name, no transfer content, no Pay2S link and no payment-proof upload, for Vietnam delegates and IDG alike. No public API response contains a bank account number or name. Registration needs no `BANK_*`, `PAY2S_*` or `PAYMENT_MODE` setting and never answers `gateway_unconfigured`.
 
 1. The delegate submits the registration (`POST /api/orders`). The order is created `PENDING` (`payment_method='bank'`, `provider='manual'`). No Pay2S collection is created. The response is `{ order, pollToken, next }`: the order code, `amount`, `currency`, and a neutral `next` message (the OC reviews the form, a QR e-mail follows only if it passes, do not transfer before). `paymentMethod` in the body is ignored for registrations. Merch orders are unchanged and still return a `payment` block.
-2. The OC reviews each form. If it passes, the OC approves it (`POST /api/admin/orders/:code/approve`, sets `reviewed_at`; `unapprove` undoes a mistake while there is no proof). The approval does not send an e-mail or create a QR yet: that is the next piece of work, and mail stays disabled until then (see the TODO in `approveOrder`). The OC then sends the delegate an e-mail with a ready-made QR for the exact order. (The Pay2S module `src/pay2s.js`, its webhook route and the bank config are kept for it.)
+2. The OC reviews each form. If it passes, the OC approves it (`POST /api/admin/orders/:code/approve`, sets `reviewed_at`; `unapprove` undoes a mistake while there is no proof). For a Vietnam (non-IDG) order the approval creates a Pay2S collection and e-mails the delegate a branded payment mail with the Pay2S QR as an inline `cid` image (GIF rendered from `qrData`); a failure to create the collection or send the mail never rolls the approval back, and the OC can retry with `POST /api/admin/orders/:code/payment-mail` ("Resend payment mail", only while the order awaits payment, never for IDG). IDG orders stay fully manual. (Modules: `src/pay2s.js`, `src/vietqr.js`, `src/mail_template.js`.)
 3. The delegate pays using only that e-mail. The Pay2S IPN (or the OC, by hand) confirms: `POST /api/admin/orders/:code/confirm`. The order becomes `PAID` and the delegate gets an e-mail (a mail failure never rolls the confirmation back).
 
 Early Bird and OCIP are requests, not quota-limited vouchers: anyone can pick them without a code and the OC confirms who gets that price during the review. A discount code stays optional (admin can still create `percent`, `amount` and `price` vouchers) and a code the delegate enters is validated as before.
@@ -108,6 +108,10 @@ Two audiences use the same API and must never see each other's prices or fee pol
 | GET | `/api/admin/orders/:code/edit` | Admin only. What the order window may change: `packages` (same delegate type, no group), `halves`, `packageLocked` (group and international orders), `editableFields`, `memberFields`. |
 | PATCH | `/api/admin/orders/:code` | Admin only, JSON. `{ fields?, members?, package?, half?, voucherCode?, note? }`. Edits a PENDING or PAID registration; unknown or blocked keys are refused (400), empty change 400, expired or cancelled 409 `not_editable`, duplicate ID number 409. A package change recomputes amount, items and transfer content. When the order is paid or has a proof, the difference is recorded as an adjustment of kind `package_topup` (delegate pays more) or `package_refund` (delegate gets money back), settled by hand. Every change is written to `order_edits` (sensitive values are logged by key name only). Returns `{ order, registration, warnings, adjustmentId }`. |
 | POST | `/api/admin/orders/:code/files/:kind` | Admin only, raw bytes (same limits and kinds as delegate uploads, no order token needed). Adds a file to a PENDING or PAID registration and logs it in `order_edits`. |
+| POST | `/api/track` | Public visit counter. Body: `kind` (`view`, `click`, `order`), `path`, `link`, `ref`, `utm`. Counted per day and hour; no IP address, user agent or cookie is stored. Country comes from the Pages Function header `X-Visitor-Country`, trusted only with a signed audience. Bots are ignored. Limited by `TRACK_RATE_LIMIT`. |
+| GET | `/api/admin/analytics` | Views, visitors (per day), clicks and orders split Vietnam / abroad, series by day or hour, top pages, links, referrers, countries, UTM campaigns with the saved link, and the funnel. Query: `from`, `to`, `group=day|hour`. |
+| GET, POST | `/api/admin/utm-links` | Saved UTM links: name, base address, source, medium, campaign, content, Google Drive content link, post image link, note. Both links must be `https://`. A duplicate source/medium/campaign/content answers 409. |
+| PATCH | `/api/admin/utm-links/:id` | Edit a saved link or archive it. |
 | GET | `/api/admin/orders/:code/files` | Admin only (`ADMIN_TOKEN`): file list with 5-minute signed links |
 | POST | `/api/quote` | Public price check, same rate limit as voucher validation. `{ registration:{ package, form?, entity?, half?, voucher_code? }, voucherCode? }`. Prices with the same code as order creation (`priceRegistration`), so the answer equals the order amount. Takes no voucher slot and stores nothing. A v2 registration on the group package is priced as 3 people. Answer: `{ ok, package, name, currency, minorUnit, people, group, basePerPerson, perPerson, discountPerPerson, amount, amountMinor, voucher:{code,label,type}\|null, lines }`. Errors as for orders: 400 `half_required`, `voucher_single`, unknown package; 409 `round_closed`, `voucher_*` |
 | POST | `/api/vouchers/validate` | `{code, package, region?, delegateType?, entity?}`. A valid answer carries the price recomputed on the server (see "Voucher types and pricing"): `basePrice`, `discount`, `price` in VND with `currency` and `minorUnit`, plus the same as `basePriceMinor`, `discountMinor`, `priceMinor`, and `type`, `percent` or `amountOff`. `entity` is the delegate's LC (the form's `entity` field); a voucher with an `entities` list answers `voucher_wrong_entity` when it is missing or not listed. `slotsLeft` is the voucher's remaining slots (null = unlimited) |
@@ -172,6 +176,26 @@ A delegate cannot cancel a registration alone. They send a request; the OC sees 
 
 ## Admin accounts
 
+Roles are stored as `owner` (label **Admin**), `promo` (OC Promo), `dele` (OC Dele), and `fl` (OC F&L). Migration `022` converts the old `oc` role to `dele`. The legacy `ADMIN_TOKEN` has owner permissions.
+
+| Permission | owner (Admin) | promo | dele | fl |
+|---|---|---|---|---|
+| `dashboard.view` | Yes | Yes | Yes | Yes |
+| `orders.view` | Yes | — | Yes | Yes |
+| `orders.manage` | Yes | — | Yes | — |
+| `payments.manage` | Yes | — | — | Yes |
+| `adjustments.view` | Yes | — | Yes | Yes |
+| `vouchers.view` | Yes | Yes | Yes | Yes |
+| `vouchers.manage` | Yes | Yes | — | — |
+| `analytics.view` | Yes | Yes | — | — |
+| `analytics.manage` | Yes | Yes | — | — |
+| `mail.manage` | Yes | — | Yes | — |
+| `settings.manage` | Yes | — | — | — |
+| `users.manage` | Yes | — | — | — |
+| `sync.manage` | Yes | — | — | — |
+
+Every signed-in admin can access `GET /api/admin/me` and `GET /api/admin/counts`. The `user` in `/me` includes `roleLabel` and `permissions`. `GET /api/admin/dashboard` is available to all four roles; its `money` field is included only for roles with `payments.manage`. Unlisted admin routes are denied by default.
+
 The admin page signs in with `ADMIN_TOKEN` (shared, kept as a break-glass owner credential) or with a personal account (migration `015_admin_users.sql`). Passwords are hashed with Node `crypto.scrypt` (N=2^15, r=8, p=1, random 16-byte salt, stored as `scrypt$N$r$p$salt$hash`) and compared in constant time; there is no new dependency. A password has 12 to 200 characters.
 
 - `POST /api/admin/login` `{ email, password }`: 200 `{ ok, token, expiresAt, user }`. Unknown e-mail, wrong password and deactivated account give the same 401 `invalid_credentials`. Rate limited per IP and per e-mail. The token (`ils1.<payload>.<signature>`, HMAC-signed, 12 hours) goes in `Authorization: Bearer ...` like the shared token.
@@ -181,6 +205,10 @@ The admin page signs in with `ADMIN_TOKEN` (shared, kept as a break-glass owner 
 - `by` fields (confirm, approve, adjustments, decide) default to the signed-in person's name when the request omits `by`. The shared token is not a person: on the older routes it adds nothing (behaviour unchanged) and the decide route records `token`.
 - First account: run `DATABASE_URL=<database url> node scripts/create-owner.mjs <user> "<name>"` from `backend/`. It asks for the password twice at a hidden prompt (never an argument, never printed), creates an active owner, or resets the password of an existing account with that user. A user is a short name (3 to 40 letters, digits, `.`, `_`, `-`, e.g. `admin`) or an e-mail address; the API field is still called `email`. Then sign in on `/admin` with that user and create the other accounts in the Team tab. The admin web page has no shared-token sign-in; `ADMIN_TOKEN` stays valid server-side for scripts and emergencies only.
 - `ADMIN_SESSION_SECRET` is optional (see the table below).
+
+`POST /api/admin/users` accepts roles `owner` (Admin), `promo` (OC Promo), `dele` (OC Dele), and `fl` (OC F&L). Only the owner can manage accounts; other roles receive 403 Forbidden.
+
+The `user` in the `POST /api/admin/login` reply includes `roleLabel` and `permissions`, matching `GET /api/admin/me`.
 
 ## Configuration (Environment Variables)
 
@@ -276,3 +304,23 @@ The website sends `registration.form = "v2"` with `POST /api/orders` (`kind: "re
 4. Without Pay2S, simulate the notice locally (signs with your env keys, refuses production and non-localhost targets unless `--allow-remote`):
    `node scripts/pay2s-simulate-ipn.mjs <ORDER_CODE> <AMOUNT_VND> --memo <TRANSFER_CONTENT>`
 5. `npm test` covers the signature, create-collection checks, replay, wrong amount and tampering with a stub (no network).
+
+## Visit analytics (migration 020)
+
+Tables `track_daily` (counts per day, hour, path, link, country, UTM words), `track_visitors` (one HMAC hash per visitor per day, salt `ANALYTICS_SALT`, falling back to `REGION_SECRET`) and `utm_links`. Nothing that identifies a person is stored. Payment is not attributed to a campaign: the funnel ends at an order being placed. Visitors are unique per day only.
+
+## Payment mail templates (migration 021)
+
+The mail is a fixed branded frame in code plus an OC-editable subject and body (stored in `mail_templates`, every save kept in a history table). Placeholders: `{name}` `{code}` `{amount}` `{memo}` `{qr}`. Admin routes (all behind the admin session and `limitAdmin`):
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/admin/mail-templates/:key` | Current template (or the built-in default) |
+| PUT | `/api/admin/mail-templates/:key` | Save subject, body and inline images; body limit 2 MB (`maxBody` per route, other routes keep the default) |
+| GET | `/api/admin/mail-templates/:key/history` | Previous saves |
+| POST | `/api/admin/mail-templates/:key/reset` | Back to the built-in template |
+| POST | `/api/admin/mail-templates/:key/preview` | Rendered HTML with sample data, 2 MB limit |
+| POST | `/api/admin/mail-templates/:key/test` | Sends a test mail to the signed-in admin, 2 MB limit |
+| POST | `/api/admin/orders/:code/payment-mail` | Re-sends the payment mail for one order |
+
+Run migrations `019`-`021` at backend deploy.

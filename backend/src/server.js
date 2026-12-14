@@ -10,8 +10,11 @@ import { SITE, PRIVATE_CONFIG_PRESENT } from "./catalog.js";
 import { resolveRegion, validateRegionConfig } from "./region.js";
 import { createStorage } from "./storage.js";
 import { createUploads, MAX_UPLOAD_BYTES } from "./uploads.js";
+import { createAnalytics } from "./analytics.js";
+import { createMailTemplates, renderMail, formatVnd } from "./mail_template.js";
 import { createSheetsClient, metadataTokenProvider } from "./sheets.js";
 import { createSyncWorker } from "./syncWorker.js";
+import { ruleFor, allowed, can, permissionsOf, ROLE_LABEL } from "./rbac.js";
 import {
   verifyPayosWebhook,
   parsePayosWebhook,
@@ -108,10 +111,12 @@ export function createApp(opts = {}) {
     fetchImpl: opts.fetchImpl ?? fetch,
     disabled: mailDisabled
   });
+  const mailTemplates = createMailTemplates({ db, HttpError, now });
   const svc = createService({
     db,
     roundsNow: opts.roundsNow ?? null,
     mailer,
+    mailTemplates,
     secret,
     env,
     fetchImpl: opts.fetchImpl ?? fetch,
@@ -127,6 +132,7 @@ export function createApp(opts = {}) {
   /* Private file storage: R2 when configured, an in-memory fake outside production, none (uploads answer 503) in production without R2. */
   const storage = opts.storage !== undefined ? opts.storage : createStorage(env, { prod });
   const uploads = createUploads({ db, storage, svc, now });
+  const analytics = createAnalytics({ db, now, HttpError, salt: String(env.ANALYTICS_SALT || env.REGION_SECRET || env.ADMIN_TOKEN || "ilead-dev-salt") });
 
   /* One-way copy of registrations to Google Sheets: off unless SHEETS_SYNC=on. In production a missing spreadsheet id stops the start. */
   let syncWorker = null;
@@ -151,6 +157,7 @@ export function createApp(opts = {}) {
   const limitLookup = createRateLimiter(Number(env.LOOKUP_RATE_LIMIT || 120), 10 * 60 * 1000, now);
   const limitUpload = createRateLimiter(Number(env.UPLOAD_RATE_LIMIT || 30), 10 * 60 * 1000, now);
   const limitPay2sIpn = createRateLimiter(Number(env.PAY2S_IPN_RATE_LIMIT || 120), 10 * 60 * 1000, now);
+  const limitTrack = createRateLimiter(Number(env.TRACK_RATE_LIMIT || 240), 10 * 60 * 1000, now);
   const limitAuthIp = createRateLimiter(Number(env.AUTH_IP_RATE_LIMIT || 30), 10 * 60 * 1000, now);
 
   const clientIp = (req) => {
@@ -221,11 +228,17 @@ export function createApp(opts = {}) {
     if (!u) throw new HttpError(401, "Invalid admin token.", "unauthorized");
     return { id: u.id, name: u.name, role: u.role, email: u.email, legacy: false };
   };
+  const requireCan = async (req, permission) => {
+    const a = await requireAdmin(req);
+    if (!can(a.role, permission)) throw new HttpError(403, "Your role cannot do this.", "forbidden");
+    return a;
+  };
   const requireOwner = async (req) => {
     const a = await requireAdmin(req);
     if (a.role !== "owner") throw new HttpError(403, "Only an owner can manage accounts.", "forbidden");
     return a;
   };
+  const adminUserView = (user) => ({ ...user, roleLabel: ROLE_LABEL[user.role], permissions: permissionsOf(user.role) });
   /* "by" defaults to the signed-in person's name when the request leaves it out. The shared token is not a person, so with it "by"
      stays as it always was (empty unless the caller sends one). */
   const actorName = (admin) => (admin.legacy ? undefined : admin.name);
@@ -261,6 +274,28 @@ export function createApp(opts = {}) {
       await requireAdmin(req);
       return { ok: true, ...(await svc.financeSummary()) };
     }],
+    /* Visit counter: the country is trusted only when the Pages Function signed the request (same signature as the audience split). Nothing identifying is stored. */
+    ["POST", /^\/api\/track$/, { jsonOnly: true, limiter: limitTrack }, async ({ req, body }) => {
+      const signed = resolveRegion(req, env, now());
+      const country = signed ? String(req.headers["x-visitor-country"] || "") : "";
+      return analytics.record(body, { country, ip: clientIp(req), ua: String(req.headers["user-agent"] || "") });
+    }],
+    ["GET", /^\/api\/admin\/analytics$/, { limiter: limitAdmin }, async ({ req, url }) => {
+      await requireAdmin(req);
+      return { ok: true, ...(await analytics.summary(Object.fromEntries(url.searchParams))) };
+    }],
+    ["GET", /^\/api\/admin\/utm-links$/, { limiter: limitAdmin }, async ({ req }) => {
+      await requireAdmin(req);
+      return { ok: true, links: await analytics.listLinks() };
+    }],
+    ["POST", /^\/api\/admin\/utm-links$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, link: await analytics.createLink(body, actorName(admin) || "admin") };
+    }],
+    ["PATCH", /^\/api\/admin\/utm-links\/(\d{1,12})$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      await requireAdmin(req);
+      return { ok: true, link: await analytics.updateLink(m[1], body) };
+    }],
     ["GET", /^\/api\/admin\/counts$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
       return { ok: true, counts: await svc.adminCounts() };
@@ -274,11 +309,17 @@ export function createApp(opts = {}) {
       limitAdminLogin(clientIp(req));
       const email = String(body?.email ?? "").trim().toLowerCase().slice(0, 254);
       limitAdminLoginEmail(email || "-");
-      return { ok: true, ...(await adminAuth.login(body?.email, body?.password)) };
+      const result = await adminAuth.login(body?.email, body?.password);
+      return { ok: true, ...result, user: adminUserView(result.user) };
     }],
     ["GET", /^\/api\/admin\/me$/, { limiter: limitAdmin }, async ({ req }) => {
       const a = await requireAdmin(req);
-      return { ok: true, user: { id: a.id, email: a.email, name: a.name, role: a.role, legacyToken: a.legacy } };
+      return { ok: true, user: { id: a.id, email: a.email, name: a.name, role: a.role, roleLabel: ROLE_LABEL[a.role] || a.role, permissions: permissionsOf(a.role), legacyToken: a.legacy } };
+    }],
+    /* Dashboard: aggregates only. Money figures are included only for roles that may see payments. */
+    ["GET", /^\/api\/admin\/dashboard$/, { limiter: limitAdmin }, async ({ req }) => {
+      const a = await requireCan(req, "dashboard.view");
+      return { ok: true, ...(await svc.dashboard({ money: can(a.role, "payments.manage") })) };
     }],
     ["GET", /^\/api\/admin\/users$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireOwner(req);
@@ -327,6 +368,42 @@ export function createApp(opts = {}) {
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/approve$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
       return { ok: true, order: await svc.approveOrder(m[1], body?.by ?? actorName(admin)) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/payment-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      await requireAdmin(req);
+      return { ok: true, ...(await svc.sendPaymentMail(m[1], { fresh: body?.fresh === true })) };
+    }],
+    ["GET", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})$/, { limiter: limitAdmin }, async ({ req, m }) => {
+      await requireAdmin(req);
+      return { ok: true, template: await mailTemplates.get(m[1]) };
+    }],
+    ["PUT", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})$/, { jsonOnly: true, limiter: limitAdmin, maxBody: 2_000_000 }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, template: await mailTemplates.save(m[1], body, actorName(admin) || "admin") };
+    }],
+    ["GET", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})\/history$/, { limiter: limitAdmin }, async ({ req, m }) => {
+      await requireAdmin(req);
+      return { ok: true, history: await mailTemplates.history(m[1]) };
+    }],
+    ["POST", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})\/reset$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, template: await mailTemplates.reset(m[1], actorName(admin) || "admin") };
+    }],
+    /* Preview (nothing sent) and a test send to one address, both with made-up sample data. The draft in the body is used, not the saved one. */
+    ["POST", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})\/(preview|test)$/, { jsonOnly: true, limiter: limitAdmin, maxBody: 2_000_000 }, async ({ req, m, body }) => {
+      await requireAdmin(req);
+      const saved = await mailTemplates.get(m[1]);
+      const draft = {
+        subject: typeof body?.subject === "string" && body.subject.trim() ? body.subject : saved.subject,
+        body_html: typeof body?.body_html === "string" ? body.body_html : saved.body_html
+      };
+      const sample = { name: "Nguyen Van A", code: "ILDSAMPLE01", amount: formatVnd(2500000), memo: "ILEAD2027SAMPLE01" };
+      const mail = renderMail(draft, sample, { qr: null, siteUrl: env.SITE_URL || "" });
+      if (m[2] === "preview") return { ok: true, subject: mail.subject, html: mail.html.replace(/cid:([A-Za-z0-9._-]+)/g, "#") };
+      const to = typeof body?.to === "string" ? body.to.trim() : "";
+      if (!/^[^\s@<>",;]{1,64}@[^\s@<>",;]{1,120}\.[A-Za-z]{2,}$/.test(to)) throw new HttpError(400, "\"to\" must be one e-mail address.", "bad_request");
+      await mailer.send({ to, subject: `[TEST] ${mail.subject}`, text: mail.text, html: mail.html, images: mail.images });
+      return { ok: true, sent: true, to };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/unapprove$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
@@ -529,10 +606,19 @@ export function createApp(opts = {}) {
         // Pre-body checks: enforce Content-Type and rate limit BEFORE buffering body.
         if (optsRoute.jsonOnly) requireJsonContentType(req);
         if (optsRoute.limiter) optsRoute.limiter(clientIp(req));
+        /* RBAC: every /api/admin/* route needs a rule in rbac.js and a role that holds it, checked before the body is read. */
+        if (url.pathname.startsWith("/api/admin/")) {
+          const rule = ruleFor(method, url.pathname);
+          if (!rule) throw new HttpError(403, "No access rule for this route.", "forbidden");
+          if (rule !== "public") {
+            const who = await requireAdmin(req);
+            if (!allowed(who.role, rule)) throw new HttpError(403, "Your role cannot do this.", "forbidden");
+          }
+        }
         const region = optsRoute.region ? requireRegion(req) : null;
         if (optsRoute.rawBody && Number(req.headers["content-length"]) > optsRoute.rawBody) throw new HttpError(413, "File too large.", "file_too_large");
         const hasBody = method === "POST" || method === "PUT" || method === "PATCH";
-        const raw = hasBody ? await readBody(req, optsRoute.rawBody) : Buffer.alloc(0);
+        const raw = hasBody ? await readBody(req, optsRoute.rawBody || optsRoute.maxBody) : Buffer.alloc(0);
         const body = hasBody && !optsRoute.rawBody ? parse(raw) : {};
         const user = optsRoute.auth ? await svc.userFromSession(bearer(req)) : null;
         const result = await handler({ req, url, m, raw, body, user, region });

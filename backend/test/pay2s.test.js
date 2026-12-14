@@ -88,6 +88,14 @@ after(async () => { app.server.close(); await closeTestDbs(); });
 
 /* ---------- pure functions ---------- */
 
+test("IPN without accessKey verifies with the configured one; a wrong accessKey is refused", () => {
+  const f = { amount: 1, extraData: "", message: "m", orderId: "O", orderInfo: "I", orderType: "pay2s", partnerCode: KEYS.PAY2S_PARTNER_CODE,
+    payType: "qr", requestId: "Q", responseTime: "9", resultCode: 0, transId: "T" };
+  const sig = hmacHex(KEYS.PAY2S_SECRET_KEY, ipnSignatureString(f, KEYS.PAY2S_ACCESS_KEY));
+  assert.equal(verifyPay2sIpn({ ...f, m2signature: sig }, ENV).ok, true);
+  assert.equal(verifyPay2sIpn({ ...f, accessKey: "other", m2signature: sig }, ENV).ok, false);
+});
+
 test("HMAC-SHA256 hex vector", () => {
   assert.equal(hmacHex("key", "The quick brown fox jumps over the lazy dog"), "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
 });

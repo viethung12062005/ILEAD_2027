@@ -25,7 +25,7 @@ type Ctx = { request: Request & { cf?: { country?: string } }; env: Env }
 
 const REGION_HEADERS = ['x-region', 'x-region-ts', 'x-region-sig']
 /* Dropped from the forwarded request: hop-by-hop headers and anything the client could use to spoof identity. */
-const DROP_REQUEST = ['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'x-dev-region', 'x-audience', 'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip', ...REGION_HEADERS]
+const DROP_REQUEST = ['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'x-dev-region', 'x-audience', 'x-visitor-country', 'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip', ...REGION_HEADERS]
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', Vary: 'Cookie' } })
@@ -64,6 +64,9 @@ export const onRequest = async ({ request, env }: Ctx): Promise<Response> => {
   headers.set('X-Region', region)
   headers.set('X-Region-Ts', ts)
   headers.set('X-Region-Sig', await sign(secret, `${region}.${ts}`))
+  /* The visitor's country as Cloudflare sees it (two letters), for the visit counter. Only trusted by the backend together with the signature above. */
+  const country = request.cf?.country
+  if (typeof country === 'string' && /^[A-Za-z]{2}$/.test(country)) headers.set('X-Visitor-Country', country)
 
   /* The real client address, for the backend's rate limiting (it reads CF-Connecting-IP, then X-Forwarded-For, when TRUST_PROXY=true). */
   const ip = request.headers.get('cf-connecting-ip')
