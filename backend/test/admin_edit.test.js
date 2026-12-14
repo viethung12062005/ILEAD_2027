@@ -74,10 +74,11 @@ test("a duplicate ID number among live registrations is refused", async () => {
   assert.equal(r.status, 409); assert.equal(r.json.code, "duplicate_id_number");
 });
 
-test("pending order: a package change recomputes amount, items and transfer content, with no adjustment", async () => {
+test("pending order: a package change is logged without an action", async () => {
   const code = await place("early");
+  assert.equal((await call("POST", `/api/admin/orders/${code}/approve`, {}, adminH)).status, 200);
   const before = await row("SELECT amount, transfer_content FROM orders WHERE code=$1", [code]);
-  const r = await patch(code, { package: "full" });
+  const r = await patch(code, { package: "full", note: "Review note" });
   assert.equal(r.status, 200, r.text);
   const o = await row("SELECT package_id, amount, provider_amount, items_json, transfer_content FROM orders WHERE code=$1", [code]);
   assert.equal(o.package_id, "full");
@@ -85,7 +86,20 @@ test("pending order: a package change recomputes amount, items and transfer cont
   assert.equal(Number(o.provider_amount), Number(o.amount));
   assert.equal(JSON.parse(o.items_json)[0].id, "full");
   assert.notEqual(o.transfer_content, before.transfer_content);
-  assert.equal((await row("SELECT count(*)::int AS n FROM order_adjustments WHERE order_code=$1", [code])).n, 0);
+  const list = await call("GET", `/api/admin/orders/${code}/adjustments`, null, adminH);
+  assert.equal(list.json.adjustments.length, 1);
+  const a = list.json.adjustments[0];
+  assert.equal(a.id, r.json.adjustmentId); assert.equal(a.kind, "package_change"); assert.equal(a.status, "waived");
+  assert.deepEqual(a.changeDetails, { package: { from: "early", to: "full" }, amount: { from: price("early"), to: price("full") }, difference: price("full") - price("early"), note: "Review note" });
+  assert.ok(a.createdBy);
+  assert.equal((await call("PATCH", `/api/admin/adjustments/${a.id}`, { status: "collected" }, adminH)).status, 409);
+  assert.equal((await call("POST", `/api/admin/adjustments/${a.id}/notified`, {}, adminH)).status, 409);
+  const unnotified = await call("GET", "/api/admin/adjustments?notified=false", null, adminH);
+  assert.ok(!unnotified.json.adjustments.some((item) => item.id === a.id));
+  const filtered = await call("GET", "/api/admin/adjustments?kind=package_change", null, adminH);
+  assert.ok(filtered.json.adjustments.some((item) => item.id === a.id));
+  const orders = await call("GET", "/api/admin/orders?stage=awaiting_payment", null, adminH);
+  assert.deepEqual(orders.json.orders.find((item) => item.code === code).adjustments, { total: 1, active: 0, cancellations: 0 });
   const edit = await row("SELECT kind, changes FROM order_edits WHERE order_code=$1 AND kind='package'", [code]);
   assert.equal(JSON.parse(edit.changes).package.to, "full");
 });
@@ -107,6 +121,20 @@ test("paid order: the package can still change; the difference lands in the back
   assert.deepEqual([o.status, o.package_id, o.half_choice], ["PAID", "half", SITE.halves[0].id]);
   const list = await call("GET", "/api/admin/adjustments?kind=package_refund", null, adminH);
   assert.ok(list.json.adjustments.some((a) => a.orderCode === code));
+});
+
+test("pending order with proof: package changes in either direction create neutral logs", async () => {
+  const code = await place("early");
+  await app.db.query("INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/jpeg',1,now())", [`proof-${code}`, code, `proof-${code}`]);
+  for (const pkg of ["full", "early"]) {
+    const r = await patch(code, { package: pkg });
+    assert.equal(r.status, 200, r.text);
+    assert.ok(r.json.adjustmentId);
+    assert.ok(!r.json.warnings.includes("topup_needed") && !r.json.warnings.includes("refund_needed"));
+    assert.equal(Number((await row("SELECT amount FROM orders WHERE code=$1", [code])).amount), price(pkg));
+  }
+  assert.equal((await row("SELECT count(*)::int AS n FROM order_adjustments WHERE order_code=$1 AND kind='package_change'", [code])).n, 2);
+  assert.equal((await row("SELECT count(*)::int AS n FROM order_edits WHERE order_code=$1 AND kind='package'", [code])).n, 2);
 });
 
 test("a half package needs a half choice; an expired order and a group or international order are refused", async () => {

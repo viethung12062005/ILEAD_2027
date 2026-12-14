@@ -45,6 +45,10 @@ Cloud Run is the recommended host; Railway Hobby (USD 5 per month) is the fallba
 - Add file upload: at most 5 MB per file, type checks, images compressed in the browser first.
 - Voucher and deal slots are claimed atomically in the database.
 
+## Payment mail
+
+Approval and payment mail are separate admin actions. A confirmed payment-mail request sends the same VietQR template to Vietnam and IDG registrations and records the sender and time. Individual Vietnam packages and IDG Early Bird pricing can be edited before sending; group packages remain locked. Paid orders or orders with proof record price differences as manual adjustments.
+
 ## Security and data
 
 - Secrets live in the host's variables, never in the repository. `VITE_*` values are public.
