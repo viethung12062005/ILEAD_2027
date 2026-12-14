@@ -4,7 +4,7 @@ import { createApp } from "../src/server.js";
 import { createMailer, buildRawMessage } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { sanitizeHtml, renderMail, formatVnd, DEFAULTS } from "../src/mail_template.js";
-import { crc16 } from "../src/vietqr.js";
+import { crc16, vietQrPayload, qrGif } from "../src/vietqr.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
 /* Approving a Vietnam registration builds a VietQR code from our own bank account and e-mails it (no network call, no gateway).
@@ -16,8 +16,10 @@ const adminH = { Authorization: `Bearer ${ADMIN}` };
 const noNetwork = async () => { throw new Error("unexpected network call"); };
 
 let app, base, mailer, n = 0;
+const imageOf = new Map(); // mail record -> the inline image bytes, which the recorded mail itself does not keep
+const capture = (m) => { const orig = m.send; m.send = async (msg) => { await orig(msg); imageOf.set(m.sent[m.sent.length - 1], msg.images?.[0]?.data); }; return m; };
 before(async () => {
-  mailer = createMailer();
+  mailer = capture(createMailer());
   app = createApp({
     env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", BANK_ID: "TCB", BANK_ACCOUNT_NO: "0000000000", BANK_ACCOUNT_NAME: "TEST", SITE_URL: "https://example.org",
       ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000" },
@@ -70,6 +72,53 @@ test("approve: the mail carries the inline VietQR image and the transfer content
   assert.ok(m.text.includes(o.code));
   assert.ok(m.text.includes("ILEAD 2027"), m.text);
   assert.ok(m.text.includes("0000000000") && m.text.includes("TCB"));
+});
+
+test("the QR in the payment mail is built by vietqr.js from our bank, the order amount and the memo", async () => {
+  const o = (await place()).json.order;
+  await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
+  const again = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, {}, adminH);
+  const sent = mailsTo(`pm${n}@example.org`);
+  assert.equal(sent.length, 2);
+  const want = qrGif(vietQrPayload({ bankId: "TCB", accountNo: "0000000000", amount: o.amount, memo: again.json.memo }));
+  for (const m of sent) assert.ok(Buffer.from(imageOf.get(m)).equals(want), "the inline image is the QR of the order amount and the memo");
+  assert.ok(again.json.memo.startsWith("ILEAD 2027 Early Bird"), again.json.memo);
+  assert.ok(sent[0].text.includes(String(o.amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",")), "the mail text names the amount");
+  // a different amount or memo would give a different image
+  assert.ok(!qrGif(vietQrPayload({ bankId: "TCB", accountNo: "0000000000", amount: o.amount + 1, memo: again.json.memo })).equals(want));
+});
+
+test("the received/confirmation mail and the public order JSON carry no QR, before and after approval", async () => {
+  const placed = await place();
+  const o = placed.json.order;
+  const email = `pm${n}@example.org`;
+  await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
+  const plain = mailer.sent.filter((m) => m.to === email && !m.html);
+  assert.ok(plain.length >= 1, "the order confirmation went out as plain text");
+  for (const m of plain) { assert.equal(m.images, undefined); assert.ok(!/000201|cid:qr/.test(`${m.subject}\n${m.text}`)); }
+  const look = await call("GET", `/api/orders/${o.code}?email=${email}`, undefined, { "x-region": "vn" });
+  assert.equal(look.status, 200, look.text);
+  assert.ok(!/000201|qrPayload|qrData|payQr|pay_qr|"qr"|cid:qr/i.test(look.text), "no QR in the public lookup");
+});
+
+test("BANK_CODE alone picks the bank of the QR; BANK_ID wins over it", async () => {
+  for (const [env, bankId] of [[{ BANK_CODE: "ACB" }, "ACB"], [{ BANK_ID: "VCB", BANK_CODE: "ACB" }, "VCB"]]) {
+    const m2 = capture(createMailer());
+    const app2 = createApp({ env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", ...env, BANK_ACCOUNT_NO: "0000000000", SITE_URL: "https://example.org", ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000" },
+      db: await openDbForTest(), mailer: m2, now: () => NOW, roundsNow: () => NOW, fetchImpl: noNetwork });
+    await new Promise((r) => app2.server.listen(0, r));
+    const b2 = `http://127.0.0.1:${app2.server.address().port}`, hdr = { "Content-Type": "application/json", ...adminH };
+    try {
+      const mk = await fetch(b2 + "/api/orders", { method: "POST", headers: { "Content-Type": "application/json", "x-region": "vn" }, body: JSON.stringify({
+        kind: "registration", customer: { name: "Bank Pick", email: "bankpick@example.org", phone: "0900000000" }, registration: { package: "early", entity: "Hanoi", role: "Member" } }) });
+      const { order } = await mk.json();
+      await fetch(`${b2}/api/admin/orders/${order.code}/approve`, { method: "POST", headers: hdr, body: "{}" });
+      const resend = await (await fetch(`${b2}/api/admin/orders/${order.code}/payment-mail`, { method: "POST", headers: hdr, body: "{}" })).json();
+      const [mail] = m2.sent.filter((x) => x.html);
+      assert.ok(mail, "a QR mail was sent");
+      assert.ok(Buffer.from(imageOf.get(mail)).equals(qrGif(vietQrPayload({ bankId, accountNo: "0000000000", amount: order.amount, memo: resend.memo }))), bankId);
+    } finally { app2.server.close(); }
+  }
 });
 
 test("resend: the admin answer is ok, sent, to, memo; the memo is ASCII and at most 50 characters", async () => {

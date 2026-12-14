@@ -83,6 +83,7 @@ test("Early Bird and OCIP register without a code and without a quota", async ()
     for (let i = 0; i < 4; i++) {
       const r = await call("POST", "/api/orders", vnReg(pkg), { "x-region": "vn" });
       assert.equal(r.status, 200, r.text);
+      assert.equal(r.json.order.voucherCode, undefined);
       assert.equal(r.json.order.amount, pkg.endsWith("south") ? 2850000 : 2900000);
     }
   }
@@ -97,6 +98,7 @@ test("Early Bird and OCIP register without a code and without a quota", async ()
   }
   const cfg = (await call("GET", "/api/registration/config", null, { "x-region": "vn" })).json;
   assert.ok(cfg.packages.every((p) => p.needsVoucher === false));
+  assert.equal(cfg.discountCodes, undefined);
 });
 
 test("Full, Half, Group of 3 and Award Night are closed by the open list: POST /api/orders and /api/quote refuse them with round_closed", async () => {

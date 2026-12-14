@@ -528,6 +528,12 @@ test("OCIP and Early Bird need no code and no quota; the removed voucher endpoin
     const e = await api("POST", "/api/orders", reg("early", {}, { name: `Early Person ${i}`, email: `early${i}@example.org` }));
     assert.equal(e.status, 200, JSON.stringify(e.json)); assert.equal(e.json.order.amount, 2900000); assert.equal(e.json.order.packageId, "early");
   }
+  // a submitted voucher_code is ignored: no discount, no stored code, any package
+  const wrong = await api("POST", "/api/orders", reg("ocip", { voucher_code: "EARLYBIRD" }, { email: mail }));
+  assert.equal(wrong.status, 200, JSON.stringify(wrong.json)); assert.equal(wrong.json.order.voucherCode, undefined); assert.equal(wrong.json.order.amount, 2900000);
+  const stored = JSON.parse((await row(app.db, "SELECT data_json FROM registrations WHERE order_code=$1", [wrong.json.order.code])).data_json);
+  assert.equal(stored.voucher_code, undefined);
+  assert.equal((await api("POST", "/api/orders", reg("full", { voucher_code: "IDGTIER1" }))).status, 200);
   assert.equal((await api("POST", "/api/vouchers/validate", { code: "X", package: "full" })).status, 404);
   assert.equal((await api("GET", "/api/slots")).json.voucherSlots, undefined);
 });
@@ -547,6 +553,18 @@ test("Half Delegate: first or second half is required and stored on the order", 
   assert.equal(SITE.halves.map((h) => h.id).join(), "half1,half2");
 });
 
+test("a stale IDG voucher_code never changes the price, the currency or blocks a second order, and the quote ignores a code", async () => {
+  const idg = (email) => reg("idg", { nation: "Vietnam", voucher_code: "IDGTIER1" }, { name: "Quota " + email.slice(0, 2), email });
+  for (let i = 0; i < 6; i++) {
+    const r = await api("POST", "/api/orders", idg(i < 2 ? "same@example.org" : `q${i}@example.org`)); // the same e-mail twice is fine too
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.order.amount, 7000000);
+    assert.equal(r.json.order.voucherCode, undefined);
+    assert.equal(r.json.order.orderCurrency, "VND"); assert.equal(r.json.order.currency, "vnd"); assert.equal(r.json.order.chargeAmount, 7000000);
+  }
+  const q = await api("POST", "/api/quote", { registration: { package: "idg", form: "v2" }, voucherCode: "IDGTIER1" });
+  assert.equal(q.json.amount, 7000000); assert.equal(q.json.voucher, undefined);
+});
+
 test("Award Night is a standalone registration with its own flow", async () => {
   const email = "night-only@example.org";
   const r = await api("POST", "/api/orders", reg("night", { tshirt_size: "M", half: "half1", group_code: "ABCD" }, { name: "Night Guest", email }));
@@ -557,7 +575,7 @@ test("Award Night is a standalone registration with its own flow", async () => {
   assert.equal(data.tshirt_size, undefined); assert.equal(data.half, undefined); assert.equal(data.group_code, undefined);
   assert.equal(r.json.payment, undefined); assert.equal(r.json.order.transferContent, null);
   await arm(r.json.order.code);
-  assert.equal((await api("POST", "/api/orders", reg("night"))).status, 200); // a code is never read
+  assert.equal((await api("POST", "/api/orders", reg("night", { voucher_code: "OCIP" }))).status, 200); // a code is never read
   // paying it works through the order code
   assert.equal((await webhook({ txnId: "N-1", amount: 700000, content: r.json.order.code })).json.result, "OK");
   // it never replaces a delegate registration in /api/me
@@ -662,7 +680,7 @@ test("content matching: IDG standard format, a stale code changes nothing, and a
   assert.equal((await api("GET", `/api/orders/${std.order.code}?email=sok@example.org`)).json.order.status, "REVIEW");
   const std2 = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara Two", email: "sok2@example.org" }))).json);
   assert.equal((await webhook({ txnId: "I-1", amount: std2.order.chargeAmount, currency: "vnd", content: "ILEAD 2027 Standard IDG Sok Dara Two Cambodia" })).json.result, "OK");
-  const d15 = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Japan"}, { name: "Sato Kenji", email: "sato@example.org" }))).json);
+  const d15 = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Japan", voucher_code: "IDGTIER2" }, { name: "Sato Kenji", email: "sato@example.org" }))).json);
   assert.equal(d15.payment.transferContent, "ILEAD 2027 Standard IDG Sato Kenji Japan");
   assert.equal(d15.order.amount, 7000000); assert.equal(d15.order.chargeAmount, 7000000);
   assert.equal((await webhook({ txnId: "I-2", amount: d15.order.chargeAmount, currency: "vnd", content: d15.payment.transferContent.toLowerCase() })).json.result, "OK");
@@ -724,8 +742,9 @@ async function startAdminApp(env = {}) {
 test("IDG order: VND amount, no payment payload, review message by e-mail, the stored transfer content only for the admin", async () => {
   await startAdminApp();
   try {
-    const r = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos"}, { name: "Mai Lao", email: "bank1@example.org" }, { paymentMethod: "bank" }));
+    const r = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER1" }, { name: "Mai Lao", email: "bank1@example.org" }, { paymentMethod: "bank" }));
     assert.equal(r.status, 200); // the stale code is ignored
+    assert.equal(r.json.order.amount, 7000000); assert.equal(r.json.order.voucherCode, undefined);
     const { order } = r.json;
     assert.equal(r.json.payment, undefined); assert.ok(r.json.next && r.json.pollToken);
     assert.equal(order.status, "PENDING"); assert.equal(order.stage, "in_review"); assert.equal(order.proofSubmitted, false);
@@ -819,7 +838,8 @@ test("every package is priced from the server config in both regions (VND, VAT i
   try {
     for (const [id, [north, south]] of Object.entries(expect)) {
       at(roundAt[id]);
-      const extra = { ...(id === "half" ? { half: "half1" } : {}), ...(id === "group3" ? { group_members: ["A One", "B Two", "C Three"] } : {}) };
+      const voucher = { early: "EARLYBIRD", ocip: "OCIP" };
+      const extra = { ...(voucher[id] ? { voucher_code: voucher[id] } : {}), ...(id === "half" ? { half: "half1" } : {}), ...(id === "group3" ? { group_members: ["A One", "B Two", "C Three"] } : {}) };
       const n = await api("POST", "/api/orders", reg(id, extra));
       const so = await api("POST", "/api/orders", reg(id + "-south", extra));
       assert.equal(n.status, 200, id); assert.equal(so.status, 200, id + "-south");
@@ -837,11 +857,11 @@ test("every package is priced from the server config in both regions (VND, VAT i
 test("Early Bird and OCIP price at 2,900,000 north and 2,850,000 south", async () => {
   at("2026-12-12T09:00:00+07:00");
   try {
-    const eb = await api("POST", "/api/orders", reg("early"));
-    assert.equal(eb.json.order.amount, 2900000);
+    const eb = await api("POST", "/api/orders", reg("early", { voucher_code: "EARLYBIRD" }));
+    assert.equal(eb.json.order.amount, 2900000); assert.equal(eb.json.order.voucherCode, undefined);
     const ebS = await api("POST", "/api/orders", reg("early-south"));
     assert.equal(ebS.json.order.amount, 2850000);
-    const oc = await api("POST", "/api/orders", reg("ocip"));
+    const oc = await api("POST", "/api/orders", reg("ocip", { voucher_code: "OCIP" }));
     assert.equal(oc.json.order.amount, 2900000);
     const ocS = await api("POST", "/api/orders", reg("ocip-south"));
     assert.equal(ocS.json.order.amount, 2850000);
@@ -849,9 +869,10 @@ test("Early Bird and OCIP price at 2,900,000 north and 2,850,000 south", async (
 });
 
 test("IDG orders carry exact VND integers", async () => {
-  const withCode = await api("POST", "/api/orders", reg("idg", { nation: "Laos"}, {}, { paymentMethod: "bank" }));
+  const withCode = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER2" }, {}, { paymentMethod: "bank" }));
   assert.equal(withCode.json.order.amount, 7000000); assert.equal(withCode.json.order.chargeAmount, 7000000);
   assert.equal(withCode.json.order.items[0].price, 7000000); assert.equal(withCode.json.order.items[0].currency, "VND");
+  assert.equal(withCode.json.order.items[0].basePrice, undefined); assert.equal(withCode.json.order.items[0].voucher, undefined);
 
   const std = await api("POST", "/api/orders", reg("idg", { nation: "Laos" }, {}, { paymentMethod: "bank" }));
   assert.equal(std.json.order.amount, 7000000);

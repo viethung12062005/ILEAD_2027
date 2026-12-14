@@ -58,6 +58,7 @@ test("the catalog runs on the fixture pricing config, not on the placeholders", 
   assert.equal(pkg("full").price, FIX.vn.prices.full.north); assert.equal(pkg("full-south").price, FIX.vn.prices.full.south);
   assert.equal(pkg("night").price, FIX.vn.prices.night.all);
   assert.equal(pkg("idg").price, FIX.idg.feeVnd);
+  assert.equal(SITE.vouchers, undefined); assert.equal(FIX.idg.vouchers, undefined);
   assert.deepEqual([...SITE.policy.vn.late], FIX.vn.policy.late); assert.deepEqual([...SITE.policy.idg.late], FIX.idg.policy.late);
 });
 

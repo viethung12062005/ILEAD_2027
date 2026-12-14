@@ -119,6 +119,8 @@ test("quote and order creation refuse the other audience's package", async () =>
     const h = hdr(region);
     let r = await prodCall("POST", "/api/quote", { registration: { package: other, form: "v2" } }, h);
     assert.equal(r.status, 403, `quote ${region}`); assert.equal(r.json.error, "region_mismatch");
+    r = await prodCall("POST", "/api/vouchers/validate", { code: "IDGTIER1", package: other }, h);
+    assert.ok(r.status === 403 || r.status === 404, `voucher route ${region} is gone or refused`);
     r = await prodCall("POST", "/api/orders", reg(other), h);
     assert.equal(r.status, 403, `order ${region}`); assert.equal(r.json.error, "region_mismatch");
     r = await prodCall("POST", "/api/quote", { registration: { package: own, form: "v2" } }, h);
@@ -141,6 +143,7 @@ test("exempt routes need no audience: health, order-token routes, admin, webhook
   const admin = await prodCall("GET", "/api/admin/orders", null, { Authorization: "Bearer admin-region-test" });
   assert.equal(admin.status, 200);
   assert.equal((await prodCall("GET", "/api/admin/orders", null, { Authorization: "Bearer wrong" })).status, 401);
+  assert.equal((await prodCall("POST", "/api/payments/webhook/pay2s", {})).status, 404, "the Pay2S webhook is gone");
   for (const w of ["payos", "sepay", "stripe"]) {
     const r = await prodCall("POST", `/api/payments/webhook/${w}`, {});
     assert.notEqual(r.json?.error, "region_required", w);
