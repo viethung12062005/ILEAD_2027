@@ -55,6 +55,7 @@ test("GET edit tells the UI what is possible, for IDG orders only", async () => 
   const code = await placeFull();
   const g = await admin("GET", `/api/admin/orders/${code}/edit`);
   assert.equal(g.status, 200, g.text);
+  assert.equal(g.json.packageLocked, false);
   assert.deepEqual(g.json.earlyBird, { eligible: true, active: false, remaining: 3, amount: EB.feeVnd, baseAmount: FEE });
   assert.equal((await eb(code, true)).status, 200);
   const g2 = await admin("GET", `/api/admin/orders/${code}/edit`);
@@ -84,6 +85,15 @@ test("a pending order gets the Early Bird price: amount, item, transfer label an
   assert.deepEqual(JSON.parse(log.changes).earlyBird, { applied: true, slot: 1 });
   assert.deepEqual(JSON.parse(log.changes).amount, { from: FEE, to: EB.feeVnd });
   assert.equal((await eb(code, true)).status, 409); // second time
+  await reset();
+});
+
+test("an approved IDG registration may change price before the mail is sent", async () => {
+  const code = await placeFull();
+  assert.equal((await admin("POST", `/api/admin/orders/${code}/approve`, {})).status, 200);
+  assert.equal((await eb(code, true)).status, 200);
+  assert.equal(Number((await orderRow(code)).amount), EB.feeVnd);
+  assert.deepEqual(await adjustments(code), []);
   await reset();
 });
 

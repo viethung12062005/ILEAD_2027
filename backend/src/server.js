@@ -344,8 +344,9 @@ export function createApp(opts = {}) {
       return { ok: true, order: await svc.approveOrder(m[1], body?.by ?? actorName(admin)) };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/payment-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
-      await requireAdmin(req);
-      return { ok: true, ...(await svc.sendPaymentMail(m[1])) };
+      const admin = await requireAdmin(req);
+      if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the payment e-mail.", "confirmation_required");
+      return { ok: true, ...(await svc.sendPaymentMail(m[1], actorName(admin))) };
     }],
     ["GET", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);

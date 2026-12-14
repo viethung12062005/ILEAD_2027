@@ -76,6 +76,7 @@ test("a duplicate ID number among live registrations is refused", async () => {
 
 test("pending order: a package change recomputes amount, items and transfer content, with no adjustment", async () => {
   const code = await place("early");
+  assert.equal((await call("POST", `/api/admin/orders/${code}/approve`, {}, adminH)).status, 200);
   const before = await row("SELECT amount, transfer_content FROM orders WHERE code=$1", [code]);
   const r = await patch(code, { package: "full" });
   assert.equal(r.status, 200, r.text);
