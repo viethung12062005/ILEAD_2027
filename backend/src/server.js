@@ -381,6 +381,20 @@ export function createApp(opts = {}) {
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/payment$/, { limiter: limitLookup }, async ({ req, m }) => ({
       ok: true, ...(await svc.paymentDetails(m[1], req.headers["x-order-token"]))
     })],
+    /* Edit window: what can be changed, then the change itself (answers, members, package, voucher, half). */
+    ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/edit$/, { limiter: limitAdmin }, async ({ req, m }) => {
+      await requireAdmin(req);
+      return { ok: true, ...(await svc.adminEditChoices(m[1])) };
+    }],
+    ["PATCH", /^\/api\/admin\/orders\/([A-Za-z0-9]+)$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, ...(await svc.adminEditOrder(m[1], body, actorName(admin))) };
+    }],
+    /* Raw bytes like the delegate upload, but the admin session replaces the order token; any registration kind is accepted. */
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files\/([a-z0-9_]+)$/, { rawBody: MAX_UPLOAD_BYTES, limiter: limitAdmin }, async ({ req, m, raw }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, file: await uploads.attach(m[1], null, m[2], raw, req.headers["content-type"], req.headers["x-file-name"], { admin: actorName(admin) || "admin" }) };
+    }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
       return { ok: true, files: await uploads.listForAdmin(m[1]) };

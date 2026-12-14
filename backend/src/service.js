@@ -1609,6 +1609,182 @@ export function createService({
     return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
   }
 
+  /* ---------- admin edit of a registration ----------
+     The OC may correct any answer and move the order to another package at every stage (pending or paid). Rules:
+     - the package must have the same delegate type and may not be, or become, a group package (those carry members and a x3 price);
+     - while the order is pending its amount, items and transfer content follow the new package; once it is paid (or a proof was uploaded)
+       the amount follows the new package too and the difference lands in the adjustments backlog (package_topup / package_refund)
+       for the OC to settle by hand - the system never moves money;
+     - a voucher is kept when it still fits the new package, otherwise dropped with a warning; its slot is released and taken again atomically;
+     - every change is logged in order_edits (sensitive answers are logged by key name only). */
+  const EDIT_BLOCKED = new Set(["package", "voucher_code", "half", "group_code", "group_members", "form", "consent", "consent_at", "members"]);
+  const SENSITIVE_KEYS = new Set(["id_number", "date_of_birth", "medical", "emergency_contact"]);
+  const LEAD_EDITABLE = new Set([...REG_FIELDS].filter((k) => !EDIT_BLOCKED.has(k)));
+  const MEMBER_EDITABLE = new Set([...MEMBER_FIELDS]);
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  async function idTaken(q, key, code) {
+    if (!key) return false;
+    const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW') AND o.code <> $2";
+    return Boolean(await one(q, `SELECT 1 FROM registrations r JOIN orders o ON o.code=r.order_code WHERE ${live}
+         AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [key, code])
+      || await one(q, `SELECT 1 FROM order_members om JOIN orders o ON o.code=om.order_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [key, code]));
+  }
+
+  /* What the edit window offers: packages the order may move to (same delegate type, no group package) and the half choices. */
+  async function adminEditChoices(codeRaw) {
+    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(codeRaw || "").toUpperCase()]);
+    if (!o) throw new HttpError(404, "Order not found.", "not_found");
+    const cur = packageById(o.package_id);
+    const type = cur?.delegateType || "vn";
+    const fixed = !cur || cur.groupSize === GROUP_SIZE || type === "idg";
+    const packages = fixed ? [] : SITE.packages.filter((p) => (p.delegateType || "vn") === type && p.groupSize !== GROUP_SIZE)
+      .map((p) => ({ id: p.id, name: p.name, price: toMajor(priceMinorOf(p), p), currency: pkgCurrency(p), halfChoice: Boolean(p.halfChoice), standalone: Boolean(p.standalone) }));
+    return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
+  }
+
+  async function adminEditOrder(codeRaw, body, by) {
+    const code = String(codeRaw || "").toUpperCase();
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(body)) if (!["fields", "members", "package", "half", "voucherCode", "note"].includes(k)) throw bad(`Unknown field "${String(k).slice(0, 40)}".`);
+    const actor = String(by || "admin").slice(0, 80);
+    const note = body.note == null ? null : (String(body.note).trim().slice(0, 500) || null);
+    await expireStale();
+    const warnings = [];
+    let adjustmentId = null, finalData = null;
+    await tx(async (q) => {
+      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [code]);
+      if (!o) throw new HttpError(404, "Order not found.", "not_found");
+      if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be edited.", "not_registration");
+      if (!["PENDING", "PAID"].includes(o.status) || (await one(q, "SELECT cancelled_at FROM orders WHERE code=$1", [code])).cancelled_at) {
+        throw new HttpError(409, "This order is expired or cancelled and can no longer be edited.", "not_editable");
+      }
+      const regRow = await one(q, "SELECT data_json FROM registrations WHERE order_code=$1 FOR UPDATE", [code]);
+      const before = regRow?.data_json ? JSON.parse(regRow.data_json) : {};
+      const data = structuredClone(before);
+      const fieldLog = {};
+      const patch = (target, src, allowed, prefix) => {
+        if (src == null) return;
+        if (typeof src !== "object" || Array.isArray(src)) throw bad("Send the answers as an object.");
+        for (const [k, v] of Object.entries(src)) {
+          if (!allowed.has(k)) throw bad(`"${String(k).slice(0, 40)}" cannot be edited here.`);
+          if (v !== null && !["string", "number", "boolean"].includes(typeof v)) throw bad(`"${k}" has an unsupported value.`);
+          let nv = typeof v === "string" ? v.trim().slice(0, 2000) : v;
+          if (typeof nv === "number") nv = String(nv);
+          if ((k === "full_name" || k === "email") && !nv) throw bad(`"${k}" cannot be empty.`);
+          if (k === "email") { nv = nv.toLowerCase(); if (!EMAIL_RE.test(nv)) throw bad("Enter a valid e-mail address."); }
+          const was = target[k];
+          if (String(was ?? "") === String(nv ?? "")) continue;
+          fieldLog[prefix + k] = SENSITIVE_KEYS.has(k) ? "changed" : { from: String(was ?? "").slice(0, 200), to: String(nv ?? "").slice(0, 200) };
+          if (nv === null || nv === "") delete target[k]; else target[k] = nv;
+        }
+      };
+      patch(data, body.fields, LEAD_EDITABLE, "");
+      const memberIds = [];
+      if (body.members != null) {
+        if (!Array.isArray(body.members) || !Array.isArray(data.members)) throw bad("This order has no group members to edit.");
+        if (body.members.length > data.members.length) throw bad("Too many members.");
+        body.members.forEach((m, i) => { if (m) { patch(data.members[i], m, MEMBER_EDITABLE, `members.${i + 1}.`); memberIds.push(i); } });
+      }
+
+      /* Package, half and voucher. */
+      const cur = packageById(o.package_id);
+      const wantPkg = body.package !== undefined && body.package !== o.package_id;
+      const wantPrice = wantPkg || body.voucherCode !== undefined || body.half !== undefined;
+      let target = cur, amount = Number(o.amount), lines = JSON.parse(o.items_json), voucherCode = o.voucher_code || null, priced = false;
+      if (wantPrice) {
+        if (!cur || cur.groupSize === GROUP_SIZE || (cur.delegateType || "vn") === "idg") throw new HttpError(409, "The price of a group or international order cannot be changed here.", "package_change_not_supported");
+        target = wantPkg ? packageById(body.package) : cur;
+        if (!target) throw bad("Choose a valid package.");
+        if ((target.delegateType || "vn") !== (cur.delegateType || "vn") || target.groupSize === GROUP_SIZE) throw new HttpError(409, "This package cannot be chosen for this order.", "package_change_not_supported");
+        if (target.standalone) for (const k of ["tshirt_size", "half", "group_code", "group_members"]) delete data[k];
+        if (target.halfChoice) {
+          const half = body.half !== undefined ? body.half : data.half;
+          if (!SITE.halves.some((h) => h.id === half)) throw new HttpError(400, "Choose the first half or the second half.", "half_required");
+          data.half = half;
+        } else delete data.half;
+        if (o.voucher_code) await q.query("UPDATE vouchers SET used = GREATEST(used - 1, 0) WHERE code=$1", [o.voucher_code]);
+        const wanted = body.voucherCode !== undefined ? normVoucher(body.voucherCode) : normVoucher(o.voucher_code);
+        let v = null;
+        if (wanted) {
+          v = await evaluateVoucher(wanted, target, undefined, data.entity);
+          if (!v.valid) {
+            if (body.voucherCode !== undefined) throw new HttpError(409, v.message, v.reason);
+            warnings.push("voucher_dropped");
+            v = null;
+          } else if (!(await q.query("UPDATE vouchers SET used = used + 1 WHERE code=$1 AND (quota IS NULL OR used < quota) RETURNING code", [v.code])).rowCount) {
+            throw new HttpError(409, "All slots of this voucher have been used.", "voucher_exhausted");
+          }
+        }
+        amount = v ? v.priceMinor : priceMinorOf(target);
+        voucherCode = v ? v.code : null;
+        if (v) data.voucher_code = v.code; else delete data.voucher_code;
+        const line = { id: target.id, name: target.name, price: toMajor(amount, target), currency: pkgCurrency(target), qty: 1 };
+        if (v) { line.voucher = v.code; line.basePrice = toMajor(priceMinorOf(target), target); }
+        if (data.half) line.half = data.half;
+        lines = [line];
+        priced = target.id !== cur.id || amount !== Number(o.amount) || voucherCode !== (o.voucher_code || null) || (data.half || null) !== (before.half || null);
+      }
+
+      /* The ID number must stay unique among live registrations (and members of group orders). */
+      const idChanged = normId(data.id_number) !== normId(before.id_number);
+      if (!target?.standalone && normId(data.id_number) && (idChanged || (priced && cur?.standalone))) {
+        await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:reg-id:${normId(data.id_number)}`]);
+        if (await idTaken(q, normId(data.id_number), code)) throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number", { id_number: "A registration with this ID number already exists." });
+      }
+      for (const i of memberIds) {
+        const m = data.members[i], was = before.members[i] || {};
+        if (normId(m.id_number) !== normId(was.id_number) && await idTaken(q, normId(m.id_number), code)) {
+          throw new HttpError(409, `Member ${i + 1}: a registration with this ID number already exists.`, "duplicate_id_number");
+        }
+      }
+
+      const touched = Object.keys(fieldLog).length > 0 || priced;
+      if (!touched) throw bad("Nothing to change.");
+      const idg = (cur?.delegateType || "vn") === "idg";
+      if (idg && (fieldLog.first_name || fieldLog.surname)) data.full_name = `${data.first_name || ""} ${data.surname || ""}`.trim();
+      const name = String(data.full_name || o.name).trim();
+      await q.query("UPDATE registrations SET data_json=$2, email=$3 WHERE order_code=$1", [code, JSON.stringify(data), data.email || o.email]);
+      await q.query("UPDATE orders SET name=$2, email=$3, phone=$4 WHERE code=$1", [code, name, data.email || o.email, String(data.phone || "").slice(0, 30)]);
+      for (const i of memberIds) await q.query("UPDATE order_members SET email=$3, id_key=$4 WHERE order_code=$1 AND position=$2", [code, i + 2, data.members[i].email, normId(data.members[i].id_number)]);
+
+      const edits = [];
+      if (Object.keys(fieldLog).length) edits.push(["fields", fieldLog]);
+      if (priced) {
+        const diff = amount - Number(o.amount);
+        let tcSql = "";
+        const params = [code, target.id, voucherCode, data.half || null, amount, JSON.stringify(lines)];
+        if (o.status === "PENDING") {
+          const taken = new Set();
+          for (const r of (await q.query("SELECT match_keys FROM orders WHERE status='PENDING' AND match_keys IS NOT NULL AND code <> $1", [code])).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
+          let tc = buildTransferContent({ pkg: target, voucherCode, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
+          if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
+          params.push(tc.content, JSON.stringify(tc.keys));
+          tcSql = ", transfer_content=$7, match_keys=$8";
+          if (diff !== 0 && o.reviewed_at != null) warnings.push("approved_amount_changed");
+        }
+        await q.query(`UPDATE orders SET package_id=$2, voucher_code=$3, half_choice=$4, amount=$5, provider_amount=$5, items_json=$6${tcSql} WHERE code=$1`, params);
+        if (diff !== 0 && (o.status === "PAID" || o.has_proof)) {
+          adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
+          const vnd = toMajor(Math.abs(diff), target);
+          const kind = diff > 0 ? "package_topup" : "package_refund";
+          await q.query(
+            `INSERT INTO order_adjustments (id, order_code, kind, amount, suggested_amount, reason, created_at, created_by, updated_at, updated_by)
+             VALUES ($1,$2,$3,$4,$4,$5,${ts(6)},$7,${ts(6)},$7)`,
+            [adjustmentId, code, kind, vnd, `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
+          );
+          warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
+        } else if (diff !== 0 && o.status === "PENDING" && !o.has_proof) warnings.push("amount_changed");
+        edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, voucher: { from: o.voucher_code || null, to: voucherCode }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId }]);
+      }
+      for (const [kind, changes] of edits) {
+        await q.query(`INSERT INTO order_edits (order_code, at, by_user, kind, changes, note) VALUES ($1,${ts(2)},$3,$4,$5,$6)`, [code, now(), actor, kind, JSON.stringify(changes), note]);
+      }
+      finalData = data;
+    });
+    return { order: publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [code]), { admin: true, ops: true }), registration: finalData, warnings, adjustmentId };
+  }
+
   /* ---------- cancellation request (the delegate asks, the OC decides) ----------
      Nothing here cancels an order or touches money: an approval is only recorded. The OC then records the cancellation case through
      the adjustments endpoint, which is what sets orders.cancelled_at, the fee and any refund. */
@@ -1711,5 +1887,5 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, adminEditOrder, adminEditChoices, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

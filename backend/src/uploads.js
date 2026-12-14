@@ -49,10 +49,14 @@ export function createUploads({ db, storage, svc, now }) {
   const need = () => { if (!storage) throw new HttpError(503, "File storage not configured.", "unconfigured"); return storage; };
 
   /* Customer side: the order's poll token (X-Order-Token) proves ownership, as for cancel and status. */
-  async function attach(code, pollToken, kind, buf, declaredType, fileNameHeader) {
+  async function attach(code, pollToken, kind, buf, declaredType, fileNameHeader, { admin = null } = {}) {
     const store = need();
     if (!Object.hasOwn(KINDS, kind)) throw new HttpError(400, "Unknown file kind.", "bad_request");
-    const order = await svc.orderByUploadToken(code, pollToken);
+    /* Admin route: the signed-in admin stands in for the order token, but only a live registration takes files. */
+    const order = admin
+      ? (await db.query("SELECT code, name, package_id FROM orders WHERE code=$1 AND kind='registration' AND status IN ('PENDING','PAID')", [String(code || "").toUpperCase()])).rows[0]
+        || (() => { throw new HttpError(404, "Order not found.", "not_found"); })()
+      : await svc.orderByUploadToken(code, pollToken);
     /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
     const idg = packageById(order.package_id)?.delegateType === "idg";
     if (IDG_ONLY_KINDS.includes(kind) ? !idg : idg && /^(id_(back|front_|back_)|portrait_)/.test(kind)) throw new HttpError(400, "This file kind is not used for your delegate type.", "kind_not_allowed");
@@ -85,6 +89,10 @@ export function createUploads({ db, storage, svc, now }) {
     } catch (e) {
       await store.delete(key).catch(() => {});
       throw e;
+    }
+    if (admin) {
+      await db.query(`INSERT INTO order_edits (order_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'file',$4)`,
+        [order.code, now(), String(admin).slice(0, 80), JSON.stringify({ added: kind, size: buf.length, type: found.type })]);
     }
     return { id, kind, contentType: found.type, size: buf.length, nameOk, expectedName };
   }
