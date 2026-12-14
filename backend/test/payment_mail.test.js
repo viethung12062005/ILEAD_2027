@@ -74,15 +74,17 @@ test("payment mail refuses expired, cancelled and paid registrations", async () 
   }
 });
 
-test("after sending, a package change with proof records an adjustment", async () => {
+test("after sending, a pending package change with proof has no adjustment", async () => {
   const o = (await place()).json.order;
   await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH)).status, 200);
   await app.db.query("INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/png',1,now())", [`proof-${o.code}`, o.code, `proof-key-${o.code}`]);
   const r = await call("PATCH", `/api/admin/orders/${o.code}`, { package: "full" }, adminH);
   assert.equal(r.status, 200, r.text);
-  assert.ok(r.json.warnings.includes("topup_needed"));
-  assert.equal((await app.db.query("SELECT kind FROM order_adjustments WHERE order_code=$1", [o.code])).rows[0].kind, "package_topup");
+  assert.ok(!r.json.warnings.includes("topup_needed") && !r.json.warnings.includes("refund_needed"));
+  assert.equal(r.json.adjustmentId, null);
+  assert.equal(r.json.order.amount, SITE.packages.find((p) => p.id === "full").price);
+  assert.equal((await app.db.query("SELECT count(*)::int AS n FROM order_adjustments WHERE order_code=$1", [o.code])).rows[0].n, 0);
 });
 
 test("registering sends no QR: no payment payload in the response and no payment mail", async () => {

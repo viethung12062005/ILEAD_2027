@@ -110,6 +110,20 @@ test("paid order: the package can still change; the difference lands in the back
   assert.ok(list.json.adjustments.some((a) => a.orderCode === code));
 });
 
+test("pending order with proof: package changes in either direction create no adjustment", async () => {
+  const code = await place("early");
+  await app.db.query("INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/jpeg',1,now())", [`proof-${code}`, code, `proof-${code}`]);
+  for (const pkg of ["full", "early"]) {
+    const r = await patch(code, { package: pkg });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.adjustmentId, null);
+    assert.ok(!r.json.warnings.includes("topup_needed") && !r.json.warnings.includes("refund_needed"));
+    assert.equal(Number((await row("SELECT amount FROM orders WHERE code=$1", [code])).amount), price(pkg));
+  }
+  assert.equal((await row("SELECT count(*)::int AS n FROM order_adjustments WHERE order_code=$1", [code])).n, 0);
+  assert.equal((await row("SELECT count(*)::int AS n FROM order_edits WHERE order_code=$1 AND kind='package'", [code])).n, 2);
+});
+
 test("a half package needs a half choice; an expired order and a group or international order are refused", async () => {
   const code = await place("early");
   const noHalf = await patch(code, { package: "half" });

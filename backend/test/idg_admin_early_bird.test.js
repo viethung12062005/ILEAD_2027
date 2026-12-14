@@ -97,6 +97,21 @@ test("an approved IDG registration may change price before the mail is sent", as
   await reset();
 });
 
+test("pending order with proof: applying and removing Early Bird create no adjustment", async () => {
+  const code = await placeFull();
+  await app.db.query("INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/jpeg',1,now())", [`proof-${code}`, code, `proof-${code}`]);
+  for (const [active, amount] of [[true, EB.feeVnd], [false, FEE]]) {
+    const r = await eb(code, active);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.adjustmentId, null);
+    assert.ok(!r.json.warnings.includes("topup_needed") && !r.json.warnings.includes("refund_needed"));
+    assert.equal(Number((await orderRow(code)).amount), amount);
+  }
+  assert.deepEqual(await adjustments(code), []);
+  assert.equal((await app.db.query("SELECT count(*)::int AS n FROM order_edits WHERE order_code=$1 AND kind='package'", [code])).rows[0].n, 2);
+  await reset();
+});
+
 test("already_early_bird, not_early_bird and a non-boolean value are refused", async () => {
   const code = await placeFull();
   assert.equal((await eb(code, false)).json.code, "not_early_bird");

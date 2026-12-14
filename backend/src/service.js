@@ -1413,7 +1413,7 @@ export function createService({
   /* ---------- admin edit of a registration ----------
      The OC may correct any answer and move the order to another package at every stage (pending or paid). Rules:
      - the package must have the same delegate type and may not be, or become, a group package (those carry members and a x3 price);
-     - while the order is pending its amount, items and transfer content follow the new package; once it is paid (or a proof was uploaded)
+     - while the order is pending its amount, items and transfer content follow the new package; once it is paid
        the amount follows the new package too and the difference lands in the adjustments backlog (package_topup / package_refund)
        for the OC to settle by hand - the system never moves money;
      - every change is logged in order_edits (sensitive answers are logged by key name only). */
@@ -1521,7 +1521,7 @@ export function createService({
       }
 
       /* IDG Early Bird on an existing order: apply (claims a slot under the same advisory lock as order creation) or remove (frees the slot).
-         The order is repriced; a paid order (or one with a proof) gets a package_refund / package_topup adjustment below. */
+         The order is repriced; a paid order gets a package_refund / package_topup adjustment below. */
       if (body.earlyBird !== undefined) {
         if (typeof body.earlyBird !== "boolean") throw bad("\"earlyBird\" must be true or false.");
         if (wantPrice) throw bad("Change the Early Bird price on its own, without a package change.");
@@ -1589,7 +1589,7 @@ export function createService({
           if (diff !== 0 && o.reviewed_at != null) warnings.push("approved_amount_changed");
         }
         await q.query(`UPDATE orders SET package_id=$2, half_choice=$3, amount=$4, provider_amount=$4, items_json=$5${tcSql} WHERE code=$1`, params);
-        if (diff !== 0 && (o.status === "PAID" || o.has_proof)) {
+        if (diff !== 0 && o.status === "PAID") {
           adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
           const vnd = toMajor(Math.abs(diff), target);
           const kind = diff > 0 ? "package_topup" : "package_refund";
@@ -1601,7 +1601,7 @@ export function createService({
               : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
           );
           warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
-        } else if (diff !== 0 && o.status === "PENDING" && !o.has_proof) warnings.push("amount_changed");
+        } else if (diff !== 0 && o.status === "PENDING") warnings.push("amount_changed");
         edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: earlyChange } : {}) }]);
       }
       for (const [kind, changes] of edits) {
