@@ -319,6 +319,16 @@ The website sends `registration.form = "v2"` with `POST /api/orders` (`kind: "re
    `node scripts/pay2s-simulate-ipn.mjs <ORDER_CODE> <AMOUNT_VND> --memo <TRANSFER_CONTENT>`
 5. `npm test` covers the signature, create-collection checks, replay, wrong amount and tampering with a stub (no network).
 
+### Diagnosing a rejected Pay2S create (`pay2s_rejected`)
+
+When Pay2S answers HTTP 200 but `resultCode` is not `0`, the create is rejected. The server then:
+
+- throws an error whose message starts with `pay2s_rejected_<code>` and adds Pay2S's `message` (sanitised: control characters and key or signature looking text removed, secret values replaced, cut to 200 characters). If `resultCode` is missing, `<code>` is the HTTP status (for example `pay2s_rejected_200`);
+- logs one line per rejection, `[pay2s_rejected] {"code":…,"message":…,"keys":[…]}`. `keys` lists the top-level key NAMES of the reply only. Values, the request body, `accessKey`, `secretKey` and signatures are never logged;
+- answers the admin `POST /api/admin/orders/:code/payment-mail` with HTTP 502, `code: "pay2s_rejected"` and an `error` such as `Pay2S rejected the payment request (code 9999). Pay2S said: …`.
+
+A non-JSON reply is `pay2s_bad_response` and logs nothing. Approval still succeeds when Pay2S rejects; the resend route retries the collection.
+
 ## Visit analytics (migration 020)
 
 Tables `track_daily` (counts per day, hour, path, link, country, UTM words), `track_visitors` (one HMAC hash per visitor per day, salt `ANALYTICS_SALT`, falling back to `REGION_SECRET`) and `utm_links`. Nothing that identifies a person is stored. Payment is not attributed to a campaign: the funnel ends at an order being placed. Visitors are unique per day only.

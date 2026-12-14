@@ -84,6 +84,34 @@ export function orderInfoFor(code) {
   return s.length >= 10 ? s : s.padEnd(10, "0");
 }
 
+/* Pay2S's free-text message, made safe to show and log: no key or signature looking text, no secret values, max 200 chars. */
+export function sanitizePay2sMessage(raw, cfg = {}) {
+  let s = typeof raw === "string" ? raw : "";
+  s = s.replace(/[\u0000-\u001f\u007f]+/g, " ");
+  for (const secret of [cfg.secretKey, cfg.accessKey]) {
+    if (secret && String(secret).length >= 4) s = s.split(String(secret)).join("[redacted]");
+  }
+  s = s.replace(/(access|secret)[_-]?key\S*|signature\S*|m2signature\S*/gi, "[redacted]");
+  s = s.replace(/[A-Za-z0-9+/_=-]{24,}/g, "[redacted]");
+  return s.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+/* A rejected create-collection reply. The message keeps the pay2s_rejected_<code> prefix and carries Pay2S's own resultCode and
+   (sanitised) message. Logs once per rejection: the code, the message and the top-level key NAMES only, never values or the body. */
+function pay2sRejected(json, status, cfg) {
+  const obj = json && typeof json === "object" && !Array.isArray(json) ? json : null;
+  const code = Number(obj?.resultCode) || status;
+  const message = sanitizePay2sMessage(obj?.message, cfg);
+  const keys = obj
+    ? Object.keys(obj).slice(0, 30).map((k) => String(k).replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 40))
+    : [json === null ? "null" : Array.isArray(json) ? "array" : typeof json];
+  console.error("[pay2s_rejected]", JSON.stringify({ code, message, keys }));
+  const err = new Error(`pay2s_rejected_${code}${message ? `: ${message}` : ""}`);
+  err.pay2sCode = code;
+  err.pay2sMessage = message;
+  return err;
+}
+
 /* Returns the memo Pay2S generated (the real transfer content). Throws on anything unexpected; the caller releases the order. */
 export async function createPay2sCollection(order, env, fetchImpl = fetch) {
   const cfg = pay2sConfig(env);
@@ -129,7 +157,7 @@ export async function createPay2sCollection(order, env, fetchImpl = fetch) {
   try { json = await res.json(); } catch { throw new Error("pay2s_bad_response"); }
   const resultCode = json?.resultCode;
   if (!res.ok || !json || typeof json !== "object" || Array.isArray(json) || (resultCode !== 0 && resultCode !== "0")) {
-    throw new Error(`pay2s_rejected_${Number(resultCode) || res.status}`);
+    throw pay2sRejected(json, res.status, cfg);
   }
   /* The reply is unsigned: it must echo exactly what we asked for, and name our own account. */
   if (String(json.orderId ?? "") !== order.code) throw new Error("pay2s_order_mismatch");

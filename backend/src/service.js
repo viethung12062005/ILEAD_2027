@@ -1587,7 +1587,16 @@ export function createService({
     if (pay2sState(env) !== "on" || !mailTemplates) throw new HttpError(409, "Pay2S or the mail templates are not set up.", "pay2s_off");
     let memo = o.transfer_content, qrData = o.pay_qr;
     if (fresh || o.provider !== "pay2s" || !qrData || !memo) {
-      const made = await createPay2sCollection({ code: o.code, amount: o.amount }, env, fetchImpl);
+      let made;
+      try {
+        made = await createPay2sCollection({ code: o.code, amount: o.amount }, env, fetchImpl);
+      } catch (e) {
+        if (e?.pay2sCode !== undefined) {
+          const why = e.pay2sMessage ? ` Pay2S said: ${e.pay2sMessage}` : "";
+          throw new HttpError(502, `Pay2S rejected the payment request (code ${e.pay2sCode}).${why}`, "pay2s_rejected");
+        }
+        throw e;
+      }
       memo = made.memo; qrData = made.qrData;
       const saved = await db.query("UPDATE orders SET provider='pay2s', provider_ref=$1, transfer_content=$2, pay_qr=$3 WHERE code=$1 AND status='PENDING' AND reviewed_at IS NOT NULL RETURNING code", [o.code, memo, qrData]);
       if (!saved.rowCount) throw new HttpError(409, "This order is no longer approved for payment.", "not_approved");
