@@ -2,7 +2,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createDb } from "./db.js";
-import { createMailer } from "./mail.js";
+import { createMailer, mailTransportConfig } from "./mail.js";
 import { pay2sState, pay2sConfig, verifyPay2sIpn, parsePay2sIpn } from "./pay2s.js";
 import { createAdminAuth } from "./admin_auth.js";
 import { createService, HttpError, isProdEnv, normEmail } from "./service.js";
@@ -95,7 +95,8 @@ export function createApp(opts = {}) {
   const mailDisabled = String(env.MAIL_DISABLED || "").toLowerCase() === "true";
   const gmailMail = { clientId: env.GOOGLE_CLIENT_ID || "", clientSecret: env.GOOGLE_CLIENT_SECRET || "", refreshToken: env.GOOGLE_REFRESH_TOKEN || "" };
   const hasGmail = Boolean(gmailMail.clientId && gmailMail.clientSecret && gmailMail.refreshToken);
-  if (prod && !opts.mailer && !mailDisabled && (!(env.RESEND_API_KEY || hasGmail) || !env.MAIL_FROM)) {
+  const smtpMail = mailTransportConfig(env); // throws at startup when MAIL_TRANSPORT=smtp lacks a setting
+  if (prod && !opts.mailer && !mailDisabled && (!(env.RESEND_API_KEY || hasGmail || smtpMail) || !env.MAIL_FROM)) {
     throw new Error("Production mailer required: set MAIL_FROM and either the Google OAuth variables (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN) or RESEND_API_KEY.");
   }
   /* opts.db: an already opened database (tests). Otherwise a pool on DATABASE_URL; ready resolves once migrations ran and the seed is in. */
@@ -108,6 +109,7 @@ export function createApp(opts = {}) {
     resendApiKey: env.RESEND_API_KEY || "",
     from: env.MAIL_FROM || "",
     gmail: hasGmail ? gmailMail : null,
+    smtp: smtpMail,
     fetchImpl: opts.fetchImpl ?? fetch,
     disabled: mailDisabled
   });

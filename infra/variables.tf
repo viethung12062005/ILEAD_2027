@@ -53,7 +53,25 @@ variable "mail_from" {
 variable "mail_disabled" {
   type        = bool
   default     = false
-  description = "true = the backend sends no e-mail at all (MAIL_DISABLED); RESEND_API_KEY and MAIL_FROM are then not required."
+  description = "true = the backend sends no e-mail at all (MAIL_DISABLED); the mail provider secret (RESEND_API_KEY or SMTP_PASS) and MAIL_FROM are then not required."
+}
+
+# Shared by staging and production (one root module: a variable can be declared only once).
+variable "mail_transport" {
+  type        = string
+  default     = "resend"
+  description = "E-mail provider for the backend: resend (needs RESEND_API_KEY in secrets / staging_secrets) or smtp (Gmail SMTP: needs smtp_user, SMTP_PASS in secrets / staging_secrets and MAIL_FROM equal to smtp_user)."
+
+  validation {
+    condition     = contains(["resend", "smtp"], var.mail_transport)
+    error_message = "mail_transport must be \"resend\" or \"smtp\"."
+  }
+}
+
+variable "smtp_user" {
+  type        = string
+  default     = ""
+  description = "Gmail address used to log in to SMTP when mail_transport = smtp. Plain env var (SMTP_USER), not a secret. Must equal mail_from."
 }
 
 variable "budget_units" {
@@ -75,7 +93,7 @@ variable "secrets" {
   description = <<-EOT
     Secret values stored in Secret Manager and mounted as environment variables. Empty values are skipped.
     Needed: DATABASE_URL, PRIVATE_CONFIG_JSON (the fees and fee policy as one JSON text, see backend/private-config.example.json; production refuses to start without it), R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
-    Needed only when e-mail is on: RESEND_API_KEY. BANK_ACCOUNT_NO and BANK_ACCOUNT_NAME are optional now.
+    Needed only when e-mail is on: RESEND_API_KEY when mail_transport = resend; SMTP_PASS (Google App Password) when mail_transport = smtp. BANK_ACCOUNT_NO and BANK_ACCOUNT_NAME are optional now.
     Optional: IDG_BANK_ACCOUNT_NO, IDG_BANK_BENEFICIARY, IDG_BANK_REFERENCE.
     ADMIN_TOKEN, WEBHOOK_SECRET and REGION_SECRET are generated when you do not set them (read REGION_SECRET with `terraform output -raw region_secret` and set the same value as the Pages secret).
   EOT

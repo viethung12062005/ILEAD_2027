@@ -234,6 +234,8 @@ The `user` in the `POST /api/admin/login` reply includes `roleLabel` and `permis
 | `PAY2S_API_URL` | `https://payment.pay2s.vn` | Must be an https `pay2s.vn` host (a local http stub is allowed outside production) |
 | `MAIL_DISABLED` | `false` | `true`: send no e-mail, log only the subject; production then needs no mail provider |
 | `MAIL_FROM`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | — | Sending through the Gmail API of the shared OC mailbox (OAuth refresh token, scope `gmail.send`). Production with mail on needs `MAIL_FROM` and either these three or `RESEND_API_KEY`. The three come from Secret Manager, never from the repo |
+| `MAIL_TRANSPORT` | `resend` | `resend` (the default, Resend API) or `smtp` (Gmail SMTP, see below). With `smtp`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` must be set or the server refuses to start |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | `smtp.gmail.com` / `465` / — / — | Used only when `MAIL_TRANSPORT=smtp`. Port 465 uses implicit TLS, other ports use STARTTLS. `SMTP_USER` is the Gmail address; `SMTP_PASS` is a Google App Password (secret, never logged). Connect and socket timeouts are 10 s |
 | `DOCS_ACCESS_RATE_LIMIT` | `10` | "Add documents" ticket requests per IP per 10 minutes |
 | `ADMIN_TOKEN`, `ADMIN_RATE_LIMIT` | — / `60` | Shared admin token (break-glass owner credential) and admin requests per IP per 10 minutes. With neither `ADMIN_TOKEN` nor `ADMIN_SESSION_SECRET` the admin API answers 404 |
 | `ADMIN_SESSION_SECRET` | derived from `ADMIN_TOKEN` | Optional. Key that signs admin session tokens. Leave it unset and a key is derived from `ADMIN_TOKEN` (rotating `ADMIN_TOKEN` then ends every session). Set it to decouple sessions from the shared token |
@@ -247,6 +249,18 @@ The `user` in the `POST /api/admin/login` reply includes `roleLabel` and `permis
 | `USD_VND_RATE` | `25000` | VND-to-USD conversion rate when `STRIPE_CURRENCY=usd` |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | — | Cloudflare R2 storage for uploads; all four or none. With none set, non-production uses an in-memory fake (files lost on restart) and production answers 503 on upload routes. The bucket stays private: only admins get signed links (max 15 min) |
 | `UPLOAD_RATE_LIMIT` | `30` | Uploads per IP per 10 minutes |
+
+## Gmail SMTP (alternative mail transport)
+
+Use it when the project has no domain to verify on Resend. Set `MAIL_TRANSPORT=smtp` and the `SMTP_*` variables above; nothing else changes (same mail functions, HTML body and inline QR image as `cid:` attachments).
+
+Set up, once:
+
+1. Turn on 2-step verification on the Gmail account (the OC mailbox).
+2. Create an App Password at https://myaccount.google.com/apppasswords and store it in Secret Manager, never in the repo.
+3. Set `SMTP_USER` to that Gmail address, `MAIL_FROM` to the same address (for example `ILEAD 2027 <ocilead2027@gmail.com>`) and `SMTP_PASS` to the App Password. Gmail rewrites any other From address, so the server refuses to start when they differ.
+
+Limits and caveats: a Gmail account sends about 500 messages a day; mail can land in spam because there is no SPF or DKIM for an own domain; a failed send shows the same `Mailer provider failed (smtp <code>)` error as a Resend failure, and only the SMTP error code is logged, never the password or the message body.
 
 ## Google Sheets copy (one way, off by default)
 
