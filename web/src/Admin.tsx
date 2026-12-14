@@ -87,9 +87,19 @@ type Order = {
   email: string
   createdAt: string | number
   paidAt: string | number | null
-  hostSubmittedAt: string | number | null
   cancelledAt?: number | null
   adjustments?: { total: number; active: number; cancellations: number }
+  nation?: string
+  overdue?: boolean
+  dueAt?: string | null
+  reviewedAt?: string | null
+  reviewedBy?: string | null
+  confirmedBy?: string | null
+  paidMethod?: string | null
+  paidReference?: string | null
+  cancelRequestStatus?: 'pending' | 'approved' | 'declined' | null
+  cancelRequestedAt?: string | null
+  cancelRequestReason?: string | null
 }
 type OrderFile = { id: string | number; kind: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string; originalName?: string | null; nameOk?: boolean | null; expectedName?: string | null }
 type Voucher = {
@@ -114,12 +124,17 @@ type Voucher = {
 }
 
 const STAGES = [
+  ['in_review', 'In review'],
   ['awaiting_payment', 'Awaiting payment'],
   ['proof_submitted', 'Proof submitted'],
   ['paid', 'Paid'],
-  ['submitted_to_host', 'Submitted to host'],
+  ['overdue', 'Overdue'],
+  ['cancel_requested', 'Cancel requests'],
   ['expired', 'Expired'],
 ] as const
+const STAGE_LABEL: Record<string, string> = Object.fromEntries(STAGES)
+/* Which stage tab carries which number from GET /api/admin/counts */
+const COUNT_KEY: Record<string, string> = { in_review: 'inReview', awaiting_payment: 'awaitingPayment', proof_submitted: 'proofSubmitted', overdue: 'overdue', cancel_requested: 'cancelRequested' }
 type Opts = { packages: { id: string; name: string; delegateType: string; needsVoucher: boolean }[]; entities: string[]; types: string[] }
 type Preset = 'early' | 'ocip' | 'discountVn' | 'discountIdg' | 'discountAmount' | 'price' | 'custom'
 const PRESETS: [Preset, string][] = [
@@ -199,30 +214,12 @@ function Brand({ large }: { large?: boolean }) {
 function SignIn({ notice, onDone }: { notice: string; onDone: (me: Me) => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [shared, setShared] = useState(false)
-  const [token, setTokenValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setErr('')
-    if (shared) {
-      const t = token.trim()
-      if (!t) return setErr('Paste the shared token.')
-      setBusy(true)
-      try {
-        const r = await api<{ user: Me }>('GET', '/api/admin/me', undefined, t)
-        setToken(t)
-        setTokenValue('')
-        onDone(r.user)
-      } catch (x) {
-        setErr(x instanceof ApiError && x.status === 401 ? 'That token is not valid.' : errText(x))
-      } finally {
-        setBusy(false)
-      }
-      return
-    }
-    if (!email.trim() || !password) return setErr('Enter your e-mail and password.')
+    if (!email.trim() || !password) return setErr('Enter your user and password.')
     setBusy(true)
     try {
       const r = await api<{ token: string; user: Me }>('POST', '/api/admin/login', { email: email.trim(), password }, '')
@@ -230,7 +227,7 @@ function SignIn({ notice, onDone }: { notice: string; onDone: (me: Me) => void }
       setPassword('')
       onDone(r.user)
     } catch (x) {
-      setErr(x instanceof ApiError && x.status === 401 ? 'Wrong e-mail or password.' : errText(x))
+      setErr(x instanceof ApiError && x.status === 401 ? 'Wrong user or password.' : errText(x))
     } finally {
       setBusy(false)
     }
@@ -239,28 +236,15 @@ function SignIn({ notice, onDone }: { notice: string; onDone: (me: Me) => void }
     <div className="adm-auth">
       <form className="adm-auth-card" onSubmit={submit} noValidate>
         <Brand large />
-        <h1 className="adm-h1">{shared ? 'Use the shared token' : 'Sign in'}</h1>
+        <h1 className="adm-h1">Sign in</h1>
         {notice && <Status kind="info">{notice}</Status>}
-        {shared ? (
-          <>
-            <label htmlFor="adm-token">Shared token</label>
-            <input id="adm-token" type="password" autoComplete="off" spellCheck={false} value={token} onChange={(e) => setTokenValue(e.target.value)} />
-            <p className="adm-help">For emergencies and for creating the first owner account. Kept in this tab only.</p>
-          </>
-        ) : (
-          <>
-            <label htmlFor="adm-email">E-mail</label>
-            <input id="adm-email" type="email" autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
-            <label htmlFor="adm-password">Password</label>
-            <input id="adm-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </>
-        )}
+        <label htmlFor="adm-email">User</label>
+        <input id="adm-email" type="text" autoCapitalize="none" spellCheck={false} autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+        <label htmlFor="adm-password">Password</label>
+        <input id="adm-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         {err && <Status kind="error">{err}</Status>}
         <button className="adm-btn adm-primary adm-wide" disabled={busy}>
           {busy ? 'Signing in' : 'Sign in'}
-        </button>
-        <button type="button" className="adm-link" onClick={() => { setShared(!shared); setErr('') }}>
-          {shared ? 'Use e-mail and password' : 'Use the shared token'}
         </button>
       </form>
     </div>
@@ -419,47 +403,57 @@ function CsvDownload() {
   )
 }
 
+type Act = 'approve' | 'unapprove' | 'confirm' | 'cancel-approved' | 'cancel-declined'
+const ACT_TITLE: Record<Act, string> = {
+  approve: 'Approve registration',
+  unapprove: 'Send back to review',
+  confirm: 'Confirm payment',
+  'cancel-approved': 'Approve the cancellation request',
+  'cancel-declined': 'Decline the cancellation request',
+}
+const ACT_HELP: Record<Act, string> = {
+  approve: 'The delegate is told the registration was approved and can pay. The payment deadline starts now.',
+  unapprove: 'Moves the order back to review. The delegate can no longer pay until you approve it again.',
+  confirm: 'Marks the order paid and e-mails the delegate. Your name is recorded as the person who confirmed.',
+  'cancel-approved': 'Records your decision. It does not change the order or refund anything by itself.',
+  'cancel-declined': 'Records your decision. The order stays as it is.',
+}
+
 function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: string) => void }) {
-  const [dlg, setDlg] = useState<'confirm' | 'host' | null>(null)
-  const [by, setBy] = useState(() => {
-    try {
-      return sessionStorage.getItem(NAME_KEY) ?? ''
-    } catch {
-      return ''
-    }
-  })
+  const [dlg, setDlg] = useState<Act | null>(null)
+  const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const base = `/api/admin/orders/${encodeURIComponent(order.code)}`
   const close = () => {
     setDlg(null)
+    setNote('')
     setErr('')
   }
   const run = async () => {
+    if (!dlg) return
     setBusy(true)
     setErr('')
     try {
-      if (dlg === 'confirm') {
-        const name = by.trim()
-        if (!name) throw new ApiError(0, 'by', 'Enter your name.')
-        try {
-          sessionStorage.setItem(NAME_KEY, name)
-        } catch {
-          /* ignore */
-        }
-        await api('POST', `/api/admin/orders/${encodeURIComponent(order.code)}/confirm`, { by: name })
-        onChanged(`${order.code} confirmed as paid.`)
-      } else {
-        await api('POST', `/api/admin/orders/${encodeURIComponent(order.code)}/host-submitted`)
-        onChanged(`${order.code} marked as submitted to host.`)
+      if (dlg === 'approve') await api('POST', `${base}/approve`, {})
+      else if (dlg === 'unapprove') await api('POST', `${base}/unapprove`, {})
+      else if (dlg === 'confirm') await api('POST', `${base}/confirm`, note.trim() ? { note: note.trim() } : {})
+      else await api('POST', `${base}/cancel-request/decide`, { decision: dlg === 'cancel-approved' ? 'approved' : 'declined', ...(note.trim() ? { note: note.trim() } : {}) })
+      const done: Record<Act, string> = {
+        approve: 'approved',
+        unapprove: 'sent back to review',
+        confirm: 'confirmed as paid',
+        'cancel-approved': 'cancellation request approved',
+        'cancel-declined': 'cancellation request declined',
       }
-      setDlg(null)
+      onChanged(`${order.code}: ${done[dlg]}.`)
+      close()
     } catch (x) {
       if (x instanceof ApiError && x.status === 409) {
         const m: Record<string, string> = {
-          already_paid: 'This order is already confirmed as paid.',
+          already_paid: 'This order is already paid.',
           not_pending: 'This order is not waiting for payment any more.',
-          not_paid: 'This order is not paid yet, so it cannot be submitted to host.',
-          already_host_submitted: 'This order is already marked as submitted to host.',
+          already_decided: 'This request was already decided.',
         }
         setErr(m[x.code] ?? x.message)
       } else setErr(errText(x))
@@ -467,42 +461,71 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
       setBusy(false)
     }
   }
-  const canConfirm = order.stage === 'awaiting_payment' || order.stage === 'proof_submitted'
+  const st = order.stage
+  const pendingCancel = order.cancelRequestStatus === 'pending'
+  const withNote = dlg === 'confirm' || dlg === 'cancel-approved' || dlg === 'cancel-declined'
   return (
     <div className="adm-actions">
-      {canConfirm && (
+      {st === 'in_review' && (
+        <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('approve')}>
+          Approve
+        </button>
+      )}
+      {st === 'awaiting_payment' && (
+        <button type="button" className="adm-btn" onClick={() => setDlg('unapprove')}>
+          Send back to review
+        </button>
+      )}
+      {(st === 'awaiting_payment' || st === 'proof_submitted' || st === 'overdue') && (
         <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('confirm')}>
           Confirm payment
         </button>
       )}
-      {order.stage === 'paid' && (
-        <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('host')}>
-          Mark submitted to host
-        </button>
+      {pendingCancel && (
+        <>
+          <button type="button" className="adm-btn" onClick={() => setDlg('cancel-approved')}>
+            Approve cancellation
+          </button>
+          <button type="button" className="adm-btn" onClick={() => setDlg('cancel-declined')}>
+            Decline cancellation
+          </button>
+        </>
       )}
       {dlg && (
-        <Modal title={dlg === 'confirm' ? 'Confirm payment' : 'Mark submitted to host'} onClose={close}>
+        <Modal title={ACT_TITLE[dlg]} onClose={close}>
           <dl className="adm-dl">
             <dt>Code</dt>
             <dd>{order.code}</dd>
+            <dt>Delegate</dt>
+            <dd>{order.name}</dd>
             <dt>Amount</dt>
             <dd>{vnd(order.amount)}</dd>
-            <dt>Transfer content</dt>
-            <dd>{order.transferContent}</dd>
+            {dlg === 'confirm' && (
+              <>
+                <dt>Transfer content</dt>
+                <dd>{order.transferContent}</dd>
+              </>
+            )}
+            {dlg.startsWith('cancel') && order.cancelRequestReason && (
+              <>
+                <dt>Reason given</dt>
+                <dd>{order.cancelRequestReason}</dd>
+              </>
+            )}
           </dl>
-          {dlg === 'confirm' && (
+          {withNote && (
             <>
-              <label htmlFor="adm-by">Your name</label>
-              <input id="adm-by" value={by} maxLength={80} autoComplete="off" onChange={(e) => setBy(e.target.value)} />
-              <p className="adm-help">Recorded as the person who confirmed. This marks the order paid and e-mails the delegate.</p>
+              <label htmlFor="adm-act-note">Note (optional)</label>
+              <input id="adm-act-note" value={note} maxLength={500} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
             </>
           )}
+          <p className="adm-help">{ACT_HELP[dlg]}</p>
           {err && <Status kind="error">{err}</Status>}
           <div className="adm-actions">
             <button type="button" className="adm-btn adm-primary" onClick={run} disabled={busy}>
-              {busy ? 'Sending' : dlg === 'confirm' ? 'Confirm payment' : 'Mark submitted'}
+              {busy ? 'Saving' : ACT_TITLE[dlg]}
             </button>
-            <button type="button" className="adm-btn" onClick={() => ref_close(close)} disabled={busy}>
+            <button type="button" className="adm-btn" onClick={close} disabled={busy}>
               Cancel
             </button>
           </div>
@@ -511,37 +534,63 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
     </div>
   )
 }
-const ref_close = (fn: () => void) => fn()
+
+function StageChip({ o }: { o: Order }) {
+  const kind = o.stage === 'paid' ? 'adm-chip adm-chip-ok' : o.stage === 'expired' ? 'adm-chip adm-chip-off' : o.overdue ? 'adm-chip adm-chip-bad' : o.stage === 'in_review' || o.stage === 'proof_submitted' ? 'adm-chip adm-chip-warn' : 'adm-chip'
+  return <span className={kind}>{STAGE_LABEL[o.stage] ?? o.stage.replace(/_/g, ' ')}</span>
+}
+
+const dayOf = (v: string | number | null | undefined) => (v == null || v === '' ? '' : when(v).slice(0, 10))
 
 function Orders() {
-  const [stage, setStage] = useState<string>('proof_submitted')
+  const [stage, setStage] = useState<string>('in_review')
   const [rows, setRows] = useState<Order[] | null>(null)
+  const [counts, setCounts] = useState<Record<string, number>>({})
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
+  const [pkg, setPkg] = useState('')
+  const [newest, setNewest] = useState(true)
   const [open, setOpen] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const reqId = useRef(0)
 
-  const load = useCallback(async (s: string) => {
-    const id = ++reqId.current
-    setRows(null)
-    setErr('')
+  const loadCounts = useCallback(async () => {
     try {
-      const r = await api<{ orders: Order[] }>('GET', `/api/admin/orders?stage=${encodeURIComponent(s)}`)
-      if (id === reqId.current) setRows(r.orders)
-    } catch (x) {
-      if (id === reqId.current) setErr(errText(x))
+      const r = await api<{ counts: Record<string, number> }>('GET', '/api/admin/counts')
+      setCounts(r.counts)
+    } catch {
+      /* the numbers are a convenience; the list shows real errors */
     }
   }, [])
+  const load = useCallback(
+    async (s: string) => {
+      const id = ++reqId.current
+      setRows(null)
+      setErr('')
+      void loadCounts()
+      try {
+        const r = await api<{ orders: Order[] }>('GET', `/api/admin/orders?stage=${encodeURIComponent(s)}`)
+        if (id === reqId.current) setRows(r.orders)
+      } catch (x) {
+        if (id === reqId.current) setErr(errText(x))
+      }
+    },
+    [loadCounts]
+  )
   useEffect(() => {
     void load(stage)
   }, [stage, load])
 
+  const packages = useMemo(() => Array.from(new Set((rows ?? []).map((o) => o.packageId).filter((x): x is string => !!x))).sort(), [rows])
   const shown = useMemo(() => {
-    const t = q.trim().toLowerCase()
     if (!rows) return null
-    return t ? rows.filter((o) => `${o.code} ${o.name} ${o.email}`.toLowerCase().includes(t)) : rows
-  }, [rows, q])
+    const t = q.trim().toLowerCase()
+    let list = rows.filter((o) => (!t || `${o.code} ${o.name} ${o.email} ${o.nation ?? ''} ${o.transferContent}`.toLowerCase().includes(t)) && (!pkg || o.packageId === pkg))
+    const key = (o: Order) => (typeof o.createdAt === 'number' ? o.createdAt : Date.parse(String(o.createdAt)) || 0)
+    list = [...list].sort((a, b) => (newest ? key(b) - key(a) : key(a) - key(b)))
+    return list
+  }, [rows, q, pkg, newest])
+  const total = useMemo(() => (shown ?? []).reduce((n, o) => n + (o.amount || 0), 0), [shown])
 
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const onTabKey = (e: React.KeyboardEvent, i: number) => {
@@ -549,6 +598,7 @@ function Orders() {
     if (n < 0) return
     const j = (n + STAGES.length) % STAGES.length
     setStage(STAGES[j][0])
+    setOpen(null)
     tabRefs.current[j]?.focus()
     e.preventDefault()
   }
@@ -558,36 +608,57 @@ function Orders() {
       <h2 id="adm-orders-h" className="adm-h2">
         Orders
       </h2>
-      <CsvDownload />
       <div role="tablist" aria-label="Order stage" className="adm-tabs">
-        {STAGES.map(([id, label], i) => (
-          <button
-            key={id}
-            ref={(el) => {
-              tabRefs.current[i] = el
-            }}
-            role="tab"
-            id={`adm-tab-${id}`}
-            aria-selected={stage === id}
-            aria-controls="adm-orders-panel"
-            tabIndex={stage === id ? 0 : -1}
-            className="adm-tab"
-            onClick={() => {
-              setStage(id)
-              setOpen(null)
-            }}
-            onKeyDown={(e) => onTabKey(e, i)}
-          >
-            {label}
-          </button>
-        ))}
+        {STAGES.map(([id, label], i) => {
+          const n = counts[COUNT_KEY[id]]
+          return (
+            <button
+              key={id}
+              ref={(el) => {
+                tabRefs.current[i] = el
+              }}
+              role="tab"
+              id={`adm-tab-${id}`}
+              aria-selected={stage === id}
+              aria-controls="adm-orders-panel"
+              tabIndex={stage === id ? 0 : -1}
+              className="adm-tab"
+              onClick={() => {
+                setStage(id)
+                setOpen(null)
+              }}
+              onKeyDown={(e) => onTabKey(e, i)}
+            >
+              {label}
+              {n ? <span className="adm-count">{n}</span> : null}
+            </button>
+          )
+        })}
       </div>
       <div id="adm-orders-panel" role="tabpanel" aria-labelledby={`adm-tab-${stage}`}>
         <div className="adm-bar">
           <label htmlFor="adm-search" className="adm-vh">
-            Search loaded orders by code, name or email
+            Search loaded orders by code, name, e-mail, nation or transfer content
           </label>
-          <input id="adm-search" type="search" placeholder="Search code, name, email" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input id="adm-search" type="search" placeholder="Search code, name, e-mail, nation" value={q} onChange={(e) => setQ(e.target.value)} />
+          <label htmlFor="adm-pkg" className="adm-vh">
+            Package
+          </label>
+          <select id="adm-pkg" value={pkg} onChange={(e) => setPkg(e.target.value)}>
+            <option value="">All packages</option>
+            {packages.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="adm-sort" className="adm-vh">
+            Sort
+          </label>
+          <select id="adm-sort" value={newest ? 'new' : 'old'} onChange={(e) => setNewest(e.target.value === 'new')}>
+            <option value="new">Newest first</option>
+            <option value="old">Oldest first</option>
+          </select>
           <button type="button" className="adm-btn" onClick={() => load(stage)}>
             Reload
           </button>
@@ -595,38 +666,45 @@ function Orders() {
         <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
         {err && <Status kind="error">{err}</Status>}
         {!err && shown === null && <p className="adm-help adm-block">Loading orders</p>}
-        {shown && shown.length === 0 && <p className="adm-help adm-block">{rows && rows.length ? 'No loaded order matches the search.' : 'No orders in this stage.'}</p>}
+        {shown && shown.length === 0 && <p className="adm-help adm-block">{rows && rows.length ? 'No loaded order matches the filters.' : 'No orders in this stage.'}</p>}
         {shown && shown.length > 0 && (
-          <div className="adm-scroll">
-            <table className="adm-table">
-              <caption className="adm-vh">Orders in stage {stage.replace('_', ' ')}</caption>
-              <thead>
-                <tr>
-                  {['Code', 'Name', 'Email', 'Package', 'Voucher', 'Amount', 'Transfer content', 'Created', 'Proof', 'Details'].map((h) => (
-                    <th key={h} scope="col">
-                      {h}
-                    </th>
+          <>
+            <p className="adm-help adm-tally">
+              {shown.length} {shown.length === 1 ? 'order' : 'orders'}
+              {rows && shown.length !== rows.length ? ` of ${rows.length}` : ''} · {vnd(total)}
+            </p>
+            <div className="adm-scroll">
+              <table className="adm-table">
+                <caption className="adm-vh">Orders in stage {STAGE_LABEL[stage] ?? stage}</caption>
+                <thead>
+                  <tr>
+                    {['Order', 'Delegate', 'Nation', 'Package', 'Amount', 'Created', 'Status', ''].map((h, i) => (
+                      <th key={i} scope="col" className={h === 'Amount' ? 'adm-num' : undefined}>
+                        {h || <span className="adm-vh">Details</span>}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((o) => (
+                    <OrderRow
+                      key={o.code}
+                      o={o}
+                      isOpen={open === o.code}
+                      toggle={() => setOpen(open === o.code ? null : o.code)}
+                      onChanged={(m) => {
+                        setNote(m)
+                        setOpen(null)
+                        void load(stage)
+                      }}
+                    />
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((o) => (
-                  <OrderRow
-                    key={o.code}
-                    o={o}
-                    isOpen={open === o.code}
-                    toggle={() => setOpen(open === o.code ? null : o.code)}
-                    onChanged={(m) => {
-                      setNote(m)
-                      setOpen(null)
-                      void load(stage)
-                    }}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
+        <CsvDownload />
       </div>
     </section>
   )
@@ -635,38 +713,100 @@ function Orders() {
 function OrderRow({ o, isOpen, toggle, onChanged }: { o: Order; isOpen: boolean; toggle: () => void; onChanged: (m: string) => void }) {
   return (
     <>
-      <tr>
-        <th scope="row">{o.code}{o.cancelledAt ? ' (cancelled)' : ''}</th>
-        <td>{o.name}</td>
-        <td>{o.email}</td>
-        <td>{o.packageId}</td>
-        <td>{o.voucherCode ?? 'none'}</td>
-        <td className="adm-num">{vnd(o.amount)}</td>
+      <tr className={isOpen ? 'adm-row-open' : undefined}>
+        <th scope="row">
+          <span className="adm-code">{o.code}</span>
+          <CopyButton text={o.code} label={`code ${o.code}`} />
+        </th>
         <td>
-          <span className="adm-tc">{o.transferContent}</span> <CopyButton text={o.transferContent} label={`transfer content for ${o.code}`} />
+          <div>{o.name}</div>
+          <div className="adm-sub">{o.email}</div>
         </td>
-        <td>{when(o.createdAt)}</td>
-        <td>{o.proofSubmitted ? 'Yes' : 'No'}</td>
+        <td>{o.nation || ''}</td>
         <td>
+          <div>{o.packageId ?? ''}</div>
+          {o.voucherCode && <div className="adm-sub">Voucher {o.voucherCode}</div>}
+        </td>
+        <td className="adm-num">{vnd(o.amount)}</td>
+        <td>{dayOf(o.createdAt)}</td>
+        <td>
+          <div className="adm-flags">
+            <StageChip o={o} />
+            {o.proofSubmitted && o.stage !== 'proof_submitted' && o.stage !== 'paid' && <span className="adm-chip adm-chip-warn">Proof</span>}
+            {o.overdue && o.stage !== 'overdue' && <span className="adm-chip adm-chip-bad">Overdue</span>}
+            {o.cancelRequestStatus === 'pending' && <span className="adm-chip adm-chip-bad">Cancel request</span>}
+            {o.cancelledAt ? <span className="adm-chip adm-chip-off">Cancelled</span> : null}
+          </div>
+        </td>
+        <td className="adm-row-actions">
           <button type="button" className="adm-btn adm-small" aria-expanded={isOpen} onClick={toggle}>
-            {isOpen ? 'Hide' : 'Open'}
+            {isOpen ? 'Close' : 'Open'}
             <span className="adm-vh"> details for {o.code}</span>
           </button>
         </td>
       </tr>
       {isOpen && (
         <tr>
-          <td colSpan={10} className="adm-detail">
-            <p className="adm-help">
-              Stage: {o.stage.replace(/_/g, ' ')}
-              {o.paidAt ? `. Paid ${when(o.paidAt)}` : ''}
-              {o.hostSubmittedAt ? `. Submitted to host ${when(o.hostSubmittedAt)}` : ''}
-              {o.cancelledAt ? `. Cancelled ${when(o.cancelledAt)} (recorded by the OC; the order itself is unchanged)` : ''}
-              {o.adjustments && o.adjustments.total > 0 ? `. Adjustments: ${o.adjustments.active} active of ${o.adjustments.total}` : ''}
-            </p>
+          <td colSpan={8} className="adm-detail">
+            <dl className="adm-dl adm-facts">
+              <dt>Transfer content</dt>
+              <dd>
+                <span className="adm-tc">{o.transferContent}</span> <CopyButton text={o.transferContent} label={`transfer content for ${o.code}`} />
+              </dd>
+              {o.reviewedAt && (
+                <>
+                  <dt>Approved</dt>
+                  <dd>
+                    {when(o.reviewedAt)}
+                    {o.reviewedBy ? ` by ${o.reviewedBy}` : ''}
+                  </dd>
+                </>
+              )}
+              {o.dueAt && o.stage !== 'paid' && (
+                <>
+                  <dt>Payment due</dt>
+                  <dd>{when(o.dueAt)}</dd>
+                </>
+              )}
+              {o.paidAt && (
+                <>
+                  <dt>Paid</dt>
+                  <dd>
+                    {when(o.paidAt)}
+                    {o.paidMethod ? ` (${o.paidMethod})` : ''}
+                    {o.confirmedBy ? ` confirmed by ${o.confirmedBy}` : ''}
+                    {o.paidReference ? `, ref ${o.paidReference}` : ''}
+                  </dd>
+                </>
+              )}
+              {o.cancelRequestStatus && (
+                <>
+                  <dt>Cancellation request</dt>
+                  <dd>
+                    {o.cancelRequestStatus}
+                    {o.cancelRequestedAt ? `, asked ${when(o.cancelRequestedAt)}` : ''}
+                    {o.cancelRequestReason ? `: ${o.cancelRequestReason}` : ''}
+                  </dd>
+                </>
+              )}
+              {o.cancelledAt ? (
+                <>
+                  <dt>Cancelled</dt>
+                  <dd>{when(o.cancelledAt)} (recorded by the OC; the order itself is unchanged)</dd>
+                </>
+              ) : null}
+              {o.adjustments && o.adjustments.total > 0 && (
+                <>
+                  <dt>Adjustments</dt>
+                  <dd>
+                    {o.adjustments.active} active of {o.adjustments.total}
+                  </dd>
+                </>
+              )}
+            </dl>
+            <OrderActions order={o} onChanged={onChanged} />
             <OrderFiles code={o.code} />
             <OrderAnswers code={o.code} />
-            <OrderActions order={o} onChanged={onChanged} />
             <OrderAdjustments code={o.code} />
           </td>
         </tr>
@@ -1801,7 +1941,7 @@ function AddAccount({ onAdded }: { onAdded: (m: string, password: string) => voi
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setErr('')
-    if (!name.trim() || !email.trim()) return setErr('Enter a name and an e-mail.')
+    if (!name.trim() || !email.trim()) return setErr('Enter a name and a user.')
     if (password.length < 12) return setErr('The password needs at least 12 characters.')
     setBusy(true)
     try {
@@ -1826,8 +1966,8 @@ function AddAccount({ onAdded }: { onAdded: (m: string, password: string) => voi
           <input id="adm-new-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
         </div>
         <div className="adm-field">
-          <label htmlFor="adm-new-email">E-mail</label>
-          <input id="adm-new-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
+          <label htmlFor="adm-new-email">User</label>
+          <input id="adm-new-email" type="text" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
         </div>
         <div className="adm-field">
           <label htmlFor="adm-new-role">Role</label>
@@ -1914,7 +2054,6 @@ function TeamTab({ me }: { me: Me }) {
   }
   return (
     <>
-      {me.legacyToken && <Status kind="info">You are signed in with the shared token. Create your own owner account below, then sign in with it.</Status>}
       {msg && (
         <Status kind={msg.kind}>
           {msg.text}
@@ -1931,7 +2070,7 @@ function TeamTab({ me }: { me: Me }) {
           <thead>
             <tr>
               <th>Name</th>
-              <th>E-mail</th>
+              <th>User</th>
               <th>Role</th>
               <th>Status</th>
               <th>Last sign-in</th>
@@ -2040,8 +2179,8 @@ export function AdminPage() {
             ))}
           </nav>
           <div className="adm-user">
-            <strong>{me.legacyToken ? 'Shared token' : me.name}</strong>
-            <small>{me.legacyToken ? 'Owner access' : me.role === 'owner' ? 'Owner' : 'OC'}</small>
+            <strong>{me.name}</strong>
+            <small>{me.role === 'owner' ? 'Owner' : 'OC'}</small>
             <button type="button" className="adm-btn adm-small" onClick={signOut}>
               Sign out
             </button>

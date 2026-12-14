@@ -123,9 +123,6 @@ test("stages: in_review -> awaiting_payment -> proof_submitted -> paid, with the
   await call("POST", `/api/admin/orders/${o.code}/confirm`, { override: true }, adminH);
   st = await status(o);
   assert.equal(st.stage, "paid"); assert.equal(st.review.state, "paid");
-  await call("POST", `/api/admin/orders/${o.code}/host-submitted`, {}, adminH);
-  st = await status(o);
-  assert.equal(st.stage, "submitted_to_host"); assert.equal(st.review.state, "paid");
 });
 
 test("GET /api/orders/:code?email= carries review too, and an unreviewed order stays in_review", async () => {

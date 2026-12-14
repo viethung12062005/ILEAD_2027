@@ -332,10 +332,6 @@ export function createApp(opts = {}) {
       await requireAdmin(req);
       return { ok: true, order: await svc.unapproveOrder(m[1]) };
     }],
-    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/host-submitted$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
-      await requireAdmin(req);
-      return { ok: true, order: await svc.markHostSubmitted(m[1]) };
-    }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/adjustments$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
       return { ok: true, ...(await svc.listAdjustmentsForOrder(m[1])) };
