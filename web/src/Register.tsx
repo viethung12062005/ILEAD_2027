@@ -586,7 +586,7 @@ function RegisterVn() {
     body = (
       <div className="form">
         <p className="full notice">Fill in this form in English. If you skip questions or write in another language, the OC may ask you to resubmit.</p>
-        <p className="full">You do not pay on this website. The OC team reviews your form first. If it passes, we e-mail you a QR code for your exact order, and you pay with that e-mail only.</p>
+        <p className="full">You do not pay on this website. The OC team reviews your form first. If it passes, we e-mail you a QR code for your exact registration, and you pay with that e-mail only.</p>
         {!idg && cfg?.bookletUrls?.vn && <p className="full">Read the <a href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">ILEAD 2027 delegate booklet</a> before you register.</p>}
         {!idg && (
           <fieldset className="full delegate">
@@ -596,7 +596,7 @@ function RegisterVn() {
               <input type="radio" name="mode" checked={group} disabled={!!cfg && !groupOpen} onChange={() => setSh((p) => ({ ...p, mode: 'group', base: 'group3' }))} />
               <span>
                 A group of 3 (Vietnam delegates)
-                <span className="hint block">{groupOpen || !cfg ? 'One form, one order and one payment for three people. You fill in the details of all three, and each needs their own email and ID number.' : 'Not open in the current round.'}</span>
+                <span className="hint block">{groupOpen || !cfg ? 'One form, one registration and one payment for three people. You fill in the details of all three, and each needs their own email and ID number.' : 'Not open in the current round.'}</span>
               </span>
             </label>
             {errMsg('package')}

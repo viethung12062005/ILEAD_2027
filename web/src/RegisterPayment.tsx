@@ -27,7 +27,7 @@ const UPLOAD_ERR: Record<string, string> = {
   file_too_large: 'This file is too large.',
   unsupported_media_type: 'Only JPG, PNG or PDF files are accepted.',
   type_mismatch: 'This file does not look like a JPG, PNG or PDF. Choose another file.',
-  too_many_files: 'The maximum number of files for this order has been reached. Contact the OC team if you need to send another.',
+  too_many_files: 'The maximum number of files for this registration has been reached. Contact the OC team if you need to send another.',
   empty_file: 'This file is empty.',
   rate_limited: 'Too many uploads. Wait a few minutes and try again.',
   unconfigured: 'File upload is not available right now. Try again later or contact the OC team.',
@@ -54,9 +54,9 @@ export function Submitting({ code, creating, files, error, onRetry, onPick }: {
       <h3>Submitting your registration</h3>
       <progress value={overall} max={1} aria-label="Overall progress" />
       <p aria-live="polite" role="status">
-        {creating && 'Creating your order'}
-        {!creating && total === 0 && 'Order created.'}
-        {!creating && total > 0 && done < total && `Order ${code} created. Uploading ID photos: ${done} of ${total} done.`}
+        {creating && 'Creating your registration'}
+        {!creating && total === 0 && 'Registration created.'}
+        {!creating && total > 0 && done < total && `Registration ${code} created. Uploading ID photos: ${done} of ${total} done.`}
         {!creating && total > 0 && done === total && `All ${total} ID photos uploaded.`}
       </p>
       {error && <p className="field-err" role="alert">{error}</p>}
@@ -98,7 +98,7 @@ function NextSteps({ idg }: { idg: boolean }) {
   return (
     <ol className="next-steps">
       <li>The OC team reviews your registration form.</li>
-      <li className="next-email"><strong>If your form passes, we send you a confirmation e-mail with a ready-made QR code for your exact order.</strong></li>
+      <li className="next-email"><strong>If your form passes, we send you a confirmation e-mail with a ready-made QR code for your exact registration.</strong></li>
       <li>You pay using only the QR code in that e-mail{idg ? ', within the days stated in that e-mail' : ', before the deadline for your fee round'}.</li>
       <li>Your place is confirmed after the OC team checks your payment.</li>
     </ol>
@@ -173,7 +173,7 @@ export function Received({ session, vn, intl, onForget }: { session: Session; vn
   return (
     <div className="pay">
       <p role="status">
-        Order code <strong>{session.code}</strong>. Keep it: you need it if you contact the OC team. We also sent a confirmation of receipt to your e-mail.
+        Registration code <strong>{session.code}</strong>. Keep it: you need it if you contact the OC team. We also sent a confirmation of receipt to your e-mail.
       </p>
       {session.amount != null && (
         <p className="pay-amount">
