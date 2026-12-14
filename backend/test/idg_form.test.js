@@ -121,10 +121,12 @@ test("IDG file kinds: passport, portrait, newbie_letter, id_front; no id_back; a
   for (const x of ["Identity card", "Passport", "Portrait", "Newbie letter"]) assert.ok(names.includes(`Anna Meyer - Berlin - ${x}.jpg`), x);
 });
 
-test("Vietnam orders cannot use the IDG kinds and are otherwise unchanged", async () => {
+test("Vietnam orders cannot use the passport or newbie-letter kinds; the portrait is allowed", async () => {
   const r = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Legacy", email: "vn-idg-kinds@example.org" }, registration: { package: "full", entity: "Hanoi", role: "Member" } });
   assert.equal(r.status, 200);
-  for (const k of ["passport", "portrait", "newbie_letter"]) assert.equal((await upload(r.json.order.code, r.json.pollToken, k)).json.code, "kind_not_allowed");
+  for (const k of ["passport", "newbie_letter"]) assert.equal((await upload(r.json.order.code, r.json.pollToken, k)).json.code, "kind_not_allowed");
+  // Vietnam delegates do upload a portrait (JPG or PNG) for the namecard
+  assert.equal((await upload(r.json.order.code, r.json.pollToken, "portrait")).status, 200);
   assert.equal((await upload(r.json.order.code, r.json.pollToken, "id_back")).status, 200);
 });
 

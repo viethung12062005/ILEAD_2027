@@ -28,7 +28,10 @@ export const KINDS = {
 for (const n of [2, 3]) for (const side of ["front", "back"]) KINDS[`id_${side}_${n}`] = KINDS.id_front;
 /* International delegates (IDG form): passport, namecard portrait and the Newbie confirmation letter. The identity card photo is id_front (one file). */
 for (const k of ["passport", "portrait", "newbie_letter"]) KINDS[k] = KINDS.id_front;
-export const IDG_ONLY_KINDS = ["passport", "portrait", "newbie_letter"];
+/* Vietnam delegates also upload a portrait for the namecard (one per person: portrait, portrait_2, portrait_3), as JPG or PNG only. */
+for (const k of ["portrait_2", "portrait_3"]) KINDS[k] = KINDS.id_front;
+export const VN_PORTRAIT_TYPES = ["image/jpeg", "image/png"];
+export const IDG_ONLY_KINDS = ["passport", "newbie_letter"];
 export const LIMITS = {
   id_photo: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
   payment_proof: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
@@ -36,7 +39,7 @@ export const LIMITS = {
   id_back: { maxBytes: 10 * 1024 * 1024, maxFiles: 5 }
 };
 for (const n of [2, 3]) for (const side of ["front", "back"]) LIMITS[`id_${side}_${n}`] = LIMITS.id_front;
-for (const k of IDG_ONLY_KINDS) LIMITS[k] = { maxBytes: 10 * 1024 * 1024, maxFiles: 3 };
+for (const k of [...IDG_ONLY_KINDS, "portrait", "portrait_2", "portrait_3"]) LIMITS[k] = { maxBytes: 10 * 1024 * 1024, maxFiles: 3 };
 
 export function detectType(buf) {
   return SIGNATURES.find((s) => s.test(buf)) || null;
@@ -52,7 +55,7 @@ export function createUploads({ db, storage, svc, now }) {
     const order = await svc.orderByPollToken(code, pollToken);
     /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
     const idg = packageById(order.package_id)?.delegateType === "idg";
-    if (IDG_ONLY_KINDS.includes(kind) ? !idg : idg && /^id_(back|front_|back_)/.test(kind)) throw new HttpError(400, "This file kind is not used for your delegate type.", "kind_not_allowed");
+    if (IDG_ONLY_KINDS.includes(kind) ? !idg : idg && /^(id_(back|front_|back_)|portrait_)/.test(kind)) throw new HttpError(400, "This file kind is not used for your delegate type.", "kind_not_allowed");
     let originalName = null;
     if (fileNameHeader !== undefined) {
       try { originalName = decodeURIComponent(fileNameHeader); } catch { throw new HttpError(400, "Invalid X-File-Name.", "bad_request"); }
@@ -65,7 +68,7 @@ export function createUploads({ db, storage, svc, now }) {
     const lim = LIMITS[kind];
     if (buf.length > lim.maxBytes) throw new HttpError(413, `File too large (${lim.maxBytes / 1048576} MB maximum).`, "file_too_large");
     const found = detectType(buf);
-    if (!found || !KINDS[kind].includes(found.type)) throw new HttpError(415, "Unsupported file type.", "unsupported_media_type");
+    if (!found || !(!idg && kind.startsWith("portrait") ? VN_PORTRAIT_TYPES : KINDS[kind]).includes(found.type)) throw new HttpError(415, "Unsupported file type.", "unsupported_media_type");
     if (String(declaredType || "").split(";")[0].trim().toLowerCase() !== found.type) {
       throw new HttpError(415, "File content does not match its Content-Type.", "type_mismatch");
     }
@@ -107,6 +110,13 @@ export function createUploads({ db, storage, svc, now }) {
         const i = (seen[r.kind] = (seen[r.kind] || 0) + 1);
         const ext = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" }[r.content_type] || "bin";
         downloadName = `${[leadWho, IDG_LABEL[r.kind]].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim()}${i > 1 ? ` (${i})` : ""}.${ext}`;
+      } else if (!idgOrder && /^portrait(?:_[23])?$/.test(r.kind)) {
+        const n = r.kind === "portrait" ? null : Number(r.kind.slice(-1));
+        const person = n ? members[n - 2] : null;
+        const who = n ? [person?.full_name || `Member ${n}`, person?.entity || person?.nation].filter(Boolean).join(" - ") : leadWho;
+        const i = (seen[r.kind] = (seen[r.kind] || 0) + 1);
+        const ext = { "image/jpeg": "jpg", "image/png": "png" }[r.content_type] || "bin";
+        downloadName = `${[who, "Portrait"].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim()}${i > 1 ? ` (${i})` : ""}.${ext}`;
       } else if (km) {
         const side = km[1] === "front" ? "Front" : "Back";
         const person = km[2] ? members[Number(km[2]) - 2] : null;

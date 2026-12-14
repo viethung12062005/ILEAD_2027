@@ -15,6 +15,7 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 3. I. Personal Information (all required unless noted):
    - Full name (example: Phan Trung Hieu); Date of birth (date picker); Gender (Male, Female, Other + free text; used for room allocation); Phone number; National ID number (IDG: passport number).
    - National ID card photos, front and back: upload up to 5 files, max 10 MB each, naming rule "[full name] - [LC/OE] - Front/Back".
+   - Portrait photo for the namecard, one per person (registrant and group members 2 and 3), required, JPG or PNG only, max 10 MB. Kinds `portrait`, `portrait_2`, `portrait_3`.
    - T-shirt size XS, S, M, L, XL, 2XL, 3XL, with the size chart image (weight, height, length, chest, sleeve). The chart is in Vietnamese ("BANG SIZE AO"); re-draw for the site.
    - Email (AIESEC email if you have one; Newbie or Alumni give a personal email); Facebook profile link (delegate group lives on Facebook).
    - LC/OE dropdown: Hanoi, FHN, NEU, Danang, HCMC, FHCMC, HCME, HCMS, Cantho.
@@ -67,7 +68,7 @@ Stored fields (inside `registrations.data_json`, no new columns): `first_name`, 
 
 IDG has no ID or passport number: `id_number` is not asked or stored, and the duplicate check for IDG uses the e-mail only. Option lists are in `SITE.registrationForm.idg`. The booklet and fee policy links are TODO placeholders (example.com) until the owner sets `IDG_BOOKLET_URL` and `IDG_FEE_POLICY_URL`.
 
-Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file), `passport`, `portrait`, `newbie_letter`. IDG does not use `id_back` or the member kinds; Vietnam orders cannot use `passport`, `portrait` or `newbie_letter` (400 `kind_not_allowed`). Admin download names: `[full name] - [LC/OE/IG] - Identity card | Passport | Portrait | Newbie letter`.
+Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file), `passport`, `portrait`, `newbie_letter`. IDG does not use `id_back` or the member kinds; Vietnam orders cannot use `passport` or `newbie_letter` (they do use `portrait`, JPG or PNG only) (400 `kind_not_allowed`). Admin download names: `[full name] - [LC/OE/IG] - Identity card | Passport | Portrait | Newbie letter`.
 
 ## Payment and package decisions (2026-12-12), supersede earlier payment and voucher notes above
 - Review first. Delegates (Vietnam and IDG) do not pay on the website. The OC reviews each registration form; only if it passes, an e-mail with a ready-made QR for the exact order is sent. The QR, bank account, account name, transfer content and payment-proof upload never appear on the web.
