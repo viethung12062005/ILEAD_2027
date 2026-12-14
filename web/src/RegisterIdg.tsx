@@ -25,8 +25,7 @@ type Config = {
   registrationOpen: boolean
 }
 type F = Record<string, string>
-type Voucher = { state: 'idle' | 'checking' | 'ok' | 'bad'; code: string; message: string }
-type Quote = { state: 'idle' | 'loading' | 'ok' | 'error'; message: string; amount?: number; base?: number; discount?: number; voucher?: string }
+type Quote = { state: 'idle' | 'loading' | 'ok' | 'error'; message: string; amount?: number; base?: number; discount?: number; earlyBird?: boolean; left?: number }
 type Picked = { file: File; type: string }
 
 const STEPS = ['Introduction', 'Personal Information', 'Moving', 'Registration', 'Organizing Preference', 'Closing', 'Payment']
@@ -44,7 +43,7 @@ const LABELS: Record<string, string> = {
   join_fully: 'Joining the whole conference', join_fully_reason: 'Reason', transport_support: 'Transport support', why_attend: 'Why you attend', contribution: 'Contribution', agenda_expectation: 'Agenda expectations',
   needs_visa: 'Visa', needs_invitation_letter: 'Invitation letter', visa_apply_place: 'Where you apply for the visa', organizing_expectation: 'Organizing expectations', food_preference: 'Food preference',
   medical: 'Medical conditions', room_arrangement: 'Room arrangement', tribe_expectation: 'Tribe activities', accompany_preference: 'Who you travel with', emergency_contact: 'Emergency contact',
-  arrive_date: 'Arrival date', arrive_time: 'Arrival time', leave_date: 'Departure date', leave_time: 'Departure time', night_expectation: 'Night activities', consent: 'Consent', ack_english: 'English acknowledgement', voucher: 'Voucher', package: 'Package',
+  arrive_date: 'Arrival date', arrive_time: 'Arrival time', leave_date: 'Departure date', leave_time: 'Departure time', night_expectation: 'Night activities', consent: 'Consent', ack_english: 'English acknowledgement', package: 'Package',
 }
 const STEP_OF: Record<string, number> = {
   ack_english: 0, consent: 0,
@@ -52,7 +51,7 @@ const STEP_OF: Record<string, number> = {
   join_fully: 2, join_fully_reason: 2, transport_support: 2,
   why_attend: 3, contribution: 3, agenda_expectation: 3,
   needs_visa: 4, needs_invitation_letter: 4, visa_apply_place: 4, organizing_expectation: 4, food_preference: 4, medical: 4, room_arrangement: 4, tribe_expectation: 4, accompany_preference: 4, emergency_contact: 4, arrive_date: 4, arrive_time: 4, leave_date: 4, leave_time: 4, night_expectation: 4, night_suggestion: 4,
-  message: 5, voucher: 5, package: 5,
+  message: 5, package: 5,
 }
 const REQUIRED: Record<number, string[]> = {
   1: ['first_name', 'surname', 'date_of_birth', 'gender', 'social_platform', 'social_link', 'phone', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size'],
@@ -69,24 +68,6 @@ const ERR_BY_CODE: Record<string, string> = {
   duplicate_email: 'This email is already registered. Use another email or contact the OC team.',
   closed: 'Registration is closed right now.',
   round_closed: 'Registration is not open at the moment.',
-  voucher_single: 'Only one voucher can be used per order.',
-  voucher_exhausted: 'This voucher has no slots left. Remove it to pay the regular price.',
-  voucher_expired: 'This voucher has expired.',
-  voucher_unknown: 'We do not recognise this voucher code.',
-  voucher_not_applicable: 'This voucher does not apply to this package.',
-  voucher_wrong_delegate: 'This voucher is not valid for international delegates.',
-  voucher_not_started: 'This voucher is not active yet.',
-  voucher_misconfigured: 'This voucher has a setup problem. Contact the OC team.',
-}
-const VOUCHER_MSG: Record<string, string> = {
-  voucher_exhausted: 'This voucher has no slots left. The regular price applies.',
-  voucher_expired: 'This voucher has expired.',
-  voucher_unknown: 'We do not recognise this code. Check it and try again.',
-  voucher_missing: 'Enter a voucher code.',
-  voucher_not_applicable: 'This voucher does not apply to this package.',
-  voucher_wrong_delegate: 'This voucher is not valid for international delegates.',
-  voucher_not_started: 'This voucher is not active yet.',
-  voucher_misconfigured: 'This voucher has a setup problem. Contact the OC team.',
 }
 
 const money = (n: number, cur: string) => `${n.toLocaleString('en-US')} ${cur}`
@@ -140,8 +121,6 @@ export function RegisterIdg() {
   const [picked, setPicked] = useState<Record<string, Picked>>({})
   const [errors, setErrors] = useState<F>({})
   const [formError, setFormError] = useState('')
-  const [voucher, setVoucher] = useState<Voucher>({ state: 'idle', code: '', message: '' })
-  const [voucherInput, setVoucherInput] = useState('')
   const [quote, setQuote] = useState<Quote>({ state: 'idle', message: '' })
   const [phase, setPhase] = useState<'form' | 'submitting'>(() => (session?.plan?.some((p) => !p.done) ? 'submitting' : 'form'))
   const [step, setStep] = useState(session ? (session.plan?.some((p) => !p.done) ? PAY : DONE) : initial.step)
@@ -151,7 +130,6 @@ export function RegisterIdg() {
   )
   const summary = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const seq = useRef(0)
   const quoteSeq = useRef(0)
   const submitting = useRef(false)
   const sessionRef = useRef<Session | null>(session)
@@ -184,32 +162,15 @@ export function RegisterIdg() {
   const maxBytes = cfg?.uploads.idg.maxBytes ?? 10 * 1048576
   const mb = Math.round(maxBytes / 1048576)
 
-  /* ---- voucher and price ---- */
-  const validate = useCallback(async (code: string) => {
-    const c = code.trim()
-    if (!c) return
-    const my = ++seq.current
-    setVoucher({ state: 'checking', code: c, message: '' })
-    try {
-      const r = await apiJson<{ valid: boolean; reason?: string; message?: string; code?: string }>('POST', '/api/vouchers/validate', { code: c, package: 'idg', delegateType: 'idg' })
-      if (my !== seq.current) return
-      if (r.valid) setVoucher({ state: 'ok', code: r.code || c, message: '' })
-      else setVoucher({ state: 'bad', code: c, message: VOUCHER_MSG[r.reason || ''] || r.message || 'This voucher cannot be used.' })
-    } catch (e) {
-      if (my !== seq.current) return
-      setVoucher({ state: 'bad', code: c, message: e instanceof ApiError && e.status === 429 ? 'Too many checks. Wait a minute and try again.' : 'We could not check the voucher. Try again.' })
-    }
-  }, [])
-  const removeVoucher = () => { seq.current++; setVoucher({ state: 'idle', code: '', message: '' }); setVoucherInput('') }
-  const voucherCode = voucher.state === 'ok' ? voucher.code : ''
+  /* ---- price ---- */
   useEffect(() => {
-    if (phase !== 'form' || (step !== 5 && step !== PAY) || !cfg || voucher.state === 'checking' || voucher.state === 'bad') return
+    if (phase !== 'form' || (step !== 5 && step !== PAY) || !cfg) return
     const my = ++quoteSeq.current
     setQuote((q) => ({ ...q, state: 'loading', message: '' }))
-    apiJson<{ amount: number; basePerPerson: number; discountPerPerson: number; voucher: { code: string } | null }>('POST', '/api/quote', { registration: { form: 'v2', package: 'idg' }, voucherCode: voucherCode || undefined })
-      .then((r) => { if (my === quoteSeq.current) setQuote({ state: 'ok', message: '', amount: r.amount, base: r.basePerPerson, discount: r.discountPerPerson, voucher: r.voucher?.code }) })
+    apiJson<{ amount: number; basePerPerson: number; discountPerPerson: number; earlyBird?: boolean; earlyBirdRemaining?: number }>('POST', '/api/quote', { registration: { form: 'v2', package: 'idg' } })
+      .then((r) => { if (my === quoteSeq.current) setQuote({ state: 'ok', message: '', amount: r.amount, base: r.basePerPerson, discount: r.discountPerPerson, earlyBird: !!r.earlyBird, left: r.earlyBirdRemaining }) })
       .catch((e) => { if (my === quoteSeq.current) setQuote({ state: 'error', message: ERR_BY_CODE[e instanceof ApiError ? e.code : ''] || 'We could not get the price from the server. Try again in a moment.' }) })
-  }, [phase, step, cfg, voucherCode, voucher.state])
+  }, [phase, step, cfg])
 
   /* ---- validation per step (the server validates everything again) ---- */
   const check = (s: number): F => {
@@ -236,8 +197,6 @@ export function RegisterIdg() {
       const l = `${val('leave_date')}T${val('leave_time') || '00:00'}`
       if (l <= a) e.leave_date = 'Your departure must be after your arrival.'
     }
-    if (s === 5 && voucher.state === 'checking') e.voucher = 'Wait for the voucher check to finish.'
-    if (s === 5 && voucher.state === 'bad') e.voucher = 'Fix or remove the voucher before you register.'
     return e
   }
   const fail = (e: F, goStep?: number) => {
@@ -275,14 +234,13 @@ export function RegisterIdg() {
     setPhase('submitting')
     const registration: Record<string, unknown> = { form: 'v2', package: 'idg', consent: true, ack_english: true }
     for (const k of Object.keys(LABELS)) {
-      if (k.startsWith('file_') || ['consent', 'ack_english', 'voucher', 'package', 'email', 'phone', 'newbie_letter', 'social_platform_other', 'join_fully_reason'].includes(k)) continue
+      if (k.startsWith('file_') || ['consent', 'ack_english', 'package', 'email', 'phone', 'newbie_letter', 'social_platform_other', 'join_fully_reason'].includes(k)) continue
       if (val(k).trim()) registration[k] = val(k).trim()
     }
     for (const k of ['night_suggestion', 'message']) if (val(k).trim()) registration[k] = val(k).trim()
     if (val('social_platform') === 'Other') registration.social_platform_other = val('social_platform_other').trim()
     if (val('join_fully') === 'other') registration.join_fully_reason = val('join_fully_reason').trim()
     if (isNewbie && picked.newbie_letter) registration.newbie_letter = 'yes'
-    if (voucher.state === 'ok') registration.voucher_code = voucher.code
     try {
       const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/orders', {
         kind: 'registration',
@@ -318,7 +276,7 @@ export function RegisterIdg() {
     if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map((k) => STEP_OF[k] ?? 5)))
     const msg = ERR_BY_CODE[e.code] || e.message
     if (e.status === 409 || e.status === 400) {
-      const key = e.code === 'duplicate_email' ? 'email' : e.code.startsWith('voucher_') ? 'voucher' : 'package'
+      const key = e.code === 'duplicate_email' ? 'email' : 'package'
       return fail({ [key]: msg }, STEP_OF[key] ?? 5)
     }
     setFormError(msg)
@@ -361,7 +319,6 @@ export function RegisterIdg() {
     sessionRef.current = null
     uploadsRef.current = []
     setSession(null); setUploads([]); setPicked({}); setV({}); setAck(false); setConsent(false); setPhase('form'); setQuote({ state: 'idle', message: '' })
-    removeVoucher()
     go(0)
   }
   const choose = async (kind: string, list: FileList | null) => {
@@ -554,25 +511,12 @@ export function RegisterIdg() {
       <div className="form">
         <p className="full">Almost there. One last, friendly question.</p>
         {long('message', { label: 'Do you have anything to say to the organizing team?', hint: 'You can ask us questions, raise concerns or give suggestions for a better experience, or tell us how you feel right now.', optional: true })}
-        <div className="full voucher">
-          <label htmlFor="f-voucher-in">Discount code (optional)</label>
-          <div className="voucher-row">
-            <input id="f-voucher-in" value={voucherInput} onChange={(e) => setVoucherInput(e.target.value)} disabled={voucher.state === 'ok'} autoCapitalize="characters" autoComplete="off" aria-describedby="voucher-msg" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (voucher.state !== 'ok') void validate(voucherInput) } }} />
-            {voucher.state === 'ok' ? <button type="button" className="btn-outline" onClick={removeVoucher}>Remove</button> : <button type="button" className="btn-outline" disabled={!voucherInput.trim() || voucher.state === 'checking'} onClick={() => validate(voucherInput)}>Apply</button>}
-          </div>
-          <p id="voucher-msg" aria-live="polite" className={voucher.state === 'bad' ? 'field-err' : 'hint'}>
-            {voucher.state === 'checking' && 'Checking the code'}
-            {voucher.state === 'ok' && `Code ${voucher.code} applied.`}
-            {voucher.state === 'bad' && voucher.message}
-          </p>
-          {errors.voucher && <span className="field-err" id="e-voucher">{errors.voucher}</span>}
-        </div>
       </div>
     )
   if (step === PAY && phase === 'form')
     body = (
       <div>
-        <PaymentStep idg quote={quote.amount != null ? { base: quote.base ?? quote.amount, discount: quote.discount ?? 0, code: quote.voucher, amount: quote.amount, people: 1 } : null} packageName={pkg?.name ?? 'International delegate'} early={false} intl={cfg?.payment} />
+        <PaymentStep idg quote={quote.amount != null ? { base: quote.base ?? quote.amount, discount: quote.discount ?? 0, label: quote.earlyBird ? 'Early Bird' : undefined, amount: quote.amount, people: 1 } : null} packageName={pkg?.name ?? 'International delegate'} early={false} intl={cfg?.payment} />
         {quote.state === 'error' && <p className="field-err" role="alert">{quote.message}</p>}
         {formError && <p className="field-err" role="alert">{formError}</p>}
       </div>
@@ -603,7 +547,7 @@ export function RegisterIdg() {
                 <p><strong>Please fix {errList.length === 1 ? 'this' : 'these'} before you continue.</strong></p>
                 <ul>
                   {errList.map(([k, m]) => (
-                    <li key={k}><a href={`#f-${k === 'voucher' ? 'voucher-in' : k}`} onClick={(e) => { e.preventDefault(); document.getElementById(`f-${k === 'voucher' ? 'voucher-in' : k}`)?.focus() }}>{LABELS[k] ?? 'Field'}: {m}</a></li>
+                    <li key={k}><a href={`#f-${k}`} onClick={(e) => { e.preventDefault(); document.getElementById(`f-${k}`)?.focus() }}>{LABELS[k] ?? 'Field'}: {m}</a></li>
                   ))}
                 </ul>
               </div>
