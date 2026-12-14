@@ -14,7 +14,7 @@ export const DEFAULTS = {
       "<p>Thank you for registering for ILEAD 2027. Your registration <strong>{code}</strong> has been approved.</p>",
       "<p>Please transfer <strong>{amount}</strong> to bank <strong>{bank}</strong>, account <strong>{account}</strong>. Use the exact transfer content <strong>{memo}</strong> so we can match your payment automatically.</p>",
       "<p>{qr}</p>",
-      "<p>You do not need to send us a receipt. Your order is confirmed as soon as the payment arrives.</p>",
+      "<p>You do not need to send us a receipt. Your registration is confirmed as soon as the payment arrives.</p>",
       "<p>See you in Ninh Binh!</p>"
     ].join("\n")
   }

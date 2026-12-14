@@ -3,7 +3,7 @@
 const EVENT = "ILEAD 2027";
 
 const COMMON = {
-  order_code: "Order code", stage: "Stage", created_at: "Registered at (UTC)", paid_at: "Paid at (UTC)", host_submitted_at: "Host form submitted at (UTC)",
+  order_code: "Registration code", stage: "Stage", created_at: "Registered at (UTC)", paid_at: "Paid at (UTC)", host_submitted_at: "Host form submitted at (UTC)",
   package: "Package", voucher: "Discount code", amount_vnd: "Amount (VND)", name: "Full name", email: "Email", phone: "Phone number",
   function: "Function", role: "Role", gender: "Gender", tshirt_size: "T-shirt size", food_preference: "Food preference", room_arrangement: "Room arrangement",
   consent_at: "Consent given at (UTC)", date_of_birth: "Date of birth", emergency_contact: "Emergency contact (name - phone - relationship)",

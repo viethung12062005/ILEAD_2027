@@ -55,7 +55,7 @@ export function createUploads({ db, storage, svc, now }) {
     /* Admin route: the signed-in admin stands in for the order token, but only a live registration takes files. */
     const order = admin
       ? (await db.query("SELECT code, name, package_id FROM orders WHERE code=$1 AND kind='registration' AND status IN ('PENDING','PAID')", [String(code || "").toUpperCase()])).rows[0]
-        || (() => { throw new HttpError(404, "Order not found.", "not_found"); })()
+        || (() => { throw new HttpError(404, "Registration not found.", "not_found"); })()
       : await svc.orderByUploadToken(code, pollToken);
     /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
     const idg = packageById(order.package_id)?.delegateType === "idg";
@@ -77,7 +77,7 @@ export function createUploads({ db, storage, svc, now }) {
       throw new HttpError(415, "File content does not match its Content-Type.", "type_mismatch");
     }
     const n = (await db.query("SELECT count(*)::int AS n FROM order_files WHERE order_code=$1 AND kind=$2", [order.code, kind])).rows[0].n;
-    if (n >= lim.maxFiles) throw new HttpError(409, "Too many files for this order.", "too_many_files");
+    if (n >= lim.maxFiles) throw new HttpError(409, "Too many files for this registration.", "too_many_files");
     const id = crypto.randomBytes(12).toString("hex");
     const key = `uploads/${crypto.randomBytes(24).toString("hex")}.${found.ext}`; // random: no user-supplied name ever reaches the key
     await store.put(key, buf, found.type);
@@ -101,7 +101,7 @@ export function createUploads({ db, storage, svc, now }) {
   async function listForAdmin(code, withUrls = true) {
     const store = withUrls ? need() : null;
     const c = String(code || "").toUpperCase();
-    if (!(await db.query("SELECT 1 FROM orders WHERE code=$1", [c])).rows.length) throw new HttpError(404, "Order not found.", "not_found");
+    if (!(await db.query("SELECT 1 FROM orders WHERE code=$1", [c])).rows.length) throw new HttpError(404, "Registration not found.", "not_found");
     const rows = (await db.query("SELECT id, kind, object_key, content_type, size_bytes, original_name, name_ok FROM order_files WHERE order_code=$1 ORDER BY created_at, id", [c])).rows;
     const reg = (await db.query("SELECT o.name, o.package_id, r.data_json FROM orders o LEFT JOIN registrations r ON r.order_code=o.code WHERE o.code=$1", [c])).rows[0];
     const data = reg?.data_json ? JSON.parse(reg.data_json) : {};

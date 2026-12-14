@@ -58,10 +58,10 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     const keep = Number(c?.keepPercent);
     const base = { tier: null, feePercent: null, refundAmount: null, paidAmount: null, freeUntil: null, cutoff: Number.isFinite(cutoff) ? new Date(cutoff).toISOString() : null, round: null, delegateType: dt, note: "" };
     if (!Number.isFinite(cutoff) || !Number.isFinite(keep)) return { ...base, note: "The cancellation policy is not configured." };
-    if (o.status !== "PAID") return { ...base, note: "The order is not paid, so there is no paid amount to base a refund on." };
+    if (o.status !== "PAID") return { ...base, note: "The registration is not paid, so there is no paid amount to base a refund on." };
     const created = o.created_at;
     const round = (SITE.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= SITE.dayStart(r.from) && created <= SITE.dayEnd(r.to));
-    if (!round) return { ...base, paidAmount: o.amount, note: "The registration round of this order could not be determined." };
+    if (!round) return { ...base, paidAmount: o.amount, note: "The registration round of this registration could not be determined." };
     const freeUntil = SITE.dayEnd(round.to) + 24 * 3600 * 1000;
     const t = ruleNow();
     const paid = o.amount;
@@ -116,7 +116,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
   async function orderOr404(q, code, lock = false) {
     const o = await one(q, `SELECT code, kind, status, amount, package_id, ${ms("created_at")} AS created_at, items_json, voucher_code, ${ms("cancelled_at")} AS cancelled_at, ${ms("slots_released_at")} AS slots_released_at
       FROM orders WHERE code=$1${lock ? " FOR UPDATE" : ""}`, [code]);
-    if (!o) throw new HttpError(404, "Order not found.", "not_found");
+    if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     return o;
   }
 
@@ -150,7 +150,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
       let slotReleased = false, slotNote = null;
       if (body.kind === "cancellation") {
         const dup = await one(q, "SELECT id FROM order_adjustments WHERE order_code=$1 AND kind='cancellation' AND status <> 'voided'", [code]);
-        if (dup) throw new HttpError(409, "This order already has an active cancellation.", "already_cancelled");
+        if (dup) throw new HttpError(409, "This registration already has an active cancellation.", "already_cancelled");
         if (!wantRelease) slotNote = "release skipped by the admin";
         else {
           const plan = await slotPlan(q, o);

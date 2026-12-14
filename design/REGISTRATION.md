@@ -40,7 +40,7 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 ## Confirmed 2026-12-07 (later)
 - Early Bird and OCIP are NOT separate package pickers with their own slot rules: they are vouchers. The user enters a voucher code; when the slots for that voucher (Early Bird, OCIP) are used up, the code stops working. UI/UX must handle states: valid, applied (price updates), exhausted ("slots are full"), expired, invalid, already used, plus the fallback to the regular round price.
 - Expected-role term: "Summer 26.27".
-- Group of 3 on the website: Vietnam only, one wizard, one order, one payment. The registering person fills in the questions for all three members (member switcher on steps 1 to 3, each with ID photos), each needs their own e-mail and ID number, the server generates the group code, and a voucher applies to each person (per-person discount, order amount = per person x 3).
+- Group of 3 on the website: Vietnam only, one wizard, one registration, one payment. The registering person fills in the questions for all three members (member switcher on steps 1 to 3, each with ID photos), each needs their own e-mail and ID number, the server generates the group code, and a voucher applies to each person (per-person discount, order amount = per person x 3).
 - Tribe concept stays.
 
 ## Open questions
@@ -68,12 +68,12 @@ Stored fields (inside `registrations.data_json`, no new columns): `first_name`, 
 
 IDG has no ID or passport number: `id_number` is not asked or stored, and the duplicate check for IDG uses the e-mail only. Option lists are in `SITE.registrationForm.idg`. The booklet and fee policy links are TODO placeholders (example.com) until the owner sets `IDG_BOOKLET_URL` and `IDG_FEE_POLICY_URL`.
 
-Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file), `passport`, `portrait`, `newbie_letter`. IDG does not use `id_back` or the member kinds; Vietnam orders cannot use `passport` or `newbie_letter` (they do use `portrait`, JPG or PNG only) (400 `kind_not_allowed`). Admin download names: `[full name] - [LC/OE/IG] - Identity card | Passport | Portrait | Newbie letter`.
+Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file), `passport`, `portrait`, `newbie_letter`. IDG does not use `id_back` or the member kinds; Vietnam registrations cannot use `passport` or `newbie_letter` (they do use `portrait`, JPG or PNG only) (400 `kind_not_allowed`). Admin download names: `[full name] - [LC/OE/IG] - Identity card | Passport | Portrait | Newbie letter`.
 
 ## Payment and package decisions (2026-12-12), supersede earlier payment and voucher notes above
-- Review first. Delegates (Vietnam and IDG) do not pay on the website. The OC reviews each registration form; only if it passes, an e-mail with a ready-made QR for the exact order is sent. The QR, bank account, account name, transfer content and payment-proof upload never appear on the web.
+- Review first. Delegates (Vietnam and IDG) do not pay on the website. The OC reviews each registration form; only if it passes, an e-mail with a ready-made QR for the exact registration is sent. The QR, bank account, account name, transfer content and payment-proof upload never appear on the web.
 - The payment step is information only: amount (from the server quote), the four steps (OC reviews, QR e-mail if it passes, pay using only that e-mail, place confirmed after the OC checks payment), the deadline and late fine, and the notice "Do not transfer money yet". After Register the page shows "Registration received" with the order code. No proof upload, no polling, no countdown.
 - Deadlines, late fines, the IDG fee and the IDG payment window are in the private pricing config, not in this repository (see `backend/README.md`, "Private pricing config"). Discounts stay optional codes.
 - Early Bird and OCIP need no voucher and have no quota: they are requests, the OC confirms who gets the price during review. The package step comes right after About you; OCIP shows "The OC will check OCIP status during form review."
-- Discount codes are removed (supersedes: they stay optional). The server ignores a `voucher_code` or `voucherCode` in a quote or an order; the form has no code field. The `vouchers` table and the admin voucher API stay but registration does not use them.
+- Discount codes are removed (supersedes: they stay optional). The server ignores a `voucher_code` or `voucherCode` in a quote or a registration; the form has no code field. The `vouchers` table and the admin voucher API stay but registration does not use them.
 - Which packages are open is one static list, `openPackages` in `backend/site-config.js` (now Early Bird, OCIP and IDG). Full, Half, Group of 3 and Award Night show "closed in this round" and the server refuses them (409 `round_closed`). Edit the list by hand to open packages in waves.
