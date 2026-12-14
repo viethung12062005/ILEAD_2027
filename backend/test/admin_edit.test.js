@@ -162,7 +162,7 @@ test("admin upload adds a file to a registration, lists it and logs it; a merch 
   assert.equal(JSON.parse(log.changes).added, "id_front");
   const noAuth = await fetch(`${base}/api/admin/orders/${code}/files/id_front`, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: JPEG });
   assert.equal(noAuth.status, 401);
-  const merch = await call("POST", "/api/orders", { kind: "merch", customer: { name: "M", email: "m@example.org" }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
+  const merch = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "M", email: "m@example.org" }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
   const m = await fetch(`${base}/api/admin/orders/${merch.json.order.code}/files/id_front`, { method: "POST", headers: { "Content-Type": "image/jpeg", ...adminH }, body: JPEG });
   assert.equal(m.status, 404);
 });

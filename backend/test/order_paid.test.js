@@ -115,9 +115,9 @@ test("confirm on an order that was never approved is 409 not_approved; override:
   assert.equal(forced.status, 200, forced.text);
   assert.equal(forced.json.order.paidMethod, "manual");
   // a merch order has no review step and needs no approval
-  const m = await call("POST", "/api/orders", { kind: "merch", customer: { name: "Merch Paid", email: "pdm@example.org" }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
+  const m = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Merch Paid", email: "pdm@example.org" }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
   assert.equal(m.status, 200, m.text);
-  assert.notEqual((await confirm({ code: m.json.order.code })).json?.code, "not_approved");
+  assert.notEqual((await call("POST", `/api/admin/merch-orders/${m.json.order.code}/confirm`, {}, adminH)).json?.code, "not_approved");
 });
 
 

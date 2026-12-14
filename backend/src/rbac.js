@@ -31,6 +31,9 @@ const RULES = [
   ["GET", /^\/api\/admin\/counts$/, ANY],
   ["GET", /^\/api\/admin\/dashboard$/, "dashboard.view"],
 
+  ["GET", /^\/api\/admin\/merch-orders$/, "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/merch-orders/${P}/cancel$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/merch-orders/${P}/confirm$`), "payments.manage"],
   ["GET", /^\/api\/admin\/orders$/, "orders.view"],
   ["GET", /^\/api\/admin\/orders\/export\.csv$/, "orders.view"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/registration$`), "orders.view"],

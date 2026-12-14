@@ -53,7 +53,7 @@ const list = (code, token) => call("GET", `/api/orders/${code}/documents`, null,
 
 test("a wrong e-mail, an unknown code and a merch order all get the same 404", async () => {
   const { code, email } = await place();
-  const merch = await call("POST", "/api/orders", { kind: "merch", customer: { name: "An", email: "merch@example.org" }, items: [{ id: "keychain", qty: 1 }] });
+  const merch = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "An", email: "merch@example.org" }, items: [{ id: "keychain", qty: 1 }] });
   const wrong = await access(code, "someone-else@example.org");
   const none = await access("ILDZZZZZZZZZ", email);
   const m = await access(merch.json.order.code, "merch@example.org");

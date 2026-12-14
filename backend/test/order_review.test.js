@@ -44,7 +44,7 @@ const idg = async () => {
   return { code: r.json.order.code, token: r.json.pollToken };
 };
 const merch = async () => {
-  const r = await call("POST", "/api/orders", { kind: "merch", customer: { name: "Merch Buyer", email: `rvm${++n}@example.org` }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
+  const r = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Merch Buyer", email: `rvm${++n}@example.org` }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
   assert.equal(r.status, 200, r.text);
   return r.json.order.code;
 };
@@ -75,7 +75,7 @@ test("approve: admin only, 404 unknown code, 400 for a long name, 409 not_regist
   assert.equal((await call("POST", "/api/admin/orders/NOSUCH1/approve", {}, adminH)).status, 404);
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/approve`, { by: "x".repeat(81) }, adminH)).status, 400);
   const m = await call("POST", `/api/admin/orders/${await merch()}/approve`, {}, adminH);
-  assert.equal(m.status, 409); assert.equal(m.json.code, "not_registration");
+  assert.equal(m.status, 404); assert.equal(m.json.code, "not_found");
   assert.equal((await call("POST", "/api/admin/orders/NOSUCH1/unapprove", {})).status, 401);
 });
 
@@ -178,7 +178,7 @@ test("device lookup: rows of the other audience are dropped, a missing audience 
 });
 
 test("device lookup: registration orders only", async () => {
-  const own = await call("POST", "/api/orders", { kind: "merch", customer: { name: "M", email: "rvm-y@example.org" }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
+  const own = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "M", email: "rvm-y@example.org" }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
   assert.equal(own.status, 200, own.text);
   assert.ok(own.json.pollToken);
   assert.deepEqual((await lookup([{ code: own.json.order.code, token: own.json.pollToken }])).json.orders, []);

@@ -45,7 +45,7 @@ const idg = async () => {
   return { code: r.json.order.code, token: r.json.pollToken };
 };
 const merch = async () => {
-  const r = await call("POST", "/api/orders", { kind: "merch", customer: { name: "Merch Buyer", email: `crm${++n}@example.org` }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
+  const r = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Merch Buyer", email: `crm${++n}@example.org` }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
   assert.equal(r.status, 200, r.text);
   return { code: r.json.order.code, token: r.json.pollToken };
 };
@@ -86,7 +86,7 @@ test("request: status codes and validation", async () => {
   assert.equal(again.status, 409); assert.equal(again.json.code, "already_requested");
   const m = await merch();
   const nr = await ask(m);
-  assert.equal(nr.status, 409); assert.equal(nr.json.code, "not_registration");
+  assert.equal(nr.status, 404); assert.equal(nr.json.code, "not_found");
 });
 
 test("request: needs the order token (wrong, missing, another order's) and a JSON body; unknown code is 404", async () => {

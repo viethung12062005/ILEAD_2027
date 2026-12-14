@@ -26,7 +26,7 @@ before(async () => {
 after(async () => { app.server.close(); await closeTestDbs(); });
 
 const post = async (body) => {
-  const r = await fetch(base + "/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(base + (body.kind === "merch" ? "/api/merch/orders" : "/api/orders"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   return { status: r.status, json: await r.json() };
 };
 

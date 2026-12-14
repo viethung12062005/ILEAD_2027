@@ -2,6 +2,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createDb } from "./db.js";
+import { createMerch } from "./merch.js";
 import { createMailer, mailTransportConfig } from "./mail.js";
 import { createAdminAuth } from "./admin_auth.js";
 import { createService, HttpError, isProdEnv, normEmail } from "./service.js";
@@ -85,6 +86,7 @@ export function createApp(opts = {}) {
     now,
     siteUrl: env.SITE_URL || "http://localhost:5170"
   });
+  const merch = createMerch({ db, env, now });
   const origins = (env.ALLOWED_ORIGINS || (prod ? "" : "http://localhost:5170,http://127.0.0.1:5170"))
     .split(",")
     .map((s) => s.trim())
@@ -220,12 +222,21 @@ export function createApp(opts = {}) {
       ok: true,
       order: await svc.cancelOrder(m[1], req.headers["x-order-token"])
     })],
-    ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitOrder, region: true }, async ({ body, user, region }) => {
+    ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitOrder }, async ({ req, body, user }) => {
+      if (body?.kind === "merch") throw new HttpError(400, "Merch orders use /api/merch/orders.", "bad_request");
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) {
         throw new HttpError(403, "E-mail does not match your account.", "forbidden");
       }
-      return { ok: true, ...(await svc.createOrder(body, region)) };
+      return { ok: true, ...(await svc.createOrder(body, requireRegion(req))) };
     }],
+    ["POST", /^\/api\/merch\/orders$/, { auth: true, jsonOnly: true, limiter: limitOrder }, async ({ body, user }) => {
+      if (user && body?.customer?.email && normEmail(body.customer.email) !== user) throw new HttpError(403, "E-mail does not match your account.", "forbidden");
+      return { ok: true, ...(await merch.create(body)) };
+    }],
+    ["GET", /^\/api\/merch\/orders\/([A-Za-z0-9]+)\/status$/, { limiter: limitLookup }, async ({ req, m }) => ({ ok: true, order: await merch.status(m[1], req.headers["x-order-token"]) })],
+    ["GET", /^\/api\/admin\/merch-orders$/, { limiter: limitAdmin }, async () => ({ ok: true, orders: await merch.list() })],
+    ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.confirm(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
+    ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.cancel(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       await requireAdmin(req);
       return { ok: true, orders: await svc.listAdminOrders(url.searchParams.get("stage") || url.searchParams.get("status") || "proof_submitted") };

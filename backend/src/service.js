@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { SITE, productById, dealById, packageById } from "./catalog.js";
+import { SITE, packageById } from "./catalog.js";
 import { ts, ms, ORDER_COLS } from "./db.js";
 import { createAdjustments } from "./adjustments.js";
 import { dueAtFor, paidState } from "./paid.js";
@@ -184,30 +184,6 @@ export function createService({
   const one = async (q, text, params) => (await q.query(text, params)).rows[0];
 
   /* ---------- pricing: always computed on the server ---------- */
-  function priceMerch(items) {
-    if (!Array.isArray(items) || !items.length || items.length > 30) throw bad("Cart is empty or too large.");
-    let amount = 0, deals = 0; const lines = [];
-    for (const it of items) {
-      if (!it || typeof it !== "object") throw bad("Invalid cart item.");
-      const qty = Number(it.qty);
-      if (!Number.isInteger(qty) || qty < 1 || qty > 20) throw bad("Invalid quantity.");
-      const deal = dealById(it.id);
-      if (deal) {
-        if (qty !== 1 || ++deals > 1) throw bad("Only one promotion deal per registration.");
-        const t = now();
-        if (t < Date.parse(SITE.promo.startsAt) || t >= Date.parse(SITE.promo.endsAt)) throw new HttpError(409, "The promotion is not running.", "promo_closed");
-        lines.push({ id: deal.id, deal: true, name: deal.name, price: deal.price, qty });
-        amount += deal.price;
-        continue;
-      }
-      const p = productById(it.id);
-      if (!p) throw bad(`Unknown product "${String(it.id).slice(0, 40)}".`);
-      if (p.type === "sizes" && !SITE.sizes.includes(it.size)) throw bad(`Choose a valid size for ${p.name}.`);
-      lines.push({ id: p.id, name: p.name, size: p.type === "sizes" ? it.size : undefined, price: p.price, qty });
-      amount += p.price * qty;
-    }
-    return { amount, lines };
-  }
   /* ---------- rounds ---------- */
   function assertPackageOpen(pkg) {
     if (!SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
@@ -362,7 +338,7 @@ export function createService({
     await tx(async (q) => {
       /* One statement flips and returns the stale orders: a concurrent expiry or payment cannot take the same row twice. */
       const stale = (await q.query(
-        `UPDATE orders SET status='EXPIRED', idg_early_slot=NULL WHERE status='PENDING' AND expires_at < ${ts(1)}
+        `UPDATE orders SET status='EXPIRED', idg_early_slot=NULL WHERE kind='registration' AND status='PENDING' AND expires_at < ${ts(1)}
            AND NOT (payment_method='bank' AND EXISTS (SELECT 1 FROM order_files f WHERE f.order_code = orders.code AND f.kind='payment_proof'))
          RETURNING code, items_json`, [t]
       )).rows;
@@ -454,13 +430,13 @@ export function createService({
     let name = String(c.name || "").trim().slice(0, 120);
     if (!EMAIL_RE.test(email)) throw bad("A valid e-mail is required.");
     if (!name) throw bad("Name is required.");
-    if (!["merch", "registration"].includes(kind)) throw bad("Unknown order kind.");
+    if (kind !== "registration") throw bad("Unknown order kind.");
     if (kind === "registration" && !SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
     /* Honeypot: a hidden field that people never fill in. Bots that do get the same plain refusal as any bad request. */
     if (typeof body?.website === "string" && body.website.trim()) throw bad("Invalid request.");
 
     await expireStale();
-    const cleanReg = kind === "registration" ? sanitizeRegistration(body.registration) : null;
+    const cleanReg = sanitizeRegistration(body.registration);
     if (cleanReg) assertAudience(packageById(cleanReg.package), audience);
     const fullForm = Boolean(cleanReg && cleanReg.form === "v2");
     if (cleanReg) delete cleanReg.form;
@@ -509,7 +485,7 @@ export function createService({
       cleanReg.email = email;
       if (c.phone) cleanReg.phone = String(c.phone).trim().slice(0, 30);
     }
-    let { amount, lines, pkg } = kind === "merch" ? priceMerch(body.items) : await priceRegistration(cleanReg, { group: groupOrder });
+    let { amount, lines, pkg } = await priceRegistration(cleanReg, { group: groupOrder });
     if (groupOrder) cleanReg.group_code = newGroupCode();
     const transferFor = (earlyTag) => (pkg
       ? buildTransferContent({ pkg, earlyTag, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation })
@@ -523,7 +499,6 @@ export function createService({
     let providerAmount = amount;
     const ttlMin = review ? Math.round((Number(SITE.reviewHoldDays) || 60) * 1440) : orderTtlMin;
     const t = now();
-    const hasDeal = lines.some((l) => l.deal);
 
     const pollToken = crypto.randomBytes(32).toString("hex");
     const order = await tx(async (q) => {
@@ -563,23 +538,11 @@ export function createService({
         const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW')";
         await assertNotAnotherGroupsMember(q, live, email, normId(cleanReg.id_number));
       }
-      if (hasDeal) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:order-email:${email}`]);
       if (transfer) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:transfer-content"]);
       if (pkg?.groupSize && cleanReg.group_code) {
         // The member cap must hold under concurrency: one lock per group code, then count on this transaction's connection.
         await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:group:${cleanReg.group_code}`]);
         await assertGroupHasRoom(q, cleanReg.group_code);
-      }
-      if (hasDeal) {
-        // Limit to 1 active PENDING promo order per email to prevent trivial slot exhaustion.
-        const activePromo = (await q.query("SELECT items_json FROM orders WHERE email=$1 AND status='PENDING'", [email])).rows
-          .some((row) => JSON.parse(row.items_json).some((l) => l.deal));
-        if (activePromo) throw new HttpError(409, "You already have a pending promotion registration. Complete it or wait for it to expire.", "promo_pending");
-        for (const l of lines) if (l.deal) {
-          // Atomic: the slot is taken only while sold < total, so concurrent orders can never oversell the deal.
-          const r = await q.query("UPDATE deal_slots SET sold = sold + 1 WHERE deal_id=$1 AND sold < total RETURNING deal_id", [l.id]);
-          if (!r.rowCount) throw new HttpError(409, "This deal is sold out.", "sold_out");
-        }
       }
       let earlySlot = null;
       if (tryEarly) {
@@ -616,12 +579,12 @@ export function createService({
           }
         }
       }
-      return one(q, `${SELECT_ORDER} WHERE code=$1`, [code]);
+      return one(q, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [code]);
     });
 
     const NEXT = "Thank you. The OC team will review your registration form. If it passes, you will receive an e-mail with a QR code for your exact registration. Do not transfer any money before you receive that e-mail.";
     if (review) {
-      const updated = await one(db, `${SELECT_ORDER} WHERE code=$1`, [order.code]);
+      const updated = await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [order.code]);
       try {
         await mailer.send({
           to: email,
@@ -734,7 +697,7 @@ export function createService({
   }
   async function registrationForAdmin(code) {
     const c = String(code || "").toUpperCase();
-    if (!(await one(db, "SELECT 1 AS x FROM orders WHERE code=$1", [c]))) throw new HttpError(404, "Registration not found.", "not_found");
+    if (!(await one(db, "SELECT 1 AS x FROM orders WHERE kind='registration' AND code=$1", [c]))) throw new HttpError(404, "Registration not found.", "not_found");
     return { code: c, registration: await registrationData(c) };
   }
 
@@ -791,7 +754,7 @@ export function createService({
 
   async function lookupOrder(code, email) {
     await expireStale();
-    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code || "").toUpperCase()]);
+    const o = await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [String(code || "").toUpperCase()]);
     // same answer for "missing" and "wrong e-mail": no way to probe which codes exist
     if (!o || o.email !== normEmail(email)) throw new HttpError(404, "Registration not found.", "not_found");
     // Unauthenticated lookup intentionally omits checkIn QR payload (delivered via /api/me & confirmation e-mail).
@@ -803,7 +766,7 @@ export function createService({
   async function documentsTicket(code, email) {
     await expireStale();
     const c = String(code || "").toUpperCase();
-    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]);
+    const o = await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [c]);
     const want = Buffer.from(String(o?.email || ""));
     const got = Buffer.from(normEmail(email));
     // same answer for a missing order, a merch order and a wrong e-mail
@@ -822,7 +785,7 @@ export function createService({
       if (t?.h) {
         const want = Buffer.from(t.h, "hex");
         const got = Buffer.from(sha(tok), "hex");
-        if (want.length === got.length && crypto.timingSafeEqual(want, got)) return one(db, `${SELECT_ORDER} WHERE code=$1`, [c]);
+        if (want.length === got.length && crypto.timingSafeEqual(want, got)) return one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [c]);
       }
     }
     return orderByPollToken(code, token);
@@ -832,7 +795,7 @@ export function createService({
     await expireStale();
     const tok = String(pollToken || "");
     if (!/^[0-9a-f]{64}$/i.test(tok)) throw new HttpError(404, "Registration not found.", "not_found");
-    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(code || "").toUpperCase()]);
+    const o = await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [String(code || "").toUpperCase()]);
     if (!o || !o.poll_token_hash) throw new HttpError(404, "Registration not found.", "not_found");
     const want = Buffer.from(o.poll_token_hash, "hex");
     const got = Buffer.from(sha(tok), "hex");
@@ -890,7 +853,7 @@ export function createService({
       const code = typeof p?.code === "string" ? p.code.trim().toUpperCase() : "";
       const tok = typeof p?.token === "string" ? p.token : "";
       if (!/^[A-Z0-9]{1,40}$/.test(code) || !/^[0-9a-f]{64}$/i.test(tok) || seen.has(code)) continue;
-      const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [code]);
+      const o = await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [code]);
       const want = o?.poll_token_hash && /^[0-9a-f]{64}$/i.test(o.poll_token_hash) ? Buffer.from(o.poll_token_hash, "hex") : dummy;
       const got = Buffer.from(sha(tok), "hex");
       const match = want.length === got.length && crypto.timingSafeEqual(want, got) && want !== dummy;
@@ -958,7 +921,7 @@ export function createService({
   }
   async function me(email) {
     await expireStale();
-    const orders = (await db.query(`${SELECT_ORDER} WHERE email=$1 ORDER BY created_at DESC`, [email])).rows
+    const orders = (await db.query(`${SELECT_ORDER} WHERE kind='registration' AND email=$1 ORDER BY created_at DESC`, [email])).rows
       .map((o) => publicOrder(o, { includeCheckIn: true, admin: true }));
     // Prioritize PAID registrations so an attacker's unpaid PENDING/EXPIRED order never shadows a paid registration.
     const reg = await one(db,
@@ -999,7 +962,7 @@ export function createService({
   async function listAdminOrders(stage = "proof_submitted") {
     await expireStale();
     if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
-    const rows = stageRows((await db.query(`${SELECT_ORDER} WHERE ${ADMIN_STAGES[stage]} AND payment_method='bank' ORDER BY ${ADMIN_ORDER[stage] || "created_at ASC"}`)).rows, stage);
+    const rows = stageRows((await db.query(`${SELECT_ORDER} WHERE kind='registration' AND ${ADMIN_STAGES[stage]} AND payment_method='bank' ORDER BY ${ADMIN_ORDER[stage] || "created_at ASC"}`)).rows, stage);
     const counts = await adjustments.adjustmentCounts(rows.map((o) => o.code));
     return Promise.all(rows.map(async (o) => {
       const reg = o.kind === "registration" ? await one(db, "SELECT data_json FROM registrations WHERE order_code=$1", [o.code]) : null;
@@ -1032,7 +995,7 @@ export function createService({
     if (b.override !== undefined && typeof b.override !== "boolean") throw bad("\"override\" must be true or false.");
     await expireStale();
     const result = await tx(async (q) => {
-      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
+      const o = await one(q, `${SELECT_ORDER} WHERE kind='registration' AND code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
       if (!o || o.payment_method !== "bank") throw new HttpError(404, "Registration not found.", "not_found");
       if (o.status === "PAID") throw new HttpError(409, "This registration is already paid.", "already_paid");
       if (o.status !== "PENDING") throw new HttpError(409, "This registration is no longer pending (expired or under review).", "not_pending");
@@ -1055,7 +1018,7 @@ export function createService({
     } catch (mailErr) {
       console.error("[mail_error]", mailErr?.message || mailErr);
     }
-    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [o.code]), { admin: true, ops: true });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [o.code]), { admin: true, ops: true });
   }
 
   /* Payment mail is a separate, confirmed admin action for approved registrations. */
@@ -1093,7 +1056,7 @@ export function createService({
     await expireStale();
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
-      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [c]);
+      const o = await one(q, `${SELECT_ORDER} WHERE kind='registration' AND code=$1 FOR UPDATE`, [c]);
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be reviewed.", "not_registration");
       if (o.status === "PAID") throw new HttpError(409, "This registration is already paid.", "already_paid");
@@ -1101,14 +1064,14 @@ export function createService({
       if (o.reviewed_at != null) throw new HttpError(409, "This registration is already approved.", "already_reviewed");
       await q.query(`UPDATE orders SET reviewed_at=${ts(1)}, reviewed_by=$3 WHERE code=$2`, [now(), o.code, reviewedBy]);
     });
-    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [c]), { admin: true, ops: true });
   }
   /* Undo a mistaken approval while nothing depends on it: still PENDING and no payment proof yet. */
   async function unapproveOrder(code) {
     await expireStale();
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
-      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [c]);
+      const o = await one(q, `${SELECT_ORDER} WHERE kind='registration' AND code=$1 FOR UPDATE`, [c]);
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be reviewed.", "not_registration");
       if (o.status !== "PENDING") throw new HttpError(409, "Only a pending registration can be taken back to review.", "not_pending");
@@ -1116,7 +1079,7 @@ export function createService({
       if (o.reviewed_at == null) throw new HttpError(409, "This registration is not approved.", "not_reviewed");
       await q.query("UPDATE orders SET reviewed_at=NULL, reviewed_by=NULL WHERE code=$1", [o.code]);
     });
-    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [c]), { admin: true, ops: true });
   }
 
   /* ---------- admin edit of a registration ----------
@@ -1142,7 +1105,7 @@ export function createService({
 
   /* What the edit window offers: packages the order may move to (same delegate type, no group package) and the half choices. */
   async function adminEditChoices(codeRaw) {
-    const o = await one(db, `SELECT ${ORDER_COLS}, idg_early_slot FROM orders WHERE code=$1`, [String(codeRaw || "").toUpperCase()]);
+    const o = await one(db, `SELECT ${ORDER_COLS}, idg_early_slot FROM orders WHERE kind='registration' AND code=$1`, [String(codeRaw || "").toUpperCase()]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     const cur = packageById(o.package_id);
     const type = cur?.delegateType || "vn";
@@ -1171,7 +1134,7 @@ export function createService({
     const warnings = [];
     let adjustmentId = null, finalData = null;
     await tx(async (q) => {
-      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [code]);
+      const o = await one(q, `${SELECT_ORDER} WHERE kind='registration' AND code=$1 FOR UPDATE`, [code]);
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be edited.", "not_registration");
       if (!["PENDING", "PAID"].includes(o.status) || (await one(q, "SELECT cancelled_at FROM orders WHERE code=$1", [code])).cancelled_at) {
@@ -1327,7 +1290,7 @@ export function createService({
       }
       finalData = data;
     });
-    return { order: publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [code]), { admin: true, ops: true }), registration: finalData, warnings, adjustmentId };
+    return { order: publicOrder(await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [code]), { admin: true, ops: true }), registration: finalData, warnings, adjustmentId };
   }
 
   /* ---------- cancellation request (the delegate asks, the OC decides) ----------
@@ -1343,7 +1306,7 @@ export function createService({
     if (audience && pkg && pkgAudience(pkg) !== audience) throw new HttpError(403, "region_mismatch", "region_mismatch");
     const requestedAt = now();
     await tx(async (q) => {
-      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [o0.code]);
+      const o = await one(q, `${SELECT_ORDER} WHERE kind='registration' AND code=$1 FOR UPDATE`, [o0.code]);
       if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be cancelled.", "not_registration");
       if (o.cancelled_at != null) throw new HttpError(409, "This registration is already cancelled.", "already_cancelled");
       if (o.cancel_requested_at != null && !o.cancel_request_decision) throw new HttpError(409, "A cancellation request is already waiting for the OC.", "already_requested");
@@ -1366,7 +1329,7 @@ export function createService({
     const by = optText(body.by, "by", 80) || actor || null, note = optText(body.note, "note", 500);
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
-      const o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [c]);
+      const o = await one(q, `${SELECT_ORDER} WHERE kind='registration' AND code=$1 FOR UPDATE`, [c]);
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.cancel_requested_at == null) throw new HttpError(409, "There is no cancellation request for this registration.", "no_request");
       if (o.cancel_request_decision) throw new HttpError(409, "This request was already decided.", "already_decided");
@@ -1375,13 +1338,13 @@ export function createService({
         [now(), o.code, body.decision, by, note]
       );
     });
-    return publicOrder(await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]), { admin: true, ops: true });
+    return publicOrder(await one(db, `${SELECT_ORDER} WHERE kind='registration' AND code=$1`, [c]), { admin: true, ops: true });
   }
 
   /* Badge numbers for the admin page: counts only, no names or codes. Same population as the stage lists (bank orders). */
   async function adminCounts() {
     await expireStale();
-    const rows = (await db.query(`${SELECT_ORDER} WHERE payment_method='bank'`)).rows;
+    const rows = (await db.query(`${SELECT_ORDER} WHERE kind='registration' AND payment_method='bank'`)).rows;
     const out = { inReview: 0, awaitingPayment: 0, proofSubmitted: 0, overdue: 0, cancelRequested: 0 };
     for (const o of rows) {
       const st = stageOf(o);
@@ -1397,7 +1360,7 @@ export function createService({
   /* Counts and VND sums for the OC finance view. No names, e-mails or order codes. */
   async function financeSummary() {
     await expireStale();
-    const rows = (await db.query(`${SELECT_ORDER}`)).rows;
+    const rows = (await db.query(`${SELECT_ORDER} WHERE kind='registration'`)).rows;
     const byStage = {}, paid = { pay2s: 0, manual: 0, unknown: 0 };
     let overdue = 0, latePaid = 0, cancelled = 0;
     const cancelRequests = { pending: 0, approved: 0, declined: 0 };
