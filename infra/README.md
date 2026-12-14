@@ -9,6 +9,7 @@ Stack: Cloudflare Pages (web), Google Cloud Run (backend), Supabase Postgres, Cl
    Also an R2 access key pair (R2 > Manage API tokens > Object Read and Write).
 3. Supabase: create an account and a personal access token (Account > Access Tokens). The database itself is created by the script.
 4. Resend: create an account and an API key (the first key can only be made in the dashboard). Sending from your own domain needs a DNS record at the domain registrar; until then e-mails cannot go out.
+   Alternative without a domain: Gmail SMTP. Set `mail_transport = "smtp"`, `smtp_user` and `mail_from` to the same Gmail address, and put a Google App Password (2-step verification on, myaccount.google.com/apppasswords) in `secrets` as `SMTP_PASS` (staging: `staging_secrets`). Gmail sends about 500 mails a day. The Terraform variables are shared by staging and production.
 
 ## One time: infrastructure and first deploy
 

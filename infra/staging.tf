@@ -27,7 +27,14 @@ variable "staging_secrets" {
     Staging secret values (Secret Manager, prefix ilead-staging-). Empty values are skipped.
     Needed: DATABASE_URL, PRIVATE_CONFIG_JSON (same JSON text as production), R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
     Optional: PAY2S_* demo keys. ADMIN_TOKEN, WEBHOOK_SECRET and REGION_SECRET are generated.
+    Mail (when staging_mail_disabled = false): RESEND_API_KEY when mail_transport = resend; SMTP_PASS (Google App Password) when mail_transport = smtp.
   EOT
+}
+
+variable "staging_mail_disabled" {
+  type        = bool
+  default     = true
+  description = "false = staging sends real e-mail (needs RESEND_API_KEY or, with mail_transport = smtp, SMTP_PASS in staging_secrets, plus mail_from). Keep true unless you are testing mail."
 }
 
 variable "staging_origins" {
@@ -164,7 +171,10 @@ resource "google_cloud_run_v2_service" "staging" {
           HOST               = "0.0.0.0"
           TRUST_PROXY        = "true"
           PAY2S_REDIRECT_URL = "${var.staging_site_url}/register"
-          MAIL_DISABLED      = "true"
+          MAIL_DISABLED      = tostring(var.staging_mail_disabled)
+          MAIL_FROM          = var.mail_from
+          MAIL_TRANSPORT     = var.mail_transport
+          SMTP_USER          = var.smtp_user
           BANK_CODE          = "TCB"
           SITE_URL           = var.staging_site_url
           ALLOWED_ORIGINS    = join(",", var.staging_origins)
