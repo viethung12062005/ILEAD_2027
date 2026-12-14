@@ -168,7 +168,12 @@ test("two codes, a list of codes or a repeated code at registration: none is rea
   for (const b of [body({ voucherCode: "T-TWO" }, { voucher_code: "T-ONE" }), body({}, { voucher_code: "T-ONE, T-TWO" }), body({ voucherCode: "t-one" }, { voucher_code: "T-ONE" })]) {
     const r = await call("POST", "/api/orders", b, {});
     assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.order.voucherCode, null);
+    assert.equal(r.json.order.packageId, "night");
+    assert.equal(r.json.order.amount, 700000);
+    assert.ok(!r.json.order.earlyBird);
   }
+  const held = (await db.query("SELECT COUNT(*) AS n FROM orders WHERE voucher_code IS NOT NULL AND email LIKE 'one%@example.org'")).rows[0].n;
+  assert.equal(Number(held), 0);
   const used = async (c) => (await db.query("SELECT used FROM vouchers WHERE code=$1", [c])).rows[0].used;
   assert.equal(await used("T-TWO"), 0); assert.equal(await used("T-ONE"), 0);
 });

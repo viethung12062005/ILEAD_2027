@@ -92,7 +92,12 @@ test("Early Bird and OCIP register without a code and without a quota; a code is
   for (const [pkg, code] of [["early", "NOPE"], ["ocip", "IDGTIER1"], ["early", "EARLYBIRD"]]) {
     const r = await call("POST", "/api/orders", vnReg(pkg, { voucher_code: code }), { "x-region": "vn" });
     assert.equal(r.status, 200, r.text); assert.equal(r.json.order.voucherCode, null); assert.equal(r.json.order.amount, 2900000);
+    assert.equal(r.json.order.packageId, pkg);
+    assert.equal(r.json.order.chargeAmount, 2900000);
+    assert.ok(!r.json.order.earlyBird);
   }
+  const used = (await app.db.query("SELECT COALESCE(SUM(used),0) AS n FROM vouchers")).rows[0].n;
+  assert.equal(Number(used), 0);
   const cfg = (await call("GET", "/api/registration/config", null, { "x-region": "vn" })).json;
   assert.ok(cfg.packages.every((p) => p.needsVoucher === false));
 });

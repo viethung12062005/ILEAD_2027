@@ -144,10 +144,8 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
             <h3 id="fee-eb-h">Early Bird</h3>
             <div className="fee-tiles">
               <div className="fee-tile">
-                <small>{cfg.idgEarlyBird.slots} Early Bird slots</small>
-                <strong>
-                  {pay.feeUsd && cfg.idgEarlyBird.baseAmount ? `about $${Math.round((cfg.idgEarlyBird.amount / cfg.idgEarlyBird.baseAmount) * pay.feeUsd)} (${money(cfg.idgEarlyBird.amount, cfg.idgEarlyBird.currency)})` : money(cfg.idgEarlyBird.amount, cfg.idgEarlyBird.currency)}
-                </strong>
+                <small>Early Bird</small>
+                <strong>{cfg.idgEarlyBird.slots} slots</strong>
               </div>
             </div>
           </section>

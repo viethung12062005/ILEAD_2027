@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
-import { openDbForTest as openDb, makeDbForTest as mkDb, closeTestDbs, signedRegionHeaders, armPayment, attachLegacyVoucher } from "./helpers.js";
+import { openDbForTest as openDb, makeDbForTest as mkDb, closeTestDbs, signedRegionHeaders, armPayment, attachLegacyVoucher, EARLY_BIRD_FIXTURE } from "./helpers.js";
 const row = async (db, sql, params = []) => (await db.query(sql, params)).rows[0];
 const allRows = async (db, sql, params = []) => (await db.query(sql, params)).rows;
 import { createMailer } from "../src/mail.js";
@@ -942,6 +942,26 @@ test("IDG orders carry exact VND integers and ignore any old tier code", async (
   assert.equal(withCode.json.order.items[0].basePrice, undefined); assert.equal(withCode.json.order.items[0].voucher, undefined);
   const std = await api("POST", "/api/orders", reg("idg", { nation: "Laos" }, {}, { paymentMethod: "bank" }));
   assert.equal(std.json.order.amount, 7000000);
+});
+
+test("IDG Early Bird: fixed fee, DISC25 transfer content and the same amount in the mail; the next order pays the regular fee", async () => {
+  const EB = EARLY_BIRD_FIXTURE;
+  SITE.idg.earlyBird = { ...EB, slots: 1 };
+  await startAdminApp();
+  try {
+    const early = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER1" }, { name: "Eb Lao", email: "eb-api1@example.org" }, { paymentMethod: "bank" }));
+    assert.equal(early.status, 200, JSON.stringify(early.json));
+    const o = early.json.order;
+    assert.equal(o.amount, EB.feeVnd); assert.equal(o.chargeAmount, EB.feeVnd);
+    assert.equal(o.orderCurrency, "VND"); assert.equal(o.voucherCode, null);
+    assert.equal(o.earlyBird, true); assert.equal(o.items[0].basePrice, SITE.idg.feeVnd); assert.equal(o.items[0].earlyBird, true);
+    assert.match(aMailer.sent[0].text, new RegExp(`${EB.feeVnd} VND`)); assert.doesNotMatch(aMailer.sent[0].text, new RegExp(`${SITE.idg.feeVnd} VND`));
+    const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((x) => x.code === o.code);
+    assert.equal(adminRow.transferContent, "ILEAD 2027 DISC25 Eb Lao Laos"); assert.equal(adminRow.earlyBird, true); assert.equal(adminRow.voucherCode, null);
+    const next = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { name: "Reg Lao", email: "eb-api2@example.org" }, { paymentMethod: "bank" }));
+    assert.equal(next.json.order.amount, SITE.idg.feeVnd); assert.equal(next.json.order.earlyBird, false);
+    assert.match(aMailer.sent[1].text, new RegExp(`${SITE.idg.feeVnd} VND`));
+  } finally { SITE.idg.earlyBird = null; adminApp.server.close(); }
 });
 
 /* ---------- manual payments: transfer, proof, admin confirm, submitted to host ---------- */

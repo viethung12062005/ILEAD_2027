@@ -102,3 +102,62 @@ test("admin vouchers endpoint: auth and numbers", async () => {
   assert.equal(tb.type, "unlock"); assert.deepEqual(tb.appliesTo, ["ocip"]);
   assert.equal(by["OCIP"].quota, null); assert.equal(by["OCIP"].left, null); assert.equal(by["OCIP"].entities, null);
 });
+
+test("parallel OCIP orders with the same per-LC code all succeed, none uses a slot, none carries the code", async () => {
+  const taBefore = await used("OCIP-TA");
+  const rs = await Promise.all(Array.from({ length: 8 }, () => order("OCIP-TA", LC_A)));
+  assert.equal(rs.filter((r) => r.status === 200).length, 8);
+  for (const r of rs) {
+    assert.equal(r.json.order.voucherCode, null);
+    assert.equal(r.json.order.amount, 2900000);
+    assert.equal(r.json.order.packageId, "ocip");
+  }
+  assert.equal(new Set(rs.map((r) => r.json.order.code)).size, 8);
+  assert.equal(await used("OCIP-TA"), taBefore);
+  const rows = (await app.db.query("SELECT voucher_code FROM orders WHERE code = ANY($1)", [rs.map((r) => r.json.order.code)])).rows;
+  assert.equal(rows.length, 8);
+  assert.ok(rows.every((x) => x.voucher_code === null));
+});
+
+test("a legacy slot of one LC voucher is independent of another, and /api/slots shows it", async () => {
+  await app.db.query("UPDATE vouchers SET used=0 WHERE code IN ('OCIP-TA','OCIP-TB')");
+  const slots = async () => (await api("GET", "/api/slots")).json.voucherSlots;
+  const s0 = await slots();
+  assert.equal(s0["OCIP-TA"], 2);
+  assert.equal(s0["OCIP-TB"], 1);
+  const a = await legacy("OCIP-TA", LC_A);
+  const s1 = await slots();
+  assert.equal(s1["OCIP-TA"], 1);
+  assert.equal(s1["OCIP-TB"], 1);
+  const c = await api("POST", `/api/orders/${a.json.order.code}/cancel`, {}, { "x-order-token": a.json.pollToken });
+  assert.equal(c.status, 200);
+  assert.equal((await slots())["OCIP-TA"], 2);
+});
+
+test("an exhausted per-LC voucher is reported by validate but never blocks an order", async () => {
+  await app.db.query("UPDATE vouchers SET used=quota WHERE code='OCIP-TB'");
+  const val = await api("POST", "/api/vouchers/validate", { code: "OCIP-TB", package: "ocip", entity: LC_B });
+  assert.equal(val.json.valid, false);
+  assert.equal(val.json.reason, "voucher_exhausted");
+  const r = await order("OCIP-TB", LC_B);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.order.voucherCode, null);
+  assert.equal(r.json.order.amount, 2900000);
+  assert.equal(await used("OCIP-TB"), 1);
+  assert.equal((await api("GET", "/api/slots")).json.voucherSlots["OCIP-TB"], 0);
+});
+
+test("the south OCIP package is priced from the server and a code in the request cannot move it", async () => {
+  const south = (code) => api("POST", "/api/orders", { kind: "registration", customer: { name: "South Person", email: `south${++n}@example.org` },
+    registration: { package: "ocip-south", ...(code ? { voucher_code: code } : {}) } });
+  const plain = await south();
+  const coded = await south("OCIP-TA");
+  assert.equal(plain.status, 200, JSON.stringify(plain.json));
+  assert.equal(coded.status, 200, JSON.stringify(coded.json));
+  assert.equal(plain.json.order.amount, 2850000);
+  assert.equal(coded.json.order.amount, plain.json.order.amount);
+  assert.equal(coded.json.order.chargeAmount, plain.json.order.chargeAmount);
+  assert.equal(coded.json.order.voucherCode, null);
+  assert.equal(coded.json.order.items[0].basePrice, undefined);
+  assert.equal(coded.json.order.packageId, "ocip-south");
+});

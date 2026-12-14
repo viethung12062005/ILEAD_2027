@@ -265,6 +265,26 @@ test("quote: IDG equals the order amount", async () => {
   assert.equal((await idg(undefined, { aiesec_country: "" })).status, 400);
 });
 
+test("quote and order for a group agree field by field, whatever code the client sends", async () => {
+  const qg = await quote({ package: "group3", form: "v2" }, { voucherCode: "GRPPCT" });
+  assert.equal(qg.status, 200, JSON.stringify(qg.json));
+  assert.equal(qg.json.voucher, null);
+  assert.equal(qg.json.group, true);
+  assert.equal(qg.json.people, 3);
+  assert.equal(qg.json.perPerson, PER);
+  assert.equal(qg.json.discountPerPerson, 0);
+  assert.equal(qg.json.amount, PER * 3);
+  const og = await call("POST", "/api/orders", groupBody({}, { voucher: "GRPPCT" }));
+  assert.equal(og.status, 200, JSON.stringify(og.json));
+  assert.equal(og.json.order.amount, qg.json.amount);
+  assert.equal(og.json.order.items.length, 1);
+  const stored = JSON.parse((await db.query("SELECT data_json FROM registrations WHERE order_code=$1", [og.json.order.code])).rows[0].data_json);
+  assert.equal(stored.voucher_code, undefined);
+  assert.equal(stored.members.length, 2);
+  const used = (await db.query("SELECT used FROM vouchers WHERE code='GRPPCT'")).rows[0].used;
+  assert.equal(used, 0);
+});
+
 /* ---------- required-ness audit ---------- */
 test("organizing_expectation is optional: absent, empty or filled, the order is accepted and a value is stored", async () => {
   for (const v of [undefined, "", "   "]) {
