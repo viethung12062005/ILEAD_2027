@@ -22,7 +22,7 @@ export const ORDER_COLS = [
   "payment_method", "provider", "provider_ref", "provider_currency", "provider_amount", "checkin_token", "poll_token_hash",
   "package_id", "voucher_code", "half_choice", "transfer_content", "match_keys",
   `${ms("host_submitted_at")} AS host_submitted_at`, "confirmed_by", `${ms("cancelled_at")} AS cancelled_at`, "cancelled_by", `${ms("slots_released_at")} AS slots_released_at`,
-  `${ms("reviewed_at")} AS reviewed_at`, "reviewed_by",
+  `${ms("reviewed_at")} AS reviewed_at`, "reviewed_by", `${ms("payment_mail_at")} AS payment_mail_at`, "payment_mail_count",
   "paid_method", "paid_reference", "paid_note",
   `${ms("cancel_requested_at")} AS cancel_requested_at`, "cancel_request_reason", `${ms("cancel_request_decided_at")} AS cancel_request_decided_at`,
   "cancel_request_decision", "cancel_request_decided_by", "cancel_request_note",

@@ -89,7 +89,7 @@ test("webhook: signature required", async () => {
   assert.equal(r.status, 401);
 });
 
-test("payment flow: PENDING -> PAID, idempotent on retry, e-mail sent once", async () => {
+test("payment flow: PENDING -> PAID, idempotent on retry, no automatic e-mail", async () => {
   const o = (await api("POST", "/api/orders", merch([{ id: "keychain", qty: 2 }]))).json.order;
   const before = mailer.sent.length;
   const ok = await webhook({ txnId: "T-100", amount: o.amount, content: `NGUYEN VAN A chuyen khoan ${o.code.toLowerCase()}` });
@@ -97,7 +97,7 @@ test("payment flow: PENDING -> PAID, idempotent on retry, e-mail sent once", asy
   assert.equal((await api("GET", `/api/orders/${o.code}?email=a@example.org`)).json.order.status, "PAID");
   const retry = await webhook({ txnId: "T-100", amount: o.amount, content: o.code });
   assert.equal(retry.json.duplicate, true);
-  assert.equal(mailer.sent.length - before, 1);
+  assert.equal(mailer.sent.length - before, 0);
 });
 
 test("amount mismatch goes to REVIEW, never auto-paid", async () => {
@@ -750,8 +750,7 @@ test("IDG order: VND amount, no payment payload, review message by e-mail, the s
     assert.equal(order.status, "PENDING"); assert.equal(order.stage, "in_review"); assert.equal(order.proofSubmitted, false);
     assert.equal(order.orderCurrency, "VND"); assert.equal(order.amount, 7000000); assert.equal(order.chargeAmount, 7000000);
     assert.equal(order.transferContent, null);
-    assert.doesNotMatch(aMailer.sent[0].text, /USD|exchange fee|Account|Transfer to/i); assert.match(aMailer.sent[0].text, /7000000 VND/);
-    assert.match(aMailer.sent[0].text, /Do not transfer any money before you receive that e-mail/);
+    assert.equal(aMailer.sent.length, 0);
     const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((o) => o.code === order.code);
     assert.equal(adminRow.transferContent, "ILEAD 2027 Standard IDG Mai Lao Laos");
     // a card order is not a thing for registrations: the method in the body is ignored
@@ -775,7 +774,7 @@ test("a configured IDG bank account never appears in any public response or e-ma
       JSON.stringify((await aApi("GET", `/api/orders/${code}/status`, null, { "X-Order-Token": r.json.pollToken })).json),
       JSON.stringify((await aApi("GET", "/api/registration/config", null, { "X-Region": "intl" })).json),
       JSON.stringify((await aApi("GET", "/api/rounds", null, { "X-Region": "intl" })).json),
-      aMailer.sent[0].text];
+      ...aMailer.sent.map((mail) => mail.text)];
     for (const text of seen) assert.doesNotMatch(text, /000111|TEST HOLDER|TEST BANK|REF1/);
   } finally { Object.assign(SITE.idg.account, saved); adminApp.server.close(); }
 });
@@ -889,12 +888,12 @@ test("IDG Early Bird: fixed fee, DISC25 transfer content and the same amount in 
     assert.equal(o.amount, EB.feeVnd); assert.equal(o.chargeAmount, EB.feeVnd);
     assert.equal(o.orderCurrency, "VND"); assert.equal(o.voucherCode, undefined);
     assert.equal(o.earlyBird, true); assert.equal(o.items[0].basePrice, SITE.idg.feeVnd); assert.equal(o.items[0].earlyBird, true);
-    assert.match(aMailer.sent[0].text, new RegExp(`${EB.feeVnd} VND`)); assert.doesNotMatch(aMailer.sent[0].text, new RegExp(`${SITE.idg.feeVnd} VND`));
+    assert.equal(aMailer.sent.length, 0);
     const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((x) => x.code === o.code);
     assert.equal(adminRow.transferContent, "ILEAD 2027 DISC25 Eb Lao Laos"); assert.equal(adminRow.earlyBird, true); assert.equal(adminRow.voucherCode, undefined);
     const next = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { name: "Reg Lao", email: "eb-api2@example.org" }, { paymentMethod: "bank" }));
     assert.equal(next.json.order.amount, SITE.idg.feeVnd); assert.equal(next.json.order.earlyBird, false);
-    assert.match(aMailer.sent[1].text, new RegExp(`${SITE.idg.feeVnd} VND`));
+    assert.equal(aMailer.sent.length, 0);
   } finally { SITE.idg.earlyBird = null; adminApp.server.close(); }
 });
 
