@@ -60,7 +60,7 @@ async function api<T>(method: string, path: string, body?: unknown, tokenOverrid
   if (res.ok && data && data.ok !== false) return data as T
   if (res.status === 401) {
     if (tokenOverride === undefined) onUnauthorized()
-    throw new ApiError(401, 'unauthorized', 'Wrong token.')
+    throw new ApiError(401, 'unauthorized', 'Your session ended. Sign in again.')
   }
   if (res.status === 404 && path.startsWith('/api/admin') && !(data && typeof data.code === 'string' && data.code !== 'not_found')) {
     if (!(data && typeof data.code === 'string')) throw new ApiError(404, 'admin_disabled', 'Admin is disabled on this server.')
@@ -180,40 +180,90 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 }
 
 /* ---------- sign in ---------- */
-function SignIn({ onDone }: { onDone: () => void }) {
-  const [value, setValue] = useState('')
+type Me = { id?: number | null; email?: string; name: string; role: 'owner' | 'oc'; legacyToken?: boolean }
+
+function Brand({ large }: { large?: boolean }) {
+  return (
+    <div className={large ? 'adm-brand adm-brand-lg' : 'adm-brand'}>
+      <span className="adm-mark" aria-hidden="true">
+        I
+      </span>
+      <div>
+        <strong>ILEAD 2027</strong>
+        <small>Admin</small>
+      </div>
+    </div>
+  )
+}
+
+function SignIn({ notice, onDone }: { notice: string; onDone: (me: Me) => void }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [shared, setShared] = useState(false)
+  const [token, setTokenValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const t = value.trim()
-    if (!t) return setErr('Paste the admin token.')
-    setBusy(true)
     setErr('')
+    if (shared) {
+      const t = token.trim()
+      if (!t) return setErr('Paste the shared token.')
+      setBusy(true)
+      try {
+        const r = await api<{ user: Me }>('GET', '/api/admin/me', undefined, t)
+        setToken(t)
+        setTokenValue('')
+        onDone(r.user)
+      } catch (x) {
+        setErr(x instanceof ApiError && x.status === 401 ? 'That token is not valid.' : errText(x))
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+    if (!email.trim() || !password) return setErr('Enter your e-mail and password.')
+    setBusy(true)
     try {
-      await api('GET', '/api/admin/vouchers', undefined, t)
-      setToken(t)
-      setValue('')
-      onDone()
+      const r = await api<{ token: string; user: Me }>('POST', '/api/admin/login', { email: email.trim(), password }, '')
+      setToken(r.token)
+      setPassword('')
+      onDone(r.user)
     } catch (x) {
-      setErr(errText(x))
+      setErr(x instanceof ApiError && x.status === 401 ? 'Wrong e-mail or password.' : errText(x))
     } finally {
       setBusy(false)
     }
   }
   return (
-    <form className="adm-card adm-login" onSubmit={submit} noValidate>
-      <h2 className="adm-h2">Sign in</h2>
-      <label htmlFor="adm-token">Admin token</label>
-      <input id="adm-token" type="password" autoComplete="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)} aria-describedby="adm-token-help" />
-      <p id="adm-token-help" className="adm-help">
-        Kept in this tab only and cleared when you sign out or close the tab.
-      </p>
-      {err && <Status kind="error">{err}</Status>}
-      <button className="adm-btn adm-primary" disabled={busy}>
-        {busy ? 'Checking' : 'Sign in'}
-      </button>
-    </form>
+    <div className="adm-auth">
+      <form className="adm-auth-card" onSubmit={submit} noValidate>
+        <Brand large />
+        <h1 className="adm-h1">{shared ? 'Use the shared token' : 'Sign in'}</h1>
+        {notice && <Status kind="info">{notice}</Status>}
+        {shared ? (
+          <>
+            <label htmlFor="adm-token">Shared token</label>
+            <input id="adm-token" type="password" autoComplete="off" spellCheck={false} value={token} onChange={(e) => setTokenValue(e.target.value)} />
+            <p className="adm-help">For emergencies and for creating the first owner account. Kept in this tab only.</p>
+          </>
+        ) : (
+          <>
+            <label htmlFor="adm-email">E-mail</label>
+            <input id="adm-email" type="email" autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+            <label htmlFor="adm-password">Password</label>
+            <input id="adm-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </>
+        )}
+        {err && <Status kind="error">{err}</Status>}
+        <button className="adm-btn adm-primary adm-wide" disabled={busy}>
+          {busy ? 'Signing in' : 'Sign in'}
+        </button>
+        <button type="button" className="adm-link" onClick={() => { setShared(!shared); setErr('') }}>
+          {shared ? 'Use e-mail and password' : 'Use the shared token'}
+        </button>
+      </form>
+    </div>
   )
 }
 
@@ -339,7 +389,7 @@ function CsvDownload() {
       const res = await fetch(`${API_ORIGIN}/api/admin/orders/export.csv?stage=all${full ? '&full=1' : ''}`, { headers: { Authorization: `Bearer ${memoryToken}` }, cache: 'no-store' })
       if (res.status === 401) {
         onUnauthorized()
-        throw new ApiError(401, 'unauthorized', 'Wrong token.')
+        throw new ApiError(401, 'unauthorized', 'Your session ended. Sign in again.')
       }
       if (!res.ok) throw new ApiError(res.status, 'error', `Export failed (status ${res.status}).`)
       const url = URL.createObjectURL(await res.blob())
@@ -1711,16 +1761,246 @@ function AdjustmentsTab() {
 }
 
 /* ---------- page ---------- */
+/* ---------- team (owner only) ---------- */
+type AdminUser = { id: number; email: string; name: string; role: 'owner' | 'oc'; active: boolean; createdAt: string | null; createdBy: string | null; lastLoginAt: string | null }
+
+const fmtWhen = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never')
+
+/* 16 characters from an alphabet without look-alikes (no 0/O, 1/l/I). Shown once to the owner, who hands it over. */
+function makePassword(): string {
+  const chars = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  const a = new Uint32Array(16)
+  crypto.getRandomValues(a)
+  return Array.from(a, (n) => chars[n % chars.length]).join('')
+}
+
+function PasswordField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <>
+      <label htmlFor={id}>Password</label>
+      <div className="adm-inline">
+        <input id={id} type="text" autoComplete="new-password" spellCheck={false} value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={`${id}-help`} />
+        <button type="button" className="adm-btn" onClick={() => onChange(makePassword())}>
+          Generate
+        </button>
+      </div>
+      <p id={`${id}-help`} className="adm-help">
+        12 to 200 characters. Give it to the person yourself; it is not shown again.
+      </p>
+    </>
+  )
+}
+
+function AddAccount({ onAdded }: { onAdded: (m: string, password: string) => void }) {
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [role, setRole] = useState<'oc' | 'owner'>('oc')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setErr('')
+    if (!name.trim() || !email.trim()) return setErr('Enter a name and an e-mail.')
+    if (password.length < 12) return setErr('The password needs at least 12 characters.')
+    setBusy(true)
+    try {
+      await api('POST', '/api/admin/users', { name: name.trim(), email: email.trim(), role, password })
+      onAdded(`Account created for ${email.trim()}.`, password)
+      setName('')
+      setEmail('')
+      setPassword('')
+      setRole('oc')
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="adm-card" onSubmit={submit} noValidate>
+      <h2 className="adm-h2">Add an account</h2>
+      <div className="adm-grid">
+        <div className="adm-field">
+          <label htmlFor="adm-new-name">Name</label>
+          <input id="adm-new-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+        </div>
+        <div className="adm-field">
+          <label htmlFor="adm-new-email">E-mail</label>
+          <input id="adm-new-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
+        </div>
+        <div className="adm-field">
+          <label htmlFor="adm-new-role">Role</label>
+          <select id="adm-new-role" value={role} onChange={(e) => setRole(e.target.value as 'oc' | 'owner')}>
+            <option value="oc">OC</option>
+            <option value="owner">Owner (also manages accounts)</option>
+          </select>
+        </div>
+      </div>
+      <PasswordField id="adm-new-pass" value={password} onChange={setPassword} />
+      {err && <Status kind="error">{err}</Status>}
+      <button className="adm-btn adm-primary" disabled={busy}>
+        {busy ? 'Creating' : 'Create account'}
+      </button>
+    </form>
+  )
+}
+
+function ResetPassword({ user, onClose, onDone }: { user: AdminUser; onClose: () => void; onDone: (m: string, password: string) => void }) {
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (password.length < 12) return setErr('The password needs at least 12 characters.')
+    setBusy(true)
+    setErr('')
+    try {
+      await api('PATCH', `/api/admin/users/${user.id}`, { password })
+      onDone(`New password set for ${user.email}.`, password)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title={`Reset password for ${user.name}`} onClose={onClose}>
+      <form onSubmit={submit} noValidate>
+        <PasswordField id="adm-reset-pass" value={password} onChange={setPassword} />
+        {err && <Status kind="error">{err}</Status>}
+        <div className="adm-actions">
+          <button className="adm-btn adm-primary" disabled={busy}>
+            {busy ? 'Saving' : 'Set password'}
+          </button>
+          <button type="button" className="adm-btn" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function TeamTab({ me }: { me: Me }) {
+  const [users, setUsers] = useState<AdminUser[] | null>(null)
+  const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string; password?: string } | null>(null)
+  const [reset, setReset] = useState<AdminUser | null>(null)
+  const load = useCallback(async () => {
+    try {
+      const r = await api<{ users: AdminUser[] }>('GET', '/api/admin/users')
+      setUsers(r.users)
+    } catch (x) {
+      setMsg({ kind: 'error', text: errText(x) })
+    }
+  }, [])
+  useEffect(() => {
+    void load()
+  }, [load])
+  const patch = async (u: AdminUser, body: Record<string, unknown>, done: string) => {
+    setMsg(null)
+    try {
+      await api('PATCH', `/api/admin/users/${u.id}`, body)
+      setMsg({ kind: 'ok', text: done })
+      await load()
+    } catch (x) {
+      setMsg({ kind: 'error', text: errText(x) })
+    }
+  }
+  const added = (text: string, password: string) => {
+    setReset(null)
+    setMsg({ kind: 'ok', text, password })
+    void load()
+  }
+  return (
+    <>
+      {me.legacyToken && <Status kind="info">You are signed in with the shared token. Create your own owner account below, then sign in with it.</Status>}
+      {msg && (
+        <Status kind={msg.kind}>
+          {msg.text}
+          {msg.password && (
+            <>
+              {' '}
+              Password: <code>{msg.password}</code> <CopyButton text={msg.password} label="the password" />
+            </>
+          )}
+        </Status>
+      )}
+      <div className="adm-scroll">
+        <table className="adm-table adm-table-narrow">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>E-mail</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>Last sign-in</th>
+              <th>
+                <span className="adm-vh">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {(users ?? []).map((u) => (
+              <tr key={u.id}>
+                <td>{u.name}</td>
+                <td className="adm-tc">{u.email}</td>
+                <td>
+                  <span className="adm-chip">{u.role === 'owner' ? 'Owner' : 'OC'}</span>
+                </td>
+                <td>
+                  <span className={u.active ? 'adm-chip adm-chip-ok' : 'adm-chip adm-chip-off'}>{u.active ? 'Active' : 'Deactivated'}</span>
+                </td>
+                <td>{fmtWhen(u.lastLoginAt)}</td>
+                <td className="adm-row-actions">
+                  <button type="button" className="adm-btn adm-small" onClick={() => setReset(u)}>
+                    Reset password
+                  </button>
+                  <button type="button" className="adm-btn adm-small" onClick={() => patch(u, { role: u.role === 'owner' ? 'oc' : 'owner' }, `${u.name} is now ${u.role === 'owner' ? 'an OC' : 'an owner'}.`)}>
+                    {u.role === 'owner' ? 'Make OC' : 'Make owner'}
+                  </button>
+                  <button type="button" className="adm-btn adm-small" onClick={() => patch(u, { active: !u.active }, u.active ? `${u.name} can no longer sign in.` : `${u.name} can sign in again.`)}>
+                    {u.active ? 'Deactivate' : 'Activate'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {users && users.length === 0 && (
+              <tr>
+                <td colSpan={6} className="adm-empty">
+                  No accounts yet. Add the first owner below.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <AddAccount onAdded={added} />
+      {reset && <ResetPassword user={reset} onClose={() => setReset(null)} onDone={added} />}
+    </>
+  )
+}
+
+type View = 'orders' | 'vouchers' | 'adjustments' | 'settings' | 'team'
+const VIEW_TITLE: Record<View, string> = { orders: 'Orders', vouchers: 'Vouchers', adjustments: 'Adjustments', settings: 'Settings', team: 'Team' }
+
 export function AdminPage() {
-  const [authed, setAuthed] = useState(!!memoryToken)
-  const [view, setView] = useState<'orders' | 'vouchers' | 'adjustments' | 'settings'>('orders')
+  const [me, setMe] = useState<Me | null>(null)
+  const [checking, setChecking] = useState(!!memoryToken)
+  const [view, setView] = useState<View>('orders')
   const [notice, setNotice] = useState('')
   useEffect(() => {
-    document.title = 'Admin'
+    document.title = 'Admin | ILEAD 2027'
     onUnauthorized = () => {
       setToken('')
-      setAuthed(false)
-      setNotice('Wrong token. Sign in again.')
+      setMe(null)
+      setNotice('Your session ended. Sign in again.')
+    }
+    if (memoryToken) {
+      api<{ user: Me }>('GET', '/api/admin/me')
+        .then((r) => setMe(r.user))
+        .catch(() => {})
+        .finally(() => setChecking(false))
     }
     return () => {
       onUnauthorized = () => {}
@@ -1728,42 +2008,52 @@ export function AdminPage() {
   }, [])
   const signOut = () => {
     setToken('')
-    setAuthed(false)
+    setMe(null)
     setNotice('')
+    setView('orders')
   }
+  if (checking) {
+    return (
+      <div className="adm">
+        <p className="adm-help adm-loading">Loading</p>
+      </div>
+    )
+  }
+  if (!me) {
+    return (
+      <div className="adm">
+        <SignIn notice={notice} onDone={(u) => { setNotice(''); setMe(u) }} />
+      </div>
+    )
+  }
+  const views: View[] = me.role === 'owner' ? ['orders', 'vouchers', 'adjustments', 'settings', 'team'] : ['orders', 'vouchers', 'adjustments', 'settings']
   return (
     <div className="adm">
-      <header className="adm-head">
-        <h1 className="adm-h1">ILEAD 2027 admin</h1>
-        <p className="adm-help">
-          API: <code>{API_ORIGIN || window.location.origin}</code> <span aria-hidden="true">|</span> {authed ? 'Signed in' : 'Signed out'}
-        </p>
-        {authed && (
-          <>
-            <nav aria-label="Admin sections" className="adm-tabs">
-              <button type="button" className="adm-tab" aria-current={view === 'orders' ? 'page' : undefined} onClick={() => setView('orders')}>
-                Orders
+      <div className="adm-shell">
+        <aside className="adm-side">
+          <Brand />
+          <nav aria-label="Admin sections" className="adm-nav">
+            {views.map((v) => (
+              <button key={v} type="button" className="adm-nav-item" aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>
+                {VIEW_TITLE[v]}
               </button>
-              <button type="button" className="adm-tab" aria-current={view === 'vouchers' ? 'page' : undefined} onClick={() => setView('vouchers')}>
-                Vouchers
-              </button>
-              <button type="button" className="adm-tab" aria-current={view === 'adjustments' ? 'page' : undefined} onClick={() => setView('adjustments')}>
-                Adjustments
-              </button>
-              <button type="button" className="adm-tab" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setView('settings')}>
-                Settings
-              </button>
-            </nav>
+            ))}
+          </nav>
+          <div className="adm-user">
+            <strong>{me.legacyToken ? 'Shared token' : me.name}</strong>
+            <small>{me.legacyToken ? 'Owner access' : me.role === 'owner' ? 'Owner' : 'OC'}</small>
             <button type="button" className="adm-btn adm-small" onClick={signOut}>
               Sign out
             </button>
-          </>
-        )}
-      </header>
-      <main className="adm-main">
-        {notice && !authed && <Status kind="error">{notice}</Status>}
-        {!authed ? <SignIn onDone={() => { setNotice(''); setAuthed(true) }} /> : view === 'orders' ? <Orders /> : view === 'vouchers' ? <Vouchers /> : view === 'settings' ? <SettingsTab /> : <AdjustmentsTab />}
-      </main>
+          </div>
+        </aside>
+        <div className="adm-content">
+          <header className="adm-top">
+            <h1 className="adm-h1">{VIEW_TITLE[view]}</h1>
+          </header>
+          <main className="adm-main">{view === 'orders' ? <Orders /> : view === 'vouchers' ? <Vouchers /> : view === 'settings' ? <SettingsTab /> : view === 'team' ? <TeamTab me={me} /> : <AdjustmentsTab />}</main>
+        </div>
+      </div>
     </div>
   )
 }
