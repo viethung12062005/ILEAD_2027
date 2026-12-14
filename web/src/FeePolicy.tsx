@@ -147,6 +147,11 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
                 <small>Early Bird</small>
                 <strong>{cfg.idgEarlyBird.slots} slots</strong>
               </div>
+              <div className="fee-tile">
+                <small>Early Bird fee</small>
+                <strong>{pay.feeUsd && cfg.idgEarlyBird.baseAmount ? `$${Math.round(pay.feeUsd * (cfg.idgEarlyBird.amount / cfg.idgEarlyBird.baseAmount) * 100) / 100} (${money(cfg.idgEarlyBird.amount, cfg.idgEarlyBird.currency)})` : money(cfg.idgEarlyBird.amount, cfg.idgEarlyBird.currency)}</strong>
+                <small>{Math.round((1 - cfg.idgEarlyBird.amount / cfg.idgEarlyBird.baseAmount) * 100)}% off the regular fee</small>
+              </div>
             </div>
           </section>
         )}

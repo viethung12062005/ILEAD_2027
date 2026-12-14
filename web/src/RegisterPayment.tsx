@@ -92,7 +92,7 @@ export function Submitting({ code, creating, files, error, onRetry, onPick }: {
 
 /* What the payment block of GET /api/registration/config looks like for each audience. Only the matching audience ever receives its own block. */
 export type VnPayment = { feeDeadlines: { id: string; name: string; label: string; open?: boolean }[]; lateFineVnd: number; feePolicyUrl?: string }
-export type IntlPayment = { feeDeadlines?: { id: string; name: string; label: string; open?: boolean }[]; dueDaysAfterEmail: number; lateFineVnd: number; lateFineUsdApprox: number; feeVnd: number; feePolicyUrl?: string }
+export type IntlPayment = { feeDeadlines?: { id: string; name: string; label: string; open?: boolean }[]; dueDaysAfterEmail: number; lateFineVnd: number; lateFineUsdApprox: number; feeVnd: number; feeUsd?: number; feePolicyUrl?: string }
 
 function NextSteps({ idg }: { idg: boolean }) {
   return (
@@ -127,7 +127,8 @@ function Terms({ idg, vn, intl }: { idg: boolean; vn?: VnPayment; intl?: IntlPay
 }
 
 /* Numbers of the server quote (POST /api/quote). Nothing here is computed on the client. */
-export type QuoteLines = { base: number; discount: number; label?: string; amount: number; people: number }
+export type QuoteLines = { base: number; discount: number; label?: string; amount: number; people: number; usd?: { base: number; discount: number; amount: number } }
+const usdText = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`
 
 /* Info-only payment step. The amount is the server quote for the chosen type. Early Bird and OCIP are requests: the OC confirms who gets that price. */
 export function PaymentStep({ idg, quote, packageName, early, vn, intl }: {
@@ -146,9 +147,9 @@ export function PaymentStep({ idg, quote, packageName, early, vn, intl }: {
         <h3 id="pay-amount-h">Amount to pay</h3>
         {quote ? (
           <dl className="pay-rows">
-            <div className={showTotal ? undefined : 'pay-single'}><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}</dd></div>
-            {quote.discount > 0 && <div><dt>{quote.label ?? 'Discount'}</dt><dd>-{vnd(quote.discount)}</dd></div>}
-            {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? `Total, all ${quote.people} members` : 'Total'}</dt><dd>{vnd(quote.amount)}</dd></div>}
+            <div className={showTotal ? undefined : 'pay-single'}><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}{quote.usd ? ` (${usdText(quote.usd.base)})` : ''}</dd></div>
+            {quote.discount > 0 && <div><dt>{quote.label ?? 'Discount'}</dt><dd>-{vnd(quote.discount)}{quote.usd ? ` (-${usdText(quote.usd.discount)})` : ''}</dd></div>}
+            {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? `Total, all ${quote.people} members` : 'Total'}</dt><dd>{vnd(quote.amount)}{quote.usd ? ` (${usdText(quote.usd.amount)})` : ''}</dd></div>}
           </dl>
         ) : (
           <p className="hint">Getting the price from the server</p>
