@@ -90,8 +90,10 @@ export function createApp(opts = {}) {
 
   const secret = env.WEBHOOK_SECRET || (prod ? "" : "dev-webhook-secret");
   const mailDisabled = String(env.MAIL_DISABLED || "").toLowerCase() === "true";
-  if (prod && !opts.mailer && !mailDisabled && (!env.RESEND_API_KEY || !env.MAIL_FROM)) {
-    throw new Error("Production mailer required: set RESEND_API_KEY and MAIL_FROM.");
+  const gmailMail = { clientId: env.GOOGLE_CLIENT_ID || "", clientSecret: env.GOOGLE_CLIENT_SECRET || "", refreshToken: env.GOOGLE_REFRESH_TOKEN || "" };
+  const hasGmail = Boolean(gmailMail.clientId && gmailMail.clientSecret && gmailMail.refreshToken);
+  if (prod && !opts.mailer && !mailDisabled && (!(env.RESEND_API_KEY || hasGmail) || !env.MAIL_FROM)) {
+    throw new Error("Production mailer required: set MAIL_FROM and either the Google OAuth variables (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN) or RESEND_API_KEY.");
   }
   /* opts.db: an already opened database (tests). Otherwise a pool on DATABASE_URL; ready resolves once migrations ran and the seed is in. */
   const db = opts.db ?? createDb({ connectionString: env.DATABASE_URL });
@@ -102,6 +104,7 @@ export function createApp(opts = {}) {
     log: !prod && !isTest,
     resendApiKey: env.RESEND_API_KEY || "",
     from: env.MAIL_FROM || "",
+    gmail: hasGmail ? gmailMail : null,
     fetchImpl: opts.fetchImpl ?? fetch,
     disabled: mailDisabled
   });
@@ -202,6 +205,7 @@ export function createApp(opts = {}) {
   const limitAdminLogin = createRateLimiter(Number(env.ADMIN_LOGIN_RATE_LIMIT || 10), 10 * 60 * 1000, now);
   const limitAdminLoginEmail = createRateLimiter(Number(env.ADMIN_LOGIN_EMAIL_RATE_LIMIT || 10), 10 * 60 * 1000, now);
   const limitCancelRequest = createRateLimiter(Number(env.CANCEL_REQUEST_RATE_LIMIT || 10), 10 * 60 * 1000, now);
+  const limitDocsAccess = createRateLimiter(Number(env.DOCS_ACCESS_RATE_LIMIT || 10), 10 * 60 * 1000, now);
   const adminToken = String(env.ADMIN_TOKEN || "");
   const sha256 = (v) => crypto.createHash("sha256").update(String(v)).digest();
   const sessionSecret = env.ADMIN_SESSION_SECRET
@@ -390,6 +394,14 @@ export function createApp(opts = {}) {
       ok: true,
       file: await uploads.attach(m[1], req.headers["x-order-token"], m[2], raw, req.headers["content-type"], req.headers["x-file-name"])
     })],
+    /* "Add documents": the registration e-mail proves the order and returns a one-hour upload ticket; the ticket (or the poll token) in X-Order-Token
+       opens the checklist of what is still missing and the upload route above. Same 404 for a wrong code or e-mail; tight per-IP limit. */
+    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/documents\/access$/, { jsonOnly: true, limiter: limitDocsAccess }, async ({ m, body }) => ({
+      ok: true, ...(await svc.documentsTicket(m[1], body?.email))
+    })],
+    ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/documents$/, { limiter: limitUpload }, async ({ req, m }) => (
+      uploads.checklist(m[1], req.headers["x-order-token"])
+    )],
     /* One path, two bodies: { orders:[{ code, token }] } is the device order list (audience-gated, nothing but the caller's own orders);
        { code, email } is the older single guest lookup. */
     ["POST", /^\/api\/orders\/lookup$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, body }) => {

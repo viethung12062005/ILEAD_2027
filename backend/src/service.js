@@ -1131,6 +1131,36 @@ export function createService({
     return publicOrder(o, { includeCheckIn: false });
   }
 
+  /* "Add documents": code + the registration e-mail give a one-hour upload ticket (only its hash is stored, apart from the poll token). */
+  const DOCS_TICKET_MS = 60 * 60 * 1000;
+  async function documentsTicket(code, email) {
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [c]);
+    const want = Buffer.from(String(o?.email || ""));
+    const got = Buffer.from(normEmail(email));
+    // same answer for a missing order, a merch order and a wrong e-mail
+    if (!o || o.kind !== "registration" || want.length !== got.length || !crypto.timingSafeEqual(want, got)) throw new HttpError(404, "Order not found.", "not_found");
+    const ticket = crypto.randomBytes(32).toString("hex");
+    const expires = Date.now() + DOCS_TICKET_MS;
+    await db.query("UPDATE orders SET docs_token_hash=$1, docs_token_expires_at=to_timestamp($2::double precision / 1000) WHERE code=$3", [sha(ticket), expires, c]);
+    return { code: c, ticket, expiresAt: new Date(expires).toISOString() };
+  }
+  /* The order's poll token or an unexpired upload ticket opens the order for uploads and the checklist. */
+  async function orderByUploadToken(code, token) {
+    const tok = String(token || "");
+    const c = String(code || "").toUpperCase();
+    if (/^[0-9a-f]{64}$/i.test(tok)) {
+      const t = await one(db, "SELECT docs_token_hash AS h FROM orders WHERE code=$1 AND docs_token_expires_at > to_timestamp($2::double precision / 1000)", [c, Date.now()]);
+      if (t?.h) {
+        const want = Buffer.from(t.h, "hex");
+        const got = Buffer.from(sha(tok), "hex");
+        if (want.length === got.length && crypto.timingSafeEqual(want, got)) return one(db, `${SELECT_ORDER} WHERE code=$1`, [c]);
+      }
+    }
+    return orderByPollToken(code, token);
+  }
+
   async function orderByPollToken(code, pollToken) {
     await expireStale();
     const tok = String(pollToken || "");
@@ -1696,5 +1726,5 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, pollOrderStatus, orderByPollToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, markHostSubmitted, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, unapproveOrder, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, voucherSlots, validateVoucher, listVouchers, createVoucher, createVouchersBulk, updateVoucher, voucherOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, confirmManual, markHostSubmitted, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

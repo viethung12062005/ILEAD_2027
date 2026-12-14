@@ -299,12 +299,12 @@ export function Footer() {
             </svg>
             aiv.conferences
           </a>
-          <a href="mailto:ocilead2027@aiesec.net" aria-label="Gmail: ocilead2027@aiesec.net">
+          <a href="mailto:ocilead2027@gmail.com" aria-label="Gmail: ocilead2027@gmail.com">
             <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="5" width="18" height="14" rx="2.5" />
               <path d="M3.5 7.5 12 13.5l8.5-6" />
             </svg>
-            ocilead2027@aiesec.net
+            ocilead2027@gmail.com
           </a>
         </p>
         <p className="fine">

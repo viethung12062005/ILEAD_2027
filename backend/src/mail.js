@@ -2,10 +2,56 @@
 import fs from "node:fs/promises";
 
 const MAIL_TIMEOUT_MS = 10000;
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
 
-export function createMailer({ file = null, log = false, resendApiKey = "", from = "", fetchImpl = fetch, disabled = false } = {}) {
+/* One header value on one line: no CR/LF (header injection); non-ASCII text goes out as an RFC 2047 UTF-8 word. */
+function headerValue(s) {
+  const v = String(s ?? "").replace(/[\r\n]+/g, " ").trim();
+  return /^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v, "utf8").toString("base64")}?=`;
+}
+
+/* Plain-text RFC 2822 message, body as base64 so any language survives. */
+export function buildRawMessage({ from, to, subject, text }) {
+  const body = Buffer.from(String(text ?? ""), "utf8").toString("base64").replace(/(.{76})/g, "$1\r\n");
+  return [
+    `From: ${String(from ?? "").replace(/[\r\n]+/g, " ").trim()}`,
+    `To: ${String(to ?? "").replace(/[\r\n]+/g, " ").trim()}`,
+    `Subject: ${headerValue(subject)}`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    body
+  ].join("\r\n");
+}
+
+/* gmail: { clientId, clientSecret, refreshToken } of the shared OC mailbox. Takes precedence over Resend when complete. */
+export function createMailer({ file = null, log = false, resendApiKey = "", from = "", fetchImpl = fetch, disabled = false, gmail = null, now = () => Date.now() } = {}) {
   const sent = [];
   const notices = [];
+  const useGmail = Boolean(gmail?.clientId && gmail?.clientSecret && gmail?.refreshToken);
+  let cached = null; // { token, until }
+  async function gmailAccessToken() {
+    if (cached && now() < cached.until - 60000) return cached.token;
+    const res = await fetchImpl(GOOGLE_TOKEN_URL, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(MAIL_TIMEOUT_MS),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: gmail.clientId,
+        client_secret: gmail.clientSecret,
+        refresh_token: gmail.refreshToken,
+        grant_type: "refresh_token"
+      }).toString()
+    });
+    if (!res.ok) throw new Error(`Mailer token request failed (${res.status}).`);
+    const j = await res.json();
+    if (!j?.access_token) throw new Error("Mailer token request returned no token.");
+    cached = { token: j.access_token, until: now() + Math.max(60, Number(j.expires_in) || 3600) * 1000 };
+    return cached.token;
+  }
   return {
     sent,
     notices,
@@ -24,6 +70,19 @@ export function createMailer({ file = null, log = false, resendApiKey = "", from
       }
       const rec = { at: new Date().toISOString(), to: msg.to, subject: msg.subject, text: msg.text };
       sent.push(rec);
+      if (useGmail) {
+        const token = await gmailAccessToken();
+        const res = await fetchImpl(GMAIL_SEND_URL, {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(MAIL_TIMEOUT_MS),
+          headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ raw: Buffer.from(buildRawMessage({ from, to: msg.to, subject: msg.subject, text: msg.text }), "utf8").toString("base64url") })
+        });
+        if (res.status === 401) cached = null; // let the next send ask for a fresh access token
+        if (!res.ok) throw new Error(`Mailer provider failed (${res.status}).`);
+        return;
+      }
       if (resendApiKey) {
         const res = await fetchImpl("https://api.resend.com/emails", {
           method: "POST",
