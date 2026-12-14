@@ -4,13 +4,13 @@ import { ts, ms } from "./db.js";
 
 /* Late fines and cancellations are recorded BY HAND by the OC. The system never charges or refunds anything and never e-mails
    the delegate (that is a later step). Every case is stored for good: rows are never deleted, voiding is a status change. */
-const KINDS = ["late_fine", "cancellation", "other", "package_refund", "package_topup"];
+const KINDS = ["late_fine", "cancellation", "other", "package_refund", "package_topup", "package_change"];
 const STATUSES = ["recorded", "collected", "refunded", "waived", "voided"];
 const MAX_AMOUNT = 1e11;
 const ID_RE = /^adj_[0-9a-f]{32}$/;
 
 const colsOf = (p = "") => ["id", "order_code", "kind", "amount", "suggested_amount", "reason", "status", "release_slot", "slot_released", "slot_release_note"].map((c) => p + c).join(", ")
-  + `, ${ms(p + "created_at")} AS created_at, ${p}created_by, ${ms(p + "updated_at")} AS updated_at, ${p}updated_by, ${ms(p + "notified_at")} AS notified_at, ${p}void_reason`;
+  + `, ${ms(p + "created_at")} AS created_at, ${p}created_by, ${ms(p + "updated_at")} AS updated_at, ${p}updated_by, ${ms(p + "notified_at")} AS notified_at, ${p}void_reason, ${p}change_details`;
 const COLS = colsOf();
 
 export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale }) {
@@ -21,7 +21,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     id: r.id, orderCode: r.order_code, kind: r.kind, amount: r.amount, suggestedAmount: r.suggested_amount,
     reason: r.reason, status: r.status, releaseSlot: r.release_slot, slotReleased: r.slot_released, slotReleaseNote: r.slot_release_note,
     createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at, updatedBy: r.updated_by,
-    notifiedAt: r.notified_at, voidReason: r.void_reason
+    notifiedAt: r.notified_at, voidReason: r.void_reason, changeDetails: r.change_details
   });
 
   const checkKeys = (body, allowed) => {
@@ -124,7 +124,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
   async function record(codeRaw, body) {
     const code = vCode(codeRaw);
     checkKeys(body, ["kind", "amount", "reason", "releaseSlot", "by"]);
-    if (!KINDS.includes(body.kind)) throw bad("\"kind\" must be late_fine, cancellation, other, package_refund or package_topup.");
+    if (!KINDS.includes(body.kind) || body.kind === "package_change") throw bad("\"kind\" must be late_fine, cancellation, other, package_refund or package_topup.");
     const amount = vAmount(body.amount), reason = vReason(body.reason), by = vBy(body.by);
     if (body.releaseSlot !== undefined && typeof body.releaseSlot !== "boolean") throw bad("\"releaseSlot\" must be true or false.");
     if (body.releaseSlot !== undefined && body.kind !== "cancellation") throw bad("\"releaseSlot\" only applies to a cancellation.");
@@ -181,6 +181,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     const by = vBy(body.by);
     const id = await tx(async (q) => {
       const a = await lockAdj(q, idRaw);
+      if (a.kind === "package_change") throw new HttpError(409, "A package change log cannot be settled or edited.", "adjustment_log_only");
       if (a.status === "voided") throw new HttpError(409, "A voided case cannot be changed.", "adjustment_voided");
       /* Unset fields keep their value; suggested_amount is never touched. */
       await q.query(`UPDATE order_adjustments SET status=$2, amount=$3, reason=$4, updated_at=${ts(5)}, updated_by=$6 WHERE id=$1`,
@@ -209,6 +210,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     const by = vBy(body?.by);
     const id = await tx(async (q) => {
       const a = await lockAdj(q, idRaw);
+      if (a.kind === "package_change") throw new HttpError(409, "A package change log cannot be marked notified.", "adjustment_log_only");
       await q.query(`UPDATE order_adjustments SET notified_at=${ts(2)}, updated_at=${ts(2)}, updated_by=$3 WHERE id=$1`, [a.id, now(), by]);
       return a.id;
     });
@@ -222,7 +224,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     if (status) { if (!STATUSES.includes(status)) throw bad("Unknown status filter."); params.push(status); where.push(`a.status=$${params.length}`); }
     if (notified) {
       if (!["true", "false"].includes(notified)) throw bad("\"notified\" must be true or false.");
-      where.push(notified === "false" ? "a.notified_at IS NULL" : "a.notified_at IS NOT NULL");
+      where.push(notified === "false" ? "a.notified_at IS NULL AND a.kind <> 'package_change'" : "a.notified_at IS NOT NULL");
     }
     const rows = (await db.query(
       `SELECT ${colsOf("a.")},
@@ -240,7 +242,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
   async function countsFor(codes) {
     if (!codes.length) return new Map();
     const rows = (await db.query(
-      `SELECT order_code, count(*)::int AS total, count(*) FILTER (WHERE status <> 'voided')::int AS active,
+      `SELECT order_code, count(*)::int AS total, count(*) FILTER (WHERE status <> 'voided' AND kind <> 'package_change')::int AS active,
               count(*) FILTER (WHERE kind='cancellation' AND status <> 'voided')::int AS cancellations
        FROM order_adjustments WHERE order_code = ANY($1::text[]) GROUP BY order_code`, [codes]
     )).rows;

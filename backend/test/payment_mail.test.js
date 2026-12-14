@@ -74,7 +74,7 @@ test("payment mail refuses expired, cancelled and paid registrations", async () 
   }
 });
 
-test("after sending, a pending package change with proof has no adjustment", async () => {
+test("after sending, a pending package change with proof has a neutral adjustment", async () => {
   const o = (await place()).json.order;
   await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH)).status, 200);
@@ -82,9 +82,10 @@ test("after sending, a pending package change with proof has no adjustment", asy
   const r = await call("PATCH", `/api/admin/orders/${o.code}`, { package: "full" }, adminH);
   assert.equal(r.status, 200, r.text);
   assert.ok(!r.json.warnings.includes("topup_needed") && !r.json.warnings.includes("refund_needed"));
-  assert.equal(r.json.adjustmentId, null);
+  assert.ok(r.json.adjustmentId);
   assert.equal(r.json.order.amount, SITE.packages.find((p) => p.id === "full").price);
-  assert.equal((await app.db.query("SELECT count(*)::int AS n FROM order_adjustments WHERE order_code=$1", [o.code])).rows[0].n, 0);
+  const adjustments = (await app.db.query("SELECT id, kind, status FROM order_adjustments WHERE order_code=$1", [o.code])).rows;
+  assert.deepEqual(adjustments, [{ id: r.json.adjustmentId, kind: "package_change", status: "waived" }]);
 });
 
 test("registering sends no QR: no payment payload in the response and no payment mail", async () => {

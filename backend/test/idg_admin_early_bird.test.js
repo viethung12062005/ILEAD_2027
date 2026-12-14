@@ -66,7 +66,7 @@ test("GET edit tells the UI what is possible, for IDG orders only", async () => 
   await reset();
 });
 
-test("a pending order gets the Early Bird price: amount, item, transfer label and slot; no adjustment", async () => {
+test("a pending order gets the Early Bird price and a neutral log", async () => {
   const code = await placeFull();
   const before = await orderRow(code);
   assert.match(before.transfer_content, /^ILEAD 2027 Standard IDG /);
@@ -79,7 +79,11 @@ test("a pending order gets the Early Bird price: amount, item, transfer label an
   const item = JSON.parse(o.items_json)[0];
   assert.equal(item.price, EB.feeVnd); assert.equal(item.earlyBird, true); assert.equal(item.basePrice, FEE);
   assert.match(o.transfer_content, /^ILEAD 2027 DISC25 /);
-  assert.deepEqual(await adjustments(code), []);
+  const list = await admin("GET", `/api/admin/orders/${code}/adjustments`);
+  assert.equal(list.json.adjustments.length, 1);
+  const a = list.json.adjustments[0];
+  assert.equal(a.id, r.json.adjustmentId); assert.equal(a.kind, "package_change"); assert.equal(a.status, "waived");
+  assert.deepEqual(a.changeDetails, { package: { from: "idg", to: "idg" }, amount: { from: FEE, to: EB.feeVnd }, difference: EB.feeVnd - FEE, note: "test", earlyBird: { applied: true } });
   const log = (await app.db.query("SELECT kind, changes, by_user, note FROM order_edits WHERE order_code=$1", [code])).rows[0];
   assert.equal(log.kind, "package"); assert.equal(log.note, "test");
   assert.deepEqual(JSON.parse(log.changes).earlyBird, { applied: true, slot: 1 });
@@ -93,21 +97,21 @@ test("an approved IDG registration may change price before the mail is sent", as
   assert.equal((await admin("POST", `/api/admin/orders/${code}/approve`, {})).status, 200);
   assert.equal((await eb(code, true)).status, 200);
   assert.equal(Number((await orderRow(code)).amount), EB.feeVnd);
-  assert.deepEqual(await adjustments(code), []);
+  assert.equal((await adjustments(code)).length, 1);
   await reset();
 });
 
-test("pending order with proof: applying and removing Early Bird create no adjustment", async () => {
+test("pending order with proof: applying and removing Early Bird create neutral logs", async () => {
   const code = await placeFull();
   await app.db.query("INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/jpeg',1,now())", [`proof-${code}`, code, `proof-${code}`]);
   for (const [active, amount] of [[true, EB.feeVnd], [false, FEE]]) {
     const r = await eb(code, active);
     assert.equal(r.status, 200, r.text);
-    assert.equal(r.json.adjustmentId, null);
+    assert.ok(r.json.adjustmentId);
     assert.ok(!r.json.warnings.includes("topup_needed") && !r.json.warnings.includes("refund_needed"));
     assert.equal(Number((await orderRow(code)).amount), amount);
   }
-  assert.deepEqual(await adjustments(code), []);
+  assert.deepEqual((await adjustments(code)).map((a) => a.kind), ["package_change", "package_change"]);
   assert.equal((await app.db.query("SELECT count(*)::int AS n FROM order_edits WHERE order_code=$1 AND kind='package'", [code])).rows[0].n, 2);
   await reset();
 });
@@ -163,7 +167,7 @@ test("removing from a pending order frees the slot for the next registration and
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.order.amount, FEE); assert.equal(r.json.order.earlyBird, false);
   assert.match((await orderRow(a)).transfer_content, /^ILEAD 2027 Standard IDG /);
-  assert.deepEqual(await adjustments(a), []);
+  assert.equal((await adjustments(a)).length, 2);
   assert.deepEqual(await slotsHeld(), []);
   // the freed slot goes to a brand new order
   const fresh = await call("POST", "/api/orders", {

@@ -1601,6 +1601,15 @@ export function createService({
               : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
           );
           warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
+        } else if (o.status === "PENDING" && (wantPkg || earlyChange)) {
+          adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
+          const details = { package: { from: cur.id, to: target.id }, amount: { from: toMajor(Number(o.amount), cur), to: toMajor(amount, target) }, difference: toMajor(diff, target), note, ...(earlyChange ? { earlyBird: { applied: earlyChange.applied } } : {}) };
+          await q.query(
+            `INSERT INTO order_adjustments (id, order_code, kind, amount, suggested_amount, reason, status, change_details, created_at, created_by, updated_at, updated_by)
+             VALUES ($1,$2,'package_change',$3,$3,$4,'waived',$5,${ts(6)},$7,${ts(6)},$7)`,
+            [adjustmentId, code, toMajor(Math.abs(diff), target), earlyChange ? `Early Bird ${earlyChange.applied ? "applied" : "removed"} (${cur.id})` : `Package change ${cur.id} -> ${target.id}`, JSON.stringify(details), now(), actor]
+          );
+          if (diff !== 0) warnings.push("amount_changed");
         } else if (diff !== 0 && o.status === "PENDING") warnings.push("amount_changed");
         edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: earlyChange } : {}) }]);
       }
