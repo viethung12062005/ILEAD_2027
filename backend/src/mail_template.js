@@ -2,7 +2,7 @@
    Body HTML is cleaned to a short allow-list before it is stored and again before it is sent. Placeholders: {name} {code} {amount} {memo} {qr}. */
 
 export const TEMPLATE_KEYS = ["payment_request"];
-export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account"];
+export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder"];
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
 
@@ -12,7 +12,6 @@ export const DEFAULTS = {
     body_html: [
       "<p>Hi {name},</p>",
       "<p>Thank you for registering for ILEAD 2027. Your registration <strong>{code}</strong> has been approved.</p>",
-      "<p>Please transfer <strong>{amount}</strong> to bank <strong>{bank}</strong>, account <strong>{account}</strong>. Use the exact transfer content <strong>{memo}</strong> so we can match your payment automatically.</p>",
       "<p>{qr}</p>",
       "<p>You do not need to send us a receipt. Your registration is confirmed as soon as the payment arrives.</p>",
       "<p>See you in Ninh Binh!</p>"
@@ -80,7 +79,7 @@ export function sanitizeHtml(input) {
 
 export function htmlToText(html) {
   return String(html ?? "")
-    .replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|h2|h3|li|ul|ol)>/gi, "\n").replace(/<li>/gi, "- ")
+    .replace(/<br\s*\/?>/gi, "\n").replace(/<\/td>/gi, ": ").replace(/<\/(p|div|h2|h3|li|ul|ol|tr)>/gi, "\n").replace(/<li>/gi, "- ")
     .replace(/<a [^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, h, t) => `${t.replace(/<[^>]+>/g, "")} (${unesc(h)})`)
     .replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
     .replace(/\n{3,}/g, "\n\n").trim();
@@ -93,13 +92,13 @@ export function formatVnd(n) {
 /* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the brand frame.
    Returns { subject, html, text, images:[{cid,type,data}] }. qrGifBuffer may be null: {qr} then becomes the plain transfer note. */
 export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = "" } = {}) {
-  const v = { name: esc(vars.name), code: esc(vars.code), amount: esc(vars.amount), memo: esc(vars.memo), bank: esc(vars.bank), account: esc(vars.account) };
+  const v = { name: esc(vars.name), code: esc(vars.code), amount: esc(vars.amount), memo: esc(vars.memo), bank: esc(vars.bank), account: esc(vars.account), holder: esc(vars.holder) };
   const images = [];
-  let body = sanitizeHtml(body_html).replace(/\{(name|code|amount|memo|bank|account)\}/g, (_m, k) => v[k]);
+  let body = sanitizeHtml(body_html).replace(/\{(name|code|amount|memo|bank|account|holder)\}/g, (_m, k) => v[k]);
   body = body.replace(/\{qr\}/g, () => {
-     if (!qr) return `<span>Bank: <strong>${v.bank}</strong>; account: <strong>${v.account}</strong>; amount: <strong>${v.amount}</strong>; transfer content: <strong>${v.memo}</strong></span>`;
-    images.push({ cid: "qr", type: "image/gif", data: qr });
-    return "<img src=\"cid:qr\" alt=\"Payment QR code\" width=\"240\" style=\"display:block;width:240px;max-width:100%;height:auto;border:0\">";
+    if (qr && !images.some((image) => image.cid === "qr")) images.push({ cid: "qr", type: "image/gif", data: qr });
+    const row = (label, value) => `<tr><td style="padding:4px;color:#081f33">${label}</td><td style="padding:4px;color:#081f33">${value}</td></tr>`;
+    return `<table role="presentation" cellpadding="0" cellspacing="0" style="border:1px solid #b5c1ca;border-radius:8px;background:#ffffff;color:#081f33"><tr><td style="padding:16px;color:#081f33"><strong>Scan to pay</strong>${qr ? '<table role="presentation" cellpadding="0" cellspacing="0" style="background:#ffffff"><tr><td style="padding:16px;background:#ffffff"><img src="cid:qr" alt="Payment QR code" width="220" style="display:block;width:220px;max-width:100%;height:auto;border:0"></td></tr></table>' : ""}<table role="presentation" cellpadding="0" cellspacing="0">${row("Bank", v.bank)}${row("Account number", v.account)}${v.holder ? row("Account holder", v.holder) : ""}${row("Amount (VND)", v.amount)}${row("Transfer content", `<strong style="font-family:monospace">${v.memo}</strong><br>Keep this content exactly`)}</table></td></tr></table>`;
   });
   let n = 0;
   body = body.replace(/<img src="data:image\/(png|jpeg|gif);base64,([A-Za-z0-9+/=]+)"/g, (_m, kind, data) => {
