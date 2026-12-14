@@ -47,7 +47,7 @@ test("the shipped open list is exactly Early Bird, OCIP and IDG (edit openPackag
 
 test("no payment payload at order creation for Vietnam and IDG, whatever payment method the body names", async () => {
   for (const [body, who] of [[vnReg("early"), "vn"], [vnReg("ocip"), "vn"], [idgReg(), "intl"], [idgReg({ nation: "Japan" }), "intl"]]) {
-    for (const method of [undefined, "vietqr", "bank", "card"]) {
+    for (const method of [undefined, "vietqr", "bank"]) {
       const r = await call("POST", "/api/orders", method ? { ...body, customer: { ...body.customer, email: `m${++n}@example.org` }, paymentMethod: method } : body, { "x-region": who });
       assert.equal(r.status, 200, r.text);
       assert.equal(r.json.payment, undefined);

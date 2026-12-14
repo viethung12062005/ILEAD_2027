@@ -14,16 +14,6 @@ SITE.openPackages = [...new Set(SITE.packages.map((p) => p.base))];
 export const EARLY_BIRD_FIXTURE = SITE.idg.earlyBird;
 SITE.idg.earlyBird = null;
 
-/* Stand-in for the OC approval step: after a form passes review the order is tied to a gateway and gets its transfer content.
-   Tests of the payment webhooks call this to make an order payable. */
-export async function armPayment(db, code, { provider = "mock", memo, method = "vietqr" } = {}) {
-  const r = await db.query("SELECT transfer_content FROM orders WHERE code=$1", [code]);
-  await db.query(
-    "UPDATE orders SET payment_method=$2, provider=$3, transfer_content=$4 WHERE code=$1",
-    [code, method, provider, memo || r.rows[0].transfer_content]
-  );
-}
-
 /* Tests run against a real Postgres (npm run db:up). Every app gets its own schema, so each test file / app starts clean and
    nothing leaks between them. */
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL || "postgres://ilead:ilead@localhost:5433/ilead_test";

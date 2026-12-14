@@ -1,16 +1,14 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
-import { openDbForTest as openDb, makeDbForTest as mkDb, closeTestDbs, signedRegionHeaders, armPayment, EARLY_BIRD_FIXTURE } from "./helpers.js";
+import { openDbForTest as openDb, makeDbForTest as mkDb, closeTestDbs, signedRegionHeaders, EARLY_BIRD_FIXTURE } from "./helpers.js";
 const row = async (db, sql, params = []) => (await db.query(sql, params)).rows[0];
 const allRows = async (db, sql, params = []) => (await db.query(sql, params)).rows;
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
-import { signPayos, signStripe, buildDynamicVietQr, crc16Ccitt, vndToUsdCents, bankDetails } from "../src/payments.js";
 
-// Fees come from the site config, never hard-coded: the full delegate package (north) and its USD card charge.
+// Fees come from the site config, never hard-coded: the full delegate package (north).
 const FULL_PRICE = SITE.packages.find((p) => p.id === "full").price;
-const FULL_USD_CENTS = vndToUsdCents(FULL_PRICE, SITE.usdVndRate);
 
 /* Round windows use their own clock so the promo clock below can stay in early December. Default: Round 1 / Group 3 (17 Dec 2026).
    Other apps created in this file pick the same moment from the non-production config override. */
@@ -19,20 +17,11 @@ SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 let ruleClock = R1;
 let app, base, clock = Date.parse(SITE.promo.startsAt) + 3600000; // one hour into the promo window (taken from the site config)
 const mailer = createMailer();
-const PAYOS_KEY = "payos_checksum_test_key";
-const SEPAY_KEY = "sepay_api_test_key";
-const STRIPE_WH_SECRET = "whsec_test_stripe_secret";
 
 before(async () => {
   app = createApp({
     env: {
       NODE_ENV: "test",
-      WEBHOOK_SECRET: "s3cret",
-      PAYMENT_PROVIDER: "mock",
-      PAYOS_CHECKSUM_KEY: PAYOS_KEY,
-      SEPAY_API_KEY: SEPAY_KEY,
-      SEPAY_ACCOUNT_NO: "0000000002",
-      STRIPE_WEBHOOK_SECRET: STRIPE_WH_SECRET,
       ORDER_RATE_LIMIT: "200",
       LOOKUP_RATE_LIMIT: "200",
       AUTH_IP_RATE_LIMIT: "200"
@@ -51,26 +40,30 @@ const api = async (method, path, body, headers = {}) => {
   const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, json: await r.json() };
 };
-/* Registrations start no payment; this stands in for the OC approval step that ties the order to a gateway, so webhook tests can pay it. */
-const arm = (code, opts = { provider: "mock" }) => armPayment(app.db, code, opts);
-/* Ties a placed registration to the mock gateway and returns { order, payment: { transferContent } } as the e-mailed QR would carry. */
-const withPay = async (r) => {
-  await arm(r.order.code);
-  r.payment = { transferContent: (await row(app.db, "SELECT transfer_content AS tc FROM orders WHERE code=$1", [r.order.code])).tc };
-  return r;
-};
 const merch = (items, email = "a@example.org", extra = {}) => ({ kind: "merch", customer: { name: "An", email }, items, ...extra });
-const webhook = (payload) => {
-  const raw = JSON.stringify(payload);
-  return api("POST", "/api/payments/webhook/mock", payload, { "x-signature": app.svc.sign(raw) });
-};
 
 test("price comes from the server, not from the browser", async () => {
   const r = await api("POST", "/api/orders", { ...merch([{ id: "tshirt", size: "M", qty: 2 }]), client_total: 1 });
   assert.equal(r.status, 200);
   assert.equal(r.json.order.amount, 300000);
   assert.match(r.json.order.code, /^ILD[2-9A-HJ-NP-Z]{8}$/);
-  assert.equal(r.json.payment.transferContent, r.json.order.code);
+  assert.equal(r.json.payment, undefined);
+  assert.equal(r.json.order.status, "PENDING");
+  assert.equal(r.json.order.provider, "manual");
+});
+
+test("manual merch orders have no checkout and gateway endpoints are absent", async () => {
+  const created = await api("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "transfer-merch@example.org", { paymentMethod: "bank" }));
+  assert.equal(created.status, 200);
+  assert.equal(created.json.order.status, "PENDING");
+  assert.equal(created.json.order.paymentMethod, "bank");
+  assert.equal(created.json.order.provider, "manual");
+  assert.equal(created.json.payment, undefined);
+  for (const provider of ["payos", "sepay", "stripe", "mock"]) {
+    assert.equal((await api("POST", `/api/payments/webhook/${provider}`, {})).status, 404);
+  }
+  assert.equal((await api("POST", "/api/dev/simulate-payment", {})).status, 404);
+  assert.equal((await api("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "card@example.org", { paymentMethod: "card" }))).status, 400);
 });
 
 test("rejects bad input and non-JSON Content-Type (415)", async () => {
@@ -84,35 +77,9 @@ test("rejects bad input and non-JSON Content-Type (415)", async () => {
   assert.equal(plain.status, 415);
 });
 
-test("webhook: signature required", async () => {
-  const r = await api("POST", "/api/payments/webhook/mock", { txnId: "X1", amount: 1000, content: "ILDAAAAAAAA" }, { "x-signature": "00" });
-  assert.equal(r.status, 401);
-});
 
-test("payment flow: PENDING -> PAID, idempotent on retry, no automatic e-mail", async () => {
-  const o = (await api("POST", "/api/orders", merch([{ id: "keychain", qty: 2 }]))).json.order;
-  const before = mailer.sent.length;
-  const ok = await webhook({ txnId: "T-100", amount: o.amount, content: `NGUYEN VAN A chuyen khoan ${o.code.toLowerCase()}` });
-  assert.equal(ok.json.result, "OK");
-  assert.equal((await api("GET", `/api/orders/${o.code}?email=a@example.org`)).json.order.status, "PAID");
-  const retry = await webhook({ txnId: "T-100", amount: o.amount, content: o.code });
-  assert.equal(retry.json.duplicate, true);
-  assert.equal(mailer.sent.length - before, 0);
-});
 
-test("amount mismatch goes to REVIEW, never auto-paid", async () => {
-  const o = (await api("POST", "/api/orders", merch([{ id: "tshirt", size: "L", qty: 1 }]))).json.order;
-  const r = await webhook({ txnId: "T-200", amount: o.amount - 1000, content: o.code });
-  assert.equal(r.json.result, "UNDERPAID");
-  assert.equal((await api("GET", `/api/orders/${o.code}?email=a@example.org`)).json.order.status, "REVIEW");
-});
 
-test("unmatched transfer and a second payment are recorded, not applied", async () => {
-  assert.equal((await webhook({ txnId: "T-300", amount: 5000, content: "random" })).json.result, "UNMATCHED");
-  const o = (await api("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }]))).json.order;
-  await webhook({ txnId: "T-301", amount: o.amount, content: o.code });
-  assert.equal((await webhook({ txnId: "T-302", amount: o.amount, content: o.code })).json.result, "DUPLICATE_PAYMENT");
-});
 
 test("order lookup needs the matching e-mail", async () => {
   const o = (await api("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }]))).json.order;
@@ -159,8 +126,7 @@ test("passwordless sign-in: unforgeable check-in QR only in /api/me, unpaid orde
   assert.equal(me.checkIn, null);
   assert.equal(me.registration.data.photo, undefined); // inline photo never stored
 
-  await arm(reg.json.order.code);
-  await webhook({ txnId: "T-400", amount: FULL_PRICE, content: reg.json.order.code });
+  await app.svc.confirmManual(reg.json.order.code, { override: true });
   // Unauthenticated order lookup must NOT expose checkIn token
   const pubLookup = await api("GET", `/api/orders/${reg.json.order.code}?email=${email}`);
   assert.equal(pubLookup.json.order.status, "PAID");
@@ -168,7 +134,7 @@ test("passwordless sign-in: unforgeable check-in QR only in /api/me, unpaid orde
 
   // Authenticated /api/me exposes high-entropy check-in QR payload
   me = (await api("GET", "/api/me", null, auth)).json;
-  assert.match(me.checkIn.qrPayload, new RegExp(`^ILEAD27:${reg.json.order.code}:[0-9a-f]{24}$`));
+  assert.match(me.checkIn.qrPayload, new RegExp(`^ILEAD27:${reg.json.order.code}:[0-9a-f]{32}$`));
 
   // Attacker creating an unpaid registration for victim's email must NOT shadow PAID registration
   await api("POST", "/api/orders", { kind: "registration", customer: { name: "Fake", email }, registration: { package: "night", why_attend: "spam" } });
@@ -189,226 +155,13 @@ test("sign-in requests are rate limited", async () => {
   assert.equal(last.status, 429);
 });
 
-test("dev simulator pays an order through the same path as the real webhook", async () => {
-  const o = (await api("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "sim@example.org"))).json.order;
-  assert.equal((await api("POST", "/api/dev/simulate-payment", { code: o.code, email: "sim@example.org" })).json.result, "OK");
-});
 
 /* ==================== Real Payment Gateway Security Tests ==================== */
 
-test("payOS: matches provider_ref first, blocks memo hijack, verifies HMAC-SHA256 & signed data.code", async () => {
-  let seq = 1000;
-  const fakeFetch = async (_url, init) => {
-    const reqBody = JSON.parse(init.body);
-    const data = { orderCode: reqBody.orderCode, checkoutUrl: `https://pay.payos.vn/web/${++seq}`, accountNumber: "0000000002", accountName: "ILEAD", description: reqBody.description };
-    return { ok: true, status: 200, json: async () => ({ code: "00", data, signature: signPayos(data, PAYOS_KEY) }) };
-  };
-  const pApp = createApp({
-    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "payos", PAYOS_CLIENT_ID: "cid", PAYOS_API_KEY: "akey", PAYOS_CHECKSUM_KEY: PAYOS_KEY },
-    db: await openDb(), mailer: createMailer(), fetchImpl: fakeFetch, now: () => clock
-  });
-  await new Promise((r) => pApp.server.listen(0, r));
-  const pBase = `http://127.0.0.1:${pApp.server.address().port}`;
-  const pApi = async (m, p, b, h = {}) => {
-    const r = await fetch(pBase + p, { method: m, headers: { "Content-Type": "application/json", ...h }, body: b ? JSON.stringify(b) : undefined });
-    return { status: r.status, json: await r.json() };
-  };
-  try {
-    // Ping test
-    const pingData = { orderCode: 123, amount: 3000, description: "VQRIO123" };
-    const pingRes = await pApi("POST", "/api/payments/webhook/payos", { code: "00", success: true, data: pingData, signature: signPayos(pingData, PAYOS_KEY) });
-    assert.equal(pingRes.json.ping, true);
 
-    // Bad signature rejected
-    assert.equal((await pApi("POST", "/api/payments/webhook/payos", { code: "00", success: true, data: pingData, signature: "deadbeef" })).status, 401);
 
-    // Signed inner data.code != "00" ignored even if outer code is "00"
-    const failedData = { orderCode: 555, code: "09", amount: 25000, description: "FAILED" };
-    assert.equal((await pApi("POST", "/api/payments/webhook/payos", { code: "00", success: true, data: failedData, signature: signPayos(failedData, PAYOS_KEY) })).json.ignored, true);
 
-    // Create two payOS orders; attacker tries memo hijack on Order A referencing Order B
-    const oA = (await pApi("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "a@example.org"))).json.order;
-    const oB = (await pApi("POST", "/api/orders", merch([{ id: "tshirt", size: "M", qty: 1 }], "b@example.org"))).json.order;
-    const refA = Number((await row(pApp.db, "SELECT provider_ref FROM orders WHERE code=$1", [oA.code])).provider_ref);
-    const refB = Number((await row(pApp.db, "SELECT provider_ref FROM orders WHERE code=$1", [oB.code])).provider_ref);
 
-    const hijack = { orderCode: refA, code: "00", amount: oA.amount, description: `HIJACK ${oB.code}`, reference: "FT-HIJACK" };
-    const hRes = await pApi("POST", "/api/payments/webhook/payos", { code: "00", success: true, data: hijack, signature: signPayos(hijack, PAYOS_KEY) });
-    assert.equal(hRes.json.result, "CONTENT_MISMATCH");
-    // Victim's Order B MUST remain untouched (PENDING)
-    assert.equal((await pApi("GET", `/api/orders/${oB.code}?email=b@example.org`)).json.order.status, "PENDING");
-
-    // Legitimate payOS payment confirms Order B
-    const legit = { orderCode: refB, code: "00", amount: oB.amount, description: oB.code, reference: "FT-LEGIT" };
-    const okRes = await pApi("POST", "/api/payments/webhook/payos", { code: "00", success: true, data: legit, signature: signPayos(legit, PAYOS_KEY) });
-    assert.equal(okRes.json.result, "OK");
-    assert.equal((await pApi("GET", `/api/orders/${oB.code}?email=b@example.org`)).json.order.status, "PAID");
-  } finally {
-    pApp.server.close();
-  }
-});
-
-test("SePay: verifies Apikey, TCB account, transferType=in, returns {success:true}, and blocks cross-provider spoofing", async () => {
-  const spApp = createApp({
-    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "sepay", SEPAY_API_KEY: SEPAY_KEY, SEPAY_ACCOUNT_NO: "0000000002" },
-    db: await openDb(), mailer: createMailer(), now: () => clock
-  });
-  await new Promise((r) => spApp.server.listen(0, r));
-  const spBase = `http://127.0.0.1:${spApp.server.address().port}`;
-  const spApi = async (m, p, b, h = {}) => {
-    const r = await fetch(spBase + p, { method: m, headers: { "Content-Type": "application/json", ...h }, body: b ? JSON.stringify(b) : undefined });
-    return { status: r.status, json: await r.json() };
-  };
-  try {
-    const o = (await spApi("POST", "/api/orders", merch([{ id: "keychain", qty: 2 }], "sepay@example.org"))).json.order;
-    assert.equal(o.provider, "sepay");
-
-    // Wrong / missing key -> 401
-    assert.equal((await spApi("POST", "/api/payments/webhook/sepay", { id: 1, transferType: "in", accountNumber: "0000000002", transferAmount: o.amount, content: o.code })).status, 401);
-    // Outgoing ignored
-    assert.equal((await spApi("POST", "/api/payments/webhook/sepay", { id: 2, transferType: "out", accountNumber: "0000000002", transferAmount: o.amount, content: o.code }, { Authorization: `Apikey ${SEPAY_KEY}` })).json.ignored, true);
-    // Wrong account ignored
-    assert.equal((await spApi("POST", "/api/payments/webhook/sepay", { id: 3, transferType: "in", accountNumber: "9999999999", transferAmount: o.amount, content: o.code }, { Authorization: `Apikey ${SEPAY_KEY}` })).json.ignored, true);
-
-    // Valid incoming TCB transfer confirms SePay order and returns { success: true }
-    const ok = await spApi("POST", "/api/payments/webhook/sepay", {
-      id: 4001, transferType: "in", accountNumber: "0000000002", transferAmount: o.amount, content: `TCB ${o.code}`
-    }, { Authorization: `Apikey ${SEPAY_KEY}` });
-    assert.equal(ok.status, 200);
-    assert.equal(ok.json.success, true);
-    assert.equal(ok.json.result, "OK");
-    assert.equal((await spApi("GET", `/api/orders/${o.code}?email=sepay@example.org`)).json.order.status, "PAID");
-
-    // Cross-provider spoofing: SePay transfer mentioning a card/mock order MUST NOT mutate that order
-    const cardOrder = (await spApi("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "card@example.org", { paymentMethod: "card" }))).json.order;
-    const cross = await spApi("POST", "/api/payments/webhook/sepay", {
-      id: 4002, transferType: "in", accountNumber: "0000000002", transferAmount: cardOrder.amount, content: cardOrder.code
-    }, { Authorization: `Apikey ${SEPAY_KEY}` });
-    assert.equal(cross.json.result, "PROVIDER_MISMATCH");
-    assert.equal((await spApi("GET", `/api/orders/${cardOrder.code}?email=card@example.org`)).json.order.status, "PENDING");
-  } finally {
-    spApp.server.close();
-  }
-});
-
-test("Stripe (Link + Credit Card, shop orders): unique sessions, replay & duplicate-t checks, currency check, livemode in prod", async () => {
-  let sid = 0;
-  const stripeCalls = [];
-  const fakeFetch = async (url, init) => {
-    stripeCalls.push({ url, body: init.body });
-    const id = `cs_test_${++sid}`;
-    return { ok: true, status: 200, json: async () => ({ id, url: `https://checkout.stripe.com/c/pay/${id}` }) };
-  };
-  const sApp = createApp({
-    env: { NODE_ENV: "test", STRIPE_SECRET_KEY: "sk_test_123", STRIPE_WEBHOOK_SECRET: STRIPE_WH_SECRET, STRIPE_CURRENCY: "usd", USD_VND_RATE: "25000" },
-    db: await openDb(), mailer: createMailer(), fetchImpl: fakeFetch, now: () => clock
-  });
-  await new Promise((r) => sApp.server.listen(0, r));
-  const sBase = `http://127.0.0.1:${sApp.server.address().port}`;
-  const sApi = async (m, p, b, h = {}) => {
-    const r = await fetch(sBase + p, { method: m, headers: { "Content-Type": "application/json", ...h }, body: b ? JSON.stringify(b) : undefined });
-    return { status: r.status, json: await r.json() };
-  };
-
-  try {
-    const c1 = await sApi("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "intl1@example.org", { paymentMethod: "card" }));
-    assert.equal(c1.status, 200);
-    assert.equal(c1.json.payment.provider, "stripe");
-    assert.equal(c1.json.payment.sessionId, "cs_test_1");
-    assert.equal(c1.json.order.currency, "usd");
-    const USD1 = vndToUsdCents(c1.json.order.amount, "25000");
-    assert.equal(c1.json.order.chargeAmount, USD1);
-    assert.match(stripeCalls[0].body, /payment_method_types%5B0%5D=card/);
-    assert.match(stripeCalls[0].body, /payment_method_types%5B1%5D=link/);
-
-    const o1 = c1.json.order;
-    const nowSec = Math.floor(clock / 1000);
-
-    // Replay attack (10 min old) & duplicate t= rejected
-    const ev1 = { livemode: false, type: "checkout.session.completed", data: { object: { id: "cs_test_1", payment_intent: "pi_1", payment_status: "paid", amount_total: USD1, currency: "usd", client_reference_id: o1.code } } };
-    const raw1 = JSON.stringify(ev1);
-    assert.equal((await sApi("POST", "/api/payments/webhook/stripe", ev1, { "stripe-signature": `t=${nowSec - 600},v1=${signStripe(raw1, nowSec - 600, STRIPE_WH_SECRET)}` })).status, 401);
-    assert.equal((await sApi("POST", "/api/payments/webhook/stripe", ev1, { "stripe-signature": `t=${nowSec},t=${nowSec},v1=${signStripe(raw1, nowSec, STRIPE_WH_SECRET)}` })).status, 401);
-
-    // Wrong currency -> REVIEW
-    const eurEv = { livemode: false, type: "checkout.session.completed", data: { object: { id: "cs_test_1", payment_intent: "pi_eur", payment_status: "paid", amount_total: USD1, currency: "eur", client_reference_id: o1.code } } };
-    const eurRaw = JSON.stringify(eurEv);
-    assert.equal((await sApi("POST", "/api/payments/webhook/stripe", eurEv, { "stripe-signature": `t=${nowSec},v1=${signStripe(eurRaw, nowSec, STRIPE_WH_SECRET)}` })).json.result, "CURRENCY_MISMATCH");
-
-    // Second order with unique session cs_test_2 -> PAID
-    const c2 = await sApi("POST", "/api/orders", merch([{ id: "sticker", qty: 2 }], "intl2@example.org", { paymentMethod: "card" }));
-    const o2 = c2.json.order;
-    assert.equal(c2.json.payment.sessionId, "cs_test_2");
-    const okEv = { livemode: false, type: "checkout.session.completed", data: { object: { id: "cs_test_2", payment_intent: "pi_ok_2", payment_status: "paid", amount_total: o2.chargeAmount, currency: "usd", client_reference_id: o2.code } } };
-    const okRaw = JSON.stringify(okEv);
-    const okRes = await sApi("POST", "/api/payments/webhook/stripe", okEv, { "stripe-signature": `t=${nowSec},v1=${signStripe(okRaw, nowSec, STRIPE_WH_SECRET)}` });
-    assert.equal(okRes.status, 200);
-    assert.equal(okRes.json.result, "OK");
-    assert.equal((await sApi("GET", `/api/orders/${o2.code}?email=intl2@example.org`)).json.order.status, "PAID");
-  } finally {
-    sApp.server.close();
-  }
-});
-
-test("fail-closed production config: rejects unset NODE_ENV, incomplete keys, HTTP SITE_URL, and Stripe test events", async () => {
-  // Unset NODE_ENV or staging fails closed
-  assert.throws(() => createApp({ env: {}, db: mkDb(), mailer: createMailer() }));
-  assert.throws(() => createApp({ env: { NODE_ENV: "staging" }, db: mkDb(), mailer: createMailer() }));
-  // Partial payOS keys rejected
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), PAYOS_CHECKSUM_KEY: PAYOS_KEY, SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
-  // Partial Stripe keys rejected
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), STRIPE_SECRET_KEY: "sk_live_x", SITE_URL: "https://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
-  // HTTP SITE_URL rejected in prod
-  assert.throws(() => createApp({ env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), SEPAY_API_KEY: SEPAY_KEY, SITE_URL: "http://ilead.vn", ALLOWED_ORIGINS: "https://ilead.vn" }, db: mkDb(), mailer: createMailer() }));
-
-  // Valid prod config starts, hides mock routes, and ignores Stripe livemode=false events
-  const pApp = createApp({
-    env: {
-      NODE_ENV: "production", REGION_SECRET: "r".repeat(32),
-      BANK_ACCOUNT_NO: "0000000001", BANK_ACCOUNT_NAME: "TEST ACCOUNT",
-      SEPAY_API_KEY: SEPAY_KEY,
-      STRIPE_SECRET_KEY: "sk_live_test",
-      STRIPE_WEBHOOK_SECRET: STRIPE_WH_SECRET,
-      SITE_URL: "https://ilead2027.vn",
-      ALLOWED_ORIGINS: "https://ilead2027.vn"
-    },
-    db: await openDb(),
-    mailer: createMailer(),
-    now: () => clock
-  });
-  await new Promise((r) => pApp.server.listen(0, r));
-  const pBase = `http://127.0.0.1:${pApp.server.address().port}`;
-  try {
-    assert.equal((await fetch(pBase + "/api/payments/webhook/mock", { method: "POST", body: "{}" })).status, 404);
-    assert.equal((await fetch(pBase + "/api/dev/simulate-payment", { method: "POST", body: "{}" })).status, 404);
-    const nowSec = Math.floor(clock / 1000);
-    const testEv = { livemode: false, type: "checkout.session.completed", data: { object: { id: "cs_test_9", payment_intent: "pi_9", payment_status: "paid", amount_total: 1000, currency: "usd" } } };
-    const raw = JSON.stringify(testEv);
-    const r = await fetch(pBase + "/api/payments/webhook/stripe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "stripe-signature": `t=${nowSec},v1=${signStripe(raw, nowSec, STRIPE_WH_SECRET)}` },
-      body: raw
-    });
-    assert.equal((await r.json()).ignored, true);
-  } finally {
-    pApp.server.close();
-  }
-});
-
-test("EXPIRED order stays EXPIRED on repeated late payments (released promo slot never bypassed)", async () => {
-  const created = await api("POST", "/api/orders", merch([{ id: "deal-duo", qty: 1 }], "late-buyer@example.org"));
-  assert.equal(created.status, 200);
-  const o = created.json.order;
-  clock += 31 * 60000; // expire hold and release deal slot
-  const late1 = await webhook({ txnId: "LATE-1", amount: o.amount, content: o.code });
-  assert.equal(late1.json.result, "LATE");
-  assert.equal((await api("POST", "/api/orders/lookup", { code: o.code, email: "late-buyer@example.org" })).json.order.status, "EXPIRED");
-  // Second late payment must STILL not transition EXPIRED -> PAID
-  const late2 = await webhook({ txnId: "LATE-2", amount: o.amount, content: o.code });
-  assert.equal(late2.json.result, "LATE");
-  assert.equal((await api("POST", "/api/orders/lookup", { code: o.code, email: "late-buyer@example.org" })).json.order.status, "EXPIRED");
-  clock -= 31 * 60000;
-});
 
 test("opaque X-Order-Token status polling (zero PII) & POST /api/auth/logout session revocation", async () => {
   const created = await api("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "poll@example.org"));
@@ -431,11 +184,17 @@ test("opaque X-Order-Token status polling (zero PII) & POST /api/auth/logout ses
   assert.equal((await api("GET", "/api/me", null, { Authorization: `Bearer ${s}` })).status, 401);
 });
 
+test("production rejects an insecure site URL and missing origins", () => {
+  const env = { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), SITE_URL: "https://example.org", ALLOWED_ORIGINS: "https://example.org" };
+  assert.throws(() => createApp({ env: { ...env, SITE_URL: "http://example.org" }, db: mkDb(), mailer: createMailer() }), /SITE_URL/);
+  assert.throws(() => createApp({ env: { ...env, ALLOWED_ORIGINS: "" }, db: mkDb(), mailer: createMailer() }), /ALLOWED_ORIGINS/);
+});
+
 test("production requires RESEND_API_KEY + MAIL_FROM when no custom mailer is injected", () => {
   assert.throws(() => createApp({
     env: {
       NODE_ENV: "production", REGION_SECRET: "r".repeat(32),
-      SEPAY_API_KEY: SEPAY_KEY,
+
       SITE_URL: "https://ilead2027.vn",
       ALLOWED_ORIGINS: "https://ilead2027.vn"
     },
@@ -443,21 +202,6 @@ test("production requires RESEND_API_KEY + MAIL_FROM when no custom mailer is in
   }));
 });
 
-test("Dynamic VietQR payload uses EMVCo 010212 (amount locked), TCB BIN 970407, exact Tag 54 amount, and valid CRC-16", async () => {
-  const r = await api("POST", "/api/orders", merch([{ id: "tshirt", size: "M", qty: 1 }], "qr@example.org"));
-  assert.equal(r.status, 200);
-  const p = r.json.payment;
-  assert.equal(p.amountLocked, true);
-  assert.equal(p.bin, "970407");
-  assert.ok(p.qrCode.startsWith("000201010212"), "must use Dynamic QR (010212) to lock amount");
-  assert.ok(p.qrCode.includes("970407") && p.qrCode.includes(bankDetails({ NODE_ENV: "test" }).accountNo));
-  assert.ok(p.qrCode.includes("5406150000"), "must embed exact Tag 54 amount");
-  assert.ok(p.qrCode.includes(r.json.order.code));
-  const withoutCrc = p.qrCode.slice(0, -4);
-  assert.equal(p.qrCode.slice(-4), crc16Ccitt(withoutCrc));
-  // Verify standalone builder matches
-  assert.equal(buildDynamicVietQr({ bankCode: "TCB", accountNo: bankDetails({ NODE_ENV: "test" }).accountNo, amount: 150000, addInfo: r.json.order.code }), p.qrCode);
-});
 
 /* ==================== Rounds, Half, Award Night, Group 3, transfer content ==================== */
 
@@ -476,7 +220,6 @@ test("config: fee policy prices and bank account", async () => {
   assert.equal(SITE.bank.bankCode, "TCB");
   assert.equal(SITE.bank.accountNo, undefined); assert.equal(SITE.bank.accountName, undefined); // account details come from the environment only
   assert.equal(SITE.idg.account.accountNo, ""); assert.equal(SITE.idg.account.cardNumber, undefined); // no real account in the repo
-  assert.equal(SITE.idg.methods.bank, true); assert.equal(SITE.idg.methods.card, false);
   assert.deepEqual(
     ["full", "full-south", "half", "half-south", "early", "early-south", "ocip", "ocip-south", "group3", "group3-south"].map((id) => pkgOf(id).price),
     [3100000, 3050000, 1700000, 1650000, 2900000, 2850000, 2900000, 2850000, 3020000, 2920000]
@@ -574,14 +317,12 @@ test("Award Night is a standalone registration with its own flow", async () => {
   const data = JSON.parse((await row(app.db, "SELECT data_json FROM registrations WHERE order_code=$1", [r.json.order.code])).data_json);
   assert.equal(data.tshirt_size, undefined); assert.equal(data.half, undefined); assert.equal(data.group_code, undefined);
   assert.equal(r.json.payment, undefined); assert.equal(r.json.order.transferContent, null);
-  await arm(r.json.order.code);
+  await app.svc.confirmManual(r.json.order.code, { override: true });
   assert.equal((await api("POST", "/api/orders", reg("night", { voucher_code: "OCIP" }))).status, 200); // a code is never read
-  // paying it works through the order code
-  assert.equal((await webhook({ txnId: "N-1", amount: 700000, content: r.json.order.code })).json.result, "OK");
+  assert.equal((await api("GET", `/api/orders/${r.json.order.code}?email=${email}`)).json.order.status, "PAID");
   // it never replaces a delegate registration in /api/me
   const delegate = await api("POST", "/api/orders", reg("full", {}, { name: "Del Egate", email }));
-  await arm(delegate.json.order.code);
-  await webhook({ txnId: "N-2", amount: delegate.json.order.amount, content: delegate.json.order.code });
+  await app.svc.confirmManual(delegate.json.order.code, { override: true });
   const link = (await api("POST", "/api/auth/request", { email })).json.devLink;
   const s = (await api("POST", "/api/auth/verify", { token: link.split("verify=")[1] })).json.session;
   const me = (await api("GET", "/api/me", null, { Authorization: `Bearer ${s}` })).json;
@@ -620,106 +361,16 @@ test("transfer content follows the fee policy formats", () => {
   assert.equal(normalizeContent("Nguyễn Văn Đạt - Hà Nội"), "NGUYENVANDATHANOI");
 });
 
-test("webhook matches a transfer by policy content + amount when the order code is missing", async () => {
-  const o = await withPay((await api("POST", "/api/orders", reg("full", { entity: "Hà Nội", role: "OCP" }, { name: "Trần Thị Mai", email: "mai@example.org" }))).json);
-  assert.equal(o.payment.transferContent, "ILEAD 2027 Full Delegate North Trần Thị Mai Hà Nội OCP");
-  // the bank strips accents, upper-cases and adds its own reference
-  const r = await webhook({ txnId: "C-1", amount: o.order.amount, content: "MBVCB.123.ILEAD 2027 FULL DELEGATE NORTH TRAN THI MAI HA NOI OCP.CT tu 0123" });
-  assert.equal(r.json.result, "OK");
-  assert.equal((await api("GET", `/api/orders/${o.order.code}?email=mai@example.org`)).json.order.status, "PAID");
-});
 
-test("content matching: wrong amount goes to REVIEW, unknown content stays unmatched, order code still wins", async () => {
-  const mk = async (name, email, extra = {}) => withPay((await api("POST", "/api/orders", reg("full-south", { entity: "Da Nang", role: "MC", ...extra }, { name, email }))).json);
-  const a = await mk("Le Quang Under", "under@example.org");
-  assert.equal((await webhook({ txnId: "C-2", amount: a.order.amount - 100000, content: a.payment.transferContent })).json.result, "UNDERPAID");
-  assert.equal((await api("GET", `/api/orders/${a.order.code}?email=under@example.org`)).json.order.status, "REVIEW");
 
-  const b = await mk("Pham Khong Ai", "nobody@example.org");
-  assert.equal((await webhook({ txnId: "C-3", amount: b.order.amount, content: "ILEAD 2027 Full Delegate South Someone Else Da Nang MC" })).json.result, "UNMATCHED");
-  assert.equal((await webhook({ txnId: "C-4", amount: b.order.amount, content: "ILEAD 2027 Full Delegate South" })).json.result, "UNMATCHED");
-  // the order code always works, even next to a different name
-  assert.equal((await webhook({ txnId: "C-5", amount: b.order.amount, content: `chuyen khoan ${b.order.code}` })).json.result, "OK");
-});
 
-test("content matching: same content twice gets the order code appended; longest name wins; ambiguity is never auto-paid", async () => {
-  const mk = async (name, email) => withPay((await api("POST", "/api/orders", reg("full", { entity: "Hue", role: "Member" }, { name, email }))).json);
-  const first = await mk("Dup Licate", "dup1@example.org");
-  const second = await mk("Dup Licate", "dup2@example.org");
-  assert.equal(first.payment.transferContent, "ILEAD 2027 Full Delegate North Dup Licate Hue Member");
-  assert.equal(second.payment.transferContent, `${first.payment.transferContent} ${second.order.code}`);
-  // memo of the second: contains its own code -> second. memo of the first -> first.
-  assert.equal((await webhook({ txnId: "D-1", amount: second.order.amount, content: second.payment.transferContent })).json.result, "OK");
-  assert.equal((await api("GET", `/api/orders/${second.order.code}?email=dup2@example.org`)).json.order.status, "PAID");
-  assert.equal((await api("GET", `/api/orders/${first.order.code}?email=dup1@example.org`)).json.order.status, "PENDING");
-  assert.equal((await webhook({ txnId: "D-2", amount: first.order.amount, content: first.payment.transferContent })).json.result, "OK");
 
-  const short = await mk("Mac Van", "mv@example.org");
-  const long = await mk("Mac Van Long", "mvl@example.org");
-  assert.equal((await webhook({ txnId: "D-3", amount: long.order.amount, content: long.payment.transferContent })).json.result, "OK");
-  assert.equal((await api("GET", `/api/orders/${long.order.code}?email=mvl@example.org`)).json.order.status, "PAID");
-  assert.equal((await api("GET", `/api/orders/${short.order.code}?email=mv@example.org`)).json.order.status, "PENDING");
 
-  // two pending orders that both fit a truncated memo: nobody is paid, a person decides
-  const t1 = await mk("Truncate Anna", "tr1@example.org");
-  const t2 = await mk("Truncate Bella", "tr2@example.org");
-  const r = await webhook({ txnId: "D-4", amount: t1.order.amount, content: "ILEAD 2027 Full Delegate North Truncate" });
-  assert.equal(r.json.result, "UNMATCHED");
-  assert.equal((await row(app.db, "SELECT status FROM orders WHERE code=$1", [t1.order.code])).status, "PENDING");
-  assert.equal((await row(app.db, "SELECT status FROM orders WHERE code=$1", [t2.order.code])).status, "PENDING");
-});
-
-test("content matching: IDG standard format, a stale code changes nothing, and a late repeat payment", async () => {
-  const std = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara", email: "sok@example.org" }))).json);
-  assert.equal(std.payment.accountNo, undefined);
-  assert.equal(std.payment.transferContent, "ILEAD 2027 Standard IDG Sok Dara Cambodia");
-  // the transfer tab of the policy spells it "Standard IDG": accepted too
-  assert.equal(std.order.orderCurrency, "VND"); assert.equal(std.order.amount, 7000000); assert.equal(std.order.chargeAmount, 7000000);
-  // a payment in another currency never settles a VND order
-  assert.equal((await webhook({ txnId: "I-0", amount: std.order.chargeAmount, currency: "usd", content: std.order.code })).json.result, "CURRENCY_MISMATCH");
-  assert.equal((await api("GET", `/api/orders/${std.order.code}?email=sok@example.org`)).json.order.status, "REVIEW");
-  const std2 = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Cambodia" }, { name: "Sok Dara Two", email: "sok2@example.org" }))).json);
-  assert.equal((await webhook({ txnId: "I-1", amount: std2.order.chargeAmount, currency: "vnd", content: "ILEAD 2027 Standard IDG Sok Dara Two Cambodia" })).json.result, "OK");
-  const d15 = await withPay((await api("POST", "/api/orders", reg("idg", { nation: "Japan", voucher_code: "IDGTIER2" }, { name: "Sato Kenji", email: "sato@example.org" }))).json);
-  assert.equal(d15.payment.transferContent, "ILEAD 2027 Standard IDG Sato Kenji Japan");
-  assert.equal(d15.order.amount, 7000000); assert.equal(d15.order.chargeAmount, 7000000);
-  assert.equal((await webhook({ txnId: "I-2", amount: d15.order.chargeAmount, currency: "vnd", content: d15.payment.transferContent.toLowerCase() })).json.result, "OK");
-  // paying the same content again is a duplicate, not a new payment
-  assert.equal((await webhook({ txnId: "I-3", amount: d15.order.chargeAmount, currency: "vnd", content: d15.payment.transferContent })).json.result, "DUPLICATE_PAYMENT");
-});
-
-test("IDG registration never reaches a card gateway, even with a Stripe key and paymentMethod card; the amount stays in VND", async () => {
-  const calls = [];
-  const fakeFetch = async (_url, init) => { calls.push(init.body); return { ok: true, status: 200, json: async () => ({ id: "cs_x", url: "https://checkout.stripe.com/c/pay/cs_x" }) }; };
-  const sApp = createApp({
-    env: { NODE_ENV: "test", STRIPE_SECRET_KEY: "sk_test_123", STRIPE_WEBHOOK_SECRET: STRIPE_WH_SECRET },
-    db: await openDb(), mailer: createMailer(), fetchImpl: fakeFetch, now: () => clock, roundsNow: () => ruleClock
-  });
-  await new Promise((r) => sApp.server.listen(0, r));
-  try {
-    const r = await fetch(`http://127.0.0.1:${sApp.server.address().port}/api/orders`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(reg("idg", { nation: "Laos" }, { email: "idgcard1@example.org" }, { paymentMethod: "card" }))
-    });
-    const j = await r.json();
-    assert.equal(r.status, 200); assert.equal(j.payment, undefined); assert.equal(j.order.provider, "manual"); // the body's paymentMethod is ignored
-    assert.equal(calls.length, 0); // no gateway call at registration
-  } finally { sApp.server.close(); }
-});
-
-test("IDG registration does not depend on the payment provider; Vietnam packages keep VND", async () => {
-  const sp = createApp({ env: { NODE_ENV: "test", PAYMENT_PROVIDER: "sepay", SEPAY_API_KEY: SEPAY_KEY }, db: await openDb(), mailer: createMailer(), now: () => clock, roundsNow: () => ruleClock });
-  await new Promise((r) => sp.server.listen(0, r));
-  try {
-    const r = await fetch(`http://127.0.0.1:${sp.server.address().port}/api/orders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reg("idg", { nation: "Laos" })) });
-    const j = await r.json();
-    assert.equal(r.status, 200); assert.equal(j.payment, undefined); assert.equal(j.order.provider, "manual");
-  } finally { sp.server.close(); }
+test("Vietnam registration keeps the configured VND price", async () => {
   const vn = (await api("POST", "/api/orders", reg("full"))).json;
   assert.equal(vn.order.orderCurrency, "VND"); assert.equal(vn.order.currency, "vnd"); assert.equal(vn.order.amount, FULL_PRICE);
   assert.equal(pkgOf("full").currency, "VND");
 });
-
 /* ---------- IDG transfer to a personal VISA account, confirmed by hand ---------- */
 const ADMIN = "admin-test-token-123";
 let adminApp, aBase, aMailer, aClock;
@@ -753,10 +404,10 @@ test("IDG order: VND amount, no payment payload, review message by e-mail, the s
     assert.equal(aMailer.sent.length, 0);
     const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((o) => o.code === order.code);
     assert.equal(adminRow.transferContent, "ILEAD 2027 Standard IDG Mai Lao Laos");
-    // a card order is not a thing for registrations: the method in the body is ignored
+    // card payment is rejected
     const card = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { email: "bank2@example.org" }, { paymentMethod: "card" }));
-    assert.equal(card.status, 200); assert.equal(card.json.payment, undefined);
-    assert.equal((await aApi("GET", "/api/rounds", null, { "X-Region": "intl" })).json.idgMethods.card, false);
+    assert.equal(card.status, 400);
+    assert.equal((await aApi("GET", "/api/rounds", null, { "X-Region": "intl" })).json.idgMethods, undefined);
   } finally { adminApp.server.close(); }
 });
 
@@ -913,7 +564,7 @@ const manualOrder = async (email, kindOfDelegate = "full", name = "Linh Tran") =
 };
 
 test("a domestic registration is stored as bank/manual PENDING with the server price, and returns no payment payload", async () => {
-  await startAdminApp({ PAYMENT_MODE: "manual" });
+  await startAdminApp({});
   try {
     const { order, payment, pollToken, next } = await manualOrder("man1@example.org");
     assert.equal(payment, undefined); assert.match(next, /review/i);
@@ -923,18 +574,18 @@ test("a domestic registration is stored as bank/manual PENDING with the server p
     assert.equal(order.transferContent, null);
     assert.equal(order.expiresAt - aClock, Number(SITE.reviewHoldDays) * 86400000);
     assert.match(pollToken, /^[0-9a-f]{64}$/);
-    // whatever the body says (card, bank, vietqr), a registration is the same: no gateway, no payment block
-    for (const [i, m] of ["card", "bank", "vietqr"].entries()) {
+    // Both accepted transfer methods create manual registrations.
+    for (const [i, m] of ["bank", "vietqr"].entries()) {
       const x = await aApi("POST", "/api/orders", reg("full", {}, { email: `man1${i}@example.org` }, { paymentMethod: m }));
       assert.equal(x.status, 200); assert.equal(x.json.order.provider, "manual"); assert.equal(x.json.payment, undefined);
     }
-    // merch is unchanged
-    assert.equal((await aApi("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "man1m@example.org"))).json.order.provider, "mock");
+    // Merch awaits manual payment too.
+    assert.equal((await aApi("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "man1m@example.org"))).json.order.provider, "manual");
   } finally { adminApp.server.close(); }
 });
 
 test("manual mode: proof upload moves the order to proof_submitted; only proof orders survive the hold", async () => {
-  await startAdminApp({ PAYMENT_MODE: "manual" });
+  await startAdminApp({});
   try {
     const a = await manualOrder("man2a@example.org", "full", "Anh Nguyen");
     const b = await manualOrder("man2b@example.org", "full", "Binh Le");
@@ -963,7 +614,7 @@ test("manual mode: proof upload moves the order to proof_submitted; only proof o
 });
 
 test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate, stores confirmed_by, refuses a double confirm", async () => {
-  await startAdminApp({ PAYMENT_MODE: "manual" });
+  await startAdminApp({});
   try {
     for (const [kindOfDelegate, email] of [["full", "man3a@example.org"], ["idg", "man3b@example.org"]]) {
       const o = await manualOrder(email, kindOfDelegate);
@@ -986,12 +637,12 @@ test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate,
 });
 
 test("manual mode: admin routes are 404 without ADMIN_TOKEN and 401 with a wrong one", async () => {
-  await startAdminApp({ PAYMENT_MODE: "manual", ADMIN_TOKEN: "" });
+  await startAdminApp({ ADMIN_TOKEN: "" });
   try {
     assert.equal((await aApi("GET", "/api/admin/orders?stage=paid", null, adminH)).status, 404);
     assert.equal((await aApi("POST", "/api/admin/orders/ILDNOPE0000/confirm", {}, adminH)).status, 404);
   } finally { adminApp.server.close(); }
-  await startAdminApp({ PAYMENT_MODE: "manual" });
+  await startAdminApp({});
   try {
     const bad = { Authorization: "Bearer wrong" };
     assert.equal((await aApi("GET", "/api/admin/orders?stage=paid", null, bad)).status, 401);
@@ -1001,7 +652,7 @@ test("manual mode: admin routes are 404 without ADMIN_TOKEN and 401 with a wrong
 
 test("production starts without a gateway or bank variable and takes registrations (no gateway_unconfigured)", async () => {
   const pApp = createApp({
-    env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), PAYMENT_MODE: "manual", BANK_ACCOUNT_NO: "0000000001", BANK_ACCOUNT_NAME: "TEST ACCOUNT", SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn", ORDER_RATE_LIMIT: "200" },
+    env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), BANK_ACCOUNT_NO: "0000000001", BANK_ACCOUNT_NAME: "TEST ACCOUNT", SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn", ORDER_RATE_LIMIT: "200" },
     db: await openDb(), mailer: { sent: [], async send(m) { this.sent.push(m); } }, now: () => clock, roundsNow: () => ruleClock, storage: null
   });
   await new Promise((r) => pApp.server.listen(0, r));
@@ -1010,7 +661,7 @@ test("production starts without a gateway or bank variable and takes registratio
     const j = await r.json();
     assert.equal(r.status, 200); assert.equal(j.order.provider, "manual"); assert.equal(j.payment, undefined); assert.equal(j.order.amount, FULL_PRICE);
   } finally { pApp.server.close(); }
-  // registration needs no payment setting at all: production with no gateway, no PAYMENT_MODE and no bank variable starts
+  // registration needs no payment setting at all: production with no gateway, no bank variable starts
   const bare = createApp({ env: { NODE_ENV: "production", REGION_SECRET: "r".repeat(32), SITE_URL: "https://ilead2027.vn", ALLOWED_ORIGINS: "https://ilead2027.vn" }, db: mkDb(), mailer: { sent: [], async send() {} }, storage: null });
   await bare.ready; await bare.close();
 });

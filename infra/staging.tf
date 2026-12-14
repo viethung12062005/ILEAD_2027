@@ -4,7 +4,7 @@
 # Apply order
 #   (a) Set staging_enabled=true with staging_secrets EMPTY and apply. This creates the staging Supabase project,
 #       the staging R2 bucket, the service account ilead-backend-staging and the generated staging
-#       ADMIN_TOKEN / WEBHOOK_SECRET secrets. No Cloud Run service is created yet.
+#       ADMIN_TOKEN and REGION_SECRET secrets. No Cloud Run service is created yet.
 #   (b) Build DATABASE_URL from the new project (Supabase dashboard, connection string; the database password is
 #       the staging db password output by Terraform state) and put it in staging_secrets in terraform.tfvars,
 #       together with BANK_ACCOUNT_NO, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
@@ -25,7 +25,7 @@ variable "staging_secrets" {
   description = <<-EOT
     Staging secret values (Secret Manager, prefix ilead-staging-). Empty values are skipped.
     Needed: DATABASE_URL, PRIVATE_CONFIG_JSON (same JSON text as production), R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
-    ADMIN_TOKEN, WEBHOOK_SECRET and REGION_SECRET are generated.
+    ADMIN_TOKEN and REGION_SECRET are generated.
     Mail (when staging_mail_disabled = false): RESEND_API_KEY when mail_transport = resend; SMTP_PASS (Google App Password) when mail_transport = smtp.
   EOT
 }
@@ -64,9 +64,8 @@ variable "staging_image" {
 
 locals {
   staging_generated = var.staging_enabled ? {
-    ADMIN_TOKEN    = random_password.staging_admin[0].result
-    WEBHOOK_SECRET = random_password.staging_webhook[0].result
-    REGION_SECRET  = random_password.staging_region[0].result
+    ADMIN_TOKEN   = random_password.staging_admin[0].result
+    REGION_SECRET = random_password.staging_region[0].result
   } : {}
   staging_all_secrets = merge(local.staging_generated, { for k, v in var.staging_secrets : k => v if v != "" })
   staging_secret_keys = var.staging_enabled ? nonsensitive(toset(keys(local.staging_all_secrets))) : toset([])
@@ -74,12 +73,6 @@ locals {
 }
 
 resource "random_password" "staging_admin" {
-  count   = var.staging_enabled ? 1 : 0
-  length  = 40
-  special = false
-}
-
-resource "random_password" "staging_webhook" {
   count   = var.staging_enabled ? 1 : 0
   length  = 40
   special = false

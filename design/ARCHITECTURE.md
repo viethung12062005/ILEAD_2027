@@ -63,6 +63,6 @@ Preferred name `ileadvietnam.com` (availability not checked). Web on the apex do
 ## Open items
 
 - Domain purchase; email sending depends on it.
-- Payment provider for domestic and international delegates, and its fees.
+- The OC confirms bank transfers manually after sending the VietQR payment mail.
 - Whether adding R2 requires a payment method on the Cloudflare account (not verified).
 - `web/Dockerfile` and `web/nginx.conf.template` are unused on Cloudflare Pages; remove them later.

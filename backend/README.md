@@ -1,6 +1,6 @@
 # ILEAD 2027 Backend
 
-Node service (Node 24+) on PostgreSQL 17 (`pg`). Handles server-priced registrations, form review by the organising committee (OC) before any payment, manual payment confirmation by the OC, optional payment webhooks, passwordless sign-in, and delegate check-in QR.
+Node service (Node 24+) on PostgreSQL 17 (`pg`). Handles server-priced registrations, form review by the organising committee (OC) before any payment, manual payment confirmation by the OC, passwordless sign-in, and delegate check-in QR.
 
 ```bash
 cd backend
@@ -16,11 +16,11 @@ Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recor
 
 ## Manual payment flow (all delegates, domestic and IDG): review first, QR by e-mail after approval
 
-Product decision (2026-12-12): delegates do not pay on the website. The web shows no QR code, no bank account, no account name, no transfer content and no payment-proof upload, for Vietnam delegates and IDG alike. No public API response contains a bank account number or name. Registration needs no `BANK_*` or `PAYMENT_MODE` setting and never answers `gateway_unconfigured`.
+Product decision (2026-12-12): delegates do not pay on the website. The web shows no QR code, no bank account, no account name, no transfer content and no payment-proof upload, for Vietnam delegates and IDG alike. No public API response contains a bank account number or name. Registration needs no `BANK_*` setting and never answers `gateway_unconfigured`.
 
-1. The delegate submits the registration (`POST /api/orders`). The order is created `PENDING` (`payment_method='bank'`, `provider='manual'`). The response is `{ order, pollToken, next }`: the order code, `amount`, `currency`, and a neutral `next` message (the OC reviews the form, a QR e-mail follows only if it passes, do not transfer before). `paymentMethod` in the body is ignored for registrations. Merch orders are unchanged and still return a `payment` block.
+1. The delegate submits the registration (`POST /api/orders`). The order is created `PENDING` (`payment_method='bank'`, `provider='manual'`). The response is `{ order, pollToken, next }`: the order code, `amount`, `currency`, and a neutral `next` message (the OC reviews the form, a QR e-mail follows only if it passes, do not transfer before). Orders accept `bank` or `vietqr`; card is rejected. Merch also returns no payment block.
 2. The OC approves the registration with `POST /api/admin/orders/:code/approve`; approval sends no mail. For Vietnam and IDG registrations, send or resend the payment request with `POST /api/admin/orders/:code/payment-mail` and JSON `{ "confirm": true }`. The mail includes the inline VietQR. Each send records its time and authenticated actor. The action returns `{ ok: true, sent: true, to, memo, sentAt }`. Missing confirmation returns 400 `confirmation_required`; an unapproved registration returns 409 `not_approved`; expired, cancelled, paid or non-registration orders return 409 `mail_not_applicable`.
-3. The delegate pays using only that e-mail. The OC confirms by hand once the money is seen: `POST /api/admin/orders/:code/confirm`. The order becomes `PAID` and the delegate gets an e-mail (a mail failure never rolls the confirmation back). Optional bank-feed webhooks (payOS, SePay) can settle an order by transfer content; they are matched with `src/transfer.js`.
+3. The delegate pays using only that e-mail. The OC confirms by hand once the money is seen: `POST /api/admin/orders/:code/confirm`. The order becomes `PAID` and the delegate gets an e-mail (a mail failure never rolls the confirmation back).
 
 Early Bird and OCIP are requests, not quota-limited: anyone can pick them without a code and the OC confirms who gets that price during the review. There are no discount codes.
 
@@ -30,7 +30,7 @@ Registrations wait `SITE.reviewHoldDays` (60) days for the OC review, then `expi
 
 ### Transfer content and the QR memo
 
-The transfer content follows the OC convention (`SITE.transfer` in `site-config.js`, prefix `ILEAD 2027`, built by `src/transfer.js`). The QR memo (EMV tag 62/08) is that content as ASCII (no accents, `d` for the d-bar), at most 50 characters (`SITE.transfer.qrMaxLength`). When it is longer, the head is kept and the rest cut, so the memo is a prefix of the order's match key and `contentMatches` still finds the order; when the content ends with ` <order code>` (added only to tell two equal contents apart) the code is kept and the middle is cut instead. The order code stays the first matching key.
+The transfer content follows the OC convention (`SITE.transfer` in `site-config.js`, prefix `ILEAD 2027`, built by `src/transfer.js`). The QR memo (EMV tag 62/08) is that content as ASCII (no accents, `d` for the d-bar), at most 50 characters (`SITE.transfer.qrMaxLength`). When it is longer, the head is kept and the rest cut, so the memo retains the start of the transfer content; when the content ends with ` <order code>` (added only to tell two equal contents apart) the code is kept and the middle is cut instead. The order code stays the first matching key.
 
 | Kind | Memo (example, name `Nguyen Van A`, LC `Hanoi`, function `OCP`, nation `Laos`) |
 |---|---|
@@ -57,7 +57,7 @@ Stages are computed (the `orders.status` vocabulary is unchanged) and exposed as
 
 How a registration was paid and when it was due (migration 013, OC output only):
 
-- `paidMethod`: `manual` when the OC marked it paid by hand (`confirm`), `null` for orders settled by a payment gateway webhook or paid before migration 013. (Older orders settled through the removed Pay2S webhook carry `pay2s`; the finance summary keeps that count as `paid.pay2s`.) `paidReference` (max 120 characters) and `paidNote` (max 500) are free text the OC may add on a manual confirm.
+- `paidMethod`: `manual` when the OC marked it paid by hand (`confirm`), `null` for orders paid before migration 013 or by a historical payment integration. (Older orders settled through the removed Pay2S webhook carry `pay2s`; the finance summary keeps that count as `paid.pay2s`.) `paidReference` (max 120 characters) and `paidNote` (max 500) are free text the OC may add on a manual confirm.
 - `dueAt` (ISO or `null`): Vietnam, the end (23:59, Asia/Ho_Chi_Minh) of the fee deadline day of the order's round from the private config `feeDeadlines` (the round is resolved like the cancellation suggestion: the round that offers the package on the day the order was placed; `null` when no round or deadline matches). IDG, `reviewed_at` plus `payment.dueDaysAfterEmail` days (default 7), `null` until the OC approved the order.
 - `overdue`: `PENDING`, approved and `dueAt` passed. `latePaid`: `PAID` and `paid_at` after `dueAt`.
 - None of these fields, and no amount of a finance summary, appear in any public or delegate endpoint (`/api/registration/config`, `/api/orders/*`, lookup).
@@ -98,16 +98,11 @@ Two audiences use the same API and must never see each other's prices or fee pol
 - No audience: 403 `{ error: "region_required", code: "region_required" }` on `GET /api/registration/config`, `GET /api/rounds`, `POST /api/quote` and `POST /api/orders`.
 - `GET /api/registration/config` returns `region` and only that audience's data: `vn` gets `form`, `halves`, `group`, Vietnam packages and uploads; `intl` gets `idgForm`, the IDG package, `hold.idgDays` and IDG uploads. `/api/rounds` and the `rounds` / `openPackages` fields are filtered the same way.
 - A quote or order for a package of the other audience: 403 `region_mismatch`.
-- Exempt: `/api/health`, `/api/slots`, payment webhooks, admin endpoints (`ADMIN_TOKEN`) and routes addressed by an order (`X-Order-Token`, order code lookup).
+- Exempt: `/api/health`, `/api/slots`, admin endpoints (`ADMIN_TOKEN`) and routes addressed by an order (`X-Order-Token`, order code lookup).
 
-## Supported Payment Gateways (used when `PAYMENT_MODE` is unset)
+## Bank transfer
 
-1. **Domestic Vietnam: VietQR to the conference account (`BANK_ACCOUNT_NO` and `BANK_ACCOUNT_NAME` from the environment, `BANK_ID` optional; never in the repo).** The VietQR code is built by `src/vietqr.js` (no gateway, no network call) and sent only in the payment e-mail. Automatic confirmation is optional:
-   - **payOS** (`POST /api/payments/webhook/payos`): Dynamic VietQR + checkout link, webhook verified via **HMAC-SHA256** (`PAYOS_CHECKSUM_KEY`).
-   - **SePay** (`POST /api/payments/webhook/sepay`): Direct bank transfer webhook verified via `Authorization: Apikey <SEPAY_API_KEY>`, `transferType === "in"`, and destination account match (`SEPAY_ACCOUNT_NO`, default `BANK_ACCOUNT_NO`).
-2. **International Delegates (IDG), VND by bank transfer:** orders use `paymentMethod: "bank"`, stay PENDING until the finance team confirms the transfer (see the manual flow above, needs `ADMIN_TOKEN`), and are held for the number of days in the private pricing config. See `docs/api-register-contract.md` section 8. Stripe Checkout code (`POST /api/payments/webhook/stripe`, `STRIPE_*` variables) is kept but switched off for IDG (`SITE.idg.methods.card` is false); it still charges Vietnam packages by card in USD.
-3. **Local Dev Simulator (`NODE_ENV !== "production"` only):**
-   - `POST /api/dev/simulate-payment` and `POST /api/payments/webhook/mock` are completely disabled in production.
+Registrations are paid by bank transfer after the OC emails the VietQR. The OC confirms receipt manually. Merch orders remain pending for manual confirmation; their payment instructions will be added later.
 
 ## Endpoints
 
@@ -115,7 +110,7 @@ Two audiences use the same API and must never see each other's prices or fee pol
 |---|---|---|
 | GET | `/api/health` | Health check |
 | GET | `/api/slots` | Remaining promo slots |
-| POST | `/api/orders` | `{kind:"merch"\|"registration", paymentMethod (merch only), customer, items\|registration}`. Registration returns `{ order, pollToken, next }` with no `payment` block; merch returns `order`, `payment`, `pollToken` |
+| POST | `/api/orders` | `{kind:"merch"\|"registration", paymentMethod (merch only), customer, items\|registration}`. Registration returns `{ order, pollToken, next }` with no `payment` block; merch returns `order`, `pollToken`, `next` |
 | GET | `/api/orders/:code?email=` | Guest lookup + live polling status + check-in QR once `PAID`. Also on `GET /api/orders/:code/status` (`X-Order-Token`): `review: { state, reviewedAt }`, `state` = `in_review`, `approved` (reviewed, not paid) or `paid` (`PAID` and `submitted_to_host`), `reviewedAt` ISO or null |
 | POST | `/api/orders/lookup` | Two bodies. `{ orders:[{ code, token }] }` (max 20, else 400 `too_many_orders`) is the device order list, no login: each pair is checked with the poll token (constant time); a pair that does not match is dropped silently. Needs the audience (`X-Region`, else 403 `region_required`); rows of the other audience and merch orders are dropped. Per-IP limit, `no-store`. Answer `{ ok, orders:[{ code, state (the stage), createdAt, reviewedAt (ISO or null), packageName, people, names:[1 to 3 full names], email }] }` and nothing else. `{ code, email }` is the older single guest lookup (`{ ok, order }`) |
 | POST | `/api/orders/:code/files/:kind` | Upload `id_photo` or `payment_proof`. Raw body, `Content-Type` = the file's type, `X-Order-Token` = the order's poll token. 5 MB max, jpeg/png/webp (PDF too for `payment_proof`), checked by magic bytes |
@@ -125,7 +120,7 @@ Two audiences use the same API and must never see each other's prices or fee pol
 | POST | `/api/admin/orders/:code/approve` | Admin only. Approves a pending registration without sending mail. Optional JSON `{by}` records the reviewer. |
 | POST | `/api/admin/orders/:code/payment-mail` | `payments.manage`. JSON `{ "confirm": true }` is required on every send or resend. Returns `{ ok: true, sent: true, to, memo, sentAt }`; 400 `confirmation_required`, 404 `not_found`, 409 `not_approved` or `mail_not_applicable`. Works for approved Vietnam and IDG registrations. |
 | POST | `/api/admin/orders/:code/unapprove` | Admin only. Clears `reviewed_at` / `reviewed_by` while the order is `PENDING` with no payment proof. 409 `not_reviewed`, `has_proof`, `not_pending`, `not_registration` |
-| POST | `/api/admin/orders/:code/confirm` | Admin only. Optional JSON `{by, reference, note, override}`: `by` max 80 characters (stored as `confirmed_by`), `reference` max 120, `note` max 500 (both stored with `paid_method = 'manual'`), `override` boolean; any other field is 400. Marks `PAID` and e-mails the delegate. 409 `already_paid` on repeat; 409 `not_approved` for a registration the OC never approved (still `in_review`) unless `override: true`. A gateway webhook is not blocked for such an order: it settles it. The answer is the admin order output (adds `paidMethod`, `paidReference`, `paidNote`, `dueAt`, `overdue`, `latePaid`) |
+| POST | `/api/admin/orders/:code/confirm` | Admin only. Optional JSON `{by, reference, note, override}`: `by` max 80 characters (stored as `confirmed_by`), `reference` max 120, `note` max 500 (both stored with `paid_method = 'manual'`), `override` boolean; any other field is 400. Marks `PAID` and e-mails the delegate. 409 `already_paid` on repeat; 409 `not_approved` for a registration the OC never approved (still `in_review`) unless `override: true`. The answer is the admin order output (adds `paidMethod`, `paidReference`, `paidNote`, `dueAt`, `overdue`, `latePaid`) |
 | GET | `/api/admin/finance-summary` | Admin only, same rate limit, `Cache-Control: no-store`. Counts only, no personal data: `orders: { total, byStage, paid: { pay2s, manual, unknown }, overdue, latePaid, cancelled }` and `adjustments: { byKind: { <kind>: { <status>: n } }, lateFinesCollectedVnd, refundedVnd }` (VND sums of `late_fine` cases with status `collected` and of all cases with status `refunded`) |
 | GET | `/api/admin/orders/:code/adjustments` | Admin only: `{ ok, adjustments:[...], cancelledAt, suggestions:{ lateFine:{ amount, baseAmount, merchAmount, withMerchAmount?, delegateType }\|null, cancellation:{ tier, feePercent, refundAmount, paidAmount, freeUntil, cutoff, round, note, slotRelease:{ willRelease, note } }\|null } }`. Suggestions use the server clock, the order's delegate type, package, round and paid amount |
 | POST | `/api/admin/orders/:code/adjustments` | Admin only. `{ kind: late_fine\|cancellation\|other, amount (whole VND, 0 or more), reason (1 to 500), releaseSlot?, by? }` (unknown fields are refused). 201 `{ ok, adjustment, slotReleased }`. A cancellation sets `orders.cancelled_at` / `cancelled_by` and nothing else (status, files and data stay); 409 `already_cancelled` while an active (not voided) cancellation exists. A late fine can be recorded any number of times. `releaseSlot` is only for a cancellation, default true (see "Late fines and cancellations") |
@@ -150,10 +145,6 @@ Two audiences use the same API and must never see each other's prices or fee pol
 | POST | `/api/quote` | Public price check, per-IP rate limit, `{ registration:{ package, form?, entity?, half? } }`. Prices with the same code as order creation (`priceRegistration`), so the answer equals the order amount. Takes no slot and stores nothing. For an IDG package with Early Bird on, the answer adds `earlyBird` (true while a slot is free) and `earlyBirdRemaining`, and `amount` is the Early Bird fee when a slot is free (the order takes the slot at creation, so it can still end at the full fee if someone else was first). A v2 registration on the group package is priced as 3 people. Answer: `{ ok, package, name, currency, minorUnit, people, group, basePerPerson, perPerson, discountPerPerson, amount, amountMinor, lines }`. Errors as for orders: 400 `half_required`, unknown package; 409 `round_closed` |
 | POST | `/api/auth/request`, `/api/auth/verify` | Passwordless sign-in |
 | GET | `/api/me` | `Authorization: Bearer <session>` |
-| POST | `/api/payments/webhook/payos` | payOS HMAC-SHA256 webhook |
-| POST | `/api/payments/webhook/sepay` | SePay Apikey webhook |
-| POST | `/api/payments/webhook/stripe` | Stripe `Stripe-Signature` HMAC-SHA256 webhook |
-| POST | `/api/dev/simulate-payment` | Non-production only |
 
 A pending package or Early Bird change produces one `package_change` adjustment, including when the price difference is zero. Its `changeDetails` is `{ package: { from, to }, amount: { from, to }, difference, note, earlyBird? : { applied } }`; amounts and signed difference are in VND, and `note` may be null. The adjustment has `createdBy`, `status: "waived"`, and an absolute difference in `amount`. It appears in the full adjustment list and total history count, but not the active count or `notified=false` queue. Updates and notification actions return 409 `adjustment_log_only`. The OC can still void a log entry. Paid price differences keep their existing refund or top-up behavior.
 
@@ -216,20 +207,16 @@ The `user` in the `POST /api/admin/login` reply includes `roleLabel` and `permis
 
 | Variable | Default | Notes |
 |---|---|---|
-| `NODE_ENV` | `development` | In `production`, requires at least one real webhook secret and disables mock endpoints |
+| `NODE_ENV` | `development` | Production security settings apply |
 | `PORT` | `8787` | |
 | `ALLOWED_ORIGINS` | `http://localhost:5170,http://127.0.0.1:5170` | CORS allow-list (comma-separated) |
-| `SITE_URL` | `http://localhost:5170` | Used in checkout return URLs and e-mails |
+| `SITE_URL` | `http://localhost:5170` | Used in e-mails |
 | `DATABASE_URL` | — (required) | Postgres connection string, e.g. `postgres://user:pass@host:5432/ilead` |
 | `TEST_DATABASE_URL` | `postgres://ilead:ilead@localhost:5433/ilead_test` | Used by `npm test` only |
 | `MAIL_OUTBOX_FILE` | — | Optional: append every e-mail as a JSON line (dev/test) |
-| `PAYMENT_MODE` | — | `manual`: manual transfer, proof and admin confirmation for everyone (see above). No gateway needed, also in production |
-| `PAYMENT_PROVIDER` | auto | Optional override: `payos`, `sepay`, or `mock` |
-| `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` | — | Required for live payOS dynamic VietQR & webhook |
 | `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | — | The conference bank account. `BANK_ACCOUNT_NO` is required to e-mail a VietQR code (the payment e-mail is refused with 409 `bank_unconfigured` without it); `BANK_ACCOUNT_NAME` is optional and shown in the mail. Never in a public response. Development and test fall back to an obviously fake account |
 | `BANK_ID` | `BANK_CODE`, then `TCB` | Bank of the VietQR code: a bank code (`TCB`, `VCB`, `ACB`, `MB`, `BIDV`, `CTG`, `TPB`, `OCB`, `STB`, ...) or the 6-digit BIN itself. `BANK_CODE` is the older name and still read when `BANK_ID` is empty |
 | `IDG_BANK_BENEFICIARY`, `IDG_BANK_NAME`, `IDG_BANK_ACCOUNT_NO`, `IDG_BANK_REFERENCE` | — | Optional IDG transfer block. While the account number is empty, IDG delegates are told the details arrive by e-mail |
-| `SEPAY_API_KEY`, `SEPAY_ACCOUNT_NO` | `BANK_ACCOUNT_NO` | Required for live SePay webhook |
 | `MAIL_DISABLED` | `false` | `true`: send no e-mail, log only the subject; production then needs no mail provider |
 | `MAIL_FROM`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | — | Sending through the Gmail API of the shared OC mailbox (OAuth refresh token, scope `gmail.send`). Production with mail on needs `MAIL_FROM` and either these three or `RESEND_API_KEY`. The three come from Secret Manager, never from the repo |
 | `MAIL_TRANSPORT` | `resend` | `resend` (the default, Resend API) or `smtp` (Gmail SMTP, see below). With `smtp`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` must be set or the server refuses to start |
@@ -242,9 +229,6 @@ The `user` in the `POST /api/admin/login` reply includes `roleLabel` and `permis
 | `CANCEL_REQUEST_RATE_LIMIT` | `10` | Delegate cancellation requests per IP per 10 minutes |
 | `REGION_SECRET` | required in production | HMAC key (at least 32 characters) shared with the Cloudflare Pages Function that signs `X-Region`. Production refuses to start without it. Terraform generates it (`terraform output -raw region_secret`). |
 | `DEV_REGION` | unset | `vn` or `intl`. Development and test only: the audience used when a request carries no valid signature and no plain `X-Region`. Ignored in production. |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | — | Required for live international Card + Stripe Link |
-| `STRIPE_CURRENCY` | `usd` | `usd` or `vnd` |
-| `USD_VND_RATE` | `25000` | VND-to-USD conversion rate when `STRIPE_CURRENCY=usd` |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | — | Cloudflare R2 storage for uploads; all four or none. With none set, non-production uses an in-memory fake (files lost on restart) and production answers 503 on upload routes. The bucket stays private: only admins get signed links (max 15 min) |
 | `UPLOAD_RATE_LIMIT` | `30` | Uploads per IP per 10 minutes |
 
