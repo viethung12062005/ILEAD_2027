@@ -14,17 +14,7 @@ import { createMailTemplates, renderMail, formatVnd } from "./mail_template.js";
 import { createSheetsClient, metadataTokenProvider } from "./sheets.js";
 import { createSyncWorker } from "./syncWorker.js";
 import { ruleFor, allowed, can, permissionsOf, ROLE_LABEL } from "./rbac.js";
-import {
-  verifyPayosWebhook,
-  parsePayosWebhook,
-  verifySepayWebhook,
-  parseSepayWebhook,
-  verifyStripeWebhook,
-  parseStripeWebhook,
-  parseUsdVndRate,
-  safeHttpsUrl,
-  bankDetails
-} from "./payments.js";
+
 
 const MAX_BODY = 256 * 1024;
 
@@ -42,26 +32,9 @@ function createRateLimiter(limit, windowMs, now) {
 }
 
 export function validateProductionConfig(env) {
-  const forced = String(env.PAYMENT_PROVIDER || "").toLowerCase();
-  const anyPayos = Boolean(env.PAYOS_CLIENT_ID || env.PAYOS_API_KEY || env.PAYOS_CHECKSUM_KEY || forced === "payos");
-  const fullPayos = Boolean(env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY);
-  if (anyPayos && !fullPayos) {
-    throw new Error("Incomplete payOS configuration: PAYOS_CLIENT_ID, PAYOS_API_KEY, and PAYOS_CHECKSUM_KEY are all required.");
-  }
-  if (forced === "sepay" && !env.SEPAY_API_KEY) {
-    throw new Error("SEPAY_API_KEY is required when PAYMENT_PROVIDER=sepay.");
-  }
-  const anyStripe = Boolean(env.STRIPE_SECRET_KEY || env.STRIPE_WEBHOOK_SECRET);
-  const fullStripe = Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
-  if (anyStripe && !fullStripe) {
-    throw new Error("Incomplete Stripe configuration: both STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are required.");
-  }
-  /* Registration orders never touch a gateway (the OC reviews the form first and e-mails the QR), so no gateway
-     or bank variable is required to start. A Stripe gateway that is configured must still be complete (checked above). */
-  if (fullStripe && String(env.STRIPE_CURRENCY || "usd").toLowerCase() === "usd") {
-    parseUsdVndRate(env.USD_VND_RATE);
-  }
-  if (!safeHttpsUrl(env.SITE_URL, false)) {
+  let siteUrl;
+  try { siteUrl = new URL(env.SITE_URL); } catch {}
+  if (!siteUrl || siteUrl.protocol !== "https:") {
     throw new Error("SITE_URL must be a valid https:// URL in production.");
   }
   if (!String(env.ALLOWED_ORIGINS || "").trim()) {
@@ -81,7 +54,6 @@ export function createApp(opts = {}) {
   const now = opts.now ?? (() => Date.now());
   if (prod) validateProductionConfig(env);
 
-  const secret = env.WEBHOOK_SECRET || (prod ? "" : "dev-webhook-secret");
   const mailDisabled = String(env.MAIL_DISABLED || "").toLowerCase() === "true";
   const gmailMail = { clientId: env.GOOGLE_CLIENT_ID || "", clientSecret: env.GOOGLE_CLIENT_SECRET || "", refreshToken: env.GOOGLE_REFRESH_TOKEN || "" };
   const hasGmail = Boolean(gmailMail.clientId && gmailMail.clientSecret && gmailMail.refreshToken);
@@ -109,9 +81,7 @@ export function createApp(opts = {}) {
     roundsNow: opts.roundsNow ?? null,
     mailer,
     mailTemplates,
-    secret,
     env,
-    fetchImpl: opts.fetchImpl ?? fetch,
     now,
     siteUrl: env.SITE_URL || "http://localhost:5170"
   });
@@ -496,53 +466,7 @@ export function createApp(opts = {}) {
       return { ok: true, ...(await svc.me(user)) };
     }],
 
-    /* ---------- Real payment webhooks (skip Bearer session lookup) ---------- */
-    ["POST", /^\/api\/payments\/webhook\/payos$/, {}, async ({ body }) => {
-      if (!env.PAYOS_CHECKSUM_KEY) throw new HttpError(503, "payOS webhook not configured.", "unconfigured");
-      if (!verifyPayosWebhook(body, env.PAYOS_CHECKSUM_KEY)) throw new HttpError(401, "Bad signature.", "bad_signature");
-      const parsed = parsePayosWebhook(body);
-      if (parsed.invalid) throw new HttpError(400, "Invalid payOS payload.", "bad_request");
-      if (parsed.ping) return { ok: true, ping: true };
-      if (parsed.ignored) return { ok: true, ignored: true };
-      return svc.applyPayment("payos", parsed);
-    }],
-    ["POST", /^\/api\/payments\/webhook\/sepay$/, {}, async ({ req, body }) => {
-      if (!env.SEPAY_API_KEY) throw new HttpError(503, "SePay webhook not configured.", "unconfigured");
-      if (!verifySepayWebhook(req.headers.authorization, env.SEPAY_API_KEY)) throw new HttpError(401, "Bad API key.", "bad_signature");
-      const expectedAccount = String(env.SEPAY_ACCOUNT_NO || bankDetails(env).accountNo || "").trim();
-      const parsed = parseSepayWebhook(body, expectedAccount);
-      if (parsed.invalid) throw new HttpError(400, "Invalid SePay payload.", "bad_request");
-      if (parsed.ignored) return { ok: true, success: true, ignored: true };
-      const r = await svc.applyPayment("sepay", parsed);
-      return { ...r, success: true }; // SePay expects { success: true }
-    }],
-    ["POST", /^\/api\/payments\/webhook\/stripe$/, {}, async ({ req, raw, body }) => {
-      if (!env.STRIPE_WEBHOOK_SECRET) throw new HttpError(503, "Stripe webhook not configured.", "unconfigured");
-      if (!verifyStripeWebhook(raw, req.headers["stripe-signature"], env.STRIPE_WEBHOOK_SECRET, now())) {
-        throw new HttpError(401, "Bad signature.", "bad_signature");
-      }
-      const parsed = parseStripeWebhook(body, { requireLivemode: prod });
-      if (parsed.invalid) throw new HttpError(400, "Invalid Stripe event.", "bad_request");
-      if (parsed.ignored) return { ok: true, ignored: true };
-      return svc.applyPayment("stripe", parsed);
-    }]
   ];
-
-  if (!prod) {
-    routes.push(["POST", /^\/api\/payments\/webhook\/mock$/, {}, async ({ raw, req, body }) => {
-      if (!svc.verifySignature(raw, req.headers["x-signature"])) throw new HttpError(401, "Bad signature.", "bad_signature");
-      return svc.applyPayment("mock", { txnId: body.txnId, amount: body.amount, content: body.content, currency: body.currency });
-    }]);
-    routes.push(["POST", /^\/api\/dev\/simulate-payment$/, { jsonOnly: true }, async ({ body }) => {
-      const o = await svc.lookupOrder(body.code, body.email);
-      return svc.applyPayment(o.provider || "mock", {
-        txnId: body.txnId || "SIM" + crypto.randomBytes(5).toString("hex"),
-        amount: body.amount ?? o.chargeAmount,
-        currency: body.currency ?? o.currency,
-        content: `${o.name} chuyen tien ${o.code}`
-      });
-    }]);
-  }
 
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;

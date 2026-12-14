@@ -3,15 +3,9 @@ import { SITE, productById, dealById, packageById } from "./catalog.js";
 import { ts, ms, ORDER_COLS } from "./db.js";
 import { createAdjustments } from "./adjustments.js";
 import { dueAtFor, paidState } from "./paid.js";
-import { buildTransferContent, normalizeContent, contentMatches } from "./transfer.js";
+import { buildTransferContent, normalizeContent } from "./transfer.js";
 import { qrGif, vietQrPayload, vietqrConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
-import {
-  createPayosCheckout,
-  createStripeCheckout,
-  staticVietQrPayment,
-  vndToUsdCents
-} from "./payments.js";
 
 export class HttpError extends Error {
   constructor(status, message, code, fields) { super(message); this.status = status; this.code = code; if (fields) this.fields = fields; }
@@ -167,9 +161,7 @@ export function createService({
   db,
   mailer,
   mailTemplates = null,
-  secret,
   env = {},
-  fetchImpl = fetch,
   now = () => Date.now(),
   siteUrl = "http://localhost:5170",
   orderTtlMin = 30,
@@ -190,14 +182,6 @@ export function createService({
   const SELECT_ORDER = `SELECT ${ORDER_COLS} FROM orders`;
   /* First row of a statement on the pool or on a transaction client. */
   const one = async (q, text, params) => (await q.query(text, params)).rows[0];
-
-  function vietqrProvider() {
-    const forced = String(env.PAYMENT_PROVIDER || "").toLowerCase();
-    if (["payos", "sepay", "mock"].includes(forced)) return forced;
-    if (env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY) return "payos";
-    if (env.SEPAY_API_KEY) return "sepay";
-    return "mock";
-  }
 
   /* ---------- pricing: always computed on the server ---------- */
   function priceMerch(items) {
@@ -238,7 +222,6 @@ export function createService({
     return {
       serverTime: new Date(now()).toISOString(), rulesTime: new Date(t).toISOString(), registrationOpen: !!SITE.registrationOpen,
       rounds: SITE.rounds.map((r) => ({ id: r.id, name: r.name, from: r.from, to: r.to, label: r.label, open: open.includes(r.id), packages: audience ? (r.packages || []).filter(mine) : r.packages })).filter((r) => !audience || (r.packages || []).length),
-      ...(audience === "vn" ? {} : { idgMethods: { bank: !!(SITE.idg.methods || {}).bank, card: false } }),
       openPackages: SITE.packages.filter((p) => (!audience || pkgAudience(p) === audience) && SITE.registrationOpen && SITE.packageOnSale(p, t)).map((p) => p.id)
     };
   }
@@ -361,15 +344,6 @@ export function createService({
   }
 
   /* ---------- orders ---------- */
-  async function releaseOrder(code) {
-    await tx(async (q) => {
-      const o = await one(q, "SELECT code, status, items_json FROM orders WHERE code=$1 FOR UPDATE", [code]);
-      if (!o || o.status !== "PENDING") return;
-      await q.query("UPDATE orders SET status='EXPIRED', idg_early_slot=NULL, note='Payment gateway initialization failed.' WHERE code=$1", [code]);
-      await releaseHolds(q, [o]);
-    });
-  }
-
   /* Give back the promo slots held by orders. Call inside a transaction, after the orders were set to EXPIRED by this same
      transaction (so a held order is released exactly once). Rows are touched in sorted key order, so two concurrent releases
      and a concurrent claim can never deadlock. */
@@ -442,7 +416,7 @@ export function createService({
     /* IDG only: true when the order was priced at the Early Bird amount (stays true after a cancellation; the slot itself is given back). */
     ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true) } : {}),
     half: o.half_choice || null,
-    transferContent: (o.payment_method === "card" || o.provider === "payos" || (o.kind === "registration" && !admin)) ? null : (o.transfer_content || o.code),
+    transferContent: (o.kind === "registration" && !admin) ? null : (o.transfer_content || o.code),
     paymentMethod: o.payment_method || "vietqr",
     provider: o.provider || "mock",
     currency: o.provider_currency || "vnd",
@@ -474,7 +448,7 @@ export function createService({
   async function createOrder(body, audience) {
     const kind = body?.kind;
     const paymentMethod = String(body?.paymentMethod || "vietqr").toLowerCase();
-    if (!["vietqr", "card", "bank"].includes(paymentMethod)) throw bad("Invalid payment method.");
+    if (!["vietqr", "bank"].includes(paymentMethod)) throw bad("Invalid payment method.");
     const c = body?.customer || {};
     const email = normEmail(c.email);
     let name = String(c.name || "").trim().slice(0, 120);
@@ -544,42 +518,10 @@ export function createService({
     /* IDG Early Bird: this order tries to take a slot inside its transaction (below); the price is final only after that. */
     const tryEarly = kind === "registration" && isIdgPkg(pkg) && !!earlyBirdCfg();
 
-    let provider, providerCurrency, providerAmount, initProviderRef = null;
-    const hasPayos = Boolean(env.PAYOS_CLIENT_ID && env.PAYOS_API_KEY && env.PAYOS_CHECKSUM_KEY);
-    const hasSepay = Boolean(env.SEPAY_API_KEY);
-    const hasStripe = Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
-
-    /* Registrations (Vietnam and IDG) never start a payment: the order waits PENDING for the OC to review the form. After approval the OC
-       e-mails a VietQR code for the exact order (sendPaymentMail). No gateway or bank setting is read here, and no QR is in the response. */
     const review = kind === "registration";
-    let storedMethod = paymentMethod;
-    if (review) {
-      storedMethod = "bank"; // keeps the admin confirm flow (manual confirmation of a received transfer)
-      provider = "manual";
-      providerCurrency = "vnd";
-      providerAmount = amount;
-    } else if (paymentMethod === "bank") {
-      throw new HttpError(409, "Bank transfer is only for registrations.", "bank_idg_only");
-    } else if (paymentMethod === "vietqr") {
-      provider = vietqrProvider();
-      if (prod && provider === "mock") throw new HttpError(503, "VietQR payment gateway is not configured.", "gateway_unconfigured");
-      if (prod && provider === "payos" && !hasPayos) throw new HttpError(503, "payOS credentials are incomplete.", "gateway_unconfigured");
-      if (prod && provider === "sepay" && !hasSepay) throw new HttpError(503, "SePay credentials are incomplete.", "gateway_unconfigured");
-      providerCurrency = "vnd";
-      providerAmount = amount;
-      if (provider === "payos" && hasPayos) {
-        initProviderRef = String(Math.floor(now() / 1000) * 100000 + crypto.randomInt(10000, 99999));
-      }
-    } else {
-      if (prod && !hasStripe) throw new HttpError(503, "International card payment is not configured.", "card_unconfigured");
-      provider = hasStripe ? "stripe" : "mock";
-      providerCurrency = String(env.STRIPE_CURRENCY || "usd").toLowerCase() === "vnd" ? "vnd" : "usd";
-      providerAmount = providerCurrency === "usd" ? vndToUsdCents(amount, env.USD_VND_RATE) : amount;
-    }
-
-    // Stripe requires >= 30 min session TTL (we set 31 min); hold DB order for 35 min so webhooks arrive before expiry.
-    const ttlMin = review ? Math.round((Number(SITE.reviewHoldDays) || 60) * 1440)
-      : paymentMethod === "card" ? Math.max(orderTtlMin, 35) : orderTtlMin;
+    const storedMethod = "bank", provider = "manual", providerCurrency = "vnd", initProviderRef = null;
+    let providerAmount = amount;
+    const ttlMin = review ? Math.round((Number(SITE.reviewHoldDays) || 60) * 1440) : orderTtlMin;
     const t = now();
     const hasDeal = lines.some((l) => l.deal);
 
@@ -657,11 +599,6 @@ export function createService({
         for (const r of (await q.query("SELECT match_keys FROM orders WHERE status='PENDING' AND match_keys IS NOT NULL")).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
         if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
       }
-      if (initProviderRef) {
-        while (await one(q, "SELECT 1 FROM orders WHERE provider=$1 AND provider_ref=$2", [provider, initProviderRef])) {
-          initProviderRef = String(Math.floor(now() / 1000) * 100000 + crypto.randomInt(10000, 99999));
-        }
-      }
       const reg = kind === "registration";
       await q.query(
         `INSERT INTO orders (code,kind,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys,idg_early_slot)
@@ -697,51 +634,7 @@ export function createService({
       return { order: publicOrder(updated), pollToken, next: NEXT };
     }
 
-    let pay;
-    try {
-      if (paymentMethod === "vietqr") {
-        if (provider === "payos" && hasPayos) {
-          pay = await createPayosCheckout(order, env, fetchImpl);
-        } else {
-          pay = staticVietQrPayment(order, provider, env);
-        }
-      } else if (provider === "stripe") {
-        pay = await createStripeCheckout(order, env, now(), fetchImpl);
-        await db.query("UPDATE orders SET provider_ref=$1 WHERE code=$2", [pay.sessionId, order.code]);
-      } else {
-        pay = {
-          provider: "mock",
-          method: "card",
-          currency: providerCurrency,
-          chargeAmount: providerAmount,
-          amount: order.amount,
-          transferContent: order.code,
-          orderCode: order.code,
-          checkoutUrl: null,
-          expiresAt: order.expires_at
-        };
-      }
-    } catch (err) {
-      await releaseOrder(order.code);
-      console.error("[gateway_error]", err?.message || err);
-      throw new HttpError(502, "Could not create payment session. Please try again.", "gateway_error");
-    }
-
-    pay.orderCurrency = pkgCurrency(pkg);
-    const updated = await one(db, `${SELECT_ORDER} WHERE code=$1`, [order.code]);
-    const payLine = paymentMethod === "card"
-      ? (pay.checkoutUrl ? `Complete payment by Card / Link: ${pay.checkoutUrl}` : `Order ${order.code} (card demo mode).`)
-      : `Transfer to ${pay.bank} ${pay.accountNo} (${pay.accountName}) with this exact content: ${pay.transferContent}`;
-    try {
-      await mailer.send({
-        to: email,
-        subject: `Your ILEAD 2027 ${kind === "merch" ? "order" : "registration"} ${order.code}`,
-        text: `Hi ${name},\n\n${kind === "merch" ? "Order" : "Registration"} ${order.code}: ${order.amount} VND.\n${payLine}\nThis ${kind === "merch" ? "order" : "registration"} is held for ${ttlMin} minutes and will be confirmed automatically once paid.\nTrack it: ${siteUrl}/#orders\n`
-      });
-    } catch (mailErr) {
-      console.error("[mail_error]", mailErr?.message || mailErr);
-    }
-    return { order: publicOrder(updated), payment: pay, pollToken };
+    return { order: publicOrder(order), pollToken, next: "Your order is awaiting payment confirmation." };
   }
 
   /* ---------- registration form: public config, owner and admin reads, export ---------- */
@@ -1017,190 +910,6 @@ export function createService({
       });
     }
     return out;
-  }
-
-  /* ---------- payment webhook ---------- */
-  function verifySignature(rawBody, signature) {
-    if (!secret || typeof signature !== "string" || signature.length !== 64 || !/^[0-9a-f]+$/i.test(signature)) return false;
-    const want = crypto.createHmac("sha256", secret).update(rawBody).digest();
-    const got = Buffer.from(signature, "hex");
-    return got.length === want.length && crypto.timingSafeEqual(got, want);
-  }
-  const sign = (rawBody) => crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-
-  /* Matches a bank transfer that carries no order code by the normalized policy content stored with each order
-     (SITE.transfer formats). Same provider and payment method only. Pass 1 wants the exact amount, pass 2 any amount
-     (the normal amount check then sends it to REVIEW). The longest matching key wins, so "... NGUYEN VAN AN" is not
-     taken for "... NGUYEN VAN A". Several equally good orders = ambiguous = no match, a person decides. */
-  async function matchByContent(q, provider, memoNorm, amount) {
-    if (!memoNorm) return { order: null };
-    const pick = (rows, requireAmount) => {
-      const scored = [];
-      for (const r of rows) {
-        if (requireAmount && (r.provider_amount ?? r.amount) !== amount) continue;
-        let best = 0;
-        for (const k of JSON.parse(r.match_keys)) {
-          if (contentMatches(memoNorm, k)) best = Math.max(best, memoNorm.includes(k) ? k.length : k.length - 1000);
-        }
-        if (best !== 0) scored.push({ r, best });
-      }
-      if (!scored.length) return { order: null };
-      const top = Math.max(...scored.map((x) => x.best));
-      const tops = scored.filter((x) => x.best === top);
-      return tops.length === 1 ? { order: tops[0].r } : { order: null, ambiguous: true };
-    };
-    const candidates = async (isPending) => (await q.query(
-      `${SELECT_ORDER} WHERE match_keys IS NOT NULL AND payment_method='vietqr' AND provider=$1 AND (status = 'PENDING') = $2`,
-      [provider, isPending]
-    )).rows;
-    const pending = await candidates(true);
-    let r = pick(pending, true);
-    if (r.order || r.ambiguous) return r;
-    r = pick(pending, false);
-    if (r.order || r.ambiguous) return r;
-    return pick(await candidates(false), false);
-  }
-
-  /* Provider-neutral transaction: { txnId, amount, content, providerRef?, currency? }.
-     Enforces strict provider binding and provider_ref-first matching. */
-  async function applyPayment(provider, txn) {
-    await expireStale();
-    const txnId = String(txn.txnId || "").slice(0, 100), amount = Number(txn.amount);
-    if (!txnId || !Number.isSafeInteger(amount) || amount <= 0) throw bad("Invalid transaction.");
-    const content = String(txn.content || "").toUpperCase().replace(/[\s\-_.]/g, "");
-    const codes = [...new Set(content.match(CODE_RE) || [])];
-    const code = codes.length === 1 ? codes[0] : null;
-    const ambiguousCodes = codes.length > 1;
-    const memoNorm = normalizeContent(txn.content);
-    const providerRef = txn.providerRef ? String(txn.providerRef).slice(0, 120) : null;
-    const paidCurrency = txn.currency ? String(txn.currency).toLowerCase() : null;
-
-    const outcome = await tx(async (q) => {
-      /* Payments are applied one at a time (this lock replaces the old SQLite writer lock): the same transaction id twice, or two
-         payments for one order, can never both pass the checks below. Matched orders are also row-locked (FOR UPDATE), so a
-         concurrent cancel or expiry cannot slip between the status check and the update. */
-      await q.query("SET LOCAL lock_timeout = '15s'"); // one stuck transaction must not block every webhook forever
-      await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:payments"]);
-      if (await one(q, "SELECT 1 FROM payments WHERE provider=$1 AND txn_id=$2", [provider, txnId])) return { duplicate: true };
-
-      // 1. Match by (provider, provider_ref) FIRST whenever providerRef is present (payOS, Stripe).
-      const byRef = providerRef
-        ? await one(q, `${SELECT_ORDER} WHERE provider=$1 AND provider_ref=$2 FOR UPDATE`, [provider, providerRef])
-        : null;
-      const byCode = code ? await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [code]) : null;
-
-      let o = null;
-      let result = null;
-      let note = null;
-      let mutateOrder = true;
-      let matchedBy = "code";
-
-      if (byRef) {
-        o = byRef;
-        if (byCode && byCode.code !== byRef.code) {
-          result = "CONTENT_MISMATCH";
-          note = `Gateway reference matched ${byRef.code} but transfer content named ${byCode.code}; manual review required.`;
-        }
-      } else if (provider === "stripe") {
-        // Stripe MUST match a known Stripe session (provider_ref); never settle from arbitrary client_reference_id alone.
-        result = "UNMATCHED";
-        mutateOrder = false;
-      } else if (ambiguousCodes) {
-        result = "UNMATCHED";
-        mutateOrder = false;
-      } else if (byCode) {
-        if (byCode.provider && byCode.provider !== provider) {
-          // Cross-provider transfer: record in payments table without mutating the victim's order!
-          result = "PROVIDER_MISMATCH";
-          mutateOrder = false;
-        } else if (byCode.provider_ref && providerRef && byCode.provider_ref !== providerRef) {
-          result = "REF_MISMATCH";
-          mutateOrder = false;
-        } else {
-          o = byCode;
-        }
-      } else {
-        // 3. No order code in the memo: match by the policy transfer content (+ amount), see matchByContent.
-        const hit = await matchByContent(q, provider, memoNorm, amount);
-        if (hit.order) {
-          o = await one(q, `${SELECT_ORDER} WHERE code=$1 FOR UPDATE`, [hit.order.code]);
-          matchedBy = "content";
-        } else {
-          result = "UNMATCHED";
-          mutateOrder = false;
-          if (hit.ambiguous) note = "Transfer content matches several registrations; manual review required.";
-        }
-      }
-
-      if (!result && o) {
-        const expectedCurrency = (o.provider_currency || "vnd").toLowerCase();
-        const expectedAmount = o.provider_amount ?? o.amount;
-        if (o.status === "PAID") {
-          result = "DUPLICATE_PAYMENT";
-          note = `Second payment of ${amount} ${paidCurrency || expectedCurrency} received; refund needed.`;
-        } else if (o.status === "EXPIRED") {
-          // Keep status='EXPIRED' so released promo deal_slots can NEVER be bypassed by a second late payment.
-          result = "LATE";
-          note = "Paid after the hold expired; confirm stock, then mark paid or refund.";
-        } else if (o.status === "REVIEW") {
-          // Never auto-settle an order already flagged for manual finance review.
-          result = "REVIEW_PENDING";
-          note = `Additional payment of ${amount} ${paidCurrency || expectedCurrency} received while under review.`;
-        } else if (!paidCurrency && expectedCurrency !== "vnd") {
-          result = "CURRENCY_MISMATCH";
-          note = `Missing payment currency, expected ${expectedCurrency}.`;
-        } else if (paidCurrency && paidCurrency !== expectedCurrency) {
-          result = "CURRENCY_MISMATCH";
-          note = `Received ${paidCurrency}, expected ${expectedCurrency}.`;
-        } else if (amount < expectedAmount) {
-          result = "UNDERPAID";
-          note = `Received ${amount} of ${expectedAmount} (${expectedCurrency}).`;
-        } else if (amount > expectedAmount) {
-          result = "OVERPAID";
-          note = `Received ${amount}, expected ${expectedAmount} (${expectedCurrency}); refund the difference.`;
-        } else {
-          result = "OK";
-        }
-      }
-
-      await q.query(
-        `INSERT INTO payments (provider,txn_id,order_code,amount,content,result,raw_json,received_at) VALUES ($1,$2,$3,$4,$5,$6,$7,${ts(8)})`,
-        [provider, txnId, o?.code ?? null, amount, String(txn.content || "").slice(0, 300), result, JSON.stringify(txn).slice(0, 4000), now()]
-      );
-
-      let checkinToken = o?.checkin_token || null;
-      // Fixed-price Stripe orders require exact amount (OVERPAID -> REVIEW); VietQR bank transfers may auto-confirm OVERPAID with refund note.
-      const autoPaid = result === "OK" || (result === "OVERPAID" && provider !== "stripe");
-      if (mutateOrder && o) {
-        const mergedNote = note || o.note || null;
-        if (autoPaid) {
-          if (o.kind === "registration" && !checkinToken) checkinToken = crypto.randomBytes(12).toString("hex");
-          await q.query(`UPDATE orders SET status='PAID', paid_at=${ts(1)}, note=$2, checkin_token=$3, paid_method=$5 WHERE code=$4`, [now(), mergedNote, checkinToken, o.code, provider === "pay2s" ? "pay2s" : null]);
-        } else if (result === "LATE" || result === "DUPLICATE_PAYMENT" || result === "REVIEW_PENDING") {
-          await q.query("UPDATE orders SET note=$1 WHERE code=$2", [mergedNote, o.code]);
-        } else {
-          await q.query("UPDATE orders SET status='REVIEW', note=$1 WHERE code=$2", [mergedNote, o.code]);
-        }
-      }
-      return { result, order: o, checkinToken, autoPaid };
-    });
-
-    if (outcome.duplicate) return { ok: true, duplicate: true };
-    if (outcome.order && outcome.autoPaid) {
-      const qrLine = outcome.checkinToken
-        ? `\nYour personal check-in code: ILEAD27:${outcome.order.code}:${outcome.checkinToken}`
-        : "";
-      try {
-        await mailer.send({
-          to: outcome.order.email,
-          subject: `Payment confirmed for ${outcome.order.code}`,
-          text: `Hi ${outcome.order.name},\n\nWe received your payment for ${outcome.order.code}. Your registration is confirmed automatically — no receipt upload needed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
-        });
-      } catch (mailErr) {
-        console.error("[mail_error]", mailErr?.message || mailErr);
-      }
-    }
-    return { ok: true, result: outcome.result };
   }
 
   /* ---------- passwordless sign-in ---------- */
@@ -1775,5 +1484,5 @@ export function createService({
     };
   }
 
-  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, sendPaymentMail, unapproveOrder, adminEditOrder, adminEditChoices, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, applyPayment, verifySignature, sign, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, orderOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, dashboard, confirmManual, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, getSettings, updateSettings, createOrder, lookupOrder, lookupOrders, approveOrder, sendPaymentMail, unapproveOrder, adminEditOrder, adminEditChoices, pollOrderStatus, orderByPollToken, documentsTicket, orderByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, orderOptions, roundsStatus, cancelOrder, expireStale, listAdminOrders, financeSummary, dashboard, confirmManual, requestCancel, decideCancel, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

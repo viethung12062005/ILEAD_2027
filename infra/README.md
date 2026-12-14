@@ -2,6 +2,8 @@
 
 Stack: Cloudflare Pages (web), Google Cloud Run (backend), Supabase Postgres, Cloudflare R2 (uploads), Resend (e-mail).
 
+The backend uses bank transfer and manual confirmation. Keep `BANK_ACCOUNT_NO`, `BANK_CODE` and the mail settings configured for payment emails. Gateway credentials and the generated `WEBHOOK_SECRET` are no longer used. Review the Terraform plan before removing existing managed secrets.
+
 ## One time: create the accounts and four values (cannot be automated)
 
 1. Google Cloud billing account id: `gcloud billing accounts list`.

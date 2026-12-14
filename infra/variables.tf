@@ -95,7 +95,7 @@ variable "secrets" {
     Needed: DATABASE_URL, PRIVATE_CONFIG_JSON (the fees and fee policy as one JSON text, see backend/private-config.example.json; production refuses to start without it), R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
     Needed only when e-mail is on: RESEND_API_KEY when mail_transport = resend; SMTP_PASS (Google App Password) when mail_transport = smtp. BANK_ACCOUNT_NO and BANK_ACCOUNT_NAME are optional now.
     Optional: IDG_BANK_ACCOUNT_NO, IDG_BANK_BENEFICIARY, IDG_BANK_REFERENCE.
-    ADMIN_TOKEN, WEBHOOK_SECRET and REGION_SECRET are generated when you do not set them (read REGION_SECRET with `terraform output -raw region_secret` and set the same value as the Pages secret).
+    ADMIN_TOKEN and REGION_SECRET are generated when you do not set them (read REGION_SECRET with `terraform output -raw region_secret` and set the same value as the Pages secret).
   EOT
 }
 

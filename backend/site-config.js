@@ -41,7 +41,6 @@ window.SITE = {
   reviewHoldDays: 60,
   internationalFormUrl: "",
   /* Only used for a Vietnam package paid by card (charged in USD). International delegates (IDG) are priced in VND and never use it. */
-  usdVndRate: 25000,
 
   /* Domestic VietQR payment (account of the LC Host; fee policy, Delegate VN tab). Confirmed automatically by the payment webhook.
      Shown only on the payment step. The QR carries the exact order amount (VND, VAT inclusive) and the transfer content.
@@ -69,8 +68,6 @@ window.SITE = {
     /* Late payment fine for IDG, in VND, and its approximate USD value. */
     lateFineVnd: PI.lateFineVnd != null ? PI.lateFineVnd : 100000,
     lateFineUsdApprox: PI.lateFineUsdApprox != null ? PI.lateFineUsdApprox : 0,
-    /* Payment methods offered to IDG. IDG pays only by bank transfer in VND: there is no card (Stripe) path. */
-    methods: { bank: true, card: false },
     account: { beneficiary: "", bank: PI.accountBank || "", accountNo: "", reference: "" },
     /* Pending IDG orders wait for manual confirmation this many days after the confirmation e-mail. */
     bankHoldDays: PI.bankHoldDays != null ? PI.bankHoldDays : 7,

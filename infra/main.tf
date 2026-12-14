@@ -14,20 +14,14 @@ locals {
   site_url     = var.site_url != "" ? var.site_url : local.pages_origin
 
   generated = {
-    ADMIN_TOKEN    = random_password.admin.result
-    WEBHOOK_SECRET = random_password.webhook.result
-    REGION_SECRET  = random_password.region.result
+    ADMIN_TOKEN   = random_password.admin.result
+    REGION_SECRET = random_password.region.result
   }
   all_secrets = merge(local.generated, { for k, v in merge(var.secrets, var.secrets_from_script) : k => v if v != "" })
   secret_keys = nonsensitive(toset(keys(local.all_secrets)))
 }
 
 resource "random_password" "admin" {
-  length  = 40
-  special = false
-}
-
-resource "random_password" "webhook" {
   length  = 40
   special = false
 }
@@ -198,7 +192,6 @@ resource "google_cloud_run_v2_service" "backend" {
           NODE_ENV        = "production"
           HOST            = "0.0.0.0"
           TRUST_PROXY     = "true"
-          PAYMENT_MODE    = "manual"
           BANK_CODE       = "TCB"
           SITE_URL        = local.site_url
           ALLOWED_ORIGINS = join(",", local.origins)

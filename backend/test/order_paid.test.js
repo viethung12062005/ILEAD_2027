@@ -4,7 +4,7 @@ import { createApp } from "../src/server.js";
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { dueAtFor, paidState, endOfVietnamDay } from "../src/paid.js";
-import { openDbForTest, closeTestDbs, armPayment } from "./helpers.js";
+import { openDbForTest, closeTestDbs } from "./helpers.js";
 
 /* How an order was paid (pay2s or manual), the payment deadline per order (dueAt, overdue, latePaid) and the finance summary.
    Every date comes from the loaded config (rounds, fee deadlines, IDG hold days) and a fake clock, nothing is hard-coded. */
@@ -120,16 +120,6 @@ test("confirm on an order that was never approved is 409 not_approved; override:
   assert.notEqual((await confirm({ code: m.json.order.code })).json?.code, "not_approved");
 });
 
-test("A gateway settlement stores the gateway and still settles an order the OC never approved", async () => {
-  const o = await vn();
-  assert.equal((await adminRow("in_review", o.code)).stage, "in_review");
-  await armPayment(app.db, o.code, { provider: "sepay", memo: "PTESTMEMO" + o.code.slice(-8) });
-  const out = await app.svc.applyPayment("sepay", { txnId: `T-${o.code}`, amount: o.amount, content: o.code });
-  assert.equal(out.ok, true);
-  assert.deepEqual(await rowOf(o.code), { status: "PAID", paid_method: null, paid_reference: null, paid_note: null, confirmed_by: null });
-  // the order now belongs to the gateway (payment_method is not "bank"), so the manual route does not offer it any more
-  assert.equal((await confirm(o)).status, 404);
-});
 
 test("orders paid before the migration (and paid by another gateway) have no method", async () => {
   const o = await vn(); await approve(o);
@@ -277,8 +267,7 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     const m1 = await vnOn(f.base), m2 = await idgOn(f.base), p1 = await vnOn(f.base), od = await vnOn(f.base), inRev = await vnOn(f.base), cx = await vnOn(f.base);
     for (const o of [m1, m2, od, cx]) await approve(o, f.base);
     await confirm(m1, {}, f.base); await confirm(m2, {}, f.base);
-    await armPayment(f.app.db, p1.code, { provider: "sepay", memo: "PTESTMEMO" + p1.code.slice(-8) });
-    await f.app.svc.applyPayment("sepay", { txnId: `T-${p1.code}`, amount: p1.amount, content: p1.code });
+    await f.app.db.query("UPDATE orders SET status='PAID', paid_at=now() WHERE code=$1", [p1.code]); // historical payment without a recorded method
     // the Vietnam order is overdue after its deadline; the IDG order is paid, so only `od` counts
     setClock(DUE_VN + HOUR);
     const adj = (code, body) => call2("POST", `/api/admin/orders/${code}/adjustments`, body, adminH);
