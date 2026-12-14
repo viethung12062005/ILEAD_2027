@@ -366,6 +366,7 @@ type EditChoices = {
   packageLocked: boolean
   editableFields: string[]
   memberFields: string[]
+  earlyBird?: { eligible: boolean; active: boolean; remaining: number; amount: number; baseAmount: number }
 }
 const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US').format(n)} ${cur}`
 
@@ -552,6 +553,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
   const [pkg, setPkg] = useState('')
   const [half, setHalf] = useState('')
   const [voucher, setVoucher] = useState('')
+  const [eb, setEb] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -585,6 +587,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
       setPkg(o.packageId)
       setHalf(d.half ? String(d.half) : '')
       setVoucher(o.voucherCode ?? '')
+      setEb(Boolean(c.earlyBird?.active))
       setReason('')
       setEditing(true)
     } catch (x) {
@@ -610,6 +613,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
       setErr('Nothing changed yet.')
       return
     }
+    if (choices.earlyBird && eb !== choices.earlyBird.active) body.earlyBird = eb
     if (reason.trim()) body.note = reason.trim()
     setBusy(true)
     setErr('')
@@ -693,6 +697,23 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
               {pkg !== o.packageId && chosen && (
                 <p className="adm-summary">
                   Now {vnd(o.amount)}, new price {money(chosen.price, chosen.currency)} before any voucher. If the order is paid or has a proof, the difference is added to Adjustments as a refund or an extra payment, handled by hand.
+                </p>
+              )}
+            </fieldset>
+          )}
+          {choices.earlyBird && (choices.earlyBird.eligible || choices.earlyBird.active) && (
+            <fieldset className="adm-fieldset">
+              <legend>Early Bird</legend>
+              <label className="adm-check">
+                <input type="checkbox" checked={eb} onChange={(e) => setEb(e.target.checked)} />
+                <span>Early Bird price for this registration</span>
+              </label>
+              <p className="adm-help">
+                {choices.earlyBird.active ? 'This registration holds an Early Bird place.' : `${choices.earlyBird.remaining} Early Bird place${choices.earlyBird.remaining === 1 ? '' : 's'} left.`}
+              </p>
+              {eb !== choices.earlyBird.active && (
+                <p className="adm-summary">
+                  Now {vnd(o.amount)}, new price {vnd(eb ? choices.earlyBird.amount : choices.earlyBird.baseAmount)}. If the registration is paid or has a proof, the difference is added to Adjustments for the OC to {eb ? 'refund' : 'collect'}.
                 </p>
               )}
             </fieldset>
