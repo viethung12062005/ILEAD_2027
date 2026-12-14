@@ -10,7 +10,7 @@ const KEYLEN = 32;
 const MAXMEM = 256 * 1024 * 1024; // N=2^15, r=8 needs about 32 MiB; Node's default limit is exactly that, so raise it
 export const MIN_PASSWORD = 12;
 const MAX_PASSWORD = 200; // scrypt cost grows with input length only through the HMAC prefix, but keep the body bounded anyway
-const ROLES = ["owner", "oc"];
+import { ROLES } from "./rbac.js";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /* An account is named by a short user name (letters, digits, dot, underscore, hyphen) or, as before, by an e-mail address. */
 const USER_RE = /^[a-z0-9][a-z0-9._-]{2,39}$/;
@@ -99,7 +99,7 @@ export function createAdminAuth({ db, secret, now, sessionHours = 12 }) {
     if (typeof v !== "string" || !v.trim() || v.trim().length > 80) throw bad("\"name\" must be text of 1 to 80 characters.");
     return v.trim();
   };
-  const vRole = (v) => { if (!ROLES.includes(v)) throw bad("\"role\" must be owner or oc."); return v; };
+  const vRole = (v) => { if (!ROLES.includes(v)) throw bad("\"role\" must be owner, promo, dele or fl."); return v; };
   const vPassword = (v) => {
     if (typeof v !== "string" || v.length < MIN_PASSWORD || v.length > MAX_PASSWORD) throw bad(`"password" must be ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.`);
     return v;

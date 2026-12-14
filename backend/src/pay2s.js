@@ -140,20 +140,25 @@ export async function createPay2sCollection(order, env, fetchImpl = fetch) {
   const memo = String(json.orderInfo || "").trim();
   if (!/^[A-Za-z0-9]{6,40}$/.test(memo)) throw new Error("pay2s_bad_memo");
   const list = Array.isArray(json.qrList) ? json.qrList : [];
-  if (!list.some((q) => String(q?.account_number) === cfg.accountNo)) throw new Error("pay2s_account_mismatch");
-  return { memo, accountNo: cfg.accountNo, bankId: cfg.bankId, requestId: fields.requestId };
+  const mine = list.find((q) => String(q?.account_number) === cfg.accountNo);
+  if (!mine) throw new Error("pay2s_account_mismatch");
+  /* qrData is Pay2S's own EMVCo QR text for this order; the mail draws it locally. Absent or odd values just mean "no QR image". */
+  const rawQr = typeof mine.qrData === "string" ? mine.qrData : typeof mine.qrCode === "string" ? mine.qrCode : null;
+  /* Accept bounded EMV payload text only. Never fetch qrUrl or an https qrCode. */
+  const qrData = rawQr && Buffer.byteLength(rawQr, "utf8") <= 1000 && /^[\x20-\x7e]{20,1000}$/.test(rawQr) && !/^https?:\/\//i.test(rawQr) ? rawQr : null;
+  return { memo, accountNo: cfg.accountNo, bankId: cfg.bankId, requestId: fields.requestId, qrData };
 }
 
 /* ---------- IPN (server-to-server) ---------- */
 
-export function ipnSignatureString(b) {
-  return `accessKey=${b.accessKey}&amount=${b.amount}&extraData=${b.extraData ?? ""}&message=${b.message}&orderId=${b.orderId}`
+export function ipnSignatureString(b, accessKey = b.accessKey) {
+  return `accessKey=${accessKey}&amount=${b.amount}&extraData=${b.extraData ?? ""}&message=${b.message}&orderId=${b.orderId}`
     + `&orderInfo=${b.orderInfo}&orderType=${b.orderType}&partnerCode=${b.partnerCode}&payType=${b.payType}&requestId=${b.requestId}`
     + `&responseTime=${b.responseTime}&resultCode=${b.resultCode}&transId=${b.transId}`;
 }
 
 const REQUIRED_IPN_FIELDS = [
-  "accessKey", "amount", "message", "orderId", "orderInfo", "orderType",
+  "amount", "message", "orderId", "orderInfo", "orderType",
   "partnerCode", "payType", "requestId", "responseTime", "resultCode", "transId", "m2signature"
 ];
 
@@ -172,11 +177,15 @@ export function verifyPay2sIpn(body, env = {}) {
   if (body.extraData !== undefined && body.extraData !== null && !isScalar(body.extraData)) {
     return { ok: false, reason: "bad_request" };
   }
+  /* Pay2S's docs sign with the accessKey configured on our side; some IPN bodies omit it. If present it must match ours. */
+  if (body.accessKey !== undefined && body.accessKey !== null && String(body.accessKey) !== cfg.accessKey) {
+    return { ok: false, reason: "bad_signature" };
+  }
   const sig = body.m2signature;
   if (typeof sig !== "string" || !HEX64.test(sig)) return { ok: false, reason: "bad_signature" };
-  const want = hmacHex(cfg.secretKey, ipnSignatureString(body));
+  const want = hmacHex(cfg.secretKey, ipnSignatureString(body, cfg.accessKey));
   if (!safeEqualHex(sig, want)) return { ok: false, reason: "bad_signature" };
-  if (String(body.partnerCode) !== cfg.partnerCode || String(body.accessKey) !== cfg.accessKey) {
+  if (String(body.partnerCode) !== cfg.partnerCode) {
     return { ok: false, reason: "bad_signature" };
   }
   return { ok: true };

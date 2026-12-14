@@ -1,3 +1,5 @@
+import { trackOrder } from './track'
+
 /* Shared API helpers. The base URL is resolved once here (VITE_API_URL, else localhost:8787 in dev, else same origin). */
 
 export const API_ORIGIN: string =
@@ -90,7 +92,10 @@ export async function apiJson<T>(method: string, path: string, body?: unknown, h
   } catch {
     data = null
   }
-  if (res.ok && data && data.ok !== false) return data as T
+  if (res.ok && data && data.ok !== false) {
+    if (method === 'POST' && path === '/api/orders') trackOrder()
+    return data as T
+  }
   throw toError(res.status, data)
 }
 

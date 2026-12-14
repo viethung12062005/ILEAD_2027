@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import DOMPurify from 'dompurify'
 import { API_ORIGIN } from './api'
 
 /* Internal admin page for OC F&L / OC Delegation. Reached only by /admin, not linked anywhere.
@@ -202,7 +203,19 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose: () 
 }
 
 /* ---------- sign in ---------- */
-type Me = { id?: number | null; email?: string; name: string; role: 'owner' | 'oc'; legacyToken?: boolean }
+type Role = 'owner' | 'promo' | 'dele' | 'fl'
+const ROLE_LABEL: Record<Role, string> = { owner: 'Admin', promo: 'OC Promo', dele: 'OC Dele', fl: 'OC F&L' }
+const ROLE_NOTE: Record<Role, string> = {
+  owner: 'Everything, including settings and accounts',
+  promo: 'Dashboard, analytics and vouchers',
+  dele: 'Orders, approvals, documents and the payment mail',
+  fl: 'Orders and finance: confirm payments, fines and refunds'
+}
+type Me = { id?: number | null; email?: string; name: string; role: Role; roleLabel?: string; permissions?: string[]; legacyToken?: boolean }
+const can = (me: Me, perm: string) => me.role === 'owner' || !!me.permissions?.includes(perm)
+/* The signed-in account, for hiding buttons its role cannot use. The server refuses them anyway (default deny); this only keeps the screen honest. */
+let activeMe: Me | null = null
+const may = (perm: string) => !!activeMe && can(activeMe, perm)
 
 function Brand({ large }: { large?: boolean }) {
   return (
@@ -356,21 +369,43 @@ type EditChoices = {
 }
 const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US').format(n)} ${cur}`
 
-const UPLOAD_KINDS: [string, string][] = [
-  ['payment_proof', 'Payment proof'], ['id_front', 'ID card, front'], ['id_back', 'ID card, back'], ['portrait', 'Portrait'],
-  ['passport', 'Passport (international)'], ['newbie_letter', 'Newbie letter (international)'],
-  ['id_front_2', 'ID card, front (member 2)'], ['id_back_2', 'ID card, back (member 2)'], ['portrait_2', 'Portrait (member 2)'],
-  ['id_front_3', 'ID card, front (member 3)'], ['id_back_3', 'ID card, back (member 3)'], ['portrait_3', 'Portrait (member 3)'],
-]
+/* What can be added to an order depends on its type: an international order has a passport and a Newbie letter, a Vietnam order has the two sides of the ID card, and only a group order has files for members 2 and 3. */
+function uploadKinds(international: boolean, members: number): [string, string][] {
+  const out: [string, string][] = [['payment_proof', 'Payment proof']]
+  if (international) {
+    out.push(['id_front', 'Identity card'], ['passport', 'Passport'], ['portrait', 'Portrait'], ['newbie_letter', 'Newbie letter'])
+    return out
+  }
+  out.push(['id_front', 'ID card, front'], ['id_back', 'ID card, back'], ['portrait', 'Portrait'])
+  for (let n = 2; n <= Math.min(3, members + 1); n++) out.push([`id_front_${n}`, `ID card, front (member ${n})`], [`id_back_${n}`, `ID card, back (member ${n})`], [`portrait_${n}`, `Portrait (member ${n})`])
+  return out
+}
 
-function OrderUpload({ code, onDone }: { code: string; onDone: () => void }) {
+const fileSize = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+
+function OrderUpload({ code, international, onDone }: { code: string; international: boolean; onDone: () => void }) {
+  const [members, setMembers] = useState(0)
   const [kind, setKind] = useState('payment_proof')
+  const [picked, setPicked] = useState<File | null>(null)
+  useEffect(() => {
+    let live = true
+    api<{ registration: { members?: unknown } | null }>('GET', `/api/admin/orders/${encodeURIComponent(code)}/registration`)
+      .then((r) => {
+        const m = r.registration?.members
+        if (live) setMembers(Array.isArray(m) ? m.length : 0)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [code])
+  const kinds = uploadKinds(international, members)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const send = async () => {
-    const f = input.current?.files?.[0]
+    const f = picked
     if (!f) {
       setErr('Choose a file first.')
       return
@@ -391,6 +426,7 @@ function OrderUpload({ code, onDone }: { code: string; onDone: () => void }) {
         throw new ApiError(res.status, 'error', data && typeof data.error === 'string' ? data.error : `Upload failed (status ${res.status}).`)
       }
       setMsg('File added.')
+      setPicked(null)
       if (input.current) input.current.value = ''
       onDone()
     } catch (x) {
@@ -403,18 +439,28 @@ function OrderUpload({ code, onDone }: { code: string; onDone: () => void }) {
     <div className="adm-upload">
       <h3 className="adm-h3">Add a file</h3>
       <p className="adm-help">JPG, PNG or PDF, up to 10 MB. The file is stored with the order and the change is written to its history.</p>
-      <div className="adm-bar">
-        <label htmlFor={`adm-up-kind-${code}`}>Type</label>
-        <select id={`adm-up-kind-${code}`} value={kind} onChange={(e) => setKind(e.target.value)}>
-          {UPLOAD_KINDS.map(([k, l]) => (
-            <option key={k} value={k}>
-              {l}
-            </option>
-          ))}
-        </select>
-        <label htmlFor={`adm-up-file-${code}`}>File</label>
-        <input id={`adm-up-file-${code}`} ref={input} type="file" accept="image/jpeg,image/png,application/pdf" />
-        <button type="button" className="adm-btn adm-small" onClick={send} disabled={busy}>
+      <div className="adm-upload-row">
+        <div className="adm-field">
+          <label htmlFor={`adm-up-kind-${code}`}>Type</label>
+          <select id={`adm-up-kind-${code}`} className="adm-input" value={kind} onChange={(e) => setKind(e.target.value)}>
+            {kinds.map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="adm-field adm-file-field">
+          <span id={`adm-up-lab-${code}`}>File</span>
+          <div className="adm-file">
+            <input id={`adm-up-file-${code}`} ref={input} type="file" accept="image/jpeg,image/png,application/pdf" className="adm-vh" aria-labelledby={`adm-up-lab-${code}`} onChange={(e) => setPicked(e.target.files?.[0] ?? null)} />
+            <label htmlFor={`adm-up-file-${code}`} className="adm-btn adm-small">
+              {picked ? 'Change file' : 'Choose file'}
+            </label>
+            <span className={picked ? 'adm-file-name' : 'adm-file-name adm-muted'}>{picked ? `${picked.name} · ${fileSize(picked.size)}` : 'JPG, PNG or PDF'}</span>
+          </div>
+        </div>
+        <button type="button" className="adm-btn adm-primary" onClick={send} disabled={busy || !picked}>
           {busy ? 'Uploading' : 'Upload'}
         </button>
       </div>
@@ -587,7 +633,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
       <div className="adm-dlg-head">
         <h3 className="adm-h3">Registration answers</h3>
         {!editing && data && (
-          <button type="button" className="adm-btn adm-small" onClick={startEdit} disabled={busy}>
+          <button type="button" className="adm-btn adm-small" onClick={startEdit} disabled={busy || !may('orders.manage')}>
             {busy ? 'Loading' : 'Edit order'}
           </button>
         )}
@@ -689,8 +735,8 @@ function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onClose: (
       <OrderActions order={o} onChanged={onChanged} />
       <OrderDetails o={o} onEdited={onEdited} />
       <OrderFiles code={o.code} refresh={files} />
-      <OrderUpload code={o.code} onDone={() => setFiles((n) => n + 1)} />
-      <OrderAdjustments code={o.code} />
+      {may('orders.manage') && <OrderUpload code={o.code} international={o.packageId === 'idg'} onDone={() => setFiles((n) => n + 1)} />}
+      {o.stage !== 'in_review' && may('adjustments.view') && <OrderAdjustments code={o.code} />}
     </Modal>
   )
 }
@@ -763,6 +809,17 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
     setNote('')
     setErr('')
   }
+  const resend = async () => {
+    setBusy(true)
+    try {
+      const r = await api<{ to: string }>('POST', `${base}/payment-mail`, {})
+      onChanged(`${order.code}: payment mail sent to ${r.to}.`)
+    } catch (x) {
+      onChanged(`${order.code}: ${x instanceof ApiError && x.code === 'pay2s_off' ? 'Pay2S is not switched on, so no payment mail was sent.' : errText(x)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
   const run = async () => {
     if (!dlg) return
     setBusy(true)
@@ -799,22 +856,27 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
   const withNote = dlg === 'confirm' || dlg === 'cancel-approved' || dlg === 'cancel-declined'
   return (
     <div className="adm-actions">
-      {st === 'in_review' && (
+      {st === 'in_review' && may('orders.manage') && (
         <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('approve')}>
           Approve
         </button>
       )}
-      {st === 'awaiting_payment' && (
+      {st === 'awaiting_payment' && may('orders.manage') && (
         <button type="button" className="adm-btn" onClick={() => setDlg('unapprove')}>
           Send back to review
         </button>
       )}
-      {(st === 'awaiting_payment' || st === 'proof_submitted' || st === 'overdue') && (
+      {(st === 'awaiting_payment' || st === 'proof_submitted' || st === 'overdue') && may('payments.manage') && (
         <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('confirm')}>
           Confirm payment
         </button>
       )}
-      {pendingCancel && (
+      {st === 'awaiting_payment' && order.packageId !== 'idg' && may('payments.manage') && (
+        <button type="button" className="adm-btn" disabled={busy} onClick={resend}>
+          {busy ? 'Sending' : 'Resend payment mail'}
+        </button>
+      )}
+      {pendingCancel && may('orders.manage') && (
         <>
           <button type="button" className="adm-btn" onClick={() => setDlg('cancel-approved')}>
             Approve cancellation
@@ -915,7 +977,18 @@ function Orders() {
     void load(stage)
   }, [stage, load])
 
-  const packages = useMemo(() => Array.from(new Set((rows ?? []).map((o) => o.packageId).filter((x): x is string => !!x))).sort(), [rows])
+  /* Every package of the catalogue, so the filter does not depend on which orders happen to be loaded. */
+  const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
+  useEffect(() => {
+    api<Opts>('GET', '/api/admin/voucher-options')
+      .then((r) => setCatalog(r.packages.map((p) => ({ id: p.id, name: p.name }))))
+      .catch(() => {})
+  }, [])
+  const packages = useMemo(() => {
+    const known = new Set(catalog.map((p) => p.id))
+    const extra = Array.from(new Set((rows ?? []).map((o) => o.packageId).filter((x): x is string => !!x && !known.has(x)))).sort()
+    return [...catalog, ...extra.map((id) => ({ id, name: id }))]
+  }, [catalog, rows])
   const shown = useMemo(() => {
     if (!rows) return null
     const t = q.trim().toLowerCase()
@@ -982,8 +1055,8 @@ function Orders() {
           <select id="adm-pkg" value={pkg} onChange={(e) => setPkg(e.target.value)}>
             <option value="">All packages</option>
             {packages.map((p) => (
-              <option key={p} value={p}>
-                {p}
+              <option key={p.id} value={p.id}>
+                {p.name === p.id ? p.id : `${p.name} (${p.id})`}
               </option>
             ))}
           </select>
@@ -1099,7 +1172,7 @@ function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; toggle: ()
 }
 
 /* ---------- settings (booklet links) ---------- */
-function SettingsTab() {
+function SettingsTab({ me }: { me: Me }) {
   const [vn, setVn] = useState('')
   const [idg, setIdg] = useState('')
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({})
@@ -1145,6 +1218,213 @@ function SettingsTab() {
         <button className="adm-btn adm-primary" disabled={busy || !loaded}>{busy ? 'Saving' : 'Save booklet links'}</button>
       </form>
     </section>
+  )
+}
+
+/* ---------- e-mail template editor ---------- */
+type MailTpl = { key: string; subject: string; body_html: string; updatedAt: string | null; updatedBy: string | null; isDefault?: boolean }
+/* Untrusted mail HTML goes through DOMPurify and is inserted as a DOM fragment (no innerHTML write). */
+const fillHtml = (el: HTMLElement, h: string) => {
+  const frag = DOMPurify.sanitize(h, { ADD_ATTR: ['style', 'target'], RETURN_DOM_FRAGMENT: true })
+  if (frag) el.replaceChildren(frag)
+}
+type MailHist = { id: number; subject: string; body_html: string; savedAt: string; savedBy: string | null }
+const MAIL_KEY = 'payment_request'
+const MAIL_TOKENS: [string, string][] = [
+  ['{name}', 'Delegate name'],
+  ['{code}', 'Order code'],
+  ['{amount}', 'Amount to pay'],
+  ['{memo}', 'Transfer content'],
+  ['{qr}', 'Pay2S QR code image'],
+]
+
+/* An image chosen in the editor is shrunk and re-encoded in the browser, then embedded in the mail itself. */
+function shrinkImage(file: File, maxWidth = 560): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      const k = Math.min(1, maxWidth / img.width)
+      const c = document.createElement('canvas')
+      c.width = Math.max(1, Math.round(img.width * k))
+      c.height = Math.max(1, Math.round(img.height * k))
+      const g = c.getContext('2d')
+      if (!g) { URL.revokeObjectURL(url); reject(new Error('canvas')); return }
+      g.fillStyle = '#fff'
+      g.fillRect(0, 0, c.width, c.height)
+      g.drawImage(img, 0, 0, c.width, c.height)
+      URL.revokeObjectURL(url)
+      resolve(c.toDataURL('image/jpeg', 0.82))
+    }
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('image')) }
+    img.src = url
+  })
+}
+
+function MailEditor({ me }: { me: Me }) {
+  const box = useRef<HTMLDivElement>(null)
+  const pick = useRef<HTMLInputElement>(null)
+  const [tpl, setTpl] = useState<MailTpl | null>(null)
+  const [subject, setSubject] = useState('')
+  const [dirty, setDirty] = useState(false)
+  const [hist, setHist] = useState<MailHist[] | null>(null)
+  const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null)
+  const [to, setTo] = useState(me.email && me.email.includes('@') ? me.email : '')
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  const [note, setNote] = useState('')
+  const base = `/api/admin/mail-templates/${MAIL_KEY}`
+  const load = useCallback(async () => {
+    try {
+      const r = await api<{ template: MailTpl }>('GET', base)
+      setTpl(r.template)
+      setSubject(r.template.subject)
+      if (box.current) fillHtml(box.current, r.template.body_html)
+      setDirty(false)
+    } catch (x) {
+      setErr(errText(x))
+    }
+  }, [base])
+  useEffect(() => { void load() }, [load])
+  const html = () => box.current?.innerHTML ?? ''
+  const cmd = (c: string, v?: string) => {
+    box.current?.focus()
+    document.execCommand(c, false, v)
+    setDirty(true)
+  }
+  const addLink = () => {
+    const u = window.prompt('Link address (starts with https://)')
+    if (u && /^(https:\/\/|mailto:)/i.test(u.trim())) cmd('createLink', u.trim())
+  }
+  const addToken = (t: string) => cmd('insertText', t)
+  const addImage = async (f: File | undefined) => {
+    if (!f) return
+    setErr('')
+    try {
+      const src = await shrinkImage(f)
+      if (src.length > 700_000) { setErr('That image is too large even after shrinking. Use a smaller one.'); return }
+      cmd('insertHTML', `<img src="${src}" alt="">`)
+    } catch {
+      setErr('That file could not be read as an image.')
+    }
+    if (pick.current) pick.current.value = ''
+  }
+  const run = async (name: string, fn: () => Promise<void>) => {
+    setBusy(name); setErr(''); setNote('')
+    try { await fn() } catch (x) { setErr(errText(x)) } finally { setBusy('') }
+  }
+  const save = () => run('save', async () => {
+    const r = await api<{ template: MailTpl }>('PUT', base, { subject: subject.trim(), body_html: html() })
+    setTpl(r.template)
+    setSubject(r.template.subject)
+    if (box.current) fillHtml(box.current, r.template.body_html)
+    setDirty(false); setHist(null)
+    setNote('Saved. New payment mails use this text from now on.')
+  })
+  const showPreview = () => run('preview', async () => {
+    const r = await api<{ subject: string; html: string }>('POST', `${base}/preview`, { subject: subject.trim(), body_html: html() })
+    setPreview(r)
+  })
+  const sendTest = () => run('test', async () => {
+    await api('POST', `${base}/test`, { subject: subject.trim(), body_html: html(), to: to.trim() })
+    setNote(`Test mail sent to ${to.trim()}. It uses sample data and no real QR code.`)
+  })
+  const reset = () => {
+    if (!window.confirm('Go back to the built-in text? The current version stays in the history.')) return
+    void run('reset', async () => {
+      const r = await api<{ template: MailTpl }>('POST', `${base}/reset`, {})
+      setTpl(r.template); setSubject(r.template.subject)
+      if (box.current) fillHtml(box.current, r.template.body_html)
+      setDirty(false); setHist(null)
+      setNote('Back to the built-in text.')
+    })
+  }
+  const openHistory = () => run('hist', async () => {
+    const r = await api<{ history: MailHist[] }>('GET', `${base}/history`)
+    setHist(r.history)
+  })
+  const restore = (h: MailHist) => {
+    setSubject(h.subject)
+    if (box.current) fillHtml(box.current, h.body_html)
+    setDirty(true)
+    setNote('Version loaded into the editor. Press Save to use it.')
+  }
+  return (
+    <div className="adm-card adm-mail">
+      <h3 className="adm-h3">Payment mail</h3>
+      <p className="adm-help">
+        Sent to a Vietnam delegate when their registration is approved. The header, footer and layout are fixed. You write the subject and the body here, and you can paste straight from Google Docs.
+        {tpl?.isDefault ? ' Now showing the built-in text.' : tpl?.updatedBy ? ` Last saved by ${tpl.updatedBy}.` : ''}
+      </p>
+      <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
+      {err && <Status kind="error">{err}</Status>}
+      <Field id="mail-subject" label="Subject">
+        <input id="mail-subject" value={subject} maxLength={200} autoComplete="off" onChange={(e) => { setSubject(e.target.value); setDirty(true) }} />
+      </Field>
+      <div className="adm-mail-bar" role="toolbar" aria-label="Formatting">
+        <button type="button" className="adm-btn adm-small" onClick={() => cmd('bold')}>Bold</button>
+        <button type="button" className="adm-btn adm-small" onClick={() => cmd('italic')}>Italic</button>
+        <button type="button" className="adm-btn adm-small" onClick={() => cmd('formatBlock', 'h3')}>Heading</button>
+        <button type="button" className="adm-btn adm-small" onClick={() => cmd('insertUnorderedList')}>Bullets</button>
+        <button type="button" className="adm-btn adm-small" onClick={() => cmd('insertOrderedList')}>Numbers</button>
+        <button type="button" className="adm-btn adm-small" onClick={addLink}>Link</button>
+        <button type="button" className="adm-btn adm-small" onClick={() => pick.current?.click()}>Image</button>
+        <input ref={pick} type="file" accept="image/png,image/jpeg,image/gif" hidden onChange={(e) => void addImage(e.target.files?.[0])} />
+      </div>
+      <div className="adm-mail-tokens">
+        <span className="adm-help">Insert:</span>
+        {MAIL_TOKENS.map(([t, label]) => (
+          <button key={t} type="button" className="adm-chip" title={label} onClick={() => addToken(t)}>{t}</button>
+        ))}
+      </div>
+      <div
+        ref={box}
+        className="adm-mail-body"
+        contentEditable
+        suppressContentEditableWarning
+        role="textbox"
+        aria-multiline="true"
+        aria-label="Mail body"
+        onInput={() => setDirty(true)}
+      />
+      <p className="adm-help">Put <code>{'{qr}'}</code> where the payment QR code should appear. Colours and fonts from a pasted doc are dropped so every mail looks the same.</p>
+      <div className="adm-actions">
+        <button type="button" className="adm-btn adm-primary" disabled={!!busy || !dirty} onClick={save}>{busy === 'save' ? 'Saving' : 'Save'}</button>
+        <button type="button" className="adm-btn" disabled={!!busy} onClick={showPreview}>{busy === 'preview' ? 'Loading' : 'Preview'}</button>
+        <button type="button" className="adm-btn" disabled={!!busy} onClick={openHistory}>History</button>
+        <button type="button" className="adm-btn" disabled={!!busy || !!tpl?.isDefault} onClick={reset}>Use built-in text</button>
+      </div>
+      <div className="adm-mail-test">
+        <Field id="mail-to" label="Send a test to" help="Uses sample data. The draft above is sent, saved or not.">
+          <input id="mail-to" type="email" value={to} autoComplete="off" onChange={(e) => setTo(e.target.value)} />
+        </Field>
+        <button type="button" className="adm-btn" disabled={!!busy || !to.includes('@')} onClick={sendTest}>{busy === 'test' ? 'Sending' : 'Send test'}</button>
+      </div>
+      {hist && (
+        <div className="adm-mail-hist">
+          <h4 className="adm-h4">Saved versions</h4>
+          {hist.length === 0 ? <p className="adm-help">Nothing saved yet.</p> : (
+            <ul>
+              {hist.map((h) => (
+                <li key={h.id}>
+                  <span>{new Date(h.savedAt).toLocaleString('en-GB')}{h.savedBy ? `, ${h.savedBy}` : ''}: {h.subject}</span>
+                  <button type="button" className="adm-btn adm-small" onClick={() => restore(h)}>Load</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {preview && (
+        <Modal title="Preview" wide onClose={() => setPreview(null)}>
+          <p className="adm-help">Subject: <strong>{preview.subject}</strong></p>
+          <iframe className="adm-mail-frame" title="Mail preview" sandbox="" srcDoc={preview.html} />
+          <div className="adm-actions">
+            <button type="button" className="adm-btn" onClick={() => setPreview(null)}>Close</button>
+          </div>
+        </Modal>
+      )}
+    </div>
   )
 }
 
@@ -1656,15 +1936,15 @@ function Vouchers() {
           </table>
         </div>
       )}
-      <details className="adm-card">
+      {may('vouchers.manage') && <details className="adm-card">
         <summary>New voucher</summary>
         {optsMissing && <Status kind="info">Package and LC lists could not be loaded from the server. Type package ids and LC names by hand.</Status>}
         {!opts && !optsMissing ? <p className="adm-help">Loading options</p> : <VoucherForm initial={emptyForm} creating onSaved={saved} opts={opts} />}
-      </details>
-      <details className="adm-card">
+      </details>}
+      {may('vouchers.manage') && <details className="adm-card">
         <summary>Bulk add OCIP vouchers per LC</summary>
         <BulkAdd onSaved={saved} />
-      </details>
+      </details>}
     </section>
   )
 }
@@ -1686,7 +1966,7 @@ function VoucherRow({ v, price, editing, onEdit, onSaved }: { v: Voucher; price:
         </td>
         <td>{v.active ? 'Active' : 'Inactive'}</td>
         <td>
-          <button type="button" className="adm-btn adm-small" aria-expanded={editing} onClick={onEdit}>
+          <button type="button" className="adm-btn adm-small" aria-expanded={editing} onClick={onEdit} hidden={!may('vouchers.manage')}>
             {editing ? 'Close' : 'Edit'}
             <span className="adm-vh"> {v.code}</span>
           </button>
@@ -1801,17 +2081,17 @@ function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: string) =>
   const voided = a.status === 'voided'
   return (
     <div className="adm-actions">
-      {!voided && (
+      {!voided && may('payments.manage') && (
         <button type="button" className="adm-btn adm-small" onClick={() => setDlg('edit')}>
           Edit<span className="adm-vh"> case {a.id}</span>
         </button>
       )}
-      {!voided && (
+      {!voided && may('payments.manage') && (
         <button type="button" className="adm-btn adm-small" onClick={() => setDlg('void')}>
           Void<span className="adm-vh"> case {a.id}</span>
         </button>
       )}
-      {!a.notifiedAt && (
+      {!a.notifiedAt && may('payments.manage') && (
         <button
           type="button"
           className="adm-btn adm-small"
@@ -2041,7 +2321,7 @@ function OrderAdjustments({ code }: { code: string }) {
               </li>
             </ul>
           </div>
-          <form className="adm-card" onSubmit={submit} noValidate aria-labelledby="adm-adj-form-h">
+          <form className="adm-card" onSubmit={submit} noValidate aria-labelledby="adm-adj-form-h" hidden={!may('payments.manage')}>
             <h4 id="adm-adj-form-h" className="adm-h3">
               Record a case
             </h4>
@@ -2187,7 +2467,7 @@ function AdjustmentsTab() {
 
 /* ---------- page ---------- */
 /* ---------- team (owner only) ---------- */
-type AdminUser = { id: number; email: string; name: string; role: 'owner' | 'oc'; active: boolean; createdAt: string | null; createdBy: string | null; lastLoginAt: string | null }
+type AdminUser = { id: number; email: string; name: string; role: Role; active: boolean; createdAt: string | null; createdBy: string | null; lastLoginAt: string | null }
 
 const fmtWhen = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never')
 
@@ -2219,7 +2499,7 @@ function PasswordField({ id, value, onChange }: { id: string; value: string; onC
 function AddAccount({ onAdded }: { onAdded: (m: string, password: string) => void }) {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
-  const [role, setRole] = useState<'oc' | 'owner'>('oc')
+  const [role, setRole] = useState<Role>('dele')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -2235,7 +2515,7 @@ function AddAccount({ onAdded }: { onAdded: (m: string, password: string) => voi
       setName('')
       setEmail('')
       setPassword('')
-      setRole('oc')
+      setRole('dele')
     } catch (x) {
       setErr(errText(x))
     } finally {
@@ -2256,10 +2536,14 @@ function AddAccount({ onAdded }: { onAdded: (m: string, password: string) => voi
         </div>
         <div className="adm-field">
           <label htmlFor="adm-new-role">Role</label>
-          <select id="adm-new-role" value={role} onChange={(e) => setRole(e.target.value as 'oc' | 'owner')}>
-            <option value="oc">OC</option>
-            <option value="owner">Owner (also manages accounts)</option>
+          <select id="adm-new-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+            {(Object.keys(ROLE_LABEL) as Role[]).map((r) => (
+              <option key={r} value={r}>
+                {ROLE_LABEL[r]}
+              </option>
+            ))}
           </select>
+          <small className="adm-help">{ROLE_NOTE[role]}</small>
         </div>
       </div>
       <PasswordField id="adm-new-pass" value={password} onChange={setPassword} />
@@ -2370,7 +2654,7 @@ function TeamTab({ me }: { me: Me }) {
                 <td>{u.name}</td>
                 <td className="adm-tc">{u.email}</td>
                 <td>
-                  <span className="adm-chip">{u.role === 'owner' ? 'Owner' : 'OC'}</span>
+                  <span className="adm-chip">{ROLE_LABEL[u.role] || u.role}</span>
                 </td>
                 <td>
                   <span className={u.active ? 'adm-chip adm-chip-ok' : 'adm-chip adm-chip-off'}>{u.active ? 'Active' : 'Deactivated'}</span>
@@ -2380,9 +2664,18 @@ function TeamTab({ me }: { me: Me }) {
                   <button type="button" className="adm-btn adm-small" onClick={() => setReset(u)}>
                     Reset password
                   </button>
-                  <button type="button" className="adm-btn adm-small" onClick={() => patch(u, { role: u.role === 'owner' ? 'oc' : 'owner' }, `${u.name} is now ${u.role === 'owner' ? 'an OC' : 'an owner'}.`)}>
-                    {u.role === 'owner' ? 'Make OC' : 'Make owner'}
-                  </button>
+                  <select
+                    className="adm-small-select"
+                    aria-label={`Role of ${u.name}`}
+                    value={u.role}
+                    onChange={(e) => patch(u, { role: e.target.value }, `${u.name} is now ${ROLE_LABEL[e.target.value as Role]}.`)}
+                  >
+                    {(Object.keys(ROLE_LABEL) as Role[]).map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABEL[r]}
+                      </option>
+                    ))}
+                  </select>
                   <button type="button" className="adm-btn adm-small" onClick={() => patch(u, { active: !u.active }, u.active ? `${u.name} can no longer sign in.` : `${u.name} can sign in again.`)}>
                     {u.active ? 'Deactivate' : 'Activate'}
                   </button>
@@ -2405,13 +2698,487 @@ function TeamTab({ me }: { me: Me }) {
   )
 }
 
-type View = 'orders' | 'vouchers' | 'adjustments' | 'settings' | 'team'
-const VIEW_TITLE: Record<View, string> = { orders: 'Orders', vouchers: 'Vouchers', adjustments: 'Adjustments', settings: 'Settings', team: 'Team' }
+/* ---------- analytics: visits, clicks and UTM links ---------- */
+type Split = { vn: number; other: number }
+type TopRow = { key: string; vn: number; other: number; total: number }
+type Campaign = { source: string; medium: string; campaign: string; content: string; views: number; clicks: number; orders: number; vn: number; other: number; registered: boolean; linkId: number | null; name: string; driveUrl: string; imageUrl: string }
+type Summary = {
+  range: { from: string; to: string; group: string }
+  totals: { views: Split; visitors: Split; clicks: Split; orders: Split }
+  series: { t: string; vn: number; other: number }[]
+  pages: TopRow[]
+  clicks: TopRow[]
+  referrers: TopRow[]
+  countries: TopRow[]
+  campaigns: Campaign[]
+  untagged: { registered: number }
+  funnel: { visit: Split; registerPage: Split; order: Split }
+}
+type UtmLink = { id: number; name: string; url: string; baseUrl: string; source: string; medium: string; campaign: string; content: string; driveUrl: string; imageUrl: string; note: string; archived: boolean; views: number; clicks: number; orders: number }
+
+const sum2 = (s: Split) => s.vn + s.other
+const isoDay = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10)
+
+function Tile({ label, value, split }: { label: string; value: number; split: Split }) {
+  return (
+    <div className="adm-tile">
+      <span className="adm-tile-l">{label}</span>
+      <strong className="adm-tile-v">{value.toLocaleString('en-GB')}</strong>
+      <small>
+        Vietnam {split.vn.toLocaleString('en-GB')} · Abroad {split.other.toLocaleString('en-GB')}
+      </small>
+    </div>
+  )
+}
+
+/* Two lines on a plain grid: Vietnam in the ink colour, abroad in a muted blue. The table below the chart carries the same numbers for screen readers. */
+function LineChart({ rows }: { rows: { t: string; vn: number; other: number }[] }) {
+  const W = 720
+  const H = 220
+  const L = 36
+  const B = 24
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.vn, r.other)))
+  const x = (i: number) => L + (rows.length <= 1 ? 0 : (i * (W - L - 8)) / (rows.length - 1))
+  const y = (v: number) => 8 + (1 - v / max) * (H - B - 8)
+  const path = (k: 'vn' | 'other') => rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(r[k]).toFixed(1)}`).join(' ')
+  const ticks = [0, 0.5, 1].map((f) => Math.round(max * f))
+  const every = Math.max(1, Math.ceil(rows.length / 8))
+  return (
+    <figure className="adm-chart">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Page views over time, Vietnam and abroad">
+        {ticks.map((tv) => (
+          <g key={tv}>
+            <line x1={L} x2={W - 8} y1={y(tv)} y2={y(tv)} className="adm-grid" />
+            <text x={L - 6} y={y(tv) + 4} textAnchor="end" className="adm-axis">
+              {tv}
+            </text>
+          </g>
+        ))}
+        {rows.map((r, i) =>
+          i % every === 0 ? (
+            <text key={r.t} x={x(i)} y={H - 6} textAnchor="middle" className="adm-axis">
+              {r.t.length > 10 ? r.t.slice(11, 16) : r.t.slice(5)}
+            </text>
+          ) : null,
+        )}
+        <path d={path('other')} className="adm-line adm-line-b" fill="none" />
+        <path d={path('vn')} className="adm-line adm-line-a" fill="none" />
+      </svg>
+      <figcaption className="adm-legend">
+        <span className="adm-key adm-key-a" /> Vietnam <span className="adm-key adm-key-b" /> Abroad
+      </figcaption>
+    </figure>
+  )
+}
+
+function TopTable({ title, rows, empty }: { title: string; rows: TopRow[]; empty: string }) {
+  return (
+    <section className="adm-card">
+      <h3 className="adm-h3">{title}</h3>
+      <div className="adm-scroll">
+      <table className="adm-table adm-top">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th className="adm-num">Vietnam</th>
+            <th className="adm-num">Abroad</th>
+            <th className="adm-num">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td className="adm-tc">{r.key}</td>
+              <td className="adm-num">{r.vn}</td>
+              <td className="adm-num">{r.other}</td>
+              <td className="adm-num">{r.total}</td>
+            </tr>
+          ))}
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={4} className="adm-empty">
+                {empty}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      </div>
+    </section>
+  )
+}
+
+function ExtLink({ href, children }: { href: string; children: ReactNode }) {
+  return href ? (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  ) : (
+    <span className="adm-muted">none</span>
+  )
+}
+
+const EMPTY_LINK = { name: '', baseUrl: 'https://aivconference.com/', source: '', medium: '', campaign: '', content: '', driveUrl: '', imageUrl: '', note: '' }
+
+function LinkForm({ onDone }: { onDone: () => void }) {
+  const [v, setV] = useState(EMPTY_LINK)
+  const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const set = (k: keyof typeof EMPTY_LINK) => (e: { target: { value: string } }) => setV((p) => ({ ...p, [k]: e.target.value }))
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setMsg(null)
+    try {
+      await api('POST', '/api/admin/utm-links', Object.fromEntries(Object.entries(v).filter(([, val]) => val.trim() !== '')))
+      setV(EMPTY_LINK)
+      setMsg({ kind: 'ok', text: 'UTM link saved.' })
+      onDone()
+    } catch (x) {
+      setMsg({ kind: 'error', text: errText(x) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="adm-card adm-form-grid" onSubmit={submit}>
+      <h3 className="adm-h3">New UTM link</h3>
+      {msg && <Status kind={msg.kind}>{msg.text}</Status>}
+      <Field id="ul-name" label="Name">
+        <input id="ul-name" className="adm-input" value={v.name} onChange={set('name')} maxLength={120} required />
+      </Field>
+      <Field id="ul-base" label="Base address" help="The page the link opens. Must start with https://">
+        <input id="ul-base" className="adm-input" value={v.baseUrl} onChange={set('baseUrl')} maxLength={500} />
+      </Field>
+      <Field id="ul-src" label="Source (utm_source)" help="Where it is posted: facebook, instagram, newsletter">
+        <input id="ul-src" className="adm-input" value={v.source} onChange={set('source')} maxLength={60} required />
+      </Field>
+      <Field id="ul-med" label="Medium (utm_medium)" help="Kind of channel: social, email, qr">
+        <input id="ul-med" className="adm-input" value={v.medium} onChange={set('medium')} maxLength={60} />
+      </Field>
+      <Field id="ul-cam" label="Campaign (utm_campaign)" help="For example early_bird">
+        <input id="ul-cam" className="adm-input" value={v.campaign} onChange={set('campaign')} maxLength={60} required />
+      </Field>
+      <Field id="ul-con" label="Content (utm_content)" help="Tells posts of one campaign apart: post1, story2">
+        <input id="ul-con" className="adm-input" value={v.content} onChange={set('content')} maxLength={60} />
+      </Field>
+      <Field id="ul-drv" label="Google Drive content link" help="The folder or file with the post content">
+        <input id="ul-drv" className="adm-input" value={v.driveUrl} onChange={set('driveUrl')} maxLength={500} placeholder="https://drive.google.com/..." />
+      </Field>
+      <Field id="ul-img" label="Post image link" help="The image that was published">
+        <input id="ul-img" className="adm-input" value={v.imageUrl} onChange={set('imageUrl')} maxLength={500} placeholder="https://..." />
+      </Field>
+      <Field id="ul-note" label="Note">
+        <input id="ul-note" className="adm-input" value={v.note} onChange={set('note')} maxLength={300} />
+      </Field>
+      <div>
+        <button type="submit" className="adm-btn adm-primary" disabled={busy}>
+          {busy ? 'Saving' : 'Save link'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function AnalyticsTab() {
+  const [days, setDays] = useState(30)
+  const [group, setGroup] = useState<'day' | 'hour'>('day')
+  const [data, setData] = useState<Summary | null>(null)
+  const [links, setLinks] = useState<UtmLink[] | null>(null)
+  const [err, setErr] = useState('')
+  const load = useCallback(async () => {
+    setErr('')
+    const to = new Date()
+    const from = new Date(to.getTime() - (days - 1) * 86400_000)
+    try {
+      const [s, l] = await Promise.all([
+        api<Summary>('GET', `/api/admin/analytics?from=${isoDay(from)}&to=${isoDay(to)}&group=${group}`),
+        api<{ links: UtmLink[] }>('GET', '/api/admin/utm-links'),
+      ])
+      setData(s)
+      setLinks(l.links)
+    } catch (x) {
+      setErr(errText(x))
+    }
+  }, [days, group])
+  useEffect(() => {
+    void load()
+  }, [load])
+  const archive = async (l: UtmLink) => {
+    try {
+      await api('PATCH', `/api/admin/utm-links/${l.id}`, { archived: !l.archived })
+      await load()
+    } catch (x) {
+      setErr(errText(x))
+    }
+  }
+  const unregistered = (data?.campaigns ?? []).filter((c) => !c.registered).length
+  return (
+    <>
+      <div className="adm-toolbar">
+        <label>
+          Period{' '}
+          <select className="adm-input" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            <option value={7}>Last 7 days</option>
+            <option value={30}>Last 30 days</option>
+            <option value={90}>Last 90 days</option>
+          </select>
+        </label>
+        <label>
+          Chart by{' '}
+          <select className="adm-input" value={group} onChange={(e) => setGroup(e.target.value as 'day' | 'hour')}>
+            <option value="day">Day</option>
+            <option value="hour">Hour</option>
+          </select>
+        </label>
+      </div>
+      {err && <Status kind="error">{err}</Status>}
+      {data && (
+        <>
+          <div className="adm-tiles">
+            <Tile label="Page views" value={sum2(data.totals.views)} split={data.totals.views} />
+            <Tile label="Visitors (counted per day)" value={sum2(data.totals.visitors)} split={data.totals.visitors} />
+            <Tile label="Link clicks" value={sum2(data.totals.clicks)} split={data.totals.clicks} />
+            <Tile label="Orders placed" value={sum2(data.totals.orders)} split={data.totals.orders} />
+          </div>
+          <section className="adm-card">
+            <h3 className="adm-h3">Page views over time</h3>
+            <LineChart rows={data.series} />
+            <p className="adm-help">
+              Funnel: {sum2(data.funnel.visit)} visits, {sum2(data.funnel.registerPage)} opened the registration page, {sum2(data.funnel.order)} placed an order. Payment is not tracked here.
+            </p>
+          </section>
+          <div className="adm-two">
+            <TopTable title="Pages" rows={data.pages} empty="No views yet." />
+            <TopTable title="Links clicked" rows={data.clicks} empty="No clicks yet." />
+            <TopTable title="Referring sites" rows={data.referrers} empty="No referrers yet." />
+            <TopTable title="Countries" rows={data.countries} empty="No countries yet." />
+          </div>
+          <section className="adm-card">
+            <h3 className="adm-h3">Campaign audit</h3>
+            {unregistered > 0 && <Status kind="info">{unregistered} campaign(s) bring traffic but have no saved link below, so nobody can check what was posted.</Status>}
+            <div className="adm-scroll">
+              <table className="adm-table">
+                <thead>
+                  <tr>
+                    <th>Source</th>
+                    <th>Campaign</th>
+                    <th>Content</th>
+                    <th className="adm-num">Views</th>
+                    <th className="adm-num">Clicks</th>
+                    <th className="adm-num">Orders</th>
+                    <th>Saved link</th>
+                    <th>Drive content</th>
+                    <th>Post image</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.campaigns.map((c) => (
+                    <tr key={`${c.source}|${c.medium}|${c.campaign}|${c.content}`}>
+                      <td>{c.source}</td>
+                      <td>{c.campaign}</td>
+                      <td>{c.content || ''}</td>
+                      <td className="adm-num">{c.views}</td>
+                      <td className="adm-num">{c.clicks}</td>
+                      <td className="adm-num">{c.orders}</td>
+                      <td>{c.registered ? c.name || 'Saved' : <span className="adm-chip adm-chip-off">Not saved</span>}</td>
+                      <td>
+                        <ExtLink href={c.driveUrl}>Open</ExtLink>
+                      </td>
+                      <td>
+                        <ExtLink href={c.imageUrl}>Open</ExtLink>
+                      </td>
+                    </tr>
+                  ))}
+                  {data.campaigns.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="adm-empty">
+                        No tagged traffic in this period.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+      <section className="adm-card">
+        <h3 className="adm-h3">Saved UTM links</h3>
+        <div className="adm-scroll">
+          <table className="adm-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Campaign</th>
+                <th className="adm-num">Views</th>
+                <th className="adm-num">Clicks</th>
+                <th className="adm-num">Orders</th>
+                <th>Drive content</th>
+                <th>Post image</th>
+                <th>
+                  <span className="adm-vh">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {(links ?? []).map((l) => (
+                <tr key={l.id} className={l.archived ? 'adm-dim' : undefined}>
+                  <td>{l.name}</td>
+                  <td>
+                    {l.source} / {l.campaign}
+                    {l.content ? ` / ${l.content}` : ''}
+                  </td>
+                  <td className="adm-num">{l.views}</td>
+                  <td className="adm-num">{l.clicks}</td>
+                  <td className="adm-num">{l.orders}</td>
+                  <td>
+                    <ExtLink href={l.driveUrl}>Open</ExtLink>
+                  </td>
+                  <td>
+                    <ExtLink href={l.imageUrl}>Open</ExtLink>
+                  </td>
+                  <td className="adm-row-actions">
+                    <CopyButton text={l.url} label="the link" />
+                    <button type="button" className="adm-btn adm-small" onClick={() => archive(l)}>
+                      {l.archived ? 'Restore' : 'Archive'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {links && links.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="adm-empty">
+                    No saved links yet. Add the first one below.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <LinkForm onDone={() => void load()} />
+    </>
+  )
+}
+
+type DashData = {
+  totals: { registrations: number; approved: number; paid: number; cancelled: number; voucherUsed: number; cancelRequestsPending: number }
+  funnel: { key: string; label: string; n: number }[]
+  byStage: Record<string, number>
+  byAudience: Record<'vn' | 'intl', { total: number; paid: number }>
+  byPackage: { id: string; name: string; audience: string; total: number; paid: number }[]
+  series: { day: string; registered: number; paid: number }[]
+  slots: Record<string, number>
+  money?: { paidVnd: number }
+}
+
+function Dashboard() {
+  const [d, setD] = useState<DashData | null>(null)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    api<DashData>('GET', '/api/admin/dashboard')
+      .then(setD)
+      .catch((x) => setErr(errText(x)))
+  }, [])
+  if (err) return <Status kind="error">{err}</Status>
+  if (!d) return <p className="adm-help adm-loading">Loading</p>
+  const t = d.totals
+  const top = Math.max(1, ...d.series.map((s) => Math.max(s.registered, s.paid)))
+  const fmt = (n: number) => n.toLocaleString('en-US')
+  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '–')
+  const tiles: [string, string, string?][] = [
+    ['Registrations', fmt(t.registrations)],
+    ['Approved', fmt(t.approved), pct(t.approved, t.registrations) + ' of registered'],
+    ['Paid', fmt(t.paid), pct(t.paid, t.registrations) + ' of registered'],
+    ['Cancelled', fmt(t.cancelled)],
+    ['Voucher used', fmt(t.voucherUsed)]
+  ]
+  if (d.money) tiles.push(['Collected', fmt(d.money.paidVnd) + ' VND'])
+  return (
+    <>
+      <div className="adm-kpis">
+        {tiles.map(([k, v, sub]) => (
+          <div className="adm-kpi" key={k}>
+            <span>{k}</span>
+            <strong>{v}</strong>
+            {sub && <small>{sub}</small>}
+          </div>
+        ))}
+      </div>
+      {t.cancelRequestsPending > 0 && <Status kind="info">{t.cancelRequestsPending} cancellation request(s) are waiting for a decision.</Status>}
+      <div className="adm-card">
+        <h2 className="adm-h2">Funnel</h2>
+        {d.funnel.map((f) => (
+          <div className="adm-bar-row" key={f.key}>
+            <span>{f.label}</span>
+            <div className="adm-bar-track">
+              <div className="adm-bar-fill" style={{ width: `${d.funnel[0].n ? (f.n / d.funnel[0].n) * 100 : 0}%` }} />
+            </div>
+            <b>{fmt(f.n)}</b>
+          </div>
+        ))}
+      </div>
+      <div className="adm-card">
+        <h2 className="adm-h2">Per day, last 45 days</h2>
+        <div className="adm-days" role="img" aria-label="Registered and paid per day">
+          {d.series.map((s) => (
+            <div className="adm-day" key={s.day} title={`${s.day}: ${s.registered} registered, ${s.paid} paid`}>
+              <i className="adm-day-reg" style={{ height: `${(s.registered / top) * 100}%` }} />
+              <i className="adm-day-paid" style={{ height: `${(s.paid / top) * 100}%` }} />
+            </div>
+          ))}
+        </div>
+        <p className="adm-help">
+          <span className="adm-key adm-key-reg" /> Registered <span className="adm-key adm-key-paid" /> Paid. Days are in Vietnam time.
+        </p>
+      </div>
+      <div className="adm-card">
+        <h2 className="adm-h2">By package</h2>
+        <table className="adm-table">
+          <thead>
+            <tr>
+              <th>Package</th>
+              <th>Audience</th>
+              <th>Registered</th>
+              <th>Paid</th>
+              <th>Left</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.byPackage.map((p) => (
+              <tr key={p.id}>
+                <td>{p.name}</td>
+                <td>{p.audience === 'intl' ? 'International' : 'Vietnam'}</td>
+                <td>{fmt(p.total)}</td>
+                <td>{fmt(p.paid)}</td>
+                <td>{d.slots[p.id] ?? '–'}</td>
+              </tr>
+            ))}
+            {d.byPackage.length === 0 && (
+              <tr>
+                <td colSpan={5} className="adm-empty">
+                  No registrations yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <p className="adm-help">
+          Vietnam {fmt(d.byAudience.vn.total)} registered, {fmt(d.byAudience.vn.paid)} paid. International {fmt(d.byAudience.intl.total)} registered, {fmt(d.byAudience.intl.paid)} paid.
+        </p>
+      </div>
+    </>
+  )
+}
+
+type View = 'dashboard' | 'mail' | 'orders' | 'analytics' | 'vouchers' | 'adjustments' | 'settings' | 'team'
+const VIEW_TITLE: Record<View, string> = { dashboard: 'Dashboard', mail: 'Payment mail', orders: 'Orders', analytics: 'Analytics', vouchers: 'Vouchers', adjustments: 'Adjustments', settings: 'Settings', team: 'Team' }
 
 export function AdminPage() {
   const [me, setMe] = useState<Me | null>(null)
   const [checking, setChecking] = useState(!!memoryToken)
-  const [view, setView] = useState<View>('orders')
+  const [view, setView] = useState<View | null>(null)
   const [notice, setNotice] = useState('')
   useEffect(() => {
     document.title = 'Admin | ILEAD 2027'
@@ -2434,7 +3201,7 @@ export function AdminPage() {
     setToken('')
     setMe(null)
     setNotice('')
-    setView('orders')
+    setView(null)
   }
   if (checking) {
     return (
@@ -2446,11 +3213,18 @@ export function AdminPage() {
   if (!me) {
     return (
       <div className="adm">
-        <SignIn notice={notice} onDone={(u) => { setNotice(''); setMe(u) }} />
+        <SignIn notice={notice} onDone={(u) => {
+          setNotice('')
+          /* The sign-in reply has no permission list; /me does. Fall back to the reply if /me fails. */
+          api<{ user: Me }>('GET', '/api/admin/me').then((r) => setMe(r.user)).catch(() => setMe(u))
+        }} />
       </div>
     )
   }
-  const views: View[] = me.role === 'owner' ? ['orders', 'vouchers', 'adjustments', 'settings', 'team'] : ['orders', 'vouchers', 'adjustments', 'settings']
+  const NEED: Record<View, string> = { dashboard: 'dashboard.view', mail: 'mail.manage', orders: 'orders.view', analytics: 'analytics.view', vouchers: 'vouchers.view', adjustments: 'adjustments.view', settings: 'settings.manage', team: 'users.manage' }
+  activeMe = me
+  const views = (Object.keys(NEED) as View[]).filter((v) => can(me, NEED[v]))
+  const current: View | null = view && views.includes(view) ? view : views[0] || null
   return (
     <div className="adm">
       <div className="adm-shell">
@@ -2458,14 +3232,14 @@ export function AdminPage() {
           <Brand />
           <nav aria-label="Admin sections" className="adm-nav">
             {views.map((v) => (
-              <button key={v} type="button" className="adm-nav-item" aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>
+              <button key={v} type="button" className="adm-nav-item" aria-current={current === v ? 'page' : undefined} onClick={() => setView(v)}>
                 {VIEW_TITLE[v]}
               </button>
             ))}
           </nav>
           <div className="adm-user">
             <strong>{me.name}</strong>
-            <small>{me.role === 'owner' ? 'Owner' : 'OC'}</small>
+            <small>{me.roleLabel || ROLE_LABEL[me.role]}</small>
             <button type="button" className="adm-btn adm-small" onClick={signOut}>
               Sign out
             </button>
@@ -2473,9 +3247,11 @@ export function AdminPage() {
         </aside>
         <div className="adm-content">
           <header className="adm-top">
-            <h1 className="adm-h1">{VIEW_TITLE[view]}</h1>
+            <h1 className="adm-h1">{current ? VIEW_TITLE[current] : 'No access'}</h1>
           </header>
-          <main className="adm-main">{view === 'orders' ? <Orders /> : view === 'vouchers' ? <Vouchers /> : view === 'settings' ? <SettingsTab /> : view === 'team' ? <TeamTab me={me} /> : <AdjustmentsTab />}</main>
+          <main className="adm-main">
+            {current === 'dashboard' ? <Dashboard /> : current === 'orders' ? <Orders /> : current === 'mail' ? <MailEditor me={me} /> : current === 'analytics' ? <AnalyticsTab /> : current === 'vouchers' ? <Vouchers /> : current === 'settings' ? <SettingsTab me={me} /> : current === 'team' ? <TeamTab me={me} /> : current === 'adjustments' ? <AdjustmentsTab /> : <p className="adm-help">This account has no sections yet. Ask an Admin to check its role.</p>}
+          </main>
         </div>
       </div>
     </div>

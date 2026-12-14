@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
 import { createMailer } from "../src/mail.js";
 import { hashPassword, verifyPassword } from "../src/admin_auth.js";
+import { PERMISSIONS, permissionsOf } from "../src/rbac.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
@@ -32,7 +33,7 @@ const call = async (method, path, body, headers = {}, b = base) => {
   return { status: r.status, json, text };
 };
 const bearer = (t) => ({ Authorization: `Bearer ${t}` });
-const mkUser = async (role = "oc", extra = {}) => {
+const mkUser = async (role = "dele", extra = {}) => {
   const email = `Staff${++n}@Example.org`;
   const r = await call("POST", "/api/admin/users", { email, name: `Staff ${n}`, role, password: PW, ...extra }, legacyH);
   assert.equal(r.status, 201, r.text);
@@ -62,11 +63,25 @@ test("password hashing: scrypt$N$r$p$salt$hash with N=2^15, a random salt, and a
   assert.equal(await verifyPassword(PW, "scrypt$32768$8$1$AAAA$"), false);
 });
 
+test("login includes role labels and permissions for dele and owner", async () => {
+  const dele = await mkUser("dele");
+  const deleLogin = await login(dele.email);
+  assert.equal(deleLogin.status, 200, deleLogin.text);
+  assert.equal(deleLogin.json.user.roleLabel, "OC Dele");
+  assert.deepEqual(deleLogin.json.user.permissions, permissionsOf("dele"));
+
+  const owner = await mkUser("owner");
+  const ownerLogin = await login(owner.email);
+  assert.equal(ownerLogin.status, 200, ownerLogin.text);
+  assert.deepEqual(ownerLogin.json.user.permissions, Object.keys(PERMISSIONS));
+});
+
 test("legacy ADMIN_TOKEN still works as an owner; /me says so; the admin API is off with neither token nor secret", async () => {
   assert.equal((await call("GET", "/api/admin/orders?stage=in_review", null, legacyH)).status, 200);
   const me = await call("GET", "/api/admin/me", null, legacyH);
   assert.equal(me.status, 200, me.text);
-  assert.deepEqual(me.json.user, { id: null, email: null, name: "token", role: "owner", legacyToken: true });
+  assert.deepEqual({ ...me.json.user, permissions: undefined }, { id: null, email: null, name: "token", role: "owner", roleLabel: "Admin", legacyToken: true, permissions: undefined });
+  assert.ok(me.json.user.permissions.includes("settings.manage"));
   assert.equal((await call("GET", "/api/admin/me")).status, 401);
   assert.equal((await call("GET", "/api/admin/me", null, bearer("nope"))).status, 401);
   assert.equal((await call("GET", "/api/admin/users", null, legacyH)).status, 200); // owner rights
@@ -91,23 +106,23 @@ test("ADMIN_SESSION_SECRET is optional: with it alone (no ADMIN_TOKEN) accounts 
 });
 
 test("create account: owner only, validation, e-mail normalised, duplicate is 409, no hash in any answer", async () => {
-  const u = await mkUser("oc");
-  const dup = await call("POST", "/api/admin/users", { email: u.email.toUpperCase(), name: "Dup", role: "oc", password: PW }, legacyH);
+  const u = await mkUser("dele");
+  const dup = await call("POST", "/api/admin/users", { email: u.email.toUpperCase(), name: "Dup", role: "dele", password: PW }, legacyH);
   assert.equal(dup.status, 409); assert.equal(dup.json.code, "email_taken");
   for (const bad of [
-    { email: "not valid", name: "A", role: "oc", password: PW },
-    { email: "ab", name: "A", role: "oc", password: PW }, // too short
-    { email: "x1@example.org", name: "", role: "oc", password: PW },
+    { email: "not valid", name: "A", role: "dele", password: PW },
+    { email: "ab", name: "A", role: "dele", password: PW }, // too short
+    { email: "x1@example.org", name: "", role: "dele", password: PW },
     { email: "x2@example.org", name: "A", role: "root", password: PW },
-    { email: "x3@example.org", name: "A", role: "oc" },
-    { email: "x4@example.org", name: "A", role: "oc", password: "short" },
-    { email: "x5@example.org", name: "A", role: "oc", password: "12345678901" }, // 11 characters
-    { email: "x6@example.org", name: "A", role: "oc", password: PW, admin: true },
-    { email: "x7@example.org", name: "A", role: "oc", password: "x".repeat(201) }
+    { email: "x3@example.org", name: "A", role: "dele" },
+    { email: "x4@example.org", name: "A", role: "dele", password: "short" },
+    { email: "x5@example.org", name: "A", role: "dele", password: "12345678901" }, // 11 characters
+    { email: "x6@example.org", name: "A", role: "dele", password: PW, admin: true },
+    { email: "x7@example.org", name: "A", role: "dele", password: "x".repeat(201) }
   ]) assert.equal((await call("POST", "/api/admin/users", bad, legacyH)).status, 400, JSON.stringify(bad).slice(0, 60));
-  assert.equal((await call("POST", "/api/admin/users", { email: "Hung.Admin", name: "A", role: "oc", password: PW }, legacyH)).status, 201); // a user name, lower-cased
-  assert.equal((await call("POST", "/api/admin/users", { email: "x8@example.org", name: "A", role: "oc", password: "123456789012" }, legacyH)).status, 201); // exactly 12
-  assert.equal((await call("POST", "/api/admin/users", { email: "x9@example.org", name: "A", role: "oc", password: PW })).status, 401);
+  assert.equal((await call("POST", "/api/admin/users", { email: "Hung.Admin", name: "A", role: "dele", password: PW }, legacyH)).status, 201); // a user name, lower-cased
+  assert.equal((await call("POST", "/api/admin/users", { email: "x8@example.org", name: "A", role: "dele", password: "123456789012" }, legacyH)).status, 201); // exactly 12
+  assert.equal((await call("POST", "/api/admin/users", { email: "x9@example.org", name: "A", role: "dele", password: PW })).status, 401);
   const list = await call("GET", "/api/admin/users", null, legacyH);
   assert.equal(list.status, 200);
   assert.ok(list.json.users.find((x) => x.email === u.email));
@@ -120,15 +135,15 @@ test("create account: owner only, validation, e-mail normalised, duplicate is 40
 });
 
 test("login: success returns a token, the user and an expiry; no hash, and the answer is not cached", async () => {
-  const u = await mkUser("oc");
+  const u = await mkUser("dele");
   const r = await login(u.email.toUpperCase());
   assert.equal(r.status, 200, r.text);
   assert.match(r.json.token, /^ils1\.[\w-]+\.[\w-]+$/);
   assert.equal(r.json.expiresAt, new Date(NOW + 12 * 3600 * 1000).toISOString());
-  assert.deepEqual(Object.keys(r.json.user).sort(), ["active", "createdAt", "createdBy", "email", "id", "lastLoginAt", "name", "role"]);
+  assert.deepEqual(Object.keys(r.json.user).sort(), ["active", "createdAt", "createdBy", "email", "id", "lastLoginAt", "name", "permissions", "role", "roleLabel"]);
   assert.doesNotMatch(r.text, /password|hash|scrypt/i);
   const me = await call("GET", "/api/admin/me", null, bearer(r.json.token));
-  assert.equal(me.json.user.email, u.email); assert.equal(me.json.user.role, "oc"); assert.equal(me.json.user.legacyToken, false);
+  assert.equal(me.json.user.email, u.email); assert.equal(me.json.user.role, "dele"); assert.equal(me.json.user.legacyToken, false);
   const row = (await app.db.query("SELECT last_login_at FROM admin_users WHERE id=$1", [u.id])).rows[0];
   assert.ok(row.last_login_at);
   const x = await fetch(`${base}/api/admin/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: u.email, password: PW }) });
@@ -136,7 +151,7 @@ test("login: success returns a token, the user and an expiry; no hash, and the a
 });
 
 test("login failures look the same: unknown e-mail, wrong password, deactivated account, bad shapes", async () => {
-  const u = await mkUser("oc"), gone = await mkUser("oc");
+  const u = await mkUser("dele"), gone = await mkUser("dele");
   await call("PATCH", `/api/admin/users/${gone.id}`, { active: false }, legacyH);
   const answers = [
     await login("nobody@example.org"),
@@ -173,7 +188,7 @@ test("login is rate limited per client address and per e-mail", async () => {
 });
 
 test("a session expires after 12 hours (ADMIN_SESSION_HOURS) and a tampered or foreign token is refused", async () => {
-  const u = await mkUser("oc");
+  const u = await mkUser("dele");
   const t = await session(u);
   assert.equal((await call("GET", "/api/admin/me", null, bearer(t))).status, 200);
   const [pre, payload, sig] = t.split(".");
@@ -188,14 +203,14 @@ test("a session expires after 12 hours (ADMIN_SESSION_HOURS) and a tampered or f
   clock = NOW;
   const short = await mkApp({ ADMIN_SESSION_HOURS: "1" });
   try {
-    await short.app.db.query("INSERT INTO admin_users (email, name, password_hash, role, password_changed_at) VALUES ('s@example.org','S',$1,'oc','2000-01-01')", [await hashPassword(PW)]);
+    await short.app.db.query("INSERT INTO admin_users (email, name, password_hash, role, password_changed_at) VALUES ('s@example.org','S',$1,'dele','2000-01-01')", [await hashPassword(PW)]);
     const l = await login("s@example.org", PW, short.base);
     assert.equal(l.json.expiresAt, new Date(NOW + 3600 * 1000).toISOString());
   } finally { short.app.server.close(); }
 });
 
 test("deactivating an account ends its session on the very next request; reactivating does not revive an old password", async () => {
-  const u = await mkUser("oc");
+  const u = await mkUser("dele");
   const t = await session(u);
   assert.equal((await call("GET", "/api/admin/counts", null, bearer(t))).status, 200);
   assert.equal((await call("PATCH", `/api/admin/users/${u.id}`, { active: false }, legacyH)).status, 200);
@@ -206,7 +221,7 @@ test("deactivating an account ends its session on the very next request; reactiv
 });
 
 test("changing a password ends older sessions; the new password works and the old one does not", async () => {
-  const u = await mkUser("oc");
+  const u = await mkUser("dele");
   const old = await session(u);
   clock = NOW + 1000;
   const short = await call("PATCH", `/api/admin/users/${u.id}`, { password: "too short" }, legacyH);
@@ -222,11 +237,11 @@ test("changing a password ends older sessions; the new password works and the ol
 });
 
 test("roles: an oc account runs the orders but cannot manage accounts (403); an owner can", async () => {
-  const oc = await mkUser("oc"), owner = await mkUser("owner");
+  const oc = await mkUser("dele"), owner = await mkUser("owner");
   const ot = await session(oc), wt = await session(owner);
   assert.equal((await call("GET", "/api/admin/orders?stage=in_review", null, bearer(ot))).status, 200);
   assert.equal((await call("GET", "/api/admin/me", null, bearer(ot))).status, 200);
-  for (const [m, p, b] of [["GET", "/api/admin/users"], ["POST", "/api/admin/users", { email: "z@example.org", name: "Z", role: "oc", password: PW }], ["PATCH", `/api/admin/users/${oc.id}`, { role: "owner" }]]) {
+  for (const [m, p, b] of [["GET", "/api/admin/users"], ["POST", "/api/admin/users", { email: "z@example.org", name: "Z", role: "dele", password: PW }], ["PATCH", `/api/admin/users/${oc.id}`, { role: "owner" }]]) {
     const r = await call(m, p, b, bearer(ot));
     assert.equal(r.status, 403, `${m} ${p}`); assert.equal(r.json.code, "forbidden");
   }
@@ -244,10 +259,10 @@ test("the last active owner cannot be deactivated or demoted (the legacy token d
   const lone = await mkApp();
   try {
     const mk = async (email, role) => (await call("POST", "/api/admin/users", { email, name: email, role, password: PW }, legacyH, lone.base)).json.user;
-    const a = await mk("o1@example.org", "owner"), b = await mk("o2@example.org", "owner"), oc = await mk("oc@example.org", "oc");
+    const a = await mk("o1@example.org", "owner"), b = await mk("o2@example.org", "owner"), oc = await mk("oc@example.org", "dele");
     const patch = (id, body) => call("PATCH", `/api/admin/users/${id}`, body, legacyH, lone.base);
-    assert.equal((await patch(a.id, { role: "oc" })).status, 200); // b is still an owner
-    for (const body of [{ active: false }, { role: "oc" }, { role: "oc", active: false }]) {
+    assert.equal((await patch(a.id, { role: "dele" })).status, 200); // b is still an owner
+    for (const body of [{ active: false }, { role: "dele" }, { role: "dele", active: false }]) {
       const r = await patch(b.id, body);
       assert.equal(r.status, 409, JSON.stringify(body)); assert.equal(r.json.code, "last_owner");
     }
@@ -260,7 +275,7 @@ test("the last active owner cannot be deactivated or demoted (the legacy token d
 });
 
 test("\"by\" defaults to the signed-in person's name on confirm, approve, adjustments and decide; an explicit by wins; the shared token adds none", async () => {
-  const u = await mkUser("oc");
+  const u = await mkUser("owner");
   const t = await session(u);
   const h = bearer(t);
   const a = await reg(), b = await reg(), c = await reg(), d = await reg();
@@ -304,7 +319,7 @@ test("no hash or secret leaks anywhere: list, create, patch, login, me, errors",
     (await call("PATCH", `/api/admin/users/${u.id}`, { name: "Renamed Owner" }, bearer(t))).text,
     (await call("GET", "/api/admin/me", null, bearer(t))).text,
     (await login(u.email, "nope nope nope nope")).text,
-    (await call("POST", "/api/admin/users", { email: u.email, name: "x", role: "oc", password: PW }, bearer(t))).text
+    (await call("POST", "/api/admin/users", { email: u.email, name: "x", role: "dele", password: PW }, bearer(t))).text
   ];
   for (const o of outputs) assert.doesNotMatch(o, /scrypt|password_hash|passwordHash|"hash"|legacy-admin-token/i);
 });

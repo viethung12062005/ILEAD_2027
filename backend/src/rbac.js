@@ -1,0 +1,99 @@
+/* Role based access control for the admin API.
+   Roles: owner (shown as "Admin"), promo (OC Promo), dele (OC Dele), fl (OC F&L).
+   Every /api/admin/* route must match a rule below; a route with no rule is refused (default deny), so a new route can never
+   be left open by forgetting it. The rules are the single place to read who may do what. */
+
+export const ROLES = ["owner", "promo", "dele", "fl"];
+export const ROLE_LABEL = { owner: "Admin", promo: "OC Promo", dele: "OC Dele", fl: "OC F&L" };
+
+/* Permission -> roles that hold it. The owner holds every permission. */
+export const PERMISSIONS = {
+  "dashboard.view": ["promo", "dele", "fl"],
+  "orders.view": ["dele", "fl"],              // list, registration detail, file list, CSV export
+  "orders.manage": ["dele"],                  // approve, unapprove, edit, upload files, decide cancellation requests
+  "payments.manage": ["fl"],                  // confirm payment, resend payment mail, adjustments (fines, refunds), finance summary
+  "adjustments.view": ["dele", "fl"],
+  "vouchers.view": ["promo", "dele", "fl"],
+  "vouchers.manage": ["promo"],
+  "analytics.view": ["promo"],                // visit analytics and UTM links
+  "analytics.manage": ["promo"],
+  "mail.manage": ["dele"],                    // payment mail template
+  "settings.manage": [],                      // owner only
+  "users.manage": [],                         // owner only
+  "sync.manage": []                           // owner only
+};
+
+/* Counts (badges) and "me" are open to any signed-in admin account. */
+const ANY = "*";
+const P = "[A-Za-z0-9]+";
+
+/* [method, path regex, permission] */
+const RULES = [
+  ["GET", /^\/api\/admin\/me$/, ANY],
+  ["GET", /^\/api\/admin\/counts$/, ANY],
+  ["GET", /^\/api\/admin\/dashboard$/, "dashboard.view"],
+
+  ["GET", /^\/api\/admin\/orders$/, "orders.view"],
+  ["GET", /^\/api\/admin\/orders\/export\.csv$/, "orders.view"],
+  ["GET", new RegExp(`^/api/admin/orders/${P}/registration$`), "orders.view"],
+  ["GET", new RegExp(`^/api/admin/orders/${P}/files$`), "orders.view"],
+  ["GET", new RegExp(`^/api/admin/orders/${P}/edit$`), "orders.manage"],
+  ["PATCH", new RegExp(`^/api/admin/orders/${P}$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/files/[a-z0-9_]+$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/(approve|unapprove)$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/cancel-request/decide$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|payment-mail)$`), "payments.manage"],
+
+  ["GET", /^\/api\/admin\/finance-summary$/, "payments.manage"],
+  ["GET", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "adjustments.view"],
+  ["GET", /^\/api\/admin\/adjustments$/, "adjustments.view"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "payments.manage"],
+  ["PATCH", /^\/api\/admin\/adjustments\/[A-Za-z0-9_]+$/, "payments.manage"],
+  ["POST", /^\/api\/admin\/adjustments\/[A-Za-z0-9_]+\/(void|notified)$/, "payments.manage"],
+
+  ["GET", /^\/api\/admin\/vouchers$/, "vouchers.view"],
+  ["GET", /^\/api\/admin\/voucher-options$/, "vouchers.view"],
+  ["POST", /^\/api\/admin\/vouchers(\/bulk)?$/, "vouchers.manage"],
+  ["PATCH", /^\/api\/admin\/vouchers\/[A-Za-z0-9_-]{1,40}$/, "vouchers.manage"],
+
+  ["GET", /^\/api\/admin\/analytics$/, "analytics.view"],
+  ["GET", /^\/api\/admin\/utm-links$/, "analytics.view"],
+  ["POST", /^\/api\/admin\/utm-links$/, "analytics.manage"],
+  ["PATCH", /^\/api\/admin\/utm-links\/\d{1,12}$/, "analytics.manage"],
+
+  ["GET", /^\/api\/admin\/mail-templates\/[a-z_]{1,40}(\/history)?$/, "mail.manage"],
+  ["PUT", /^\/api\/admin\/mail-templates\/[a-z_]{1,40}$/, "mail.manage"],
+  ["POST", /^\/api\/admin\/mail-templates\/[a-z_]{1,40}\/(reset|preview|test)$/, "mail.manage"],
+
+  ["GET", /^\/api\/admin\/settings$/, "settings.manage"],
+  ["PUT", /^\/api\/admin\/settings$/, "settings.manage"],
+  ["GET", /^\/api\/admin\/users$/, "users.manage"],
+  ["POST", /^\/api\/admin\/users$/, "users.manage"],
+  ["PATCH", /^\/api\/admin\/users\/\d+$/, "users.manage"],
+  ["GET", /^\/api\/admin\/sync\/status$/, "sync.manage"],
+  ["POST", /^\/api\/admin\/sync\/resync$/, "sync.manage"]
+];
+
+/* Routes that do their own sign-in. */
+const PUBLIC = [["POST", /^\/api\/admin\/login$/]];
+
+export function can(role, permission) {
+  if (role === "owner") return true;
+  return (PERMISSIONS[permission] || []).includes(role);
+}
+
+export function permissionsOf(role) {
+  return Object.keys(PERMISSIONS).filter((p) => can(role, p));
+}
+
+/* "public" | { permission } | null (no rule: refuse). */
+export function ruleFor(method, pathname) {
+  if (PUBLIC.some(([m, re]) => m === method && re.test(pathname))) return "public";
+  for (const [m, re, perm] of RULES) if (m === method && re.test(pathname)) return { permission: perm };
+  return null;
+}
+
+export function allowed(role, rule) {
+  if (!rule || rule === "public") return rule === "public";
+  return rule.permission === ANY || can(role, rule.permission);
+}
