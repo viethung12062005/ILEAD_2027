@@ -1698,20 +1698,29 @@ export function createService({
 
   /* What the edit window offers: packages the order may move to (same delegate type, no group package) and the half choices. */
   async function adminEditChoices(codeRaw) {
-    const o = await one(db, `${SELECT_ORDER} WHERE code=$1`, [String(codeRaw || "").toUpperCase()]);
+    const o = await one(db, `SELECT ${ORDER_COLS}, idg_early_slot FROM orders WHERE code=$1`, [String(codeRaw || "").toUpperCase()]);
     if (!o) throw new HttpError(404, "Order not found.", "not_found");
     const cur = packageById(o.package_id);
     const type = cur?.delegateType || "vn";
     const fixed = !cur || cur.groupSize === GROUP_SIZE || type === "idg";
     const packages = fixed ? [] : SITE.packages.filter((p) => (p.delegateType || "vn") === type && p.groupSize !== GROUP_SIZE)
       .map((p) => ({ id: p.id, name: p.name, price: toMajor(priceMinorOf(p), p), currency: pkgCurrency(p), halfChoice: Boolean(p.halfChoice), standalone: Boolean(p.standalone) }));
-    return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
+    /* IDG Early Bird on this order: only for a live (pending or paid, not cancelled) international order, never in the Vietnam payload. */
+    let earlyBird;
+    const eb = earlyBirdCfg();
+    if (isIdgPkg(cur) && eb) {
+      const active = o.idg_early_slot != null;
+      const remaining = await earlyBirdLeft(db);
+      const live = ["PENDING", "PAID"].includes(o.status) && o.cancelled_at == null && o.kind === "registration";
+      earlyBird = { eligible: live && (active || remaining > 0), active, remaining, amount: toMajor(eb.feeVnd, cur), baseAmount: toMajor(priceMinorOf(cur), cur) };
+    }
+    return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, ...(earlyBird ? { earlyBird } : {}), editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
   }
 
   async function adminEditOrder(codeRaw, body, by) {
     const code = String(codeRaw || "").toUpperCase();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
-    for (const k of Object.keys(body)) if (!["fields", "members", "package", "half", "voucherCode", "note"].includes(k)) throw bad(`Unknown field "${String(k).slice(0, 40)}".`);
+    for (const k of Object.keys(body)) if (!["fields", "members", "package", "half", "voucherCode", "earlyBird", "note"].includes(k)) throw bad(`Unknown field "${String(k).slice(0, 40)}".`);
     const actor = String(by || "admin").slice(0, 80);
     const note = body.note == null ? null : (String(body.note).trim().slice(0, 500) || null);
     await expireStale();
@@ -1757,6 +1766,7 @@ export function createService({
       const wantPkg = body.package !== undefined && body.package !== o.package_id;
       const wantPrice = wantPkg || body.voucherCode !== undefined || body.half !== undefined;
       let target = cur, amount = Number(o.amount), lines = JSON.parse(o.items_json), voucherCode = o.voucher_code || null, priced = false;
+      let earlyChange = null;
       if (wantPrice) {
         if (!cur || cur.groupSize === GROUP_SIZE || (cur.delegateType || "vn") === "idg") throw new HttpError(409, "The price of a group or international order cannot be changed here.", "package_change_not_supported");
         target = wantPkg ? packageById(body.package) : cur;
@@ -1791,6 +1801,37 @@ export function createService({
         priced = target.id !== cur.id || amount !== Number(o.amount) || voucherCode !== (o.voucher_code || null) || (data.half || null) !== (before.half || null);
       }
 
+      /* IDG Early Bird on an existing order: apply (claims a slot under the same advisory lock as order creation) or remove (frees the slot).
+         The order is repriced; a paid order (or one with a proof) gets a package_refund / package_topup adjustment below. */
+      if (body.earlyBird !== undefined) {
+        if (typeof body.earlyBird !== "boolean") throw bad("\"earlyBird\" must be true or false.");
+        if (wantPrice) throw bad("Change the Early Bird price on its own, without a package change.");
+        if (!isIdgPkg(cur)) throw new HttpError(409, "The Early Bird price applies to international orders only.", "early_bird_not_supported");
+        const eb = earlyBirdCfg();
+        if (!eb) throw new HttpError(409, "The Early Bird price is not configured.", "early_bird_unavailable");
+        const held = (await one(q, "SELECT idg_early_slot FROM orders WHERE code=$1", [code])).idg_early_slot;
+        const base = priceMinorOf(cur), qty = Math.max(Number(lines[0]?.qty) || 1, 1);
+        const line = { ...lines[0] };
+        if (body.earlyBird) {
+          if (held != null) throw new HttpError(409, "This order already has the Early Bird price.", "already_early_bird");
+          const slot = await claimEarlySlot(q);
+          if (!slot) throw new HttpError(409, "No Early Bird slot is left.", "early_bird_full");
+          await q.query("UPDATE orders SET idg_early_slot=$2 WHERE code=$1", [code, slot]);
+          amount = eb.feeVnd * qty;
+          line.price = toMajor(eb.feeVnd, cur); line.earlyBird = true; line.basePrice = toMajor(base, cur);
+          earlyChange = { applied: true, slot };
+        } else {
+          if (held == null) throw new HttpError(409, "This order does not have the Early Bird price.", "not_early_bird");
+          await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:idg-early-bird"]);
+          await q.query("UPDATE orders SET idg_early_slot=NULL WHERE code=$1", [code]);
+          amount = base * qty;
+          line.price = toMajor(base, cur); delete line.earlyBird; delete line.basePrice;
+          earlyChange = { applied: false, slot: held };
+        }
+        lines = [line, ...lines.slice(1)];
+        priced = true;
+      }
+
       /* The ID number must stay unique among live registrations (and members of group orders). */
       const idChanged = normId(data.id_number) !== normId(before.id_number);
       if (!target?.standalone && normId(data.id_number) && (idChanged || (priced && cur?.standalone))) {
@@ -1822,7 +1863,7 @@ export function createService({
         if (o.status === "PENDING") {
           const taken = new Set();
           for (const r of (await q.query("SELECT match_keys FROM orders WHERE status='PENDING' AND match_keys IS NOT NULL AND code <> $1", [code])).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
-          let tc = buildTransferContent({ pkg: target, voucherCode, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
+          let tc = buildTransferContent({ pkg: target, voucherCode, earlyTag: earlyChange?.applied ? earlyBirdCfg().transferLabel : null, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
           if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
           params.push(tc.content, JSON.stringify(tc.keys));
           tcSql = ", transfer_content=$7, match_keys=$8";
@@ -1836,11 +1877,13 @@ export function createService({
           await q.query(
             `INSERT INTO order_adjustments (id, order_code, kind, amount, suggested_amount, reason, created_at, created_by, updated_at, updated_by)
              VALUES ($1,$2,$3,$4,$4,$5,${ts(6)},$7,${ts(6)},$7)`,
-            [adjustmentId, code, kind, vnd, `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
+            [adjustmentId, code, kind, vnd, earlyChange
+              ? `Early Bird price ${earlyChange.applied ? "applied" : "removed"} (${cur.id}): ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`
+              : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
           );
           warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
         } else if (diff !== 0 && o.status === "PENDING" && !o.has_proof) warnings.push("amount_changed");
-        edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, voucher: { from: o.voucher_code || null, to: voucherCode }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId }]);
+        edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, voucher: { from: o.voucher_code || null, to: voucherCode }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: earlyChange } : {}) }]);
       }
       for (const [kind, changes] of edits) {
         await q.query(`INSERT INTO order_edits (order_code, at, by_user, kind, changes, note) VALUES ($1,${ts(2)},$3,$4,$5,$6)`, [code, now(), actor, kind, JSON.stringify(changes), note]);
