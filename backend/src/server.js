@@ -342,7 +342,7 @@ export function createApp(opts = {}) {
         subject: typeof body?.subject === "string" && body.subject.trim() ? body.subject : saved.subject,
         body_html: typeof body?.body_html === "string" ? body.body_html : saved.body_html
       };
-      const sample = { name: "Nguyen Van A", code: "ILDSAMPLE01", amount: formatVnd(2500000), memo: "ILEAD2027SAMPLE01" };
+      const sample = { name: "Nguyen Van A", code: "ILDSAMPLE01", amount: formatVnd(2500000), memo: "ILEAD2027SAMPLE01", bank: env.BANK_ID || env.BANK_CODE || "", account: env.BANK_ACCOUNT_NO || "", holder: env.BANK_ACCOUNT_NAME || "" };
       const mail = renderMail(draft, sample, { qr: null, siteUrl: env.SITE_URL || "" });
       if (m[2] === "preview") return { ok: true, subject: mail.subject, html: mail.html.replace(/cid:([A-Za-z0-9._-]+)/g, "#") };
       const to = typeof body?.to === "string" ? body.to.trim() : "";

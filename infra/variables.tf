@@ -50,6 +50,18 @@ variable "mail_from" {
   default = ""
 }
 
+variable "bank_account_name" {
+  type        = string
+  default     = "CONG TY TNHH XA HOI AIESEC VIET NAM"
+  description = "Optional payment account holder displayed in payment e-mails (not secret)."
+}
+
+variable "staging_bank_account_name" {
+  type        = string
+  default     = "CONG TY TNHH XA HOI AIESEC VIET NAM"
+  description = "Optional staging payment account holder displayed in payment e-mails (not secret)."
+}
+
 variable "mail_disabled" {
   type        = bool
   default     = false
@@ -93,7 +105,7 @@ variable "secrets" {
   description = <<-EOT
     Secret values stored in Secret Manager and mounted as environment variables. Empty values are skipped.
     Needed: DATABASE_URL, PRIVATE_CONFIG_JSON (the fees and fee policy as one JSON text, see backend/private-config.example.json; production refuses to start without it), R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
-    Needed only when e-mail is on: RESEND_API_KEY when mail_transport = resend; SMTP_PASS (Google App Password) when mail_transport = smtp. BANK_ACCOUNT_NO and BANK_ACCOUNT_NAME are optional now.
+    Needed only when e-mail is on: RESEND_API_KEY when mail_transport = resend; SMTP_PASS (Google App Password) when mail_transport = smtp. BANK_ACCOUNT_NO is optional.
     Optional: IDG_BANK_ACCOUNT_NO, IDG_BANK_BENEFICIARY, IDG_BANK_REFERENCE.
     ADMIN_TOKEN and REGION_SECRET are generated when you do not set them (read REGION_SECRET with `terraform output -raw region_secret` and set the same value as the Pages secret).
   EOT

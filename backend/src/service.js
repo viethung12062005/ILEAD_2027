@@ -622,15 +622,6 @@ export function createService({
     const NEXT = "Thank you. The OC team will review your registration form. If it passes, you will receive an e-mail with a QR code for your exact registration. Do not transfer any money before you receive that e-mail.";
     if (review) {
       const updated = await one(db, `${SELECT_ORDER} WHERE code=$1`, [order.code]);
-      try {
-        await mailer.send({
-          to: email,
-          subject: `We received your ILEAD 2027 registration ${order.code}`,
-          text: `Hi ${name},\n\nWe received your registration ${order.code} (${pkg ? fmtMoney(order.amount, pkg) : `${order.amount} VND`} for the type you chose).\nThe OC team now reviews your form and confirms whether Early Bird or OCIP applies. If it passes, you will receive another e-mail with a QR code for your exact registration, the final amount and the payment deadline.\nDo not transfer any money before you receive that e-mail.\n`
-        });
-      } catch (mailErr) {
-        console.error("[mail_error]", mailErr?.message || mailErr);
-      }
       return { order: publicOrder(updated), pollToken, next: NEXT };
     }
 
@@ -734,8 +725,10 @@ export function createService({
   }
   async function registrationForAdmin(code) {
     const c = String(code || "").toUpperCase();
-    if (!(await one(db, "SELECT 1 AS x FROM orders WHERE code=$1", [c]))) throw new HttpError(404, "Registration not found.", "not_found");
-    return { code: c, registration: await registrationData(c) };
+    const order = await one(db, `SELECT ${ms("payment_mail_at")} AS payment_mail_at, payment_mail_count FROM orders WHERE code=$1`, [c]);
+    if (!order) throw new HttpError(404, "Registration not found.", "not_found");
+    const last = await one(db, "SELECT by_user FROM order_edits WHERE order_code=$1 AND kind='payment_mail' ORDER BY at DESC, id DESC LIMIT 1", [c]);
+    return { code: c, registration: await registrationData(c), paymentMail: { sent: order.payment_mail_count > 0, count: order.payment_mail_count, lastAt: isoOrNull(order.payment_mail_at), lastBy: last?.by_user || null } };
   }
 
   /* CSV for the organisers. Cells that a spreadsheet could read as a formula start with a quote. ID number, date of birth, emergency
@@ -1009,7 +1002,7 @@ export function createService({
         packageId: o.package_id || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
         reviewedAt: isoOrNull(o.reviewed_at), reviewedBy: o.reviewed_by || null,
-        cancelledAt: o.cancelled_at || null,
+        cancelledAt: o.cancelled_at || null, paymentMailCount: o.payment_mail_count, paymentMailAt: isoOrNull(o.payment_mail_at),
         ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true) } : {}),
         adjustments: counts.get(o.code) || { total: 0, active: 0, cancellations: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
         ...opsFields(o)
@@ -1070,18 +1063,16 @@ export function createService({
     /* The QR is built here from our own bank account, the amount and the registration's transfer content. No network call, no gateway. */
     if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
     const cfg = vietqrConfig(env, SITE.bank);
-    if (!cfg.bin || !cfg.accountNo) throw new HttpError(409, "Set BANK_ACCOUNT_NO (and BANK_ID if the bank is not the one in the site config) to e-mail a payment QR.", "bank_unconfigured");
     const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
     const qrData = vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
-    if (!qrData) throw new HttpError(409, "The bank account or the amount cannot be used for a QR.", "bank_unconfigured");
     const bank = cfg.bankId, account = cfg.accountNo;
     const tpl = await mailTemplates.get("payment_request");
-    const mail = renderMail(tpl, { name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account }, { qr: qrData ? qrGif(qrData) : null, siteUrl });
+    const mail = renderMail(tpl, { name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName }, { qr: qrData ? qrGif(qrData) : null, siteUrl });
     await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
     const sentAt = now();
-    await q.query(`UPDATE orders SET payment_mail_at=${ts(1)} WHERE code=$2`, [sentAt, o.code]);
+    const updated = await one(q, `UPDATE orders SET payment_mail_at=${ts(1)}, payment_mail_count=payment_mail_count+1 WHERE code=$2 RETURNING payment_mail_count`, [sentAt, o.code]);
     await q.query(`INSERT INTO order_edits (order_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'payment_mail',$4)`, [o.code, sentAt, String(by || "admin").slice(0, 80), JSON.stringify({ sent: true })]);
-    return { sent: true, to: o.email, memo, sentAt: new Date(sentAt).toISOString() };
+    return { sent: true, count: updated.payment_mail_count, to: o.email, memo, sentAt: new Date(sentAt).toISOString() };
     });
   }
   const reviewerName = (by) => {

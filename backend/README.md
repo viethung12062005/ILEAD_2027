@@ -298,7 +298,7 @@ Tables `track_daily` (counts per day, hour, path, link, country, UTM words), `tr
 
 ## Payment mail templates (migration 021)
 
-The mail is a fixed branded frame in code plus an OC-editable subject and body (stored in `mail_templates`, every save kept in a history table). Placeholders: `{name}` `{code}` `{amount}` `{memo}` `{qr}`. Admin routes (all behind the admin session and `limitAdmin`):
+The mail is a fixed branded frame in code plus an OC-editable subject and body (stored in `mail_templates`, every save kept in a history table). Placeholders: `{name}` `{code}` `{amount}` `{memo}` `{bank}` `{account}` `{holder}` `{qr}`. Set optional `BANK_ACCOUNT_NAME` to show the account holder. The `{qr}` card includes the transfer details even if a QR cannot be built. Existing saved templates are unchanged; reset or edit them in the admin Mail tab to use the new default card without duplicated details. Admin routes (all behind the admin session and `limitAdmin`):
 
 | Method | Path | Notes |
 |---|---|---|
@@ -310,4 +310,4 @@ The mail is a fixed branded frame in code plus an OC-editable subject and body (
 | POST | `/api/admin/mail-templates/:key/test` | Sends a test mail to the signed-in admin, 2 MB limit |
 | POST | `/api/admin/orders/:code/payment-mail` | Sends or resends the payment mail with `{ "confirm": true }` |
 
-Run pending migrations through `024` at backend deploy.
+Migration 026 backfills payment mail counts from previous send timestamps. The admin registration detail includes `paymentMail`, and list rows include `paymentMailCount` and `paymentMailAt`. Each successful send increments the count.

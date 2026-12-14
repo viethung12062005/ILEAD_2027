@@ -189,18 +189,19 @@ resource "google_cloud_run_v2_service" "backend" {
 
       dynamic "env" {
         for_each = {
-          NODE_ENV        = "production"
-          HOST            = "0.0.0.0"
-          TRUST_PROXY     = "true"
-          BANK_CODE       = "TCB"
-          SITE_URL        = local.site_url
-          ALLOWED_ORIGINS = join(",", local.origins)
-          MAIL_FROM       = var.mail_from
-          MAIL_DISABLED   = tostring(var.mail_disabled)
-          MAIL_TRANSPORT  = var.mail_transport
-          SMTP_USER       = var.smtp_user
-          R2_ACCOUNT_ID   = var.cloudflare_account_id
-          R2_BUCKET       = var.r2_bucket_name
+          NODE_ENV          = "production"
+          HOST              = "0.0.0.0"
+          TRUST_PROXY       = "true"
+          BANK_CODE         = "TCB"
+          BANK_ACCOUNT_NAME = var.bank_account_name
+          SITE_URL          = local.site_url
+          ALLOWED_ORIGINS   = join(",", local.origins)
+          MAIL_FROM         = var.mail_from
+          MAIL_DISABLED     = tostring(var.mail_disabled)
+          MAIL_TRANSPORT    = var.mail_transport
+          SMTP_USER         = var.smtp_user
+          R2_ACCOUNT_ID     = var.cloudflare_account_id
+          R2_BUCKET         = var.r2_bucket_name
           # One-way copy of registrations to the OC Google Sheet. The id is not a secret; the token comes from the runtime service account.
           SHEETS_SYNC           = "on"
           SHEETS_SPREADSHEET_ID = "16s6RH2t_nNsCy1iWQffw3vgsiLRTayWkWMCBWhJmr1c"
@@ -212,7 +213,7 @@ resource "google_cloud_run_v2_service" "backend" {
       }
 
       dynamic "env" {
-        for_each = local.secret_keys
+        for_each = setsubtract(local.secret_keys, toset(["BANK_ACCOUNT_NAME"]))
         content {
           name = env.value
           value_source {

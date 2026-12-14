@@ -1003,7 +1003,13 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
 .adm-scroll { overflow-x: auto; margin: 8px 0; border: 1px solid var(--a-line); border-radius: 8px; background: var(--a-surface); }
 .adm-table { width: 100%; min-width: 900px; border-collapse: collapse; font-size: 13.5px; }
 .adm-table-narrow { min-width: 760px; }
-.adm-table th, .adm-table td { padding: 10px 12px; border-bottom: 1px solid var(--a-line); text-align: left; vertical-align: top; }
+.adm-table th, .adm-table td { padding: 12px 12px; border-bottom: 1px solid var(--a-line); text-align: left; vertical-align: middle; }
+.adm-table tbody th[scope="row"] { font-weight: 600; white-space: nowrap; }
+.adm-table tbody th[scope="row"] .adm-code { margin-right: 8px; vertical-align: middle; }
+.adm-table .adm-sub { margin-top: 2px; }
+.adm-table td.adm-row-actions { text-align: right; white-space: nowrap; }
+.adm-table tbody td:nth-child(6), .adm-table tbody td:nth-child(3) { white-space: nowrap; }
+.adm-table tbody td:nth-child(2) { min-width: 140px; }
 .adm-table tbody tr:last-child td { border-bottom: 0; }
 .adm-table tbody tr:hover { background: #fafbfc; }
 .adm-table thead th { position: sticky; top: 0; background: #f8f9fb; color: var(--a-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
