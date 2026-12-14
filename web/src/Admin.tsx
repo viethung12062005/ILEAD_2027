@@ -661,8 +661,8 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
           }}
         >
           {choices.packageLocked ? (
-            <p className="adm-help">The package of a group or international registration cannot be changed here.</p>
-          ) : (
+            <p className="adm-help">The package of a group registration cannot be changed here.</p>
+          ) : choices.packages.length > 0 && (
             <fieldset className="adm-fieldset">
               <legend>Package</legend>
               <Field id={`adm-e-pkg-${code}`} label="Package">
@@ -688,7 +688,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
               )}
               {pkg !== o.packageId && chosen && (
                 <p className="adm-summary">
-                  Now {vnd(o.amount)}, new price {money(chosen.price, chosen.currency)}. If the registration is paid or has a proof, the difference is added to Adjustments as a refund or an extra payment, handled by hand.
+                  Now {vnd(o.amount)}, new price {money(chosen.price, chosen.currency)}. If the registration is already paid, the difference is added to Adjustments as a refund or an extra payment, handled by hand.
                 </p>
               )}
             </fieldset>
@@ -705,7 +705,7 @@ function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void
               </p>
               {eb !== choices.earlyBird.active && (
                 <p className="adm-summary">
-                  Now {vnd(o.amount)}, new price {vnd(eb ? choices.earlyBird.amount : choices.earlyBird.baseAmount)}. If the registration is paid or has a proof, the difference is added to Adjustments for the OC to {eb ? 'refund' : 'collect'}.
+                  Now {vnd(o.amount)}, new price {vnd(eb ? choices.earlyBird.amount : choices.earlyBird.baseAmount)}. If the registration is already paid, the difference is added to Adjustments for the OC to {eb ? 'refund' : 'collect'}.
                 </p>
               )}
             </fieldset>
@@ -795,16 +795,18 @@ function CsvDownload() {
   )
 }
 
-type Act = 'approve' | 'unapprove' | 'confirm' | 'cancel-approved' | 'cancel-declined'
+type Act = 'approve' | 'send-mail' | 'unapprove' | 'confirm' | 'cancel-approved' | 'cancel-declined'
 const ACT_TITLE: Record<Act, string> = {
   approve: 'Approve registration',
+  'send-mail': 'Send payment mail',
   unapprove: 'Send back to review',
   confirm: 'Confirm payment',
   'cancel-approved': 'Approve the cancellation request',
   'cancel-declined': 'Decline the cancellation request',
 }
 const ACT_HELP: Record<Act, string> = {
-  approve: 'The delegate is told the registration was approved and can pay. The payment deadline starts now.',
+  approve: 'The registration moves to awaiting payment and the payment deadline starts now. No e-mail is sent: use Send payment mail when you are ready.',
+  'send-mail': 'Sends the delegate the payment request with the bank details and a QR code for exactly this amount and transfer content. Nothing is sent until you press the button below.',
   unapprove: 'Moves the registration back to review. The delegate can no longer pay until you approve it again.',
   confirm: 'Marks the registration paid and e-mails the delegate. Your name is recorded as the person who confirmed.',
   'cancel-approved': 'Records your decision. It does not change the registration or refund anything by itself.',
@@ -822,28 +824,20 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
     setNote('')
     setErr('')
   }
-  const resend = async () => {
-    setBusy(true)
-    try {
-      const r = await api<{ to: string }>('POST', `${base}/payment-mail`, {})
-      onChanged(`${order.code}: payment mail sent to ${r.to}.`)
-    } catch (x) {
-      onChanged(`${order.code}: ${x instanceof ApiError && x.code === 'bank_unconfigured' ? 'The bank account is not set up, so no payment mail was sent.' : errText(x)}`)
-    } finally {
-      setBusy(false)
-    }
-  }
   const run = async () => {
     if (!dlg) return
     setBusy(true)
     setErr('')
     try {
+      let sentTo = ''
       if (dlg === 'approve') await api('POST', `${base}/approve`, {})
+      else if (dlg === 'send-mail') sentTo = (await api<{ to: string }>('POST', `${base}/payment-mail`, { confirm: true })).to
       else if (dlg === 'unapprove') await api('POST', `${base}/unapprove`, {})
       else if (dlg === 'confirm') await api('POST', `${base}/confirm`, note.trim() ? { note: note.trim() } : {})
       else await api('POST', `${base}/cancel-request/decide`, { decision: dlg === 'cancel-approved' ? 'approved' : 'declined', ...(note.trim() ? { note: note.trim() } : {}) })
       const done: Record<Act, string> = {
         approve: 'approved',
+        'send-mail': `payment mail sent to ${sentTo}`,
         unapprove: 'sent back to review',
         confirm: 'confirmed as paid',
         'cancel-approved': 'cancellation request approved',
@@ -856,6 +850,7 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
         const m: Record<string, string> = {
           already_paid: 'This registration is already paid.',
           not_pending: 'This registration is not waiting for payment any more.',
+          bank_unconfigured: 'The bank account is not set up, so no payment mail was sent.',
           already_decided: 'This request was already decided.',
         }
         setErr(m[x.code] ?? x.message)
@@ -884,9 +879,9 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
           Confirm payment
         </button>
       )}
-      {st === 'awaiting_payment' && order.packageId !== 'idg' && may('payments.manage') && (
-        <button type="button" className="adm-btn" disabled={busy} onClick={resend}>
-          {busy ? 'Sending' : 'Resend payment mail'}
+      {st === 'awaiting_payment' && may('payments.manage') && (
+        <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('send-mail')}>
+          Send payment mail
         </button>
       )}
       {pendingCancel && may('orders.manage') && (
@@ -908,7 +903,7 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
             <dd>{order.name}</dd>
             <dt>Amount</dt>
             <dd>{vnd(order.amount)}</dd>
-            {dlg === 'confirm' && (
+            {(dlg === 'confirm' || dlg === 'send-mail') && (
               <>
                 <dt>Transfer content</dt>
                 <dd>{order.transferContent}</dd>
@@ -931,7 +926,7 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
           {err && <Status kind="error">{err}</Status>}
           <div className="adm-actions">
             <button type="button" className="adm-btn adm-primary" onClick={run} disabled={busy}>
-              {busy ? 'Saving' : ACT_TITLE[dlg]}
+              {busy ? (dlg === 'send-mail' ? 'Sending' : 'Saving') : ACT_TITLE[dlg]}
             </button>
             <button type="button" className="adm-btn" onClick={close} disabled={busy}>
               Cancel
