@@ -1,0 +1,300 @@
+import { Fragment, useCallback, useEffect, useState } from 'react'
+import { OrderAdjustments } from '../Adjustments'
+import { ANSWER_LABELS, CORE_FIELDS, HIDE_FIELDS, LONG_FIELDS, WARN_TEXT } from '../constants'
+import { labelOf, money, pkgName, vnd, when } from '../format'
+import { OrderActions } from './Actions'
+import { OrderFiles, OrderUpload } from './Files'
+import { api, errText, may } from '../session'
+import { EditChoices, Order } from '../types'
+import { CopyButton, Field, MailChip, Modal, StageChip, Status } from '../ui'
+
+export function OrderFacts({ o }: { o: Order }) {
+  return (
+    <dl className="adm-dl adm-facts">
+      <dt>Stage</dt>
+      <dd>
+        <StageChip o={o} />
+      </dd>
+      <dt>Package</dt>
+      <dd>{pkgName(o.packageId)}</dd>
+      <dt>Amount</dt>
+      <dd>{vnd(o.amount)}</dd>
+      <dt>Transfer content</dt>
+      <dd>
+        <span className="adm-tc">{o.transferContent}</span> <CopyButton text={o.transferContent} label={`transfer content for ${o.code}`} />
+      </dd>
+      {o.reviewedAt && (
+        <>
+          <dt>Approved</dt>
+          <dd>
+            {when(o.reviewedAt)}
+            {o.reviewedBy ? ` by ${o.reviewedBy}` : ''}
+          </dd>
+        </>
+      )}
+      {o.dueAt && o.stage !== 'paid' && (
+        <>
+          <dt>Payment due</dt>
+          <dd>{when(o.dueAt)}</dd>
+        </>
+      )}
+      {o.reviewedAt && o.stage !== 'paid' && (
+        <>
+          <dt>Payment mail</dt>
+          <dd>
+            <MailChip o={o} />
+            {o.paymentMail?.lastAt ? <span className="adm-sub"> Last sent {when(o.paymentMail.lastAt)}{o.paymentMail.lastBy ? ` by ${o.paymentMail.lastBy}` : ''}</span> : null}
+          </dd>
+        </>
+      )}
+      {o.paidAt && (
+        <>
+          <dt>Paid</dt>
+          <dd>
+            {when(o.paidAt)}
+            {o.paidMethod ? ` (${o.paidMethod})` : ''}
+            {o.confirmedBy ? ` confirmed by ${o.confirmedBy}` : ''}
+            {o.paidReference ? `, ref ${o.paidReference}` : ''}
+          </dd>
+        </>
+      )}
+      {o.cancelRequestStatus && (
+        <>
+          <dt>Cancellation request</dt>
+          <dd>
+            {o.cancelRequestStatus}
+            {o.cancelRequestedAt ? `, asked ${when(o.cancelRequestedAt)}` : ''}
+            {o.cancelRequestReason ? `: ${o.cancelRequestReason}` : ''}
+          </dd>
+        </>
+      )}
+      {o.cancelledAt ? (
+        <>
+          <dt>Cancelled</dt>
+          <dd>{when(o.cancelledAt)} (recorded by the OC; the registration itself is unchanged)</dd>
+        </>
+      ) : null}
+      {o.adjustments && o.adjustments.total > 0 && (
+        <>
+          <dt>Adjustments</dt>
+          <dd>
+            {o.adjustments.active} active of {o.adjustments.total}
+          </dd>
+        </>
+      )}
+    </dl>
+  )
+}
+
+export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void }) {
+  const code = o.code
+  const base = `/api/admin/registrations/${encodeURIComponent(code)}`
+  const [data, setData] = useState<Record<string, string> | null | undefined>(undefined)
+  const [choices, setChoices] = useState<EditChoices | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [pkg, setPkg] = useState('')
+  const [half, setHalf] = useState('')
+  const [eb, setEb] = useState(false)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [saved, setSaved] = useState<string[] | null>(null)
+
+  const loadAnswers = useCallback(async () => {
+    try {
+      const r = await api<{ registration: Record<string, string> | null }>('GET', `${base}/registration`)
+      setData(r.registration)
+    } catch (x) {
+      setErr(errText(x))
+    }
+  }, [base])
+  useEffect(() => {
+    void loadAnswers()
+  }, [loadAnswers])
+
+  const startEdit = async () => {
+    setBusy(true)
+    setErr('')
+    setSaved(null)
+    try {
+      const c = await api<EditChoices>('GET', `${base}/edit`)
+      const d = data ?? {}
+      const rank = (k: string) => (CORE_FIELDS.includes(k) ? CORE_FIELDS.indexOf(k) : 99)
+      const keys = c.editableFields.filter((k) => CORE_FIELDS.includes(k) || (d[k] != null && d[k] !== '')).sort((a, b) => rank(a) - rank(b))
+      const next: Record<string, string> = {}
+      for (const k of keys) next[k] = d[k] == null ? '' : String(d[k])
+      setChoices(c)
+      setDraft(next)
+      setPkg(o.packageId)
+      setHalf(d.half ? String(d.half) : '')
+      setEb(Boolean(c.earlyBird?.active))
+      setReason('')
+      setEditing(true)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const chosen = choices?.packages.find((p) => p.id === pkg)
+  const save = async () => {
+    if (!data || !choices) return
+    const fields: Record<string, string> = {}
+    for (const [k, v] of Object.entries(draft)) if (v !== String(data[k] ?? '')) fields[k] = v
+    const body: Record<string, unknown> = {}
+    if (Object.keys(fields).length) body.fields = fields
+    if (!choices.packageLocked) {
+      if (pkg !== o.packageId) body.package = pkg
+      if (chosen?.halfChoice && (pkg !== o.packageId || half !== String(data.half ?? ''))) body.half = half
+    }
+    if (!Object.keys(body).length) {
+      setErr('Nothing changed yet.')
+      return
+    }
+    if (choices.earlyBird && eb !== choices.earlyBird.active) body.earlyBird = eb
+    if (reason.trim()) body.note = reason.trim()
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await api<{ warnings?: string[] }>('PATCH', base, body)
+      setSaved(r.warnings ?? [])
+      setEditing(false)
+      await loadAnswers()
+      onEdited(`Registration ${code} updated.`)
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const shownKeys = data ? [...CORE_FIELDS.filter((k) => data[k]), ...ANSWER_LABELS.map(([k]) => k).filter((k) => data[k] && !CORE_FIELDS.includes(k)), ...Object.keys(data).filter((k) => data[k] && !CORE_FIELDS.includes(k) && !ANSWER_LABELS.some(([x]) => x === k) && !HIDE_FIELDS.has(k))] : []
+
+  return (
+    <div className="adm-files">
+      <div className="adm-dlg-head">
+        <h3 className="adm-h3">Registration answers</h3>
+        {!editing && data && (
+          <button type="button" className="adm-btn adm-small" onClick={startEdit} disabled={busy || !may('orders.manage')}>
+            {busy ? 'Loading' : 'Edit registration'}
+          </button>
+        )}
+      </div>
+      {err && <Status kind="error">{err}</Status>}
+      {saved && <Status kind="ok">Saved. The change is in the registration history.</Status>}
+      {saved && saved.map((w) => <Status key={w} kind="info">{WARN_TEXT[w] ?? w}</Status>)}
+      {data === undefined && !err && <p className="adm-help">Loading answers</p>}
+      {data === null && <p className="adm-help">No answers stored for this registration.</p>}
+      {data && !editing && (
+        <dl className="adm-dl">
+          {shownKeys.map((k) => (
+            <Fragment key={k}>
+              <dt>{labelOf(k)}</dt>
+              <dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{String(data[k])}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
+      {data && editing && choices && (
+        <form
+          className="adm-edit"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void save()
+          }}
+        >
+          {choices.packageLocked ? (
+            <p className="adm-help">The package of a group registration cannot be changed here.</p>
+          ) : choices.packages.length > 0 && (
+            <fieldset className="adm-fieldset">
+              <legend>Package</legend>
+              <Field id={`adm-e-pkg-${code}`} label="Package">
+                <select id={`adm-e-pkg-${code}`} value={pkg} onChange={(e) => setPkg(e.target.value)}>
+                  {choices.packages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({money(p.price, p.currency)})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {chosen?.halfChoice && (
+                <Field id={`adm-e-half-${code}`} label="Half choice">
+                  <select id={`adm-e-half-${code}`} value={half} onChange={(e) => setHalf(e.target.value)}>
+                    <option value="">Choose</option>
+                    {choices.halves.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {pkg !== o.packageId && chosen && (
+                <p className="adm-summary">
+                  Now {vnd(o.amount)}, new price {money(chosen.price, chosen.currency)}. If the registration is already paid, the difference is added to Adjustments as a refund or an extra payment, handled by hand.
+                </p>
+              )}
+            </fieldset>
+          )}
+          {choices.earlyBird && (choices.earlyBird.eligible || choices.earlyBird.active) && (
+            <fieldset className="adm-fieldset">
+              <legend>Early Bird</legend>
+              <label className="adm-check">
+                <input type="checkbox" checked={eb} onChange={(e) => setEb(e.target.checked)} />
+                <span>Early Bird price for this registration</span>
+              </label>
+              <p className="adm-help">
+                {choices.earlyBird.active ? 'This registration holds an Early Bird place.' : `${choices.earlyBird.remaining} Early Bird place${choices.earlyBird.remaining === 1 ? '' : 's'} left.`}
+              </p>
+              {eb !== choices.earlyBird.active && (
+                <p className="adm-summary">
+                  Now {vnd(o.amount)}, new price {vnd(eb ? choices.earlyBird.amount : choices.earlyBird.baseAmount)}. If the registration is already paid, the difference is added to Adjustments for the OC to {eb ? 'refund' : 'collect'}.
+                </p>
+              )}
+            </fieldset>
+          )}
+          {Object.keys(draft).map((k) => (
+            <Field key={k} id={`adm-e-${k}-${code}`} label={labelOf(k)}>
+              {LONG_FIELDS.has(k) || draft[k].length > 80 ? (
+                <textarea id={`adm-e-${k}-${code}`} rows={4} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} />
+              ) : (
+                <input id={`adm-e-${k}-${code}`} type="text" value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} />
+              )}
+            </Field>
+          ))}
+          <Field id={`adm-e-reason-${code}`} label="Reason for the change (optional)" help="Kept in the registration history, not shown to the delegate.">
+            <input id={`adm-e-reason-${code}`} type="text" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <div className="adm-actions">
+            <button className="adm-btn adm-primary" disabled={busy}>
+              {busy ? 'Saving' : 'Save changes'}
+            </button>
+            <button type="button" className="adm-btn" onClick={() => setEditing(false)} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}
+
+export function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onClose: () => void; onChanged: (m: string) => void; onEdited: (m: string) => void }) {
+  const [files, setFiles] = useState(0)
+  return (
+    <Modal wide title={`Registration ${o.code}`} onClose={onClose}>
+      <p className="adm-sub">
+        {o.name} · {o.email}
+        {o.nation ? ` · ${o.nation}` : ''}
+      </p>
+      <OrderFacts o={o} />
+      <OrderActions order={o} onChanged={onChanged} />
+      <OrderDetails o={o} onEdited={onEdited} />
+      <OrderFiles code={o.code} refresh={files} />
+      {may('orders.manage') && <OrderUpload code={o.code} international={o.packageId === 'idg'} onDone={() => setFiles((n) => n + 1)} />}
+      {o.stage !== 'in_review' && may('adjustments.view') && <OrderAdjustments code={o.code} />}
+    </Modal>
+  )
+}
