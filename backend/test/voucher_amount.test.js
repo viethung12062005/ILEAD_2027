@@ -102,7 +102,7 @@ async function place(customer, registration, priced, memo) {
   const { rows: [stored] } = await app.db.query(
     `SELECT o.amount, o.provider_amount, o.provider_currency, o.package_id, o.items_json,
             o.transfer_content, o.half_choice, o.voucher_code, o.idg_early_slot, r.data_json
-     FROM orders o JOIN registrations r ON r.order_code = o.code WHERE o.code = $1`,
+     FROM registrations o JOIN registration_forms r ON r.registration_code = o.code WHERE o.code = $1`,
     [order.code]
   );
   assert.equal(Number(stored.amount), priced.amountMinor);

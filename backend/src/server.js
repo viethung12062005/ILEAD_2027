@@ -496,6 +496,11 @@ export function createApp(opts = {}) {
     if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
     try {
       const url = new URL(req.url, "http://x");
+      // Both spellings use exactly the same handlers and authorization rules.
+      const registrationPath = /^\/api\/(?:admin\/)?registrations(?=\/|$)/.test(url.pathname);
+      const legacyRegistrationPath = /^\/api\/(?:admin\/)?orders(?=\/|$)/.test(url.pathname);
+      if (legacyRegistrationPath) res.setHeader("Deprecation", "true");
+      if (registrationPath) url.pathname = url.pathname.replace(/^(\/api\/(?:admin\/)?)registrations(?=\/|$)/, "$1orders");
       for (const [method, re, optsRoute, handler] of routes) {
         const m = url.pathname.match(re);
         if (req.method !== method || !m) continue;
@@ -517,7 +522,12 @@ export function createApp(opts = {}) {
         const raw = hasBody ? await readBody(req, optsRoute.rawBody || optsRoute.maxBody) : Buffer.alloc(0);
         const body = hasBody && !optsRoute.rawBody ? parse(raw) : {};
         const user = optsRoute.auth ? await svc.userFromSession(bearer(req)) : null;
-        const result = await handler({ req, url, m, raw, body, user, region });
+        let result = await handler({ req, url, m, raw, body, user, region });
+        if (registrationPath && result && typeof result === "object") {
+          result = { ...result };
+          if (Object.hasOwn(result, "order") && !Object.hasOwn(result, "registration")) result.registration = result.order;
+          if (Object.hasOwn(result, "orders") && !Object.hasOwn(result, "registrations")) result.registrations = result.orders;
+        }
         if (result && typeof result.__csv === "string") {
           res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${result.filename}"` });
           return res.end("\ufeff" + result.__csv);

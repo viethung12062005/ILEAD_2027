@@ -54,7 +54,7 @@ export function createUploads({ db, storage, svc, now }) {
     if (!Object.hasOwn(KINDS, kind)) throw new HttpError(400, "Unknown file kind.", "bad_request");
     /* Admin route: the signed-in admin stands in for the order token, but only a live registration takes files. */
     const order = admin
-      ? (await db.query("SELECT code, name, package_id FROM orders WHERE code=$1 AND kind='registration' AND status IN ('PENDING','PAID')", [String(code || "").toUpperCase()])).rows[0]
+      ? (await db.query("SELECT code, name, package_id FROM registrations WHERE code=$1 AND kind='registration' AND status IN ('PENDING','PAID')", [String(code || "").toUpperCase()])).rows[0]
         || (() => { throw new HttpError(404, "Registration not found.", "not_found"); })()
       : await svc.orderByUploadToken(code, pollToken);
     /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
@@ -65,7 +65,7 @@ export function createUploads({ db, storage, svc, now }) {
       try { originalName = decodeURIComponent(fileNameHeader); } catch { throw new HttpError(400, "Invalid X-File-Name.", "bad_request"); }
       if (originalName.length > 200 || /[\x00-\x1f\x7f]/.test(originalName)) throw new HttpError(400, "Invalid X-File-Name.", "bad_request");
     }
-    const regRow = (await db.query("SELECT data_json FROM registrations WHERE order_code=$1", [order.code])).rows[0];
+    const regRow = (await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [order.code])).rows[0];
     const data = regRow?.data_json ? JSON.parse(regRow.data_json) : {};
     const { nameOk, expectedName } = checkFileName(kind, originalName, { name: order.name, delegateType: idg ? "idg" : "vn" }, data);
     if (!buf.length) throw new HttpError(400, "The file is empty.", "empty_file");
@@ -76,14 +76,14 @@ export function createUploads({ db, storage, svc, now }) {
     if (String(declaredType || "").split(";")[0].trim().toLowerCase() !== found.type) {
       throw new HttpError(415, "File content does not match its Content-Type.", "type_mismatch");
     }
-    const n = (await db.query("SELECT count(*)::int AS n FROM order_files WHERE order_code=$1 AND kind=$2", [order.code, kind])).rows[0].n;
+    const n = (await db.query("SELECT count(*)::int AS n FROM registration_files WHERE registration_code=$1 AND kind=$2", [order.code, kind])).rows[0].n;
     if (n >= lim.maxFiles) throw new HttpError(409, "Too many files for this registration.", "too_many_files");
     const id = crypto.randomBytes(12).toString("hex");
     const key = `uploads/${crypto.randomBytes(24).toString("hex")}.${found.ext}`; // random: no user-supplied name ever reaches the key
     await store.put(key, buf, found.type);
     try {
       await db.query(
-        `INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at, original_name, name_ok) VALUES ($1,$2,$3,$4,$5,$6,${ts(7)},$8,$9)`,
+        `INSERT INTO registration_files (id, registration_code, kind, object_key, content_type, size_bytes, created_at, original_name, name_ok) VALUES ($1,$2,$3,$4,$5,$6,${ts(7)},$8,$9)`,
         [id, order.code, kind, key, found.type, buf.length, now(), originalName, nameOk]
       );
     } catch (e) {
@@ -91,7 +91,7 @@ export function createUploads({ db, storage, svc, now }) {
       throw e;
     }
     if (admin) {
-      await db.query(`INSERT INTO order_edits (order_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'file',$4)`,
+      await db.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'file',$4)`,
         [order.code, now(), String(admin).slice(0, 80), JSON.stringify({ added: kind, size: buf.length, type: found.type })]);
     }
     return { id, kind, contentType: found.type, size: buf.length, nameOk, expectedName };
@@ -101,9 +101,9 @@ export function createUploads({ db, storage, svc, now }) {
   async function listForAdmin(code, withUrls = true) {
     const store = withUrls ? need() : null;
     const c = String(code || "").toUpperCase();
-    if (!(await db.query("SELECT 1 FROM orders WHERE code=$1", [c])).rows.length) throw new HttpError(404, "Registration not found.", "not_found");
-    const rows = (await db.query("SELECT id, kind, object_key, content_type, size_bytes, original_name, name_ok FROM order_files WHERE order_code=$1 ORDER BY created_at, id", [c])).rows;
-    const reg = (await db.query("SELECT o.name, o.package_id, r.data_json FROM orders o LEFT JOIN registrations r ON r.order_code=o.code WHERE o.code=$1", [c])).rows[0];
+    if (!(await db.query("SELECT 1 FROM registrations WHERE code=$1", [c])).rows.length) throw new HttpError(404, "Registration not found.", "not_found");
+    const rows = (await db.query("SELECT id, kind, object_key, content_type, size_bytes, original_name, name_ok FROM registration_files WHERE registration_code=$1 ORDER BY created_at, id", [c])).rows;
+    const reg = (await db.query("SELECT o.name, o.package_id, r.data_json FROM registrations o LEFT JOIN registration_forms r ON r.registration_code=o.code WHERE o.code=$1", [c])).rows[0];
     const data = reg?.data_json ? JSON.parse(reg.data_json) : {};
     const leadWho = [data.full_name || reg?.name, data.lc_oe_ig || data.entity || data.nation].filter(Boolean).join(" - ");
     const idgOrder = packageById(reg?.package_id)?.delegateType === "idg";
@@ -145,12 +145,12 @@ export function createUploads({ db, storage, svc, now }) {
   async function checklist(code, token) {
     const order = await svc.orderByUploadToken(code, token);
     const idg = packageById(order.package_id)?.delegateType === "idg";
-    const d = JSON.parse((await db.query("SELECT data_json FROM registrations WHERE order_code=$1", [order.code])).rows[0]?.data_json || "{}");
+    const d = JSON.parse((await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [order.code])).rows[0]?.data_json || "{}");
     const clean = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
     let names = [d.full_name, ...(Array.isArray(d.members) ? d.members.map((m) => m?.full_name) : [])].map(clean).filter(Boolean);
     if (names.length === 1 && Array.isArray(d.group_members) && d.group_members.length) names = d.group_members.map(clean).filter(Boolean);
     names = (names.length ? names : [clean(order.name)]).slice(0, 3);
-    const have = new Set((await db.query("SELECT DISTINCT kind FROM order_files WHERE order_code=$1", [order.code])).rows.map((r) => r.kind));
+    const have = new Set((await db.query("SELECT DISTINCT kind FROM registration_files WHERE registration_code=$1", [order.code])).rows.map((r) => r.kind));
     const item = (kind, label, optional = false) => ({ kind, label, optional, have: have.has(kind) });
     const people = idg
       ? [{ no: 1, name: names[0], items: [item("id_front", "Identity card"), item("passport", "Passport"), item("portrait", "Portrait photo"), item("newbie_letter", "Newbie letter (only if you are a Newbie)", true)] }]

@@ -50,7 +50,7 @@ test(`${N} parallel IDG registrations: exactly the Early Bird slots get the Earl
     const early = rs.filter((r) => r.json.order.amount === EARLY_BIRD_FIXTURE.feeVnd);
     assert.equal(early.length, EARLY_BIRD_FIXTURE.slots);
     assert.equal(rs.filter((r) => r.json.order.amount === SITE.idg.feeVnd).length, N - EARLY_BIRD_FIXTURE.slots);
-    assert.deepEqual((await app.db.query("SELECT idg_early_slot AS s FROM orders WHERE idg_early_slot IS NOT NULL ORDER BY 1")).rows.map((r) => r.s), [1, 2, 3]);
+    assert.deepEqual((await app.db.query("SELECT idg_early_slot AS s FROM registrations WHERE idg_early_slot IS NOT NULL ORDER BY 1")).rows.map((r) => r.s), [1, 2, 3]);
     assert.ok(rs.every((r) => r.json.order.voucherCode === undefined), "a stale voucher_code is ignored");
   } finally { SITE.idg.earlyBird = null; }
 });

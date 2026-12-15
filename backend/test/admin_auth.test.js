@@ -283,7 +283,7 @@ test("\"by\" defaults to the signed-in person's name on confirm, approve, adjust
   assert.equal(ap.status, 200, ap.text); assert.equal(ap.json.order.reviewedBy, u.name);
   const cf = await call("POST", `/api/admin/orders/${a}/confirm`, {}, h);
   assert.equal(cf.status, 200, cf.text);
-  assert.equal((await app.db.query("SELECT confirmed_by FROM orders WHERE code=$1", [a])).rows[0].confirmed_by, u.name);
+  assert.equal((await app.db.query("SELECT confirmed_by FROM registrations WHERE code=$1", [a])).rows[0].confirmed_by, u.name);
   const adj = await call("POST", `/api/admin/orders/${a}/adjustments`, { kind: "late_fine", amount: 0, reason: "r" }, h);
   assert.equal(adj.status, 201, adj.text); assert.equal(adj.json.adjustment.createdBy, u.name);
   const upd = await call("PATCH", `/api/admin/adjustments/${adj.json.adjustment.id}`, { status: "waived" }, h);

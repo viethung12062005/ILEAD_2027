@@ -50,7 +50,7 @@ const merch = async () => {
 };
 const status = async (o) => (await call("GET", `/api/orders/${o.code}/status`, null, { "X-Order-Token": o.token })).json.order;
 const proof = (o) => app.db.query(
-  "INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/png',1,now())", [`f-${o.code}`, o.code, `k-${o.code}`]
+  "INSERT INTO registration_files (id, registration_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/png',1,now())", [`f-${o.code}`, o.code, `k-${o.code}`]
 );
 
 test("approve: happy path stores reviewed_at and reviewed_by; the repeat is 409 already_reviewed", async () => {
@@ -62,7 +62,7 @@ test("approve: happy path stores reviewed_at and reviewed_by; the repeat is 409 
   assert.equal(r.json.order.review.state, "approved");
   assert.equal(r.json.order.review.reviewedAt, new Date(NOW).toISOString());
   assert.equal(r.headers.get("cache-control"), "no-store");
-  const row = (await app.db.query("SELECT reviewed_by, reviewed_at FROM orders WHERE code=$1", [o.code])).rows[0];
+  const row = (await app.db.query("SELECT reviewed_by, reviewed_at FROM registrations WHERE code=$1", [o.code])).rows[0];
   assert.equal(row.reviewed_by, "OC Minh"); assert.ok(row.reviewed_at);
   const again = await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   assert.equal(again.status, 409); assert.equal(again.json.code, "already_reviewed");
@@ -93,7 +93,7 @@ test("unapprove clears the review; 409 when not approved, after a proof, or once
   const u = await call("POST", `/api/admin/orders/${o.code}/unapprove`, {}, adminH);
   assert.equal(u.status, 200, u.text);
   assert.equal(u.json.order.stage, "in_review"); assert.equal(u.json.order.review.state, "in_review"); assert.equal(u.json.order.review.reviewedAt, null);
-  const row = (await app.db.query("SELECT reviewed_by, reviewed_at FROM orders WHERE code=$1", [o.code])).rows[0];
+  const row = (await app.db.query("SELECT reviewed_by, reviewed_at FROM registrations WHERE code=$1", [o.code])).rows[0];
   assert.equal(row.reviewed_by, null); assert.equal(row.reviewed_at, null);
   await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   await proof(o);
