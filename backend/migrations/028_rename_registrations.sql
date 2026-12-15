@@ -1,5 +1,4 @@
 -- Rename registration tables while preserving their data and references.
-BEGIN;
 
 ALTER TABLE registrations RENAME TO registration_forms;
 ALTER TABLE registration_forms RENAME COLUMN order_code TO registration_code;
@@ -63,5 +62,5 @@ BEGIN
 END;
 $$;
 
+-- The migration runner wraps each file in one transaction and records it in schema_migrations.
 -- Migration 022 stores roles, not permission strings; sync tables store no table-name values.
-COMMIT;
