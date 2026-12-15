@@ -6,7 +6,7 @@ import { SITE } from "../src/catalog.js";
 import { dueAtFor, paidState, endOfVietnamDay } from "../src/paid.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
-/* How an order was paid (pay2s or manual), the payment deadline per order (dueAt, overdue, latePaid) and the finance summary.
+/* How a registration was paid (pay2s or manual), the payment deadline per registration (dueAt, overdue, latePaid) and the finance summary.
    Every date comes from the loaded config (rounds, fee deadlines, IDG hold days) and a fake clock, nothing is hard-coded. */
 const HOUR = 3600 * 1000, DAY = 24 * HOUR;
 const ADMIN = "paid-admin-token-for-tests";
@@ -63,7 +63,7 @@ const confirm = (o, body = {}, b = base) => callOn(b, "POST", `/api/admin/orders
 const rowOf = async (code, a = app) => (await a.db.query("SELECT status, paid_method, paid_reference, paid_note, confirmed_by FROM registrations WHERE code=$1", [code])).rows[0];
 const adminRow = async (stage, code, b = base) => (await callOn(b, "GET", `/api/admin/orders?stage=${stage}`, null, adminH)).json.orders.find((x) => x.code === code);
 
-test("manual confirm (Vietnam order): stores method, reference and note, admin output carries them, repeat is 409 already_paid", async () => {
+test("manual confirm (Vietnam registration): stores method, reference and note, admin output carries them, repeat is 409 already_paid", async () => {
   setClock(T0);
   const o = await vn();
   await approve(o);
@@ -88,7 +88,7 @@ test("manual confirm without reference and note leaves them empty", async () => 
   assert.equal(r.json.order.paidMethod, "manual"); assert.equal(r.json.order.paidReference, null); assert.equal(r.json.order.paidNote, null);
 });
 
-test("manual confirm (IDG order, the normal path for IDG)", async () => {
+test("manual confirm (IDG registration, the normal path for IDG)", async () => {
   const o = await idg(); await approve(o);
   const r = await confirm(o, { reference: "BANK-EVIDENCE-7" });
   assert.equal(r.status, 200, r.text);
@@ -106,7 +106,7 @@ test("confirm validation: unknown field, long reference, long note, bad override
   assert.equal((await confirm(o, { reference: "x".repeat(120), note: "y".repeat(500) })).status, 200);
 });
 
-test("confirm on an order that was never approved is 409 not_approved; override: true allows it", async () => {
+test("confirm on a registration that was never approved is 409 not_approved; override: true allows it", async () => {
   const o = await vn();
   const r = await confirm(o, { by: "OC" });
   assert.equal(r.status, 409); assert.equal(r.json.code, "not_approved");
@@ -121,14 +121,14 @@ test("confirm on an order that was never approved is 409 not_approved; override:
 });
 
 
-test("orders paid before the migration (and paid by another gateway) have no method", async () => {
+test("registrations paid before the migration (and paid by another gateway) have no method", async () => {
   const o = await vn(); await approve(o);
   await app.db.query("UPDATE registrations SET status='PAID', paid_at=now() WHERE code=$1", [o.code]);
   const row = await adminRow("paid", o.code);
   assert.equal(row.paidMethod, null); assert.equal(row.paidReference, null); assert.equal(row.paidNote, null);
 });
 
-test("VN dueAt is the end of the fee deadline day of the order's round; overdue and latePaid follow the clock", async () => {
+test("VN dueAt is the end of the fee deadline day of the registration's round; overdue and latePaid follow the clock", async () => {
   setClock(T0);
   const early = await vn(), late = await vn(), unpaid = await vn(), unapproved = await vn();
   for (const o of [early, late, unpaid]) await approve(o);
@@ -144,12 +144,12 @@ test("VN dueAt is the end of the fee deadline day of the order's round; overdue 
   // after the deadline day
   setClock(DUE_VN + HOUR);
   const od = await adminRow("overdue", unpaid.code);
-  assert.ok(od, "an approved unpaid order past its due moment is listed under overdue");
+  assert.ok(od, "an approved unpaid registration past its due moment is listed under overdue");
   assert.equal(od.overdue, true); assert.equal(od.stage, "awaiting_payment");
   const odCodes = (await call("GET", "/api/admin/orders?stage=overdue", null, adminH)).json.orders.map((x) => x.code);
   assert.ok(odCodes.includes(unpaid.code) && odCodes.includes(late.code));
-  assert.ok(!odCodes.includes(early.code), "a paid order is not overdue");
-  assert.ok(!odCodes.includes(unapproved.code), "an order the OC has not approved is not overdue");
+  assert.ok(!odCodes.includes(early.code), "a paid registration is not overdue");
+  assert.ok(!odCodes.includes(unapproved.code), "a registration the OC has not approved is not overdue");
   const lateOut = await confirm(late);
   assert.equal(lateOut.json.order.latePaid, true); assert.equal(lateOut.json.order.overdue, false);
   assert.equal((await adminRow("in_review", unapproved.code)).overdue, false);
@@ -170,7 +170,7 @@ test("IDG dueAt is reviewed_at plus the configured days; null until approved", a
   setClock(due + HOUR);
   const od = await adminRow("overdue", a.code);
   assert.ok(od); assert.equal(od.overdue, true);
-  assert.equal(await adminRow("overdue", b.code), undefined, "unapproved IDG order is not overdue");
+  assert.equal(await adminRow("overdue", b.code), undefined, "unapproved IDG registration is not overdue");
   const r = await confirm(a, { reference: "late transfer" });
   assert.equal(r.json.order.latePaid, true); assert.equal(r.json.order.overdue, false);
   setClock(T0);
@@ -268,7 +268,7 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     for (const o of [m1, m2, od, cx]) await approve(o, f.base);
     await confirm(m1, {}, f.base); await confirm(m2, {}, f.base);
     await f.app.db.query("UPDATE registrations SET status='PAID', paid_at=now() WHERE code=$1", [p1.code]); // historical payment without a recorded method
-    // the Vietnam order is overdue after its deadline; the IDG order is paid, so only `od` counts
+    // the Vietnam registration is overdue after its deadline; the IDG registration is paid, so only `od` counts
     setClock(DUE_VN + HOUR);
     const adj = (code, body) => call2("POST", `/api/admin/orders/${code}/adjustments`, body, adminH);
     const fine1 = await adj(m1.code, { kind: "late_fine", amount: 11111, reason: "late" });

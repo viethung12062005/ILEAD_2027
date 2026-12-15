@@ -6,7 +6,7 @@ import { createMemoryStorage } from "../src/storage.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
-/* Group of 3 as one order, POST /api/quote, and the required-ness of the form fields. Fake data only. */
+/* Group of 3 as one registration, POST /api/quote, and the required-ness of the form fields. Fake data only. */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
 const ADMIN = "admin-token-for-tests";
@@ -43,7 +43,7 @@ const person = (over = {}) => {
     room_arrangement: "No preference", emergency_contact: "A Parent - 0900000000 - Mother", night_expectation: "Fun.", ...over
   };
 };
-/* One group order: the first person is the one who registers, the others go in registration.members. */
+/* One group registration: the first person is the one who registers, the others go in registration.members. */
 const groupBody = (over = {}, { lead = person(), members = [person(), person()]} = {}) => {
   const { full_name, email, phone, ...leadRest } = lead;
   return {
@@ -70,7 +70,7 @@ test("group package remains locked before payment mail", async () => {
   assert.equal(change.status, 409); assert.equal(change.json.code, "package_change_not_supported");
 });
 
-test("a valid group is one order with one amount, a server group code and the same amount on the QR", async () => {
+test("a valid group is one registration with one amount, a server group code and the same amount on the QR", async () => {
   const body = groupBody();
   const r = await call("POST", "/api/orders", body);
   assert.equal(r.status, 200, JSON.stringify(r.json));
@@ -122,7 +122,7 @@ test("duplicates inside the group: same e-mail or same ID number between members
   assert.ok(sameAsLead.json.fields["members.1.email"]);
 });
 
-test("duplicates across orders: a registered member, another group and a duplicate group are refused; cancelling frees everyone", async () => {
+test("duplicates across registrations: a registered member, another group and a duplicate group are refused; cancelling frees everyone", async () => {
   const members = [person(), person()], lead = person();
   const first = await call("POST", "/api/orders", groupBody({}, { lead, members }));
   assert.equal(first.status, 200, JSON.stringify(first.json));
@@ -150,7 +150,7 @@ test("duplicates across orders: a registered member, another group and a duplica
   assert.equal((await call("POST", "/api/orders", groupBody({}, { lead, members }))).status, 200);
 });
 
-test("a voucher_code sent with a group order is ignored: full price per person, no discount", async () => {
+test("a voucher_code sent with a group registration is ignored: full price per person, no discount", async () => {
   const r = await call("POST", "/api/orders", groupBody({ voucher_code: "GRPPCT" }));
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(r.json.order.amount, PER * 3);
@@ -166,7 +166,7 @@ test("duplicate check is atomic across groups that share a member", async () => 
   assert.equal(res.filter((x) => x.status === 200).length, 1, JSON.stringify(res.map((x) => x.status)));
 });
 
-test("member ID photos: kinds id_front_2 / id_back_3 are accepted for a group order, named after the member", async () => {
+test("member ID photos: kinds id_front_2 / id_back_3 are accepted for a group registration, named after the member", async () => {
   const members = [person({ full_name: "Second Person" }), person({ full_name: "Third Person" })];
   const r = await call("POST", "/api/orders", groupBody({}, { members }));
   assert.equal(r.status, 200, JSON.stringify(r.json));
@@ -198,7 +198,7 @@ test("admin CSV lists the members of a group as extra rows without an amount of 
 /* ---------- quote ---------- */
 const quote = (registration, extra = {}) => call("POST", "/api/quote", { registration, ...extra });
 
-test("quote equals the order amount, and a code sent with it changes nothing", async () => {
+test("quote equals the registration amount, and a code sent with it changes nothing", async () => {
   const q0 = await quote({ package: "full", entity: "Hanoi", form: "v2" });
   assert.equal(q0.status, 200, JSON.stringify(q0.json));
   assert.equal(q0.json.amount, 3100000);
@@ -230,7 +230,7 @@ test("quote: south price, half delegate, unknown package", async () => {
   assert.equal((await call("POST", "/api/quote", { registration: "x" })).status, 400);
 });
 
-test("quote: a group (form v2) is 3 times the per-person price, and equals the order", async () => {
+test("quote: a group (form v2) is 3 times the per-person price, and equals the registration", async () => {
   const q = await quote({ package: "group3", form: "v2" });
   assert.equal(q.status, 200, JSON.stringify(q.json));
   assert.equal(q.json.group, true); assert.equal(q.json.people, 3);
@@ -241,7 +241,7 @@ test("quote: a group (form v2) is 3 times the per-person price, and equals the o
   assert.equal(q.json.amount, o.json.order.amount);
 });
 
-test("quote: IDG equals the order amount", async () => {
+test("quote: IDG equals the registration amount", async () => {
   const q = await quote({ package: "idg", form: "v2" });
   assert.equal(q.status, 200, JSON.stringify(q.json));
   assert.equal(q.json.currency, "VND");
@@ -266,7 +266,7 @@ test("quote: IDG equals the order amount", async () => {
   assert.equal((await idg(undefined, { aiesec_country: "" })).status, 400);
 });
 
-test("quote and order for a group agree field by field, whatever code the client sends", async () => {
+test("quote and registration for a group agree field by field, whatever code the client sends", async () => {
   const qg = await quote({ package: "group3", form: "v2" }, { voucherCode: "GRPPCT" });
   assert.equal(qg.status, 200, JSON.stringify(qg.json));
   assert.equal(qg.json.voucher, undefined);
@@ -285,7 +285,7 @@ test("quote and order for a group agree field by field, whatever code the client
 });
 
 /* ---------- required-ness audit ---------- */
-test("organizing_expectation is optional: absent, empty or filled, the order is accepted and a value is stored", async () => {
+test("organizing_expectation is optional: absent, empty or filled, the registration is accepted and a value is stored", async () => {
   for (const v of [undefined, "", "   "]) {
     const r = await individual({ package: "full", entity: "Hanoi", organizing_expectation: v });
     assert.equal(r.status, 200, JSON.stringify(r.json));

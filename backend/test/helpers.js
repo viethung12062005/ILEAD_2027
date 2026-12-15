@@ -8,7 +8,7 @@ import { SITE } from "../src/catalog.js";
    (no_payment.test.js) set SITE.openPackages themselves. */
 SITE.openPackages = [...new Set(SITE.packages.map((p) => p.base))];
 
-/* Same idea for the IDG Early Bird: the fixture config enables it (3 slots), but only the tests about it want the first three IDG orders
+/* Same idea for the IDG Early Bird: the fixture config enables it (3 slots), but only the tests about it want the first three IDG registrations
    to be cheaper, so every test process starts with it OFF (also the "no early-bird key" case). A test that is about it switches it on
    with SITE.idg.earlyBird = EARLY_BIRD_FIXTURE. */
 export const EARLY_BIRD_FIXTURE = SITE.idg.earlyBird;

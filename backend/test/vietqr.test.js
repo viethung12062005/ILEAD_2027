@@ -90,7 +90,7 @@ test("memo per package and kind (the OC convention, prefix ILEAD 2027)", () => {
     assert.ok(contentMatches(normalizeContent(memo), r.keys[0]) || memo.length < 24, `${id} ${kind} prefix rule`);
   }
   assert.equal(mk("idg", "vn", {}, "DISC25").content, "ILEAD 2027 DISC25 Nguyen Van A Laos");
-  /* the QR memo and amount of an IDG standard order and of an Early Bird order sit inside the payload */
+  /* the QR memo and amount of an IDG standard registration and of an Early Bird registration sit inside the payload */
   for (const [content, amount] of [[mk("idg", "vn").content, 7000000], [mk("idg", "vn", {}, "DISC25").content, 5250000]]) {
     const p = vietQrPayload({ bankId: "TCB", accountNo: "0000000000", amount, memo: content });
     assert.ok(p.includes(`54${String(String(amount).length).padStart(2, "0")}${amount}`) && p.includes(qrMemo(content)), content);

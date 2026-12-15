@@ -35,14 +35,14 @@ const upload = async (code, token, kind, buf, type) => {
   const r = await fetch(`${base}/api/orders/${code}/files/${kind}`, { method: "POST", headers: { "Content-Type": type, ...(token ? { "X-Order-Token": token } : {}) }, body: buf });
   return { status: r.status, json: await r.json() };
 };
-const newOrder = async () => {
+const newRegistration = async () => {
   const r = await json("POST", "/api/orders", { kind: "registration", customer: { name: "An", email: `u${Math.random().toString(36).slice(2, 9)}@example.org` }, registration: { package: "full" } });
   assert.equal(r.status, 200);
   return { code: r.json.order.code, token: r.json.pollToken };
 };
 
 test("happy path: stored privately under a random key, admin gets a short-lived link", async () => {
-  const { code, token } = await newOrder();
+  const { code, token } = await newRegistration();
   const r = await upload(code, token, "id_photo", JPEG, "image/jpeg");
   assert.equal(r.status, 200);
   assert.deepEqual([r.json.file.kind, r.json.file.contentType, r.json.file.size], ["id_photo", "image/jpeg", JPEG.length]);
@@ -62,13 +62,13 @@ test("happy path: stored privately under a random key, admin gets a short-lived 
 });
 
 test("png and webp are accepted for the ID photo", async () => {
-  const { code, token } = await newOrder();
+  const { code, token } = await newRegistration();
   assert.equal((await upload(code, token, "id_photo", PNG, "image/png")).status, 200);
   assert.equal((await upload(code, token, "id_photo", WEBP, "image/webp")).status, 200);
 });
 
 test("rejects empty files, oversize files, bad types and wrong magic bytes", async () => {
-  const { code, token } = await newOrder();
+  const { code, token } = await newRegistration();
   assert.equal((await upload(code, token, "id_photo", Buffer.alloc(0), "image/jpeg")).json.code, "empty_file");
   const big = Buffer.concat([JPEG, Buffer.alloc(MAX_FILE_BYTES)]);
   const tooBig = await upload(code, token, "payment_proof", big, "image/jpeg");
@@ -87,7 +87,7 @@ test("rejects empty files, oversize files, bad types and wrong magic bytes", asy
 });
 
 test("Vietnam portraits: JPG or PNG only, one slot per person", async () => {
-  const { code, token } = await newOrder();
+  const { code, token } = await newRegistration();
   for (const kind of ["portrait", "portrait_2", "portrait_3"]) {
     assert.equal((await upload(code, token, kind, JPEG, "image/jpeg")).status, 200);
     assert.equal((await upload(code, token, kind, PNG, "image/png")).status, 200);
@@ -99,9 +99,9 @@ test("Vietnam portraits: JPG or PNG only, one slot per person", async () => {
   assert.equal(list.json.files.filter((f) => f.kind.startsWith("portrait")).length, 6);
 });
 
-test("only the order's owner can upload, and the number of files is capped", async () => {
-  const a = await newOrder();
-  const b = await newOrder();
+test("only the registration's owner can upload, and the number of files is capped", async () => {
+  const a = await newRegistration();
+  const b = await newRegistration();
   assert.equal((await upload(a.code, null, "id_photo", JPEG, "image/jpeg")).status, 404);
   assert.equal((await upload(a.code, b.token, "id_photo", JPEG, "image/jpeg")).status, 404);
   for (let i = 0; i < MAX_FILES_PER_KIND; i++) assert.equal((await upload(a.code, a.token, "id_photo", JPEG, "image/jpeg")).status, 200);
@@ -109,7 +109,7 @@ test("only the order's owner can upload, and the number of files is capped", asy
 });
 
 test("admin-only access to files", async () => {
-  const { code, token } = await newOrder();
+  const { code, token } = await newRegistration();
   await upload(code, token, "id_photo", JPEG, "image/jpeg");
   const path = `/api/admin/orders/${code}/files`;
   assert.equal((await json("GET", path)).status, 401);

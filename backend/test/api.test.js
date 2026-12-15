@@ -42,7 +42,7 @@ const api = async (method, path, body, headers = {}) => {
 };
 const merch = (items, email = "a@example.org", extra = {}) => ({ kind: "merch", customer: { name: "An", email }, items, ...extra });
 
-test("passwordless sign-in: unforgeable check-in QR only in /api/me, unpaid order cannot shadow PAID registration", async () => {
+test("passwordless sign-in: unforgeable check-in QR only in /api/me, unpaid registration cannot shadow PAID registration", async () => {
   const email = "delegate@example.org";
   const reg = await api("POST", "/api/orders", { kind: "registration", customer: { name: "Delegate", email }, registration: { package: "full", why_attend: "learn", photo: { data: "AAAA" } } });
   assert.equal(reg.json.order.amount, FULL_PRICE);
@@ -59,7 +59,7 @@ test("passwordless sign-in: unforgeable check-in QR only in /api/me, unpaid orde
   assert.equal(me.registration.data.photo, undefined); // inline photo never stored
 
   await app.svc.confirmManual(reg.json.order.code, { override: true });
-  // Unauthenticated order lookup must NOT expose checkIn token
+  // Unauthenticated registration lookup must NOT expose checkIn token
   const pubLookup = await api("GET", `/api/orders/${reg.json.order.code}?email=${email}`);
   assert.equal(pubLookup.json.order.status, "PAID");
   assert.equal(pubLookup.json.order.checkIn, null);
@@ -74,7 +74,7 @@ test("passwordless sign-in: unforgeable check-in QR only in /api/me, unpaid orde
   assert.equal(me.registration.orderCode, reg.json.order.code);
 });
 
-test("a signed-in user cannot order under someone else's e-mail", async () => {
+test("a signed-in user cannot register under someone else's e-mail", async () => {
   const link = (await api("POST", "/api/auth/request", { email: "me@example.org" })).json.devLink;
   const s = (await api("POST", "/api/auth/verify", { token: link.split("#verify=")[1] })).json.session;
   const r = await api("POST", "/api/merch/orders", merch([{ id: "sticker", qty: 1 }], "victim@example.org"), { Authorization: `Bearer ${s}` });
@@ -213,7 +213,7 @@ test("OCIP and Early Bird need no code and no quota; the removed voucher endpoin
   assert.equal((await api("GET", "/api/slots")).json.voucherSlots, undefined);
 });
 
-test("Half Delegate: first or second half is required and stored on the order", async () => {
+test("Half Delegate: first or second half is required and stored on the registration", async () => {
   const miss = await api("POST", "/api/orders", reg("half"));
   assert.equal(miss.status, 400); assert.equal(miss.json.code, "half_required");
   assert.equal((await api("POST", "/api/orders", reg("half", { half: "half3" }))).json.code, "half_required");
@@ -228,7 +228,7 @@ test("Half Delegate: first or second half is required and stored on the order", 
   assert.equal(SITE.halves.map((h) => h.id).join(), "half1,half2");
 });
 
-test("a stale IDG voucher_code never changes the price, the currency or blocks a second order, and the quote ignores a code", async () => {
+test("a stale IDG voucher_code never changes the price, the currency or blocks a second registration, and the quote ignores a code", async () => {
   const idg = (email) => reg("idg", { nation: "Vietnam", voucher_code: "IDGTIER1" }, { name: "Quota " + email.slice(0, 2), email });
   for (let i = 0; i < 6; i++) {
     const r = await api("POST", "/api/orders", idg(i < 2 ? "same@example.org" : `q${i}@example.org`)); // the same e-mail twice is fine too
@@ -322,19 +322,19 @@ async function startAdminApp(env = {}) {
   aBase = `http://127.0.0.1:${adminApp.server.address().port}`;
 }
 
-test("IDG order: VND amount, no payment payload, review message by e-mail, the stored transfer content only for the admin", async () => {
+test("IDG registration: VND amount, no payment payload, review message by e-mail, the stored transfer content only for the admin", async () => {
   await startAdminApp();
   try {
     const r = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER1" }, { name: "Mai Lao", email: "bank1@example.org" }, { paymentMethod: "bank" }));
     assert.equal(r.status, 200); // the stale code is ignored
     assert.equal(r.json.order.amount, 7000000); assert.equal(r.json.order.voucherCode, undefined);
-    const { order } = r.json;
+    const { order: savedRegistration } = r.json;
     assert.equal(r.json.payment, undefined); assert.ok(r.json.next && r.json.pollToken);
-    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "in_review"); assert.equal(order.proofSubmitted, false);
-    assert.equal(order.orderCurrency, "VND"); assert.equal(order.amount, 7000000); assert.equal(order.chargeAmount, 7000000);
-    assert.equal(order.transferContent, null);
+    assert.equal(savedRegistration.status, "PENDING"); assert.equal(savedRegistration.stage, "in_review"); assert.equal(savedRegistration.proofSubmitted, false);
+    assert.equal(savedRegistration.orderCurrency, "VND"); assert.equal(savedRegistration.amount, 7000000); assert.equal(savedRegistration.chargeAmount, 7000000);
+    assert.equal(savedRegistration.transferContent, null);
     assert.equal(aMailer.sent.length, 0);
-    const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((o) => o.code === order.code);
+    const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((o) => o.code === savedRegistration.code);
     assert.equal(adminRow.transferContent, "ILEAD 2027 Standard IDG Mai Lao Laos");
     // card payment is rejected
     const card = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { email: "bank2@example.org" }, { paymentMethod: "card" }));
@@ -450,7 +450,7 @@ test("Early Bird and OCIP price at 2,900,000 north and 2,850,000 south", async (
   } finally { ruleClock = R1; }
 });
 
-test("IDG orders carry exact VND integers", async () => {
+test("IDG registrations carry exact VND integers", async () => {
   const withCode = await api("POST", "/api/orders", reg("idg", { nation: "Laos", voucher_code: "IDGTIER2" }, {}, { paymentMethod: "bank" }));
   assert.equal(withCode.json.order.amount, 7000000); assert.equal(withCode.json.order.chargeAmount, 7000000);
   assert.equal(withCode.json.order.items[0].price, 7000000); assert.equal(withCode.json.order.items[0].currency, "VND");
@@ -460,7 +460,7 @@ test("IDG orders carry exact VND integers", async () => {
   assert.equal(std.json.order.amount, 7000000);
 });
 
-test("IDG Early Bird: fixed fee, DISC25 transfer content and the same amount in the mail; the next order pays the regular fee", async () => {
+test("IDG Early Bird: fixed fee, DISC25 transfer content and the same amount in the mail; the next registration pays the regular fee", async () => {
   const EB = EARLY_BIRD_FIXTURE;
   SITE.idg.earlyBird = { ...EB, slots: 1 };
   await startAdminApp();
@@ -486,7 +486,7 @@ const uploadProof = async (code, token) => {
   const r = await fetch(`${aBase}/api/orders/${code}/files/payment_proof`, { method: "POST", headers: { "Content-Type": "image/jpeg", "X-Order-Token": token }, body: PROOF_JPEG });
   return r.status;
 };
-const manualOrder = async (email, kindOfDelegate = "full", name = "Linh Tran") => {
+const manualRegistration = async (email, kindOfDelegate = "full", name = "Linh Tran") => {
   const body = kindOfDelegate === "idg"
     ? reg("idg", { nation: "Laos" }, { name, email }, { paymentMethod: "bank" })
     : reg("full", {}, { name, email }, { paymentMethod: "vietqr" });
@@ -498,13 +498,13 @@ const manualOrder = async (email, kindOfDelegate = "full", name = "Linh Tran") =
 test("a domestic registration is stored as bank/manual PENDING with the server price, and returns no payment payload", async () => {
   await startAdminApp({});
   try {
-    const { order, payment, pollToken, next } = await manualOrder("man1@example.org");
+    const { order: savedRegistration, payment, pollToken, next } = await manualRegistration("man1@example.org");
     assert.equal(payment, undefined); assert.match(next, /review/i);
-    assert.equal(order.paymentMethod, "bank"); assert.equal(order.provider, "manual");
-    assert.equal(order.status, "PENDING"); assert.equal(order.stage, "in_review"); assert.equal(order.proofSubmitted, false);
-    assert.equal(order.amount, FULL_PRICE);
-    assert.equal(order.transferContent, null);
-    assert.equal(order.expiresAt - aClock, Number(SITE.reviewHoldDays) * 86400000);
+    assert.equal(savedRegistration.paymentMethod, "bank"); assert.equal(savedRegistration.provider, "manual");
+    assert.equal(savedRegistration.status, "PENDING"); assert.equal(savedRegistration.stage, "in_review"); assert.equal(savedRegistration.proofSubmitted, false);
+    assert.equal(savedRegistration.amount, FULL_PRICE);
+    assert.equal(savedRegistration.transferContent, null);
+    assert.equal(savedRegistration.expiresAt - aClock, Number(SITE.reviewHoldDays) * 86400000);
     assert.match(pollToken, /^[0-9a-f]{64}$/);
     // Both accepted transfer methods create manual registrations.
     for (const [i, m] of ["bank", "vietqr"].entries()) {
@@ -516,11 +516,11 @@ test("a domestic registration is stored as bank/manual PENDING with the server p
   } finally { adminApp.server.close(); }
 });
 
-test("manual mode: proof upload moves the order to proof_submitted; only proof orders survive the hold", async () => {
+test("manual mode: proof upload moves the registration to proof_submitted; only proof registrations survive the hold", async () => {
   await startAdminApp({});
   try {
-    const a = await manualOrder("man2a@example.org", "full", "Anh Nguyen");
-    const b = await manualOrder("man2b@example.org", "full", "Binh Le");
+    const a = await manualRegistration("man2a@example.org", "full", "Anh Nguyen");
+    const b = await manualRegistration("man2b@example.org", "full", "Binh Le");
     assert.equal(await uploadProof(a.order.code, a.pollToken), 200);
     const look = (await aApi("GET", `/api/orders/${a.order.code}?email=man2a@example.org`)).json.order;
     assert.equal(look.stage, "proof_submitted"); assert.equal(look.proofSubmitted, true); assert.equal(look.status, "PENDING");
@@ -545,11 +545,11 @@ test("manual mode: proof upload moves the order to proof_submitted; only proof o
   } finally { adminApp.server.close(); }
 });
 
-test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate, stores confirmed_by, refuses a double confirm", async () => {
+test("manual mode: admin confirms domestic and IDG registrations, e-mails the delegate, stores confirmed_by, refuses a double confirm", async () => {
   await startAdminApp({});
   try {
     for (const [kindOfDelegate, email] of [["full", "man3a@example.org"], ["idg", "man3b@example.org"]]) {
-      const o = await manualOrder(email, kindOfDelegate);
+      const o = await manualRegistration(email, kindOfDelegate);
       const code = o.order.code;
       assert.equal(await uploadProof(code, o.pollToken), 200);
       aMailer.sent.length = 0;
@@ -562,7 +562,7 @@ test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate,
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).json.code, "already_paid");
     }
     // a confirm without a body leaves confirmed_by empty
-    const n = await manualOrder("man3c@example.org");
+    const n = await manualRegistration("man3c@example.org");
     assert.equal((await aApi("POST", `/api/admin/orders/${n.order.code}/confirm`, { override: true }, adminH)).status, 200);
     assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM registrations WHERE code=$1", [n.order.code])).confirmed_by, null);
   } finally { adminApp.server.close(); }

@@ -48,8 +48,8 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
   };
   const vId = (id) => { if (!ID_RE.test(String(id || ""))) throw notFound(); return String(id); };
 
-  /* Cancellation tiers from the config and the order's round. free: until the end of the day after the round's last registration day
-     (the round is the one that offers the package on the day the order was placed; date-only config means end of day, Vietnam time);
+  /* Cancellation tiers from the config and the registration's round. free: until the end of the day after the round's last registration day
+     (the round is the one that offers the package on the day the registration was placed; date-only config means end of day, Vietnam time);
      half: keepPercent of the paid amount is kept; full_fee: after the cutoff, nothing is refunded. Nothing is guessed: when the round
      or the paid amount is unknown the tier is null with a note. */
   function cancellationTier(o, pkg, dt) {
@@ -72,7 +72,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
       note: `Free until the end of the day after the last day of ${round.name} (end of day, Vietnam time).` };
   }
 
-  /* What the config rules suggest for this order, with the server clock. Only suggestions: the OC decides the amount. */
+  /* What the config rules suggest for this registration, with the server clock. Only suggestions: the OC decides the amount. */
   function suggestionsFor(o) {
     const pkg = o.package_id ? packageById(o.package_id) : null;
     const idg = pkg?.delegateType === "idg";
@@ -92,7 +92,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
   }
 
   /* What a cancellation may give back: a promo deal slot, only while the promotion window is open. Nothing is released twice:
-     an expired order already gave its slots back, and orders.slots_released_at marks an earlier release. */
+     an expired registration already gave its slots back, and registrations.slots_released_at marks an earlier release. */
   async function slotPlan(q, o) {
     if (o.status === "EXPIRED" || o.slots_released_at) return { release: null, note: "already released" };
     let deals = []; try { deals = JSON.parse(o.items_json).filter((l) => l.deal); } catch { deals = []; }
@@ -101,17 +101,17 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     return { release: null, note: "promo ended" };
   }
 
-  async function orderOr404(q, code, lock = false) {
+  async function registrationOr404(q, code, lock = false) {
     const o = await one(q, `SELECT code, kind, status, amount, package_id, ${ms("created_at")} AS created_at, items_json, ${ms("cancelled_at")} AS cancelled_at, ${ms("slots_released_at")} AS slots_released_at
       FROM registrations WHERE code=$1${lock ? " FOR UPDATE" : ""}`, [code]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     return o;
   }
 
-  async function listForOrder(codeRaw) {
+  async function listForRegistration(codeRaw) {
     const code = vCode(codeRaw);
     await expireStale();
-    const o = await orderOr404(db, code);
+    const o = await registrationOr404(db, code);
     const rows = (await db.query(`SELECT ${COLS} FROM registration_adjustments WHERE registration_code=$1 ORDER BY seq ASC`, [code])).rows;
     const suggestions = suggestionsFor(o);
     if (suggestions.cancellation) {
@@ -132,7 +132,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     const id = "adj_" + crypto.randomBytes(16).toString("hex");
     await expireStale();
     const out = await tx(async (q) => {
-      const o = await orderOr404(q, code, true);
+      const o = await registrationOr404(q, code, true);
       const sug = suggestionsFor(o);
       const suggested = body.kind === "late_fine" ? sug.lateFine?.amount ?? null : body.kind === "cancellation" ? sug.cancellation?.refundAmount ?? null : null;
       let slotReleased = false, slotNote = null;
@@ -150,7 +150,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
           }
         }
         await q.query(`UPDATE registrations SET cancelled_at=${ts(1)}, cancelled_by=$3 WHERE code=$2`, [now(), code, by]);
-        /* IDG Early Bird: a cancelled order gives its slot back to the next registrant, always (even a paid one, and whatever
+        /* IDG Early Bird: a cancelled registration gives its slot back to the next registrant, always (even a paid one, and whatever
            releaseSlot says, which only concerns promo and voucher slots). Voiding the cancellation later never takes a slot again. */
         await q.query("UPDATE registrations SET idg_early_slot=NULL WHERE code=$1", [code]);
       }
@@ -198,7 +198,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
       const a = await lockAdj(q, idRaw);
       if (a.status === "voided") throw new HttpError(409, "This case is already voided.", "adjustment_voided");
       await q.query(`UPDATE registration_adjustments SET status='voided', void_reason=$2, updated_at=${ts(3)}, updated_by=$4 WHERE id=$1`, [a.id, reason, now(), by]);
-      /* The order's cancelled_at mirrors the active cancellation; the voided row itself stays as history. Slots released earlier stay released. */
+      /* The registration's cancelled_at mirrors the active cancellation; the voided row itself stays as history. Slots released earlier stay released. */
       if (a.kind === "cancellation") await q.query("UPDATE registrations SET cancelled_at=NULL, cancelled_by=NULL WHERE code=$1", [a.order_code]);
       return a.id;
     });
@@ -217,7 +217,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     return toRow(await one(db, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1`, [id]));
   }
 
-  /* Overview across orders for the OC. */
+  /* Overview across registrations for the OC. */
   async function listAll({ kind, status, notified } = {}) {
     const where = [], params = [];
     if (kind) { if (!KINDS.includes(kind)) throw bad("Unknown kind filter."); params.push(kind); where.push(`a.kind=$${params.length}`); }
@@ -238,7 +238,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     }));
   }
 
-  /* Cheap counts for the admin orders list: { CODE: { total, active, cancelled } }. */
+  /* Cheap counts for the admin registrations list: { CODE: { total, active, cancelled } }. */
   async function countsFor(codes) {
     if (!codes.length) return new Map();
     const rows = (await db.query(
@@ -249,5 +249,5 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     return new Map(rows.map((r) => [r.order_code, { total: r.total, active: r.active, cancellations: r.cancellations }]));
   }
 
-  return { listAdjustmentsForOrder: listForOrder, recordAdjustment: record, updateAdjustment: update, voidAdjustment, markAdjustmentNotified: markNotified, listAllAdjustments: listAll, adjustmentCounts: countsFor };
+  return { listAdjustmentsForRegistration: listForRegistration, recordAdjustment: record, updateAdjustment: update, voidAdjustment, markAdjustmentNotified: markNotified, listAllAdjustments: listAll, adjustmentCounts: countsFor };
 }

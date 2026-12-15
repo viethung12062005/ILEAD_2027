@@ -117,7 +117,7 @@ export function createApp(opts = {}) {
     return region;
   };
 
-  const limitOrder = createRateLimiter(Number(env.ORDER_RATE_LIMIT || 30), 10 * 60 * 1000, now);
+  const limitRegistration = createRateLimiter(Number(env.ORDER_RATE_LIMIT || 30), 10 * 60 * 1000, now);
   const limitLookup = createRateLimiter(Number(env.LOOKUP_RATE_LIMIT || 120), 10 * 60 * 1000, now);
   const limitUpload = createRateLimiter(Number(env.UPLOAD_RATE_LIMIT || 30), 10 * 60 * 1000, now);
   const limitTrack = createRateLimiter(Number(env.TRACK_RATE_LIMIT || 240), 10 * 60 * 1000, now);
@@ -220,16 +220,16 @@ export function createApp(opts = {}) {
     })],
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, m }) => ({
       ok: true,
-      order: await svc.cancelOrder(m[1], req.headers["x-order-token"])
+      order: await svc.cancelRegistration(m[1], req.headers["x-order-token"])
     })],
-    ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitOrder }, async ({ req, body, user }) => {
+    ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitRegistration }, async ({ req, body, user }) => {
       if (body?.kind === "merch") throw new HttpError(400, "Merch orders use /api/merch/orders.", "bad_request");
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) {
         throw new HttpError(403, "E-mail does not match your account.", "forbidden");
       }
-      return { ok: true, ...(await svc.createOrder(body, requireRegion(req))) };
+      return { ok: true, ...(await svc.createRegistration(body, requireRegion(req))) };
     }],
-    ["POST", /^\/api\/merch\/orders$/, { auth: true, jsonOnly: true, limiter: limitOrder }, async ({ body, user }) => {
+    ["POST", /^\/api\/merch\/orders$/, { auth: true, jsonOnly: true, limiter: limitRegistration }, async ({ body, user }) => {
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) throw new HttpError(403, "E-mail does not match your account.", "forbidden");
       return { ok: true, ...(await merch.create(body)) };
     }],
@@ -239,11 +239,11 @@ export function createApp(opts = {}) {
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.cancel(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       await requireAdmin(req);
-      return { ok: true, orders: await svc.listAdminOrders(url.searchParams.get("stage") || url.searchParams.get("status") || "proof_submitted") };
+      return { ok: true, orders: await svc.listAdminRegistrations(url.searchParams.get("stage") || url.searchParams.get("status") || "proof_submitted") };
     }],
     ["GET", /^\/api\/admin\/order-options$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
-      return { ok: true, ...svc.orderOptions() };
+      return { ok: true, ...svc.registrationOptions() };
     }],
     ["GET", /^\/api\/admin\/finance-summary$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
@@ -322,7 +322,7 @@ export function createApp(opts = {}) {
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/approve$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
-      return { ok: true, order: await svc.approveOrder(m[1], body?.by ?? actorName(admin)) };
+      return { ok: true, order: await svc.approveRegistration(m[1], body?.by ?? actorName(admin)) };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/payment-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
@@ -363,11 +363,11 @@ export function createApp(opts = {}) {
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/unapprove$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
-      return { ok: true, order: await svc.unapproveOrder(m[1]) };
+      return { ok: true, order: await svc.unapproveRegistration(m[1]) };
     }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/adjustments$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
-      return { ok: true, ...(await svc.listAdjustmentsForOrder(m[1])) };
+      return { ok: true, ...(await svc.listAdjustmentsForRegistration(m[1])) };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/adjustments$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
@@ -421,9 +421,9 @@ export function createApp(opts = {}) {
     }],
     ["PATCH", /^\/api\/admin\/orders\/([A-Za-z0-9]+)$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
-      return { ok: true, ...(await svc.adminEditOrder(m[1], body, actorName(admin))) };
+      return { ok: true, ...(await svc.adminEditRegistration(m[1], body, actorName(admin))) };
     }],
-    /* Raw bytes like the delegate upload, but the admin session replaces the order token; any registration kind is accepted. */
+    /* Raw bytes like the delegate upload, but the admin session replaces the registration token; any registration kind is accepted. */
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files\/([a-z0-9_]+)$/, { rawBody: MAX_UPLOAD_BYTES, limiter: limitAdmin }, async ({ req, m, raw }) => {
       const admin = await requireAdmin(req);
       return { ok: true, file: await uploads.attach(m[1], null, m[2], raw, req.headers["content-type"], req.headers["x-file-name"], { admin: actorName(admin) || "admin" }) };
@@ -432,12 +432,12 @@ export function createApp(opts = {}) {
       await requireAdmin(req);
       return { ok: true, files: await uploads.listForAdmin(m[1]) };
     }],
-    /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the order is yours. kind = id_front | id_back | id_photo | payment_proof. */
+    /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the registration is yours. kind = id_front | id_back | id_photo | payment_proof. */
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/files\/([a-z0-9_]+)$/, { rawBody: MAX_UPLOAD_BYTES, limiter: limitUpload }, async ({ req, m, raw }) => ({
       ok: true,
       file: await uploads.attach(m[1], req.headers["x-order-token"], m[2], raw, req.headers["content-type"], req.headers["x-file-name"])
     })],
-    /* "Add documents": the registration e-mail proves the order and returns a one-hour upload ticket; the ticket (or the poll token) in X-Order-Token
+    /* "Add documents": the registration e-mail proves the registration and returns a one-hour upload ticket; the ticket (or the poll token) in X-Order-Token
        opens the checklist of what is still missing and the upload route above. Same 404 for a wrong code or e-mail; tight per-IP limit. */
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/documents\/access$/, { jsonOnly: true, limiter: limitDocsAccess }, async ({ m, body }) => ({
       ok: true, ...(await svc.documentsTicket(m[1], body?.email))
@@ -445,19 +445,19 @@ export function createApp(opts = {}) {
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/documents$/, { limiter: limitUpload }, async ({ req, m }) => (
       uploads.checklist(m[1], req.headers["x-order-token"])
     )],
-    /* One path, two bodies: { orders:[{ code, token }] } is the device order list (audience-gated, nothing but the caller's own orders);
+    /* One path, two bodies: { registrations:[{ code, token }] } is the device registration list (audience-gated, nothing but the caller's own registrations);
        { code, email } is the older single guest lookup. */
     ["POST", /^\/api\/orders\/lookup$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, body }) => {
-      if (body && Object.hasOwn(body, "orders")) return { ok: true, orders: await svc.lookupOrders(body.orders, requireRegion(req)) };
-      return { ok: true, order: await svc.lookupOrder(body?.code, body?.email) };
+      if (body && Object.hasOwn(body, "orders")) return { ok: true, orders: await svc.lookupRegistrations(body.orders, requireRegion(req)) };
+      return { ok: true, order: await svc.lookupRegistration(body?.code, body?.email) };
     }],
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/status$/, { limiter: limitLookup }, async ({ req, m }) => ({
       ok: true,
-      order: await svc.pollOrderStatus(m[1], req.headers["x-order-token"])
+      order: await svc.pollRegistrationStatus(m[1], req.headers["x-order-token"])
     })],
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)$/, { limiter: limitLookup }, async ({ m, url }) => ({
       ok: true,
-      order: await svc.lookupOrder(m[1], url.searchParams.get("email"))
+      order: await svc.lookupRegistration(m[1], url.searchParams.get("email"))
     })],
     ["POST", /^\/api\/auth\/request$/, { jsonOnly: true, limiter: limitAuthIp }, async ({ body }) => {
       const { link } = await svc.requestLogin(body?.email);

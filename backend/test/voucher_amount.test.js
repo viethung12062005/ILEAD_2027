@@ -85,32 +85,32 @@ async function place(customer, registration, priced, memo) {
   const result = await post("/api/orders", {
     ...CODES, kind: "registration", client_total: 1, customer, registration: { ...registration, ...REG_CODES }
   });
-  const { order } = result;
+  const { order: savedRegistration } = result;
   assert.equal(result.payment, undefined);
-  assert.equal(order.packageId, priced.package);
-  assert.equal(order.orderCurrency, priced.currency);
-  assert.equal(order.amount, priced.amount);
-  assert.equal(order.amountMinor, priced.amountMinor);
-  assert.equal(order.chargeAmount, priced.amountMinor);
-  assert.deepEqual(order.items, priced.lines);
-  assert.equal(order.items.reduce((sum, item) => sum + item.price * item.qty, 0), order.amount);
-  assert.equal(order.half, registration.half ?? null);
-  assert.equal(order.transferContent, null);
-  assert.equal(order.voucherCode, undefined);
-  assert.equal(order.discountCode, undefined);
+  assert.equal(savedRegistration.packageId, priced.package);
+  assert.equal(savedRegistration.orderCurrency, priced.currency);
+  assert.equal(savedRegistration.amount, priced.amount);
+  assert.equal(savedRegistration.amountMinor, priced.amountMinor);
+  assert.equal(savedRegistration.chargeAmount, priced.amountMinor);
+  assert.deepEqual(savedRegistration.items, priced.lines);
+  assert.equal(savedRegistration.items.reduce((sum, item) => sum + item.price * item.qty, 0), savedRegistration.amount);
+  assert.equal(savedRegistration.half, registration.half ?? null);
+  assert.equal(savedRegistration.transferContent, null);
+  assert.equal(savedRegistration.voucherCode, undefined);
+  assert.equal(savedRegistration.discountCode, undefined);
 
   const { rows: [stored] } = await app.db.query(
     `SELECT o.amount, o.provider_amount, o.provider_currency, o.package_id, o.items_json,
             o.transfer_content, o.half_choice, o.voucher_code, o.idg_early_slot, r.data_json
      FROM registrations o JOIN registration_forms r ON r.registration_code = o.code WHERE o.code = $1`,
-    [order.code]
+    [savedRegistration.code]
   );
   assert.equal(Number(stored.amount), priced.amountMinor);
   assert.equal(Number(stored.provider_amount), priced.amountMinor);
   assert.equal(stored.provider_currency, "vnd");
   assert.equal(stored.package_id, priced.package);
   assert.deepEqual(JSON.parse(stored.items_json), priced.lines);
-  assert.equal(stored.half_choice, order.half);
+  assert.equal(stored.half_choice, savedRegistration.half);
   assert.equal(stored.transfer_content, memo);
   assert.equal(stored.voucher_code, null);
   const data = JSON.parse(stored.data_json);
@@ -120,7 +120,7 @@ async function place(customer, registration, priced, memo) {
   assert.equal(data.discount_code, undefined);
   assert.equal(data.voucherCode, undefined);
   assert.equal(data.discountCode, undefined);
-  return { order, stored, data };
+  return { order: savedRegistration, stored, data };
 }
 
 const labels = { full: "Full Delegate", half: "Half Delegate", early: "Early Bird", ocip: "OCIP" };
@@ -136,8 +136,8 @@ for (const pkg of SITE.packages.filter((p) => p.delegateType !== "idg" && !p.gro
         : labels[pkg.base];
       const priced = await quote(registration, pkg);
       const memo = label ? `ILEAD 2027 ${label} ${name} ${entity} Member` : null;
-      const { order, stored } = await place({ name, email }, registration, priced, memo);
-      assert.equal(order.earlyBird, undefined);
+      const { order: savedRegistration, stored } = await place({ name, email }, registration, priced, memo);
+      assert.equal(savedRegistration.earlyBird, undefined);
       assert.equal(stored.idg_early_slot, null);
     });
   }
@@ -153,11 +153,11 @@ for (const pkg of SITE.packages.filter((p) => p.groupSize)) {
     };
     const priced = await quote(registration, pkg, { qty: 3 });
     const memo = `ILEAD 2027 Group 3 ${name} ${entity} ${lead.function}`;
-    const { order, data } = await place({ name, email, phone }, registration, priced, memo);
+    const { order: savedRegistration, data } = await place({ name, email, phone }, registration, priced, memo);
     assert.equal(priced.discountPerPerson, 0);
-    assert.equal(order.items[0].qty, 3);
-    assert.equal(order.items[0].basePrice, undefined);
-    assert.equal(order.amount, pkg.price * 3);
+    assert.equal(savedRegistration.items[0].qty, 3);
+    assert.equal(savedRegistration.items[0].basePrice, undefined);
+    assert.equal(savedRegistration.amount, pkg.price * 3);
     assert.match(data.group_code, /^GRP[A-Z0-9]{6}$/);
     assert.deepEqual(data.members.map((member) => member.email), members.map((member) => member.email));
   });
@@ -178,11 +178,11 @@ test("IDG uses the regular fee when Early Bird is disabled", async () => {
   const { full_name: name, email } = person();
   const registration = { package: pkg.id, nation: "Laos" };
   const priced = await quote(registration, pkg, { price: IDG_FEE });
-  const { order, stored } = await place({ name, email }, registration, priced, `ILEAD 2027 Standard IDG ${name} Laos`);
+  const { order: savedRegistration, stored } = await place({ name, email }, registration, priced, `ILEAD 2027 Standard IDG ${name} Laos`);
   assert.equal(priced.earlyBird, undefined);
   assert.equal(priced.earlyBirdRemaining, undefined);
-  assert.equal(order.earlyBird, false);
-  assert.equal(order.items[0].basePrice, undefined);
+  assert.equal(savedRegistration.earlyBird, false);
+  assert.equal(savedRegistration.items[0].basePrice, undefined);
   assert.equal(stored.idg_early_slot, null);
 });
 
@@ -196,12 +196,12 @@ test("IDG uses the configured Early Bird fee and memo only while slots remain", 
       const early = claimed < EB.slots;
       const priced = await quote(registration, pkg, { price: early ? EB.feeVnd : IDG_FEE, early });
       const label = early ? EB.transferLabel : "Standard IDG";
-      const { order, stored } = await place({ name, email }, registration, priced, `ILEAD 2027 ${label} ${name} Laos`);
+      const { order: savedRegistration, stored } = await place({ name, email }, registration, priced, `ILEAD 2027 ${label} ${name} Laos`);
       assert.equal(priced.earlyBird, early);
       assert.equal(priced.earlyBirdRemaining, EB.slots - claimed);
-      assert.equal(order.earlyBird, early);
-      assert.equal(order.items[0].earlyBird, early || undefined);
-      assert.equal(order.items[0].basePrice, early ? IDG_FEE : undefined);
+      assert.equal(savedRegistration.earlyBird, early);
+      assert.equal(savedRegistration.items[0].earlyBird, early || undefined);
+      assert.equal(savedRegistration.items[0].basePrice, early ? IDG_FEE : undefined);
       assert.equal(stored.idg_early_slot, early ? claimed + 1 : null);
     }
   } finally {

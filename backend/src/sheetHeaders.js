@@ -1,5 +1,5 @@
 /* Column titles of the Registration tabs: the question as the delegate reads it in the form (web/src/Register.tsx, RegisterIdg.tsx), or a plain
-   description for the order columns. A key without a title keeps its key, so a new field still shows up. */
+   description for the registration columns. A key without a title keeps its key, so a new field still shows up. */
 const EVENT = "ILEAD 2027";
 
 const COMMON = {

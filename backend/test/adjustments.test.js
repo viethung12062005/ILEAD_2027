@@ -34,8 +34,8 @@ const place = (pkg) => call("POST", "/api/orders", {
   customer: { name: `Adj Person ${++n}`, email: `adj${n}@example.org` },
   registration: { package: pkg, ...(pkg === "idg" ? { nation: "Laos" } : { entity: "Test LC", role: "Member" }) }
 });
-const paidOrder = async (pkg = "full") => {
-  const keep = rulesClock; rulesClock = NOW; // orders are placed in an open round, whatever date the test is probing
+const paidRegistration = async (pkg = "full") => {
+  const keep = rulesClock; rulesClock = NOW; // registrations are placed in an open round, whatever date the test is probing
   try { return await paidOrder0(pkg); } finally { rulesClock = keep; }
 };
 const paidOrder0 = async (pkg) => {
@@ -55,7 +55,7 @@ test("auth: 404 without ADMIN_TOKEN configured, 401 with a wrong token, no-store
   const r = await fetch(`http://127.0.0.1:${off.server.address().port}/api/admin/adjustments`);
   assert.equal(r.status, 404);
   off.server.close();
-  const { code } = await paidOrder();
+  const { code } = await paidRegistration();
   for (const [m, p, b] of [["GET", `/api/admin/orders/${code}/adjustments`], ["POST", `/api/admin/orders/${code}/adjustments`, { kind: "other", amount: 1, reason: "x" }],
     ["GET", "/api/admin/adjustments"], ["PATCH", "/api/admin/adjustments/adj_x", { amount: 1 }], ["POST", "/api/admin/adjustments/adj_x/void", { reason: "x" }], ["POST", "/api/admin/adjustments/adj_x/notified", {}]]) {
     const w = await call(m, p, b, { Authorization: "Bearer wrong" });
@@ -70,7 +70,7 @@ test("auth: 404 without ADMIN_TOKEN configured, 401 with a wrong token, no-store
 });
 
 test("late fine can be recorded twice; suggestion kept when the amount is overridden", async () => {
-  const { code } = await paidOrder();
+  const { code } = await paidRegistration();
   const s = (await list(code)).json.suggestions;
   assert.equal(s.lateFine.amount, 400000);
   assert.equal(s.lateFine.merchAmount, 150000);
@@ -93,15 +93,15 @@ test("late fine can be recorded twice; suggestion kept when the amount is overri
 });
 
 test("IDG late fine suggestion comes from the config", async () => {
-  const { code } = await paidOrder("idg");
+  const { code } = await paidRegistration("idg");
   const s = (await list(code)).json.suggestions;
   assert.equal(s.lateFine.amount, SITE.idg.lateFineVnd);
   assert.equal(s.cancellation.cutoff, new Date("2027-01-05T23:59:59+07:00").toISOString());
 });
 
-test("cancellation tiers (free, half, full_fee) for a domestic and an IDG order", async () => {
-  const dom = await paidOrder();
-  const idg = await paidOrder("idg");
+test("cancellation tiers (free, half, full_fee) for a domestic and an IDG registration", async () => {
+  const dom = await paidRegistration();
+  const idg = await paidRegistration("idg");
   const at = async (o, iso) => { rulesClock = Date.parse(iso); try { return (await list(o.code)).json.suggestions.cancellation; } finally { rulesClock = NOW; } };
   /* Domestic, Round 1 (last registration day 20/12/2026): free until the end of 21/12, 40% until 15/01/2027 22:00, then 100%. */
   let c = await at(dom, "2026-12-21T23:59:00+07:00");
@@ -123,11 +123,11 @@ test("cancellation tiers (free, half, full_fee) for a domestic and an IDG order"
   assert.equal(c.tier, "half");
   c = await at(idg, "2027-01-06T00:00:01+07:00");
   assert.equal(c.tier, "full_fee"); assert.equal(c.refundAmount, 0);
-  /* Unpaid order: no guess. */
+  /* Unpaid registration: no guess. */
   const un = await place("full");
   const u = (await list(un.json.order.code)).json.suggestions.cancellation;
   assert.equal(u.tier, null); assert.equal(u.refundAmount, null); assert.match(u.note, /not paid/);
-  /* Recording keeps the suggestion next to the (overridden) amount; one active cancellation per order. */
+  /* Recording keeps the suggestion next to the (overridden) amount; one active cancellation per registration. */
   rulesClock = Date.parse("2026-12-22T09:00:00+07:00");
   const amount = dom.amount;
   const before = await admin("GET", "/api/admin/orders?stage=paid");
@@ -145,14 +145,14 @@ test("cancellation tiers (free, half, full_fee) for a domestic and an IDG order"
   assert.equal(r2.status, 409);
   assert.equal(r2.json.code, "already_cancelled");
   const row = (await admin("GET", "/api/admin/orders?stage=paid")).json.orders.find((o) => o.code === code);
-  assert.equal(row.status, "paid"); // order status unchanged
+  assert.equal(row.status, "paid"); // registration status unchanged
   assert.ok(row.cancelledAt > 0);
   assert.deepEqual(row.adjustments, { total: 1, active: 1, cancellations: 1 });
   rulesClock = NOW;
 });
 
-test("cancellation of an order with no promo slot says so; the admin opt-out is recorded", async () => {
-  const { code } = await paidOrder("full");
+test("cancellation of a registration with no promo slot says so; the admin opt-out is recorded", async () => {
+  const { code } = await paidRegistration("full");
   const pre = (await list(code)).json.suggestions.cancellation.slotRelease;
   assert.equal(pre.willRelease, false);
   assert.equal(pre.note, "no promo slot");
@@ -160,14 +160,14 @@ test("cancellation of an order with no promo slot says so; the admin opt-out is 
   assert.equal(a.status, 201, JSON.stringify(a.json));
   assert.equal(a.json.slotReleased, false);
   assert.equal(a.json.adjustment.slotReleaseNote, "no promo slot");
-  const { code: c2 } = await paidOrder("full");
+  const { code: c2 } = await paidRegistration("full");
   const o = await admin("POST", `/api/admin/orders/${c2}/adjustments`, { kind: "cancellation", amount: 0, reason: "Keep slot", releaseSlot: false });
   assert.equal(o.json.adjustment.releaseSlot, false);
   assert.equal(o.json.adjustment.slotReleased, false);
 });
 
 test("void keeps the row, history is never deleted, void frees the cancellation", async () => {
-  const { code } = await paidOrder();
+  const { code } = await paidRegistration();
   const a = (await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation", amount: 1000, reason: "Oops" })).json.adjustment;
   const v = await admin("POST", `/api/admin/adjustments/${a.id}/void`, { reason: "Wrong order", by: "oc3" });
   assert.equal(v.status, 200);
@@ -190,7 +190,7 @@ test("void keeps the row, history is never deleted, void frees the cancellation"
 });
 
 test("validation", async () => {
-  const { code } = await paidOrder();
+  const { code } = await paidRegistration();
   const post = (b) => admin("POST", `/api/admin/orders/${code}/adjustments`, b);
   for (const b of [
     { kind: "x", amount: 1, reason: "r" }, { kind: "late_fine", amount: -1, reason: "r" }, { kind: "late_fine", amount: 1.5, reason: "r" },
@@ -212,7 +212,7 @@ test("validation", async () => {
 });
 
 test("notified flag and the overview with filters", async () => {
-  const { code } = await paidOrder();
+  const { code } = await paidRegistration();
   const a = (await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "late_fine", amount: 400000, reason: "Late" })).json.adjustment;
   assert.equal(a.notifiedAt, null);
   let all = (await admin("GET", "/api/admin/adjustments?kind=late_fine&notified=false")).json.adjustments;

@@ -5,8 +5,8 @@ import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs, EARLY_BIRD_FIXTURE } from "./helpers.js";
 
-/* Admin: apply or remove the IDG Early Bird price on an existing order (PATCH /api/admin/orders/:code { earlyBird }).
-   Orders are placed with the feature off (the full fee), as before Early Bird went live. Fake numbers only. */
+/* Admin: apply or remove the IDG Early Bird price on an existing registration (PATCH /api/admin/orders/:code { earlyBird }).
+   Registrations are placed with the feature off (the full fee), as before Early Bird went live. Fake numbers only. */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
 const ADMIN = "admin-token-for-tests";
@@ -33,7 +33,7 @@ const call = async (method, path, body, headers = {}) => {
   return { status: r.status, json, text };
 };
 const admin = (method, path, body) => call(method, path, body, AUTH);
-/* An IDG order placed while Early Bird is off: full fee, no slot. */
+/* An IDG registration placed while Early Bird is off: full fee, no slot. */
 const placeFull = async () => {
   SITE.idg.earlyBird = null;
   const r = await call("POST", "/api/orders", {
@@ -46,12 +46,12 @@ const placeFull = async () => {
   return r.json.order.code;
 };
 const eb = (code, earlyBird) => admin("PATCH", `/api/admin/orders/${code}`, { earlyBird, note: "test" });
-const orderRow = async (code) => (await app.db.query("SELECT amount, items_json, transfer_content, idg_early_slot, status FROM registrations WHERE code=$1", [code])).rows[0];
+const registrationRow = async (code) => (await app.db.query("SELECT amount, items_json, transfer_content, idg_early_slot, status FROM registrations WHERE code=$1", [code])).rows[0];
 const adjustments = async (code) => (await app.db.query("SELECT kind, amount, status FROM registration_adjustments WHERE registration_code=$1 ORDER BY created_at", [code])).rows;
 const slotsHeld = async () => (await app.db.query("SELECT idg_early_slot AS s FROM registrations WHERE idg_early_slot IS NOT NULL ORDER BY 1")).rows.map((r) => r.s);
 const reset = () => app.db.query("UPDATE registrations SET idg_early_slot=NULL");
 
-test("GET edit tells the UI what is possible, for IDG orders only", async () => {
+test("GET edit tells the UI what is possible, for IDG registrations only", async () => {
   const code = await placeFull();
   const g = await admin("GET", `/api/admin/orders/${code}/edit`);
   assert.equal(g.status, 200, g.text);
@@ -66,15 +66,15 @@ test("GET edit tells the UI what is possible, for IDG orders only", async () => 
   await reset();
 });
 
-test("a pending order gets the Early Bird price and a neutral log", async () => {
+test("a pending registration gets the Early Bird price and a neutral log", async () => {
   const code = await placeFull();
-  const before = await orderRow(code);
+  const before = await registrationRow(code);
   assert.match(before.transfer_content, /^ILEAD 2027 Standard IDG /);
   const r = await eb(code, true);
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.order.amount, EB.feeVnd); assert.equal(r.json.order.earlyBird, true);
   assert.deepEqual(r.json.warnings, ["amount_changed"]);
-  const o = await orderRow(code);
+  const o = await registrationRow(code);
   assert.equal(Number(o.amount), EB.feeVnd); assert.equal(o.idg_early_slot, 1);
   const item = JSON.parse(o.items_json)[0];
   assert.equal(item.price, EB.feeVnd); assert.equal(item.earlyBird, true); assert.equal(item.basePrice, FEE);
@@ -96,12 +96,12 @@ test("an approved IDG registration may change price before the mail is sent", as
   const code = await placeFull();
   assert.equal((await admin("POST", `/api/admin/orders/${code}/approve`, {})).status, 200);
   assert.equal((await eb(code, true)).status, 200);
-  assert.equal(Number((await orderRow(code)).amount), EB.feeVnd);
+  assert.equal(Number((await registrationRow(code)).amount), EB.feeVnd);
   assert.equal((await adjustments(code)).length, 1);
   await reset();
 });
 
-test("pending order with proof: applying and removing Early Bird create neutral logs", async () => {
+test("pending registration with proof: applying and removing Early Bird create neutral logs", async () => {
   const code = await placeFull();
   await app.db.query("INSERT INTO registration_files (id, registration_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/jpeg',1,now())", [`proof-${code}`, code, `proof-${code}`]);
   for (const [active, amount] of [[true, EB.feeVnd], [false, FEE]]) {
@@ -109,7 +109,7 @@ test("pending order with proof: applying and removing Early Bird create neutral 
     assert.equal(r.status, 200, r.text);
     assert.ok(r.json.adjustmentId);
     assert.ok(!r.json.warnings.includes("topup_needed") && !r.json.warnings.includes("refund_needed"));
-    assert.equal(Number((await orderRow(code)).amount), amount);
+    assert.equal(Number((await registrationRow(code)).amount), amount);
   }
   assert.deepEqual((await adjustments(code)).map((a) => a.kind), ["package_change", "package_change"]);
   assert.equal((await app.db.query("SELECT count(*)::int AS n FROM registration_edits WHERE registration_code=$1 AND kind='package'", [code])).rows[0].n, 2);
@@ -127,7 +127,7 @@ test("already_early_bird, not_early_bird and a non-boolean value are refused", a
   await reset();
 });
 
-test("a paid order that gets Early Bird records a package_refund for the difference, settled by hand", async () => {
+test("a paid registration that gets Early Bird records a package_refund for the difference, settled by hand", async () => {
   const code = await placeFull();
   assert.equal((await admin("POST", `/api/admin/orders/${code}/confirm`, { by: "t", override: true })).status, 200);
   const r = await eb(code, true);
@@ -136,7 +136,7 @@ test("a paid order that gets Early Bird records a package_refund for the differe
   assert.ok(r.json.adjustmentId);
   const adj = await adjustments(code);
   assert.equal(adj.length, 1); assert.equal(adj[0].kind, "package_refund"); assert.equal(Number(adj[0].amount), FEE - EB.feeVnd);
-  const o = await orderRow(code);
+  const o = await registrationRow(code);
   assert.equal(o.status, "PAID"); assert.equal(Number(o.amount), EB.feeVnd);
   const list = await admin("GET", "/api/admin/adjustments?kind=package_refund");
   assert.ok(list.json.adjustments.some((a) => a.orderCode === code));
@@ -144,7 +144,7 @@ test("a paid order that gets Early Bird records a package_refund for the differe
   assert.equal(log.adjustment, r.json.adjustmentId);
 });
 
-test("removing Early Bird from a paid order records a package_topup and frees the slot", async () => {
+test("removing Early Bird from a paid registration records a package_topup and frees the slot", async () => {
   const code = (await app.db.query("SELECT code FROM registrations WHERE idg_early_slot IS NOT NULL AND status='PAID'")).rows[0].code;
   const held = await slotsHeld(); assert.equal(held.length, 1);
   const r = await eb(code, false);
@@ -152,24 +152,24 @@ test("removing Early Bird from a paid order records a package_topup and frees th
   assert.ok(r.json.warnings.includes("topup_needed"));
   const adj = (await adjustments(code)).filter((a) => a.kind === "package_topup");
   assert.equal(adj.length, 1); assert.equal(Number(adj[0].amount), FEE - EB.feeVnd);
-  const o = await orderRow(code);
+  const o = await registrationRow(code);
   assert.equal(Number(o.amount), FEE); assert.equal(o.idg_early_slot, null);
   const item = JSON.parse(o.items_json)[0];
   assert.equal(item.price, FEE); assert.equal(item.earlyBird, undefined); assert.equal(item.basePrice, undefined);
   assert.deepEqual(await slotsHeld(), []);
 });
 
-test("removing from a pending order frees the slot for the next registration and reprices to the full fee", async () => {
+test("removing from a pending registration frees the slot for the next registration and reprices to the full fee", async () => {
   const a = await placeFull();
   assert.equal((await eb(a, true)).status, 200);
   assert.deepEqual(await slotsHeld(), [1]);
   const r = await eb(a, false);
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.order.amount, FEE); assert.equal(r.json.order.earlyBird, false);
-  assert.match((await orderRow(a)).transfer_content, /^ILEAD 2027 Standard IDG /);
+  assert.match((await registrationRow(a)).transfer_content, /^ILEAD 2027 Standard IDG /);
   assert.equal((await adjustments(a)).length, 2);
   assert.deepEqual(await slotsHeld(), []);
-  // the freed slot goes to a brand new order
+  // the freed slot goes to a brand new registration
   const fresh = await call("POST", "/api/orders", {
     kind: "registration", paymentMethod: "bank", customer: { name: "Next One", email: "next-eb@example.org" }, registration: { package: "idg", nation: "Laos" }
   }, { "x-region": "intl" });
@@ -183,14 +183,14 @@ test("when every slot is taken the answer is 409 early_bird_full and nothing cha
   for (const c of codes.slice(0, 3)) assert.equal((await eb(c, true)).status, 200);
   const r = await eb(codes[3], true);
   assert.equal(r.status, 409); assert.equal(r.json.code, "early_bird_full");
-  assert.equal(Number((await orderRow(codes[3])).amount), FEE);
+  assert.equal(Number((await registrationRow(codes[3])).amount), FEE);
   assert.equal((await app.db.query("SELECT count(*)::int AS n FROM registration_edits WHERE registration_code=$1", [codes[3]])).rows[0].n, 0);
   const g = await admin("GET", `/api/admin/orders/${codes[3]}/edit`);
   assert.deepEqual(g.json.earlyBird, { eligible: false, active: false, remaining: 0, amount: EB.feeVnd, baseAmount: FEE });
   await reset();
 });
 
-test("expired and cancelled orders are refused", async () => {
+test("expired and cancelled registrations are refused", async () => {
   const exp = await placeFull();
   await app.db.query("UPDATE registrations SET status='EXPIRED' WHERE code=$1", [exp]);
   const r1 = await eb(exp, true);
@@ -203,7 +203,7 @@ test("expired and cancelled orders are refused", async () => {
   assert.equal((await admin("GET", `/api/admin/orders/${can}/edit`)).json.earlyBird.eligible, false);
 });
 
-test("a Vietnam order is refused and its edit answer carries no Early Bird data", async () => {
+test("a Vietnam registration is refused and its edit answer carries no Early Bird data", async () => {
   const r = await call("POST", "/api/orders", {
     kind: "registration", customer: { name: "Vn Person", email: "vn-eb@example.org", phone: "0900000000" },
     registration: { package: "early", entity: "Hanoi", role: "Member" }
@@ -225,7 +225,7 @@ test("two admins racing for the last slot: exactly one wins, the other gets earl
   assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
   assert.equal(rs.find((r) => r.status === 409).json.code, "early_bird_full");
   assert.deepEqual(await slotsHeld(), [1, 2, 3]);
-  // a new order racing an edit for one free slot also cannot exceed the limit
+  // a new registration racing an edit for one free slot also cannot exceed the limit
   await app.db.query("UPDATE registrations SET idg_early_slot=NULL WHERE idg_early_slot=3");
   const late = await placeFull();
   const [pa, pb] = await Promise.all([eb(late, true), call("POST", "/api/orders", {

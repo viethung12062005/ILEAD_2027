@@ -102,9 +102,9 @@ export function createMailer({ file = null, log = false, resendApiKey = "", from
     sent,
     notices,
     /* Hook point for telling the OC that something needs a decision (event, e.g. "cancel_requested"). Mail is off for this launch, so it
-       only records and logs one line: the event and the order code, nothing else. TODO(mail): send the OC a message here. */
-    notifyOc(event, order) {
-      const line = `[notify-oc] event=${String(event).slice(0, 40)} order=${String(order?.code ?? order ?? "").slice(0, 40)}`;
+       only records and logs one line: the event and the registration code, nothing else. TODO(mail): send the OC a message here. */
+    notifyOc(event, registration) {
+      const line = `[notify-oc] event=${String(event).slice(0, 40)} registration=${String(registration?.code ?? registration ?? "").slice(0, 40)}`;
       notices.push(line);
       if (notices.length > 200) notices.shift();
       if (log || disabled) console.log(line);
