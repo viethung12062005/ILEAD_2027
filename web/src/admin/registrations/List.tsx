@@ -1,0 +1,245 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { COUNT_KEY, PKG_NAMES, STAGES, STAGE_LABEL } from '../constants'
+import { dayOf, pkgName, vnd } from '../format'
+import { OrderWindow } from './Details'
+import { CsvDownload } from './Files'
+import { api, errText } from '../session'
+import { Opts, Order } from '../types'
+import { CopyButton, MailChip, StageChip, Status } from '../ui'
+
+export function Orders() {
+  const [stage, setStage] = useState<string>('in_review')
+  const [rows, setRows] = useState<Order[] | null>(null)
+  const [counts, setCounts] = useState<Record<string, number>>({})
+  const [err, setErr] = useState('')
+  const [q, setQ] = useState('')
+  const [pkg, setPkg] = useState('')
+  const [newest, setNewest] = useState(true)
+  const [open, setOpen] = useState<string | null>(null)
+  const snap = useRef<Order | null>(null)
+  const [note, setNote] = useState('')
+  const reqId = useRef(0)
+
+  const loadCounts = useCallback(async () => {
+    try {
+      const r = await api<{ counts: Record<string, number> }>('GET', '/api/admin/counts')
+      setCounts(r.counts)
+    } catch {
+      /* the numbers are a convenience; the list shows real errors */
+    }
+  }, [])
+  const load = useCallback(
+    async (s: string) => {
+      const id = ++reqId.current
+      setRows(null)
+      setErr('')
+      void loadCounts()
+      try {
+        const r = await api<{ orders: Order[] }>('GET', `/api/admin/registrations?stage=${encodeURIComponent(s)}`)
+        if (id === reqId.current) setRows(r.orders)
+      } catch (x) {
+        if (id === reqId.current) setErr(errText(x))
+      }
+    },
+    [loadCounts]
+  )
+  useEffect(() => {
+    void load(stage)
+  }, [stage, load])
+
+  /* Every package of the catalogue, so the filter does not depend on which orders happen to be loaded. */
+  const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
+  useEffect(() => {
+    api<Opts>('GET', '/api/admin/order-options')
+      .then((r) => {
+        for (const p of r.packages) PKG_NAMES[p.id] = p.name
+        setCatalog(r.packages.map((p) => ({ id: p.id, name: p.name })))
+      })
+      .catch(() => {})
+  }, [])
+  const packages = useMemo(() => {
+    const known = new Set(catalog.map((p) => p.id))
+    const extra = Array.from(new Set((rows ?? []).map((o) => o.packageId).filter((x): x is string => !!x && !known.has(x)))).sort()
+    return [...catalog, ...extra.map((id) => ({ id, name: id }))]
+  }, [catalog, rows])
+  const shown = useMemo(() => {
+    if (!rows) return null
+    const t = q.trim().toLowerCase()
+    let list = rows.filter((o) => (!t || `${o.code} ${o.name} ${o.email} ${o.nation ?? ''} ${o.transferContent}`.toLowerCase().includes(t)) && (!pkg || o.packageId === pkg))
+    const key = (o: Order) => (typeof o.createdAt === 'number' ? o.createdAt : Date.parse(String(o.createdAt)) || 0)
+    list = [...list].sort((a, b) => (newest ? key(b) - key(a) : key(a) - key(b)))
+    return list
+  }, [rows, q, pkg, newest])
+  const total = useMemo(() => (shown ?? []).reduce((n, o) => n + (o.amount || 0), 0), [shown])
+
+  const winOrder = open ? ((rows ?? []).find((x) => x.code === open) ?? (snap.current?.code === open ? snap.current : null)) : null
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const onTabKey = (e: React.KeyboardEvent, i: number) => {
+    const n = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -1
+    if (n < 0) return
+    const j = (n + STAGES.length) % STAGES.length
+    setStage(STAGES[j][0])
+    setOpen(null)
+    tabRefs.current[j]?.focus()
+    e.preventDefault()
+  }
+
+  return (
+    <section aria-labelledby="adm-orders-h">
+      <h2 id="adm-orders-h" className="adm-h2">
+        Registrations
+      </h2>
+      <div role="tablist" aria-label="Registration stage" className="adm-tabs">
+        {STAGES.map(([id, label], i) => {
+          const n = counts[COUNT_KEY[id]]
+          return (
+            <button
+              key={id}
+              ref={(el) => {
+                tabRefs.current[i] = el
+              }}
+              role="tab"
+              id={`adm-tab-${id}`}
+              aria-selected={stage === id}
+              aria-controls="adm-orders-panel"
+              tabIndex={stage === id ? 0 : -1}
+              className="adm-tab"
+              onClick={() => {
+                setStage(id)
+                setOpen(null)
+              }}
+              onKeyDown={(e) => onTabKey(e, i)}
+            >
+              {label}
+              {n ? <span className="adm-count">{n}</span> : null}
+            </button>
+          )
+        })}
+      </div>
+      <div id="adm-orders-panel" role="tabpanel" aria-labelledby={`adm-tab-${stage}`}>
+        <div className="adm-bar">
+          <label htmlFor="adm-search" className="adm-vh">
+            Search loaded registrations by code, name, e-mail, nation or transfer content
+          </label>
+          <input id="adm-search" type="search" placeholder="Search code, name, e-mail, nation" value={q} onChange={(e) => setQ(e.target.value)} />
+          <label htmlFor="adm-pkg" className="adm-vh">
+            Package
+          </label>
+          <select id="adm-pkg" value={pkg} onChange={(e) => setPkg(e.target.value)}>
+            <option value="">All packages</option>
+            {packages.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name === p.id ? p.id : `${p.name} (${p.id})`}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="adm-sort" className="adm-vh">
+            Sort
+          </label>
+          <select id="adm-sort" value={newest ? 'new' : 'old'} onChange={(e) => setNewest(e.target.value === 'new')}>
+            <option value="new">Newest first</option>
+            <option value="old">Oldest first</option>
+          </select>
+          <button type="button" className="adm-btn" onClick={() => load(stage)}>
+            Reload
+          </button>
+        </div>
+        <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
+        {err && <Status kind="error">{err}</Status>}
+        {!err && shown === null && <p className="adm-help adm-block">Loading registrations</p>}
+        {shown && shown.length === 0 && <p className="adm-help adm-block">{rows && rows.length ? 'No loaded registration matches the filters.' : 'No registrations in this stage.'}</p>}
+        {shown && shown.length > 0 && (
+          <>
+            <p className="adm-help adm-tally">
+              {shown.length} {shown.length === 1 ? 'registration' : 'registrations'}
+              {rows && shown.length !== rows.length ? ` of ${rows.length}` : ''} · {vnd(total)}
+            </p>
+            <div className="adm-scroll">
+              <table className="adm-table">
+                <caption className="adm-vh">Registrations in stage {STAGE_LABEL[stage] ?? stage}</caption>
+                <thead>
+                  <tr>
+                    {['Registration', 'Delegate', 'Nation', 'Package', 'Amount', 'Created', 'Status', ''].map((h, i) => (
+                      <th key={i} scope="col" className={h === 'Amount' ? 'adm-num' : undefined}>
+                        {h || <span className="adm-vh">Details</span>}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((o) => (
+                    <OrderRow
+                      key={o.code}
+                      o={o}
+                      isOpen={open === o.code}
+                      toggle={() => {
+                        snap.current = o
+                        setOpen(open === o.code ? null : o.code)
+                      }}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+        {winOrder && (
+          <OrderWindow
+            key={winOrder.code}
+            o={winOrder}
+            onClose={() => setOpen(null)}
+            onChanged={(m) => {
+              setNote(m)
+              setOpen(null)
+              void load(stage)
+            }}
+            onEdited={(m) => {
+              setNote(m)
+              void load(stage)
+            }}
+          />
+        )}
+        <CsvDownload />
+      </div>
+    </section>
+  )
+}
+
+export function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; toggle: () => void }) {
+  return (
+    <>
+      <tr className={isOpen ? 'adm-row-open' : undefined}>
+        <th scope="row">
+          <span className="adm-code">{o.code}</span>
+          <CopyButton text={o.code} label={`code ${o.code}`} />
+        </th>
+        <td>
+          <div>{o.name}</div>
+          <div className="adm-sub">{o.email}</div>
+        </td>
+        <td>{o.nation || ''}</td>
+        <td>
+          <div>{pkgName(o.packageId)}</div>
+        </td>
+        <td className="adm-num">{vnd(o.amount)}</td>
+        <td>{dayOf(o.createdAt)}</td>
+        <td>
+          <div className="adm-flags">
+            <StageChip o={o} />
+            {o.proofSubmitted && o.stage !== 'proof_submitted' && o.stage !== 'paid' && <span className="adm-chip adm-chip-warn">Proof</span>}
+            {o.stage === 'awaiting_payment' && <MailChip o={o} />}
+            {o.overdue && o.stage !== 'overdue' && <span className="adm-chip adm-chip-bad">Overdue</span>}
+            {o.cancelRequestStatus === 'pending' && <span className="adm-chip adm-chip-bad">Cancel request</span>}
+            {o.cancelledAt ? <span className="adm-chip adm-chip-off">Cancelled</span> : null}
+          </div>
+        </td>
+        <td className="adm-row-actions">
+          <button type="button" className="adm-btn adm-small" aria-haspopup="dialog" onClick={toggle}>
+            Open
+            <span className="adm-vh"> details for {o.code}</span>
+          </button>
+        </td>
+      </tr>
+    </>
+  )
+}
