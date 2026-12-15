@@ -10,6 +10,8 @@ import {
   CODE_RE, EMAIL_RE, FORM, GROUP_SIZE, HttpError, IDG_FORM, MEMBER_FIELDS, REG_FIELDS, bad, expectedRoleList, formErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, sanitizeRegistration, sha, validateRegistrationForm,
 } from "./registration-validation.js";
 
+import { pkgCurrency, pkgMinor, priceMinorOf, toMajor, isIdgPkg, pkgAudience, assertAudience, fmtMoney, stageOf, registrationPkg, dueMsOf, isoOrNull, csvCell, optText, reviewerName } from "./registration-helpers.js";
+
 export { HttpError, CODE_RE, normEmail, GROUP_SIZE, isProdEnv };
 
 
@@ -57,21 +59,6 @@ export function createService({
       openPackages: SITE.packages.filter((p) => (!audience || pkgAudience(p) === audience) && SITE.registrationOpen && SITE.packageOnSale(p, t)).map((p) => p.id)
     };
   }
-
-  /* ---------- currency helpers ----------
-     Registrations are stored in minor units of the package currency. Every package, IDG included, is priced in VND (minorUnit 1).
-     The API shows price / amount fields in major units and always adds the currency. No USD rate is ever applied to a package price. */
-  const pkgCurrency = (pkg) => (pkg && pkg.currency) || "VND";
-  const pkgMinor = (pkg) => (pkg && pkg.minorUnit) || 1;
-  const priceMinorOf = (pkg) => (pkg.priceMinor != null ? pkg.priceMinor : pkg.price);
-  const toMajor = (minor, pkg) => Math.round(minor) / pkgMinor(pkg);
-  const isIdgPkg = (pkg) => !!pkg && pkg.delegateType === "idg";
-  /* Audience split: IDG packages belong to "intl", every other package to "vn". A request for the other audience's package is refused. */
-  const pkgAudience = (pkg) => (isIdgPkg(pkg) ? "intl" : "vn");
-  const assertAudience = (pkg, audience) => {
-    if (audience && pkg && pkgAudience(pkg) !== audience) throw new HttpError(403, "region_mismatch", "region_mismatch");
-  };
-  const fmtMoney = (minor, pkg) => pkgCurrency(pkg) === "USD" ? `USD ${toMajor(minor, pkg).toFixed(2)}` : `${minor} VND`;
 
   async function checkGroup(cleanReg) {
     const members = cleanReg.group_members || [];
@@ -202,16 +189,8 @@ export function createService({
     });
   }
 
-  /* Computed stage (registrations.status keeps its vocabulary): in_review (PENDING, the OC has not approved the form yet), awaiting_payment
-     (approved, no proof), proof_submitted, paid (confirmed), expired, review. */
-  const stageOf = (o) => {
-    if (o.status === "PENDING" && o.payment_method === "bank") return o.has_proof ? "proof_submitted" : (o.reviewed_at != null ? "awaiting_payment" : "in_review");
-    return String(o.status).toLowerCase();
-  };
-  const registrationPkg = (o) => (o.package_id ? packageById(o.package_id) : null);
   /* Payment deadline and how the registration was paid. OC (admin) output only: never part of a public or delegate answer (publicRegistration adds
      it only for ops: true, which the admin routes set; /api/me uses admin: true for its own registrations and must not show it). */
-  const dueMsOf = (o) => dueAtFor(o, registrationPkg(o), { site: SITE, idgDays: Number(SITE.idg?.bankHoldDays) || 7 });
   const opsFields = (o) => {
     const due = dueMsOf(o), { overdue, latePaid } = paidState(o, due, ruleNow());
     return {
@@ -221,7 +200,6 @@ export function createService({
       cancelRequestDecidedAt: isoOrNull(o.cancel_request_decided_at), cancelRequestDecidedBy: o.cancel_request_decided_by || null, cancelRequestNote: o.cancel_request_note || null
     };
   };
-  const isoOrNull = (v) => (v == null ? null : new Date(Number(v)).toISOString());
   /* What the delegate sees of the OC review: in_review, approved (reviewed, not paid yet) or paid (PAID, also after the host submission). */
   const reviewOf = (o) => ({
     state: o.status === "PAID" ? "paid" : (o.reviewed_at != null ? "approved" : "in_review"),
@@ -550,13 +528,6 @@ export function createService({
     return { code: c, registration: await registrationData(c), paymentMail: { sent: savedRegistration.payment_mail_count > 0, count: savedRegistration.payment_mail_count, lastAt: isoOrNull(savedRegistration.payment_mail_at), lastBy: last?.by_user || null } };
   }
 
-  /* CSV for the organisers. Cells that a spreadsheet could read as a formula start with a quote. ID number, date of birth, emergency
-     contact and medical conditions are included only with full=true. */
-  const csvCell = (v) => {
-    let t = v == null ? "" : String(v);
-    if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
-    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-  };
   async function exportRows({ stage = "all", full = false } = {}) {
     await expireStale();
     if (stage !== "all" && !Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
@@ -831,11 +802,6 @@ export function createService({
 
   /* body: { by (80), reference (120), note (500), override }. Unknown fields are refused. A plain string is read as "by" (older callers). */
   const CONFIRM_FIELDS = ["by", "reference", "note", "override"];
-  const optText = (v, name, max) => {
-    if (v === undefined || v === null) return null;
-    if (typeof v !== "string" || v.trim().length > max) throw bad(`"${name}" must be text of at most ${max} characters.`);
-    return v.trim() || null;
-  };
   async function confirmManual(code, body) {
     const b = typeof body === "string" ? { by: body } : (body ?? {});
     if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
@@ -894,10 +860,6 @@ export function createService({
     return { sent: true, count: updated.payment_mail_count, to: o.email, memo, sentAt: new Date(sentAt).toISOString() };
     });
   }
-  const reviewerName = (by) => {
-    if (by !== undefined && by !== null && (typeof by !== "string" || by.trim().length > 80)) throw bad("\"by\" must be text of at most 80 characters.");
-    return by ? by.trim() || null : null;
-  };
   async function approveRegistration(code, by) {
     const reviewedBy = reviewerName(by);
     await expireStale();
