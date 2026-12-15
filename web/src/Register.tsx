@@ -394,7 +394,7 @@ function RegisterVn() {
     if (pkg.halfChoice && sh.half) registration.half = sh.half
     if (group) registration.members = [personReg(ppl[1], true), personReg(ppl[2], true)]
     try {
-      const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/orders', {
+      const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/registrations', {
         kind: 'registration',
         customer: { name: (lead.full_name || '').trim(), email: (lead.email || '').trim(), phone: (lead.phone || '').trim() },
         registration,
@@ -448,7 +448,7 @@ function RegisterVn() {
     if (!item.file || !item.type) return false
     patchUpload(item.id, { state: 'sending', progress: 0, error: undefined })
     try {
-      await apiUpload(`/api/orders/${encodeURIComponent(s.code)}/files/${item.kind}`, item.file, item.type, { 'X-Order-Token': s.pollToken, 'X-File-Name': encodeURIComponent(item.file.name.slice(0, 200)) }, (p) => patchUpload(item.id, { progress: p }))
+      await apiUpload(`/api/registrations/${encodeURIComponent(s.code)}/files/${item.kind}`, item.file, item.type, { 'X-Order-Token': s.pollToken, 'X-File-Name': encodeURIComponent(item.file.name.slice(0, 200)) }, (p) => patchUpload(item.id, { progress: p }))
       patchUpload(item.id, { state: 'done', progress: 1 })
       return true
     } catch (e) {

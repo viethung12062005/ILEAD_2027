@@ -6,7 +6,7 @@ import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
-/* Product decision: registration shows no QR, bank account or payment proof. The OC reviews the form first and e-mails a QR for the exact order.
+/* Product decision: registration shows no QR, bank account or payment proof. The OC reviews the form first and e-mails a QR for the exact registration.
    This file runs with the real open list from site-config.js (helpers.js opens everything for the other tests). */
 const SHIPPED = /openPackages:\s*(\[[^\]]*\])/.exec(fs.readFileSync(new URL("../site-config.js", import.meta.url), "utf8"));
 const NOW = Date.parse("2026-12-12T10:00:00+07:00");
@@ -45,7 +45,7 @@ test("the shipped open list is exactly Early Bird, OCIP and IDG (edit openPackag
   assert.deepEqual([...SITE.openPackages].sort(), ["early", "idg", "ocip"]);
 });
 
-test("no payment payload at order creation for Vietnam and IDG, whatever payment method the body names", async () => {
+test("no payment payload at registration creation for Vietnam and IDG, whatever payment method the body names", async () => {
   for (const [body, who] of [[vnReg("early"), "vn"], [vnReg("ocip"), "vn"], [idgReg(), "intl"], [idgReg({ nation: "Japan" }), "intl"]]) {
     for (const method of [undefined, "vietqr", "bank"]) {
       const r = await call("POST", "/api/orders", method ? { ...body, customer: { ...body.customer, email: `m${++n}@example.org` }, paymentMethod: method } : body, { "x-region": who });
@@ -60,7 +60,7 @@ test("no payment payload at order creation for Vietnam and IDG, whatever payment
   }
 });
 
-test("no bank field in any public response: config, rounds, quote, order, lookup, status, payment, e-mail", async () => {
+test("no bank field in any public response: config, rounds, quote, registration, lookup, status, payment, e-mail", async () => {
   const placed = await call("POST", "/api/orders", vnReg("early"), { "x-region": "vn" });
   const { code } = placed.json.order, email = `np${n}@example.org`, tok = { "X-Order-Token": placed.json.pollToken };
   const idg = await call("POST", "/api/orders", idgReg(), { "x-region": "intl" });

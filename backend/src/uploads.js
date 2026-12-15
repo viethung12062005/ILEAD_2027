@@ -48,26 +48,26 @@ export function detectType(buf) {
 export function createUploads({ db, storage, svc, now }) {
   const need = () => { if (!storage) throw new HttpError(503, "File storage not configured.", "unconfigured"); return storage; };
 
-  /* Customer side: the order's poll token (X-Order-Token) proves ownership, as for cancel and status. */
+  /* Customer side: the registration's poll token (X-Order-Token) proves ownership, as for cancel and status. */
   async function attach(code, pollToken, kind, buf, declaredType, fileNameHeader, { admin = null } = {}) {
     const store = need();
     if (!Object.hasOwn(KINDS, kind)) throw new HttpError(400, "Unknown file kind.", "bad_request");
-    /* Admin route: the signed-in admin stands in for the order token, but only a live registration takes files. */
-    const order = admin
+    /* Admin route: the signed-in admin stands in for the registration token, but only a live registration takes files. */
+    const registration = admin
       ? (await db.query("SELECT code, name, package_id FROM registrations WHERE code=$1 AND kind='registration' AND status IN ('PENDING','PAID')", [String(code || "").toUpperCase()])).rows[0]
         || (() => { throw new HttpError(404, "Registration not found.", "not_found"); })()
-      : await svc.orderByUploadToken(code, pollToken);
+      : await svc.registrationByUploadToken(code, pollToken);
     /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
-    const idg = packageById(order.package_id)?.delegateType === "idg";
+    const idg = packageById(registration.package_id)?.delegateType === "idg";
     if (IDG_ONLY_KINDS.includes(kind) ? !idg : idg && /^(id_(back|front_|back_)|portrait_)/.test(kind)) throw new HttpError(400, "This file kind is not used for your delegate type.", "kind_not_allowed");
     let originalName = null;
     if (fileNameHeader !== undefined) {
       try { originalName = decodeURIComponent(fileNameHeader); } catch { throw new HttpError(400, "Invalid X-File-Name.", "bad_request"); }
       if (originalName.length > 200 || /[\x00-\x1f\x7f]/.test(originalName)) throw new HttpError(400, "Invalid X-File-Name.", "bad_request");
     }
-    const regRow = (await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [order.code])).rows[0];
+    const regRow = (await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [registration.code])).rows[0];
     const data = regRow?.data_json ? JSON.parse(regRow.data_json) : {};
-    const { nameOk, expectedName } = checkFileName(kind, originalName, { name: order.name, delegateType: idg ? "idg" : "vn" }, data);
+    const { nameOk, expectedName } = checkFileName(kind, originalName, { name: registration.name, delegateType: idg ? "idg" : "vn" }, data);
     if (!buf.length) throw new HttpError(400, "The file is empty.", "empty_file");
     const lim = LIMITS[kind];
     if (buf.length > lim.maxBytes) throw new HttpError(413, `File too large (${lim.maxBytes / 1048576} MB maximum).`, "file_too_large");
@@ -76,7 +76,7 @@ export function createUploads({ db, storage, svc, now }) {
     if (String(declaredType || "").split(";")[0].trim().toLowerCase() !== found.type) {
       throw new HttpError(415, "File content does not match its Content-Type.", "type_mismatch");
     }
-    const n = (await db.query("SELECT count(*)::int AS n FROM registration_files WHERE registration_code=$1 AND kind=$2", [order.code, kind])).rows[0].n;
+    const n = (await db.query("SELECT count(*)::int AS n FROM registration_files WHERE registration_code=$1 AND kind=$2", [registration.code, kind])).rows[0].n;
     if (n >= lim.maxFiles) throw new HttpError(409, "Too many files for this registration.", "too_many_files");
     const id = crypto.randomBytes(12).toString("hex");
     const key = `uploads/${crypto.randomBytes(24).toString("hex")}.${found.ext}`; // random: no user-supplied name ever reaches the key
@@ -84,7 +84,7 @@ export function createUploads({ db, storage, svc, now }) {
     try {
       await db.query(
         `INSERT INTO registration_files (id, registration_code, kind, object_key, content_type, size_bytes, created_at, original_name, name_ok) VALUES ($1,$2,$3,$4,$5,$6,${ts(7)},$8,$9)`,
-        [id, order.code, kind, key, found.type, buf.length, now(), originalName, nameOk]
+        [id, registration.code, kind, key, found.type, buf.length, now(), originalName, nameOk]
       );
     } catch (e) {
       await store.delete(key).catch(() => {});
@@ -92,7 +92,7 @@ export function createUploads({ db, storage, svc, now }) {
     }
     if (admin) {
       await db.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'file',$4)`,
-        [order.code, now(), String(admin).slice(0, 80), JSON.stringify({ added: kind, size: buf.length, type: found.type })]);
+        [registration.code, now(), String(admin).slice(0, 80), JSON.stringify({ added: kind, size: buf.length, type: found.type })]);
     }
     return { id, kind, contentType: found.type, size: buf.length, nameOk, expectedName };
   }
@@ -106,7 +106,7 @@ export function createUploads({ db, storage, svc, now }) {
     const reg = (await db.query("SELECT o.name, o.package_id, r.data_json FROM registrations o LEFT JOIN registration_forms r ON r.registration_code=o.code WHERE o.code=$1", [c])).rows[0];
     const data = reg?.data_json ? JSON.parse(reg.data_json) : {};
     const leadWho = [data.full_name || reg?.name, data.lc_oe_ig || data.entity || data.nation].filter(Boolean).join(" - ");
-    const idgOrder = packageById(reg?.package_id)?.delegateType === "idg";
+    const idgRegistration = packageById(reg?.package_id)?.delegateType === "idg";
     const IDG_LABEL = { id_front: "Identity card", passport: "Passport", portrait: "Portrait", newbie_letter: "Newbie letter" };
     const members = Array.isArray(data.members) ? data.members : [];
     const seen = {};
@@ -114,11 +114,11 @@ export function createUploads({ db, storage, svc, now }) {
       /* Download name by the rule "[full name] - [LC/OE] - Front/Back" (a counter when a side has several files). Built from stored data, never from the upload. */
       let downloadName = null;
       const km = /^id_(front|back)(?:_([23]))?$/.exec(r.kind);
-      if (idgOrder && IDG_LABEL[r.kind]) {
+      if (idgRegistration && IDG_LABEL[r.kind]) {
         const i = (seen[r.kind] = (seen[r.kind] || 0) + 1);
         const ext = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" }[r.content_type] || "bin";
         downloadName = `${[leadWho, IDG_LABEL[r.kind]].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim()}${i > 1 ? ` (${i})` : ""}.${ext}`;
-      } else if (!idgOrder && /^portrait(?:_[23])?$/.test(r.kind)) {
+      } else if (!idgRegistration && /^portrait(?:_[23])?$/.test(r.kind)) {
         const n = r.kind === "portrait" ? null : Number(r.kind.slice(-1));
         const person = n ? members[n - 2] : null;
         const who = n ? [person?.full_name || `Member ${n}`, person?.entity || person?.nation].filter(Boolean).join(" - ") : leadWho;
@@ -135,22 +135,22 @@ export function createUploads({ db, storage, svc, now }) {
       }
       return {
         id: r.id, kind: r.kind, contentType: r.content_type, size: r.size_bytes, downloadName,
-        originalName: r.original_name, nameOk: r.name_ok, expectedName: checkFileName(r.kind, r.original_name, { name: reg?.name, delegateType: idgOrder ? "idg" : "vn" }, data).expectedName,
+        originalName: r.original_name, nameOk: r.name_ok, expectedName: checkFileName(r.kind, r.original_name, { name: reg?.name, delegateType: idgRegistration ? "idg" : "vn" }, data).expectedName,
         ...(store ? { url: await store.signedGetUrl(r.object_key, SIGNED_URL_TTL, downloadName), expiresInSeconds: SIGNED_URL_TTL } : {})
       };
     }));
   }
 
-  /* What the order still needs, one block per person: `have` is true once at least one file of that kind exists. The order's poll token or an upload ticket opens it. */
+  /* What the registration still needs, one block per person: `have` is true once at least one file of that kind exists. The registration's poll token or an upload ticket opens it. */
   async function checklist(code, token) {
-    const order = await svc.orderByUploadToken(code, token);
-    const idg = packageById(order.package_id)?.delegateType === "idg";
-    const d = JSON.parse((await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [order.code])).rows[0]?.data_json || "{}");
+    const registration = await svc.registrationByUploadToken(code, token);
+    const idg = packageById(registration.package_id)?.delegateType === "idg";
+    const d = JSON.parse((await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [registration.code])).rows[0]?.data_json || "{}");
     const clean = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
     let names = [d.full_name, ...(Array.isArray(d.members) ? d.members.map((m) => m?.full_name) : [])].map(clean).filter(Boolean);
     if (names.length === 1 && Array.isArray(d.group_members) && d.group_members.length) names = d.group_members.map(clean).filter(Boolean);
-    names = (names.length ? names : [clean(order.name)]).slice(0, 3);
-    const have = new Set((await db.query("SELECT DISTINCT kind FROM registration_files WHERE registration_code=$1", [order.code])).rows.map((r) => r.kind));
+    names = (names.length ? names : [clean(registration.name)]).slice(0, 3);
+    const have = new Set((await db.query("SELECT DISTINCT kind FROM registration_files WHERE registration_code=$1", [registration.code])).rows.map((r) => r.kind));
     const item = (kind, label, optional = false) => ({ kind, label, optional, have: have.has(kind) });
     const people = idg
       ? [{ no: 1, name: names[0], items: [item("id_front", "Identity card"), item("passport", "Passport"), item("portrait", "Portrait photo"), item("newbie_letter", "Newbie letter (only if you are a Newbie)", true)] }]
@@ -158,7 +158,7 @@ export function createUploads({ db, storage, svc, now }) {
         const s = i ? `_${i + 1}` : "";
         return { no: i + 1, name, items: [item(`id_front${s}`, "ID card, front"), item(`id_back${s}`, "ID card, back"), item(`portrait${s}`, "Portrait photo")] };
       });
-    return { ok: true, code: order.code, idg, people, complete: people.every((p) => p.items.every((it) => it.optional || it.have)) };
+    return { ok: true, code: registration.code, idg, people, complete: people.every((p) => p.items.every((it) => it.optional || it.have)) };
   }
 
   return { attach, listForAdmin, checklist };

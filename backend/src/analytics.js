@@ -107,7 +107,7 @@ export function createAnalytics({ db, now, HttpError, salt }) {
       "SELECT to_char(day,'YYYY-MM-DD') AS day, grp, count(*)::int AS n FROM track_visitors WHERE day BETWEEN $1 AND $2 GROUP BY 1,2", P)).rows;
     const views = rows.filter((r) => r.kind === "view");
     const clicks = rows.filter((r) => r.kind === "click");
-    const orders = rows.filter((r) => r.kind === "order");
+    const registrations = rows.filter((r) => r.kind === "order");
     const sum = (rs, g) => rs.filter((r) => !g || r.grp === g).reduce((s, r) => s + num(r.n), 0);
 
     const series = [...split(views, (r) => (group === "hour" ? `${r.day} ${String(r.hour).padStart(2, "0")}:00` : r.day))]
@@ -140,7 +140,7 @@ export function createAnalytics({ db, now, HttpError, salt }) {
         views: { vn: sum(views, "vn"), other: sum(views, "other") },
         visitors: { vn: visitors.filter((v) => v.grp === "vn").reduce((s, v) => s + v.n, 0), other: visitors.filter((v) => v.grp === "other").reduce((s, v) => s + v.n, 0) },
         clicks: { vn: sum(clicks, "vn"), other: sum(clicks, "other") },
-        orders: { vn: sum(orders, "vn"), other: sum(orders, "other") }
+        orders: { vn: sum(registrations, "vn"), other: sum(registrations, "other") }
       },
       series, visitorsByDay: uniq,
       pages: top(views, (r) => r.path),
@@ -152,7 +152,7 @@ export function createAnalytics({ db, now, HttpError, salt }) {
       funnel: {
         visit: { vn: sum(views, "vn"), other: sum(views, "other") },
         registerPage: { vn: sum(registerViews, "vn"), other: sum(registerViews, "other") },
-        order: { vn: sum(orders, "vn"), other: sum(orders, "other") }
+        order: { vn: sum(registrations, "vn"), other: sum(registrations, "other") }
       }
     };
   }

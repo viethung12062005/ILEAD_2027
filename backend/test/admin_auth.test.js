@@ -236,7 +236,7 @@ test("changing a password ends older sessions; the new password works and the ol
   clock = NOW;
 });
 
-test("roles: an oc account runs the orders but cannot manage accounts (403); an owner can", async () => {
+test("roles: an oc account runs the registrations but cannot manage accounts (403); an owner can", async () => {
   const oc = await mkUser("dele"), owner = await mkUser("owner");
   const ot = await session(oc), wt = await session(owner);
   assert.equal((await call("GET", "/api/admin/orders?stage=in_review", null, bearer(ot))).status, 200);

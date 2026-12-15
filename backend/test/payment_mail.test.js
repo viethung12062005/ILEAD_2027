@@ -9,7 +9,7 @@ import { crc16, vietQrPayload, qrGif } from "../src/vietqr.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
 /* Approving a Vietnam registration builds a VietQR code from our own bank account and e-mails it (no network call, no gateway).
-   The QR exists nowhere else: not in the order, the create response or the "received" mail. The OC edits the mail text in the admin. */
+   The QR exists nowhere else: not in the registration, the create response or the "received" mail. The OC edits the mail text in the admin. */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
 const ADMIN = "payment-mail-admin-token";
@@ -46,7 +46,7 @@ const place = async (pkg = "early", region = "vn") => {
   return r;
 };
 const row = async (code) => (await app.db.query("SELECT status, provider, transfer_content, payment_mail_at FROM registrations WHERE code=$1", [code])).rows[0];
-/* The order confirmation goes to the same address; the payment mail is the one with an HTML body. */
+/* The registration confirmation goes to the same address; the payment mail is the one with an HTML body. */
 const mailsTo = (email) => mailer.sent.filter((m) => m.to === email && m.html);
 
 test("payment mail requires confirmation after approval", async () => {
@@ -133,7 +133,7 @@ test("approval sends no payment mail; confirmed send carries the inline VietQR",
   assert.ok(m.text.includes("0000000000") && m.text.includes("TCB"));
 });
 
-test("the QR in the payment mail is built by vietqr.js from our bank, the order amount and the memo", async () => {
+test("the QR in the payment mail is built by vietqr.js from our bank, the registration amount and the memo", async () => {
   const o = (await place()).json.order;
   await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
@@ -142,14 +142,14 @@ test("the QR in the payment mail is built by vietqr.js from our bank, the order 
   const sent = mailsTo(`pm${n}@example.org`);
   assert.equal(sent.length, 2);
   const want = qrGif(vietQrPayload({ bankId: "TCB", accountNo: "0000000000", amount: o.amount, memo: again.json.memo }));
-  for (const m of sent) assert.ok(Buffer.from(imageOf.get(m)).equals(want), "the inline image is the QR of the order amount and the memo");
+  for (const m of sent) assert.ok(Buffer.from(imageOf.get(m)).equals(want), "the inline image is the QR of the registration amount and the memo");
   assert.ok(again.json.memo.startsWith("ILEAD 2027 Early Bird"), again.json.memo);
   assert.ok(sent[0].text.includes(String(o.amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",")), "the mail text names the amount");
   // a different amount or memo would give a different image
   assert.ok(!qrGif(vietQrPayload({ bankId: "TCB", accountNo: "0000000000", amount: o.amount + 1, memo: again.json.memo })).equals(want));
 });
 
-test("the received/confirmation mail and the public order JSON carry no QR, before and after approval", async () => {
+test("the received/confirmation mail and the public registration JSON carry no QR, before and after approval", async () => {
   const placed = await place();
   const o = placed.json.order;
   const email = `pm${n}@example.org`;
@@ -172,12 +172,12 @@ test("BANK_CODE alone picks the bank of the QR; BANK_ID wins over it", async () 
     try {
       const mk = await fetch(b2 + "/api/orders", { method: "POST", headers: { "Content-Type": "application/json", "x-region": "vn" }, body: JSON.stringify({
         kind: "registration", customer: { name: "Bank Pick", email: "bankpick@example.org", phone: "0900000000" }, registration: { package: "early", entity: "Hanoi", role: "Member" } }) });
-      const { order } = await mk.json();
-      await fetch(`${b2}/api/admin/orders/${order.code}/approve`, { method: "POST", headers: hdr, body: "{}" });
-      const resend = await (await fetch(`${b2}/api/admin/orders/${order.code}/payment-mail`, { method: "POST", headers: hdr, body: JSON.stringify({ confirm: true }) })).json();
+      const { order: savedRegistration } = await mk.json();
+      await fetch(`${b2}/api/admin/orders/${savedRegistration.code}/approve`, { method: "POST", headers: hdr, body: "{}" });
+      const resend = await (await fetch(`${b2}/api/admin/orders/${savedRegistration.code}/payment-mail`, { method: "POST", headers: hdr, body: JSON.stringify({ confirm: true }) })).json();
       const [mail] = m2.sent.filter((x) => x.html);
       assert.ok(mail, "a QR mail was sent");
-      assert.ok(Buffer.from(imageOf.get(mail)).equals(qrGif(vietQrPayload({ bankId, accountNo: "0000000000", amount: order.amount, memo: resend.memo }))), bankId);
+      assert.ok(Buffer.from(imageOf.get(mail)).equals(qrGif(vietQrPayload({ bankId, accountNo: "0000000000", amount: savedRegistration.amount, memo: resend.memo }))), bankId);
     } finally { app2.server.close(); }
   }
 });
@@ -194,7 +194,7 @@ test("resend: the admin answer is ok, sent, to, memo; the memo is ASCII and at m
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/payment-mail`, {})).status, 401);
 });
 
-test("payment-mail guards: unknown order, not approved, IDG", async () => {
+test("payment-mail guards: unknown registration, not approved, IDG", async () => {
   assert.equal((await call("POST", "/api/admin/orders/ZZZZZZZZZZ/payment-mail", { confirm: true }, adminH)).status, 404);
   const o = (await place()).json.order;
   const r = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
@@ -238,7 +238,7 @@ test("a failed payment send does not change the count", async () => {
   } finally { mailer.send = send; }
 });
 
-test("migration backfills existing sent orders only", async () => {
+test("migration backfills existing sent registrations only", async () => {
   const sql = await readFile(new URL("../migrations/026_payment_mail_count.sql", import.meta.url), "utf8");
   await app.db.tx(async (q) => {
     await q.query("CREATE TEMP TABLE orders (payment_mail_at timestamptz) ON COMMIT DROP");

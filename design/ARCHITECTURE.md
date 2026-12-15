@@ -47,7 +47,7 @@ Cloud Run is the recommended host; Railway Hobby (USD 5 per month) is the fallba
 
 ## Payment mail
 
-Approval and payment mail are separate admin actions. A confirmed payment-mail request sends the same VietQR template to Vietnam and IDG registrations and records the sender and time. Individual Vietnam packages and IDG Early Bird pricing can be edited before sending; group packages remain locked. Paid orders or orders with proof record price differences as manual adjustments.
+Approval and payment mail are separate admin actions. A confirmed payment-mail request sends the same VietQR template to Vietnam and IDG registrations and records the sender and time. Individual Vietnam packages and IDG Early Bird pricing can be edited before sending; group packages remain locked. Paid registrations or registrations with proof record price differences as manual adjustments.
 
 ## Security and data
 

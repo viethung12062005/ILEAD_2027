@@ -1,9 +1,9 @@
 /* File-name checks are advisory and apply only to Vietnam ID card photos. */
-export function checkFileName(kind, originalName, order, data = {}) {
+export function checkFileName(kind, originalName, registration, data = {}) {
   const match = /^id_(front|back)(?:_([23]))?$/.exec(kind);
-  if (!match || order.delegateType === "idg") return { nameOk: null, expectedName: null };
+  if (!match || registration.delegateType === "idg") return { nameOk: null, expectedName: null };
   const person = match[2] ? (data.members || [])[Number(match[2]) - 2] : data;
-  const name = person?.full_name || (!match[2] ? order.name : "");
+  const name = person?.full_name || (!match[2] ? registration.name : "");
   const entity = person?.entity || person?.nation;
   if (!name || !entity) return { nameOk: null, expectedName: null };
   const expectedName = `${name} - ${entity} - ${match[1] === "front" ? "Front" : "Back"}`;

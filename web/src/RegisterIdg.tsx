@@ -242,7 +242,7 @@ export function RegisterIdg() {
     if (val('join_fully') === 'other') registration.join_fully_reason = val('join_fully_reason').trim()
     if (isNewbie && picked.newbie_letter) registration.newbie_letter = 'yes'
     try {
-      const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/orders', {
+      const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/registrations', {
         kind: 'registration',
         customer: { name: `${val('first_name').trim()} ${val('surname').trim()}`, email: val('email').trim(), phone: val('phone').trim() },
         registration,
@@ -285,7 +285,7 @@ export function RegisterIdg() {
     if (!item.file || !item.type) return false
     patchUpload(item.id, { state: 'sending', progress: 0, error: undefined })
     try {
-      await apiUpload(`/api/orders/${encodeURIComponent(s.code)}/files/${item.kind}`, item.file, item.type, { 'X-Order-Token': s.pollToken }, (p) => patchUpload(item.id, { progress: p }))
+      await apiUpload(`/api/registrations/${encodeURIComponent(s.code)}/files/${item.kind}`, item.file, item.type, { 'X-Order-Token': s.pollToken }, (p) => patchUpload(item.id, { progress: p }))
       patchUpload(item.id, { state: 'done', progress: 1 })
       return true
     } catch (e) {

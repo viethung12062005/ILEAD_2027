@@ -106,7 +106,7 @@ test("package must match the region of the LC; IDG needs a nation", async () => 
   assert.ok(idg.json.fields.aiesec_country && idg.json.fields.first_name);
 });
 
-test("duplicates: the same ID number is refused (the e-mail may repeat), ignoring case and spacing, among live orders only", async () => {
+test("duplicates: the same ID number is refused (the e-mail may repeat), ignoring case and spacing, among live registrations only", async () => {
   const a = await place({ id_number: "AB 123-456" }, { email: "Dup.One@example.org" });
   assert.equal(a.status, 200, JSON.stringify(a.json));
   const sameMail = await place({}, { email: "dup.one@EXAMPLE.org" });
@@ -115,7 +115,7 @@ test("duplicates: the same ID number is refused (the e-mail may repeat), ignorin
   assert.equal(sameId.status, 409);
   assert.equal(sameId.json.code, "duplicate_id_number");
   assert.ok(!JSON.stringify(sameId.json).toLowerCase().includes("ab123456"));
-  // after the first order is cancelled the e-mail and the ID are free again
+  // after the first registration is cancelled the e-mail and the ID are free again
   assert.equal((await call("POST", `/api/orders/${a.json.order.code}/cancel`, null, { "X-Order-Token": a.json.pollToken })).status, 200);
   assert.equal((await place({ id_number: "ab123456" }, { email: "dup.two@example.org" })).status, 200);
 });

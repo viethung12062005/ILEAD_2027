@@ -5,7 +5,7 @@ import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
-/* OC review step (in_review -> awaiting_payment -> proof_submitted -> paid), the delegate-facing review state and the device order list. */
+/* OC review step (in_review -> awaiting_payment -> proof_submitted -> paid), the delegate-facing review state and the device registration list. */
 const NOW = Date.parse("2026-12-12T10:00:00+07:00");
 SITE.roundsNowOverride = "2026-12-12T10:00:00+07:00";
 const ADMIN = "review-admin-token-for-tests";
@@ -79,7 +79,7 @@ test("approve: admin only, 404 unknown code, 400 for a long name, 409 not_regist
   assert.equal((await call("POST", "/api/admin/orders/NOSUCH1/unapprove", {})).status, 401);
 });
 
-test("approve on a paid order is 409 already_paid", async () => {
+test("approve on a paid registration is 409 already_paid", async () => {
   const o = await vn();
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/confirm`, { override: true }, adminH)).status, 200);
   const r = await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
@@ -125,7 +125,7 @@ test("stages: in_review -> awaiting_payment -> proof_submitted -> paid, with the
   assert.equal(st.stage, "paid"); assert.equal(st.review.state, "paid");
 });
 
-test("GET /api/orders/:code?email= carries review too, and an unreviewed order stays in_review", async () => {
+test("GET /api/orders/:code?email= carries review too, and an unreviewed registration stays in_review", async () => {
   const o = await vn();
   const a = (await call("GET", `/api/orders/${o.code}?email=${o.email}`)).json.order;
   assert.deepEqual(a.review, { state: "in_review", reviewedAt: null }); assert.equal(a.stage, "in_review");
@@ -136,7 +136,7 @@ test("GET /api/orders/:code?email= carries review too, and an unreviewed order s
   assert.ok(typeof a.createdAt !== "undefined" && a.amount > 0 && a.status === "PENDING", "existing fields are still there");
 });
 
-const lookup = (orders, region = "vn") => call("POST", "/api/orders/lookup", { orders }, { "x-region": region });
+const lookup = (registrations, region = "vn") => call("POST", "/api/orders/lookup", { orders: registrations }, { "x-region": region });
 
 test("device lookup: valid pairs come back with the delegate's own answers only", async () => {
   const o = await vn();
@@ -177,21 +177,21 @@ test("device lookup: rows of the other audience are dropped, a missing audience 
   assert.equal(noRegion.status, 403); assert.equal(noRegion.json.code, "region_required");
 });
 
-test("device lookup: registration orders only", async () => {
+test("device lookup: registrations only", async () => {
   const own = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "M", email: "rvm-y@example.org" }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
   assert.equal(own.status, 200, own.text);
   assert.ok(own.json.pollToken);
   assert.deepEqual((await lookup([{ code: own.json.order.code, token: own.json.pollToken }])).json.orders, []);
 });
 
-test("device lookup: at most 20 orders per request (21 is 400), 20 is fine", async () => {
+test("device lookup: at most 20 registrations per request (21 is 400), 20 is fine", async () => {
   const o = await vn();
   const pair = { code: o.code, token: o.token };
   const twenty = await lookup(Array.from({ length: 20 }, () => pair));
   assert.equal(twenty.status, 200); assert.equal(twenty.json.orders.length, 1);
   const many = await lookup(Array.from({ length: 21 }, () => pair));
   assert.equal(many.status, 400); assert.equal(many.json.code, "too_many_orders");
-  // 20 different real orders all come back
+  // 20 different real registrations all come back
   const real = [];
   for (let i = 0; i < 20; i++) { const x = await vn(); real.push({ code: x.code, token: x.token }); }
   assert.equal((await lookup(real)).json.orders.length, 20);

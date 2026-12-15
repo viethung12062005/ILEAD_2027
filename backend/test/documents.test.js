@@ -6,7 +6,7 @@ import { createMemoryStorage } from "../src/storage.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
-/* "Add documents": order code + registration e-mail give a one-hour upload ticket; the checklist shows what is still missing. */
+/* "Add documents": registration code + registration e-mail give a one-hour upload ticket; the checklist shows what is still missing. */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);

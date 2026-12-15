@@ -6,7 +6,7 @@ import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs, EARLY_BIRD_FIXTURE } from "./helpers.js";
 
 /* IDG Early Bird: the first N IDG registrations pay the early fee, automatically, with no code and no deadline.
-   A cancelled IDG order (customer, admin, expiry) gives its slot back, exactly once. Fake numbers only (test/private-config.fixture.json). */
+   A cancelled IDG registration (customer, admin, expiry) gives its slot back, exactly once. Fake numbers only (test/private-config.fixture.json). */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
 let clock = NOW;
@@ -77,7 +77,7 @@ test("the first 3 get the Early Bird price (slots 1..3), the 4th pays the full f
   }
   assert.deepEqual(await slotsHeld(), [1, 2, 3]);
   assert.equal((await remaining()).active, false);
-  // the quote did not claim anything, and DISC25 is the tag in the transfer content of an early order only
+  // the quote did not claim anything, and DISC25 is the tag in the transfer content of an early registration only
   const tc = async (o) => (await app.db.query("SELECT transfer_content FROM registrations WHERE code=$1", [o.json.order.code])).rows[0].transfer_content;
   assert.match(await tc(placed[0]), /^ILEAD 2027 DISC25 /);
   assert.match(await tc(placed[3]), /^ILEAD 2027 Standard IDG /);
@@ -117,7 +117,7 @@ test("expiry releases the slot", async () => {
   await cancel(b);
 });
 
-test("an admin cancellation of a paid order gives the slot back, and voiding it never takes or gives one twice", async () => {
+test("an admin cancellation of a paid registration gives the slot back, and voiding it never takes or gives one twice", async () => {
   SITE.idg.earlyBird = EB;
   const a = await place(), b = await place(), c = await place();
   assert.deepEqual(await slotsHeld(), [1, 2, 3]);
@@ -145,7 +145,7 @@ test("concurrent creation cannot exceed the slots", async () => {
   assert.deepEqual(await slotsHeld(), []);
 });
 
-test("the database refuses two orders on one slot", async () => {
+test("the database refuses two registrations on one slot", async () => {
   SITE.idg.earlyBird = EB;
   const a = await place(), b = await place();
   await assert.rejects(app.db.query("UPDATE registrations SET idg_early_slot=(SELECT idg_early_slot FROM registrations WHERE code=$1) WHERE code=$2", [a.json.order.code, b.json.order.code]), /orders_idg_early_slot_uq|unique/);
@@ -164,7 +164,7 @@ test("a submitted voucher_code is ignored: no discount is created, Early Bird st
   await app.db.query("UPDATE registrations SET idg_early_slot=NULL");
 });
 
-test("Vietnam isolation: no Early Bird amount, slot count or flag in any Vietnam response, and a Vietnam order never takes a slot", async () => {
+test("Vietnam isolation: no Early Bird amount, slot count or flag in any Vietnam response, and a Vietnam registration never takes a slot", async () => {
   SITE.idg.earlyBird = EB;
   await app.db.query("UPDATE registrations SET idg_early_slot=NULL");
   const vnReg = { package: "early", entity: "Hanoi", role: "Member" };

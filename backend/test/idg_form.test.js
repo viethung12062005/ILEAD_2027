@@ -59,7 +59,7 @@ test("config serves the IDG option lists, event facts and placeholder links", as
   assert.equal(c.idgForm.timezoneNote, "Vietnam time, GMT+7");
 });
 
-test("a full IDG order is accepted; name = first + surname; times stored as entered; city snapshot", async () => {
+test("a full IDG registration is accepted; name = first + surname; times stored as entered; city snapshot", async () => {
   const r = await place();
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const d = (await call("GET", `/api/admin/orders/${r.json.order.code}/registration`, null, AUTH)).json.registration;
@@ -70,7 +70,7 @@ test("a full IDG order is accepted; name = first + surname; times stored as ente
   assert.ok(d.arrival_city);
   assert.equal(d.id_number, undefined);
   assert.equal(d.nation, "Germany");
-  // a second IDG order is not a duplicate "empty ID number"
+  // a second IDG registration is not a duplicate "empty ID number"
   assert.equal((await place()).status, 200);
 });
 
@@ -121,7 +121,7 @@ test("IDG file kinds: passport, portrait, newbie_letter, id_front; no id_back; a
   for (const x of ["Identity card", "Passport", "Portrait", "Newbie letter"]) assert.ok(names.includes(`Anna Meyer - Berlin - ${x}.jpg`), x);
 });
 
-test("Vietnam orders cannot use the passport or newbie-letter kinds; the portrait is allowed", async () => {
+test("Vietnam registrations cannot use the passport or newbie-letter kinds; the portrait is allowed", async () => {
   const r = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Legacy", email: "vn-idg-kinds@example.org" }, registration: { package: "full", entity: "Hanoi", role: "Member" } });
   assert.equal(r.status, 200);
   for (const k of ["passport", "newbie_letter"]) assert.equal((await upload(r.json.order.code, r.json.pollToken, k)).json.code, "kind_not_allowed");

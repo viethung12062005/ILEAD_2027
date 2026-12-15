@@ -20,8 +20,8 @@ export function vietqrConfig(env = {}, site = {}) {
 }
 
 /* Transfer memo for the QR: ASCII only (accents dropped, d-bar becomes d), letters, digits and single spaces, at most `max` characters.
-   Cutting is deterministic: the head is kept, so the normalized memo is a prefix of the order's match key (contentMatches prefix rule).
-   When the content ends with the order code (added to tell two equal contents apart) the code is kept and the middle is cut instead. */
+   Cutting is deterministic: the head is kept, so the normalized memo is a prefix of the registration's match key (contentMatches prefix rule).
+   When the content ends with the registration code (added to tell two equal contents apart) the code is kept and the middle is cut instead. */
 export function qrMemo(content, max = MEMO_MAX, code = "") {
   const ascii = String(content ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u0111/g, "d").replace(/\u0110/g, "D")
     .replace(/[^A-Za-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();

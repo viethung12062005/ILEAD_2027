@@ -16,7 +16,7 @@ export const MIGRATIONS_DIR = path.join(here, "../migrations");
 export const ms = (col) => `(extract(epoch from ${col}) * 1000)::bigint`;
 export const ts = (n) => `to_timestamp($${Number(n)}::bigint / 1000.0)`;
 
-export const ORDER_COLS = [
+export const REGISTRATION_COLS = [
   "code", "kind", "email", "name", "phone", "items_json", "amount", "status", "note",
   `${ms("created_at")} AS created_at`, `${ms("expires_at")} AS expires_at`, `${ms("paid_at")} AS paid_at`,
   "payment_method", "provider", "provider_ref", "provider_currency", "provider_amount", "checkin_token", "poll_token_hash",
@@ -32,7 +32,7 @@ export const ORDER_COLS = [
 const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;
 const assertSchema = (s) => { if (!SCHEMA_RE.test(s)) throw new Error(`Invalid schema name "${s}".`); return s; };
 
-/* Applies backend/migrations/NNN_name.sql in name order and records each file in schema_migrations.
+/* Applies backend/migrations/NNN_name.sql in name registration and records each file in schema_migrations.
    An advisory lock (per schema) makes it safe to run twice and from two processes at once. Returns the names applied now. */
 export async function runMigrations(pool, dir = MIGRATIONS_DIR) {
   const files = (await fs.readdir(dir)).filter((f) => /^\d+_.+\.sql$/.test(f)).sort();

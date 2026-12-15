@@ -1,11 +1,11 @@
 /* Background worker for the one-way copy of registrations to Google Sheets (design/SHEETS_SYNC.md).
 
-   Triggers in migration 016 append a row to sync_dirty inside every transaction that writes orders or registrations. Every tick the
+   Triggers in migration 016 append a row to sync_dirty inside every transaction that writes registrations or registrations. Every tick the
    worker checks that log; when it is not empty it rebuilds the tabs from the database and rewrites them, then deletes the log rows it
    covered. Rows added while it works stay in the log and are picked up on the next tick. A failure never touches the business
    tables; it only backs off and is shown on the admin page. Only a short error code is stored or logged, never a cell value. */
 
-/* Two tabs, one per delegate type, one row per person: the order columns that apply to that form first, then the free-text answers of the form. */
+/* Two tabs, one per delegate type, one row per person: the registration columns that apply to that form first, then the free-text answers of the form. */
 import { packageById } from "./catalog.js";
 import { headerLabel } from "./sheetHeaders.js";
 
@@ -13,7 +13,7 @@ export const TABS = { vn: "Vietnam Registration", idg: "IDG Registration" };
 
 const IDG_ONLY_COLS = ["social_platform", "aiesec_country", "citizenship", "lc_oe_ig", "commission", "join_fully", "join_fully_reason", "arrival_city",
   "needs_visa", "needs_invitation_letter", "visa_apply_place", "arrive_at", "leave_at"];
-/* Columns the organisers do not want in the Sheet. They are still read from the export (the order code joins the answers, the member number
+/* Columns the organisers do not want in the Sheet. They are still read from the export (the registration code joins the answers, the member number
    marks a group member row); they are only left out of what is written. */
 const HIDDEN_COLS = ["order_code", "stage", "paid_at", "group_code", "member_no", "paidMethod"];
 const VN_ONLY_COLS = ["entity", "nation", "id_number", "expected_role", "half", "group_code", "member_no"];
@@ -42,7 +42,7 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
   /* The first run after a start is a full rewrite, so a new Sheet or a new revision fills the tabs without waiting for a change or an admin resync. */
   let forced = true;
 
-  /* The long answers by order code (an order with no registration form has none). */
+  /* The long answers by registration code (a registration with no registration form has none). */
   async function answersByCode() {
     const res = await db.query(
       "SELECT o.code, r.data_json FROM registrations o JOIN registration_forms r ON r.registration_code = o.code WHERE o.kind='registration'"
@@ -56,7 +56,7 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
     return out;
   }
 
-  /* One tab per delegate type. The order columns come from the admin export (so the Sheet and the CSV never disagree); the long answers
+  /* One tab per delegate type. The registration columns come from the admin export (so the Sheet and the CSV never disagree); the long answers
      follow. A group member row (member_no 2 and 3) has no answers of its own: the lead's answers stay on the lead row. */
   async function registrationTabs() {
     const [head, ...rows] = await svc.exportRows({ stage: "all", full: true });

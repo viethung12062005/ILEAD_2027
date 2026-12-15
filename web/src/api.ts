@@ -93,7 +93,7 @@ export async function apiJson<T>(method: string, path: string, body?: unknown, h
     data = null
   }
   if (res.ok && data && data.ok !== false) {
-    if (method === 'POST' && path === '/api/orders') trackOrder()
+    if (method === 'POST' && path === '/api/registrations') trackOrder()
     return data as T
   }
   throw toError(res.status, data)

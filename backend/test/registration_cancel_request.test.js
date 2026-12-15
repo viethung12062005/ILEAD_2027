@@ -5,7 +5,7 @@ import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
-/* Cancellation request: the delegate asks, the OC decides. Nothing here cancels an order or touches money. */
+/* Cancellation request: the delegate asks, the OC decides. Nothing here cancels a registration or touches money. */
 const NOW = Date.parse("2026-12-12T10:00:00+07:00");
 SITE.roundsNowOverride = "2026-12-12T10:00:00+07:00";
 const ADMIN = "cancel-request-admin-token-for-tests";
@@ -54,7 +54,7 @@ const ask = (o, body = { reason: "I cannot travel any more" }, headers = {}) =>
 const decide = (o, body, headers = adminH) => call("POST", `/api/admin/orders/${o.code}/cancel-request/decide`, body, headers);
 const status = async (o) => (await call("GET", `/api/orders/${o.code}/status`, null, { "X-Order-Token": o.token })).json.order;
 
-test("request: 201 with the time, stored, pending; the OC is notified through the hook with the order code only", async () => {
+test("request: 201 with the time, stored, pending; the OC is notified through the hook with the registration code only", async () => {
   const o = await vn();
   const before = mailer.notices.length, sentBefore = mailer.sent.length;
   const r = await ask(o, { reason: "  Exams clash with the event  " });
@@ -67,7 +67,7 @@ test("request: 201 with the time, stored, pending; the OC is notified through th
   assert.equal(row.cancel_request_reason, "Exams clash with the event");
   assert.equal(row.cancel_request_decision, null);
   assert.equal(mailer.notices.length, before + 1);
-  assert.equal(mailer.notices.at(-1), `[notify-oc] event=cancel_requested order=${o.code}`);
+  assert.equal(mailer.notices.at(-1), `[notify-oc] event=cancel_requested registration=${o.code}`);
   assert.doesNotMatch(mailer.notices.at(-1), /Exams|@|Cancel Test/);
   assert.equal(mailer.sent.length, sentBefore, "no e-mail is sent while mail is off");
 });
@@ -89,7 +89,7 @@ test("request: status codes and validation", async () => {
   assert.equal(nr.status, 404); assert.equal(nr.json.code, "not_found");
 });
 
-test("request: needs the order token (wrong, missing, another order's) and a JSON body; unknown code is 404", async () => {
+test("request: needs the registration token (wrong, missing, another registration's) and a JSON body; unknown code is 404", async () => {
   const a = await vn(), b = await vn();
   assert.equal((await ask(a, undefined, { "X-Order-Token": b.token })).status, 404);
   assert.equal((await ask({ code: a.code, token: "0".repeat(64) })).status, 404);
@@ -98,11 +98,11 @@ test("request: needs the order token (wrong, missing, another order's) and a JSO
   assert.equal((await ask({ code: "NOSUCH1", token: a.token })).status, 404);
   const r = await fetch(`${base}/api/orders/${a.code}/cancel-request`, { method: "POST", headers: { "Content-Type": "text/plain", "X-Order-Token": a.token, "x-region": "vn" }, body: "x" });
   assert.equal(r.status, 415);
-  // the order is still untouched
+  // the registration is still untouched
   assert.equal((await status(a)).cancel.state, "none");
 });
 
-test("request: audience is checked (VN order from an intl caller and the reverse are 403)", async () => {
+test("request: audience is checked (VN registration from an intl caller and the reverse are 403)", async () => {
   const v = await vn(), g = await idg();
   const wrong = await ask(v, undefined, { "x-region": "intl" });
   assert.equal(wrong.status, 403); assert.equal(wrong.json.code, "region_mismatch");
@@ -122,7 +122,7 @@ test("request: allowed at every stage, even paid; refused once the OC recorded t
   assert.equal((await call("POST", `/api/admin/orders/${paid.code}/approve`, {}, adminH)).status, 200);
   assert.equal((await call("POST", `/api/admin/orders/${paid.code}/confirm`, {}, adminH)).status, 200);
   assert.equal((await ask(paid)).status, 201);
-  assert.equal((await status(paid)).status, "PAID"); // the request does not change the order
+  assert.equal((await status(paid)).status, "PAID"); // the request does not change the registration
   const cx = await vn();
   assert.equal((await call("POST", `/api/admin/orders/${cx.code}/adjustments`, { kind: "cancellation", amount: 0, reason: "Recorded by the OC" }, adminH)).status, 201);
   const r = await ask(cx);
@@ -147,7 +147,7 @@ test("rate limit: guest writes are limited per client", async () => {
   } finally { lim.server.close(); }
 });
 
-test("decide: approved only records the decision, the order is not cancelled and the delegate sees no OC note", async () => {
+test("decide: approved only records the decision, the registration is not cancelled and the delegate sees no OC note", async () => {
   const o = await vn();
   await ask(o);
   clock = NOW + 60_000;
@@ -163,7 +163,7 @@ test("decide: approved only records the decision, the order is not cancelled and
   assert.equal(row.status, "PENDING"); assert.equal(row.cancelled_at, null);
   const s = await status(o);
   assert.deepEqual(s.cancel, { state: "approved", requestedAt: new Date(NOW).toISOString(), decidedAt: new Date(NOW + 60_000).toISOString() });
-  // the OC then records the case through the existing adjustments endpoint: only now the order is cancelled
+  // the OC then records the case through the existing adjustments endpoint: only now the registration is cancelled
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/adjustments`, { kind: "cancellation", amount: 0, reason: "Approved request" }, adminH)).status, 201);
   assert.equal((await status(o)).cancel.state, "cancelled");
 });

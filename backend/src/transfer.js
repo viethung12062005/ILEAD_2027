@@ -1,5 +1,5 @@
 /* Transfer content (VietQR / bank memo) built from the fee policy formats in SITE.transfer.
-   The order code stays the first matching key of the payment webhook; the normalized content is the second. */
+   The registration code stays the first matching key of the payment webhook; the normalized content is the second. */
 import { SITE } from "./catalog.js";
 
 /* Upper case, no accents, only A-Z and 0-9: what survives a bank memo regardless of the banking app. */
@@ -26,7 +26,7 @@ export function packageLabel(pkg, earlyTag) {
   return label ? fill(label, { region }) : null;
 }
 
-/* Returns { content, keys } or null when the policy has no format for the package (the order code is then the only key).
+/* Returns { content, keys } or null when the policy has no format for the package (the registration code is then the only key).
    kind: "vn" | "late" | "refund". */
 export function buildTransferContent({ pkg, earlyTag, name, lc, fn, nation }, kind = "vn") {
   const T = SITE.transfer;

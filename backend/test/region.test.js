@@ -114,7 +114,7 @@ test("config: no audience is refused, each audience gets only its own packages a
   assert.equal((await prodCall("GET", "/api/rounds")).status, 403);
 });
 
-test("quote and order creation refuse the other audience's package", async () => {
+test("quote and registration creation refuse the other audience's package", async () => {
   for (const [region, own, other] of [["vn", "full", "idg"], ["intl", "idg", "full"]]) {
     const h = hdr(region);
     let r = await prodCall("POST", "/api/quote", { registration: { package: other, form: "v2" } }, h);
@@ -122,7 +122,7 @@ test("quote and order creation refuse the other audience's package", async () =>
     r = await prodCall("POST", "/api/vouchers/validate", { code: "IDGTIER1", package: other }, h);
     assert.ok(r.status === 403 || r.status === 404, `voucher route ${region} is gone or refused`);
     r = await prodCall("POST", "/api/orders", reg(other), h);
-    assert.equal(r.status, 403, `order ${region}`); assert.equal(r.json.error, "region_mismatch");
+    assert.equal(r.status, 403, `registration ${region}`); assert.equal(r.json.error, "region_mismatch");
     r = await prodCall("POST", "/api/quote", { registration: { package: own, form: "v2" } }, h);
     assert.equal(r.status, 200, `own quote ${region}`);
   }

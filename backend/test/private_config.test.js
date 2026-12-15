@@ -73,15 +73,15 @@ test("config: Vietnam never receives IDG amounts or fee policy, IDG never receiv
   assert.ok(leaves(intl.json).numbers.has(FIX.idg.feeVnd) && leaves(intl.json).numbers.has(FIX.idg.lateFineVnd));
 });
 
-test("quote and order responses carry only the buyer's own audience values", async () => {
+test("quote and registration responses carry only the buyer's own audience values", async () => {
   const vnQuote = await call("POST", "/api/quote", { registration: { package: "early", form: "v2" } }, { "x-region": "vn" });
   const idgQuote = await call("POST", "/api/quote", { registration: { package: "idg", form: "v2" } }, { "x-region": "intl" });
   assert.equal(vnQuote.json.amount, FIX.vn.prices.early.north); assert.equal(idgQuote.json.amount, FIX.idg.feeVnd);
-  const vnOrder = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Priv Vn", email: `pv${++n}@example.org` }, registration: { package: "early", entity: "Hanoi", role: "Member" } }, { "x-region": "vn" });
-  const idgOrder = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Priv Intl", email: `pi${++n}@example.org` }, registration: { package: "idg", nation: "Laos" } }, { "x-region": "intl" });
-  assert.equal(vnOrder.status, 200, vnOrder.text); assert.equal(idgOrder.status, 200, idgOrder.text);
-  for (const [r, what] of [[vnQuote, "vn quote"], [vnOrder, "vn order"]]) assertNoLeak(r, idgNumbers.filter((x) => x !== FIX.vn.prices.early.north), idgPhrases, what);
-  for (const [r, what] of [[idgQuote, "intl quote"], [idgOrder, "intl order"]]) assertNoLeak(r, vnNumbers, vnPhrases, what);
+  const vnRegistration = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Priv Vn", email: `pv${++n}@example.org` }, registration: { package: "early", entity: "Hanoi", role: "Member" } }, { "x-region": "vn" });
+  const idgRegistration = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Priv Intl", email: `pi${++n}@example.org` }, registration: { package: "idg", nation: "Laos" } }, { "x-region": "intl" });
+  assert.equal(vnRegistration.status, 200, vnRegistration.text); assert.equal(idgRegistration.status, 200, idgRegistration.text);
+  for (const [r, what] of [[vnQuote, "vn quote"], [vnRegistration, "vn registration"]]) assertNoLeak(r, idgNumbers.filter((x) => x !== FIX.vn.prices.early.north), idgPhrases, what);
+  for (const [r, what] of [[idgQuote, "intl quote"], [idgRegistration, "intl registration"]]) assertNoLeak(r, vnNumbers, vnPhrases, what);
   /* a Vietnam buyer cannot price the IDG package, nor an IDG buyer a Vietnam one */
   const cross = await call("POST", "/api/quote", { registration: { package: "idg", form: "v2" } }, { "x-region": "vn" });
   assert.notEqual(cross.status, 200);

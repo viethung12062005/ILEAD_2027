@@ -12,11 +12,11 @@ export function endOfVietnamDay(deadline, site) {
   return Number.isFinite(end) ? end : null;
 }
 
-/* When this order has to be paid, as epoch ms, or null when unknown.
-   o: { kind, created_at, reviewed_at } (epoch ms or null). pkg: the order's package (or null).
-   VN: the end of the fee deadline day of the order's round (round resolved like the cancellation suggestion: the round that offers
-       the package on the day the order was placed). null when no round or no deadline matches.
-   IDG: reviewed_at + payment.dueDaysAfterEmail days; null until the OC approved the order. */
+/* When this registration has to be paid, as epoch ms, or null when unknown.
+   o: { kind, created_at, reviewed_at } (epoch ms or null). pkg: the registration's package (or null).
+   VN: the end of the fee deadline day of the registration's round (round resolved like the cancellation suggestion: the round that offers
+       the package on the day the registration was placed). null when no round or no deadline matches.
+   IDG: reviewed_at + payment.dueDaysAfterEmail days; null until the OC approved the registration. */
 export function dueAtFor(o, pkg, { site, idgDays }) {
   if (!pkg || o.kind !== "registration") return null;
   if (pkg.delegateType === "idg") {
