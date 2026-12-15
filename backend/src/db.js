@@ -26,7 +26,7 @@ export const ORDER_COLS = [
   "paid_method", "paid_reference", "paid_note",
   `${ms("cancel_requested_at")} AS cancel_requested_at`, "cancel_request_reason", `${ms("cancel_request_decided_at")} AS cancel_request_decided_at`,
   "cancel_request_decision", "cancel_request_decided_by", "cancel_request_note",
-  "EXISTS (SELECT 1 FROM order_files f WHERE f.order_code = orders.code AND f.kind = 'payment_proof') AS has_proof"
+  "EXISTS (SELECT 1 FROM registration_files f WHERE f.registration_code = registrations.code AND f.kind = 'payment_proof') AS has_proof"
 ].join(", ");
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;

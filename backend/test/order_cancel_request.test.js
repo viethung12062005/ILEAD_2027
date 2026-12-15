@@ -45,7 +45,7 @@ const idg = async () => {
   return { code: r.json.order.code, token: r.json.pollToken };
 };
 const merch = async () => {
-  const r = await call("POST", "/api/orders", { kind: "merch", customer: { name: "Merch Buyer", email: `crm${++n}@example.org` }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
+  const r = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Merch Buyer", email: `crm${++n}@example.org` }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
   assert.equal(r.status, 200, r.text);
   return { code: r.json.order.code, token: r.json.pollToken };
 };
@@ -63,7 +63,7 @@ test("request: 201 with the time, stored, pending; the OC is notified through th
   assert.equal(r.json.cancelRequestedAt, new Date(NOW).toISOString());
   assert.equal(r.headers.get("cache-control"), "no-store");
   assert.deepEqual(Object.keys(r.json).sort(), ["cancelRequestedAt", "ok"]);
-  const row = (await app.db.query("SELECT cancel_request_reason, cancel_request_decision FROM orders WHERE code=$1", [o.code])).rows[0];
+  const row = (await app.db.query("SELECT cancel_request_reason, cancel_request_decision FROM registrations WHERE code=$1", [o.code])).rows[0];
   assert.equal(row.cancel_request_reason, "Exams clash with the event");
   assert.equal(row.cancel_request_decision, null);
   assert.equal(mailer.notices.length, before + 1);
@@ -86,7 +86,7 @@ test("request: status codes and validation", async () => {
   assert.equal(again.status, 409); assert.equal(again.json.code, "already_requested");
   const m = await merch();
   const nr = await ask(m);
-  assert.equal(nr.status, 409); assert.equal(nr.json.code, "not_registration");
+  assert.equal(nr.status, 404); assert.equal(nr.json.code, "not_found");
 });
 
 test("request: needs the order token (wrong, missing, another order's) and a JSON body; unknown code is 404", async () => {
@@ -159,7 +159,7 @@ test("decide: approved only records the decision, the order is not cancelled and
   assert.equal(r.json.order.cancelRequestNote, "Internal: refund talk");
   assert.equal(r.json.order.cancelRequestDecidedAt, new Date(NOW + 60_000).toISOString());
   assert.equal(r.json.order.status, "PENDING");
-  const row = (await app.db.query("SELECT status, cancelled_at FROM orders WHERE code=$1", [o.code])).rows[0];
+  const row = (await app.db.query("SELECT status, cancelled_at FROM registrations WHERE code=$1", [o.code])).rows[0];
   assert.equal(row.status, "PENDING"); assert.equal(row.cancelled_at, null);
   const s = await status(o);
   assert.deepEqual(s.cancel, { state: "approved", requestedAt: new Date(NOW).toISOString(), decidedAt: new Date(NOW + 60_000).toISOString() });
@@ -179,7 +179,7 @@ test("decide: declined stores the note; the delegate may ask again and the new r
   const again = await ask(o, { reason: "New situation" });
   assert.equal(again.status, 201, again.text);
   assert.equal((await status(o)).cancel.state, "requested");
-  const row = (await app.db.query("SELECT cancel_request_reason, cancel_request_decision, cancel_request_note FROM orders WHERE code=$1", [o.code])).rows[0];
+  const row = (await app.db.query("SELECT cancel_request_reason, cancel_request_decision, cancel_request_note FROM registrations WHERE code=$1", [o.code])).rows[0];
   assert.deepEqual(row, { cancel_request_reason: "New situation", cancel_request_decision: null, cancel_request_note: null });
 });
 

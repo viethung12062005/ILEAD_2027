@@ -102,7 +102,7 @@ Two audiences use the same API and must never see each other's prices or fee pol
 
 ## Bank transfer
 
-Registrations are paid by bank transfer after the OC emails the VietQR. The OC confirms receipt manually. Merch orders remain pending for manual confirmation; their payment instructions will be added later.
+Registrations are paid by bank transfer after the OC emails the VietQR. The OC confirms receipt manually. Merch orders use a separate bank-transfer flow. Creation returns VietQR instructions and sends no email; the OC confirms receipt manually.
 
 ## Endpoints
 
@@ -110,7 +110,12 @@ Registrations are paid by bank transfer after the OC emails the VietQR. The OC c
 |---|---|---|
 | GET | `/api/health` | Health check |
 | GET | `/api/slots` | Remaining promo slots |
-| POST | `/api/orders` | `{kind:"merch"\|"registration", paymentMethod (merch only), customer, items\|registration}`. Registration returns `{ order, pollToken, next }` with no `payment` block; merch returns `order`, `pollToken`, `next` |
+| POST | `/api/orders` | Registration only: `{kind:"registration", customer, registration}`. Merch requests receive 400 directing clients to `/api/merch/orders`. |
+| POST | `/api/merch/orders` | `{customer, items, paymentMethod?}`; server-priced. Returns `{ok, order, pollToken, paymentInstructions, next}`. Instructions contain `bankId`, `accountNo`, `accountName`, `memo`, `vietQrPayload` (null if the bank configuration is incomplete). No creation email. |
+| GET | `/api/merch/orders/:code/status` | `X-Order-Token` required; returns `{ok, order}` with status and payment amounts, without customer details. |
+| GET | `/api/admin/merch-orders` | `orders.manage`; returns `{ok, orders}`. |
+| POST | `/api/admin/merch-orders/:code/confirm` | `payments.manage`; JSON `{reference?, note?}`. Confirms a pending bank transfer and returns `{ok, order}`. |
+| POST | `/api/admin/merch-orders/:code/cancel` | `orders.manage`; JSON `{}`. Cancels a pending order and releases any promotion slot. |
 | GET | `/api/orders/:code?email=` | Guest lookup + live polling status + check-in QR once `PAID`. Also on `GET /api/orders/:code/status` (`X-Order-Token`): `review: { state, reviewedAt }`, `state` = `in_review`, `approved` (reviewed, not paid) or `paid` (`PAID` and `submitted_to_host`), `reviewedAt` ISO or null |
 | POST | `/api/orders/lookup` | Two bodies. `{ orders:[{ code, token }] }` (max 20, else 400 `too_many_orders`) is the device order list, no login: each pair is checked with the poll token (constant time); a pair that does not match is dropped silently. Needs the audience (`X-Region`, else 403 `region_required`); rows of the other audience and merch orders are dropped. Per-IP limit, `no-store`. Answer `{ ok, orders:[{ code, state (the stage), createdAt, reviewedAt (ISO or null), packageName, people, names:[1 to 3 full names], email }] }` and nothing else. `{ code, email }` is the older single guest lookup (`{ ok, order }`) |
 | POST | `/api/orders/:code/files/:kind` | Upload `id_photo` or `payment_proof`. Raw body, `Content-Type` = the file's type, `X-Order-Token` = the order's poll token. 5 MB max, jpeg/png/webp (PDF too for `payment_proof`), checked by magic bytes |
@@ -311,3 +316,5 @@ The mail is a fixed branded frame in code plus an OC-editable subject and body (
 | POST | `/api/admin/orders/:code/payment-mail` | Sends or resends the payment mail with `{ "confirm": true }` |
 
 Migration 026 backfills payment mail counts from previous send timestamps. The admin registration detail includes `paymentMail`, and list rows include `paymentMailCount` and `paymentMailAt`. Each successful send increments the count.
+
+Migration `027_merch_orders.sql` copies legacy merch records and their poll token hashes into `merch_orders` without deleting or modifying `orders`. Existing codes are preserved; newly created merch codes use `ILM`. Registration views exclude the legacy rows.

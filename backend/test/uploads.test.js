@@ -4,6 +4,8 @@ import { createApp } from "../src/server.js";
 import { createMemoryStorage, createStorage } from "../src/storage.js";
 import { MAX_FILE_BYTES, MAX_FILES_PER_KIND } from "../src/uploads.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
+import { SITE } from "../src/catalog.js";
+SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 
 const ADMIN = "admin-test-token-123";
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);
@@ -34,7 +36,7 @@ const upload = async (code, token, kind, buf, type) => {
   return { status: r.status, json: await r.json() };
 };
 const newOrder = async () => {
-  const r = await json("POST", "/api/orders", { kind: "merch", customer: { name: "An", email: `u${Math.random().toString(36).slice(2, 9)}@example.org` }, items: [{ id: "keychain", qty: 1 }] });
+  const r = await json("POST", "/api/orders", { kind: "registration", customer: { name: "An", email: `u${Math.random().toString(36).slice(2, 9)}@example.org` }, registration: { package: "full" } });
   assert.equal(r.status, 200);
   return { code: r.json.order.code, token: r.json.pollToken };
 };

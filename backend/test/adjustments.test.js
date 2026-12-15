@@ -185,7 +185,7 @@ test("void keeps the row, history is never deleted, void frees the cancellation"
   assert.equal((await list(code)).json.adjustments.length, 2);
   /* No endpoint deletes. */
   assert.equal((await admin("DELETE", `/api/admin/adjustments/${a.id}`)).status, 404);
-  const db = await app.db.query("SELECT count(*)::int AS c FROM order_adjustments WHERE order_code=$1", [code]);
+  const db = await app.db.query("SELECT count(*)::int AS c FROM registration_adjustments WHERE registration_code=$1", [code]);
   assert.equal(db.rows[0].c, 2);
 });
 

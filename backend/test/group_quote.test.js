@@ -279,7 +279,7 @@ test("quote and order for a group agree field by field, whatever code the client
   assert.equal(og.status, 200, JSON.stringify(og.json));
   assert.equal(og.json.order.amount, qg.json.amount);
   assert.equal(og.json.order.items.length, 1);
-  const stored = JSON.parse((await db.query("SELECT data_json FROM registrations WHERE order_code=$1", [og.json.order.code])).rows[0].data_json);
+  const stored = JSON.parse((await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [og.json.order.code])).rows[0].data_json);
   assert.equal(stored.voucher_code, undefined);
   assert.equal(stored.members.length, 2);
 });

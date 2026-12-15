@@ -39,7 +39,7 @@ const idgBody = (extra = {}, reg = {}) => ({
   registration: { package: "idg", nation: "Laos", ...reg }, ...extra
 });
 const place = (extra, reg) => call("POST", "/api/orders", idgBody(extra, reg), { "x-region": "intl" });
-const slotsHeld = async () => (await app.db.query("SELECT idg_early_slot AS s FROM orders WHERE idg_early_slot IS NOT NULL ORDER BY 1")).rows.map((r) => r.s);
+const slotsHeld = async () => (await app.db.query("SELECT idg_early_slot AS s FROM registrations WHERE idg_early_slot IS NOT NULL ORDER BY 1")).rows.map((r) => r.s);
 const cancel = (o) => call("POST", `/api/orders/${o.json.order.code}/cancel`, {}, { "x-order-token": o.json.pollToken });
 const cfg = (region) => call("GET", "/api/registration/config", null, { "x-region": region });
 
@@ -78,7 +78,7 @@ test("the first 3 get the Early Bird price (slots 1..3), the 4th pays the full f
   assert.deepEqual(await slotsHeld(), [1, 2, 3]);
   assert.equal((await remaining()).active, false);
   // the quote did not claim anything, and DISC25 is the tag in the transfer content of an early order only
-  const tc = async (o) => (await app.db.query("SELECT transfer_content FROM orders WHERE code=$1", [o.json.order.code])).rows[0].transfer_content;
+  const tc = async (o) => (await app.db.query("SELECT transfer_content FROM registrations WHERE code=$1", [o.json.order.code])).rows[0].transfer_content;
   assert.match(await tc(placed[0]), /^ILEAD 2027 DISC25 /);
   assert.match(await tc(placed[3]), /^ILEAD 2027 Standard IDG /);
   // the admin sees the flag
@@ -111,7 +111,7 @@ test("expiry releases the slot", async () => {
     assert.equal((await call("POST", "/api/orders", { kind: "registration", customer: { name: "Tick", email: "tick-eb@example.org" }, registration: { package: "night" } })).status, 200); // runs expireStale
     assert.equal((await slotsHeld()).length, before - 1);
   } finally { clock = NOW; }
-  const row = (await app.db.query("SELECT status, idg_early_slot FROM orders WHERE code=$1", [a.json.order.code])).rows[0];
+  const row = (await app.db.query("SELECT status, idg_early_slot FROM registrations WHERE code=$1", [a.json.order.code])).rows[0];
   assert.equal(row.status, "EXPIRED"); assert.equal(row.idg_early_slot, null);
   const b = await place(); assert.equal(b.json.order.amount, EB.feeVnd);
   await cancel(b);
@@ -135,7 +135,7 @@ test("an admin cancellation of a paid order gives the slot back, and voiding it 
 
 test("concurrent creation cannot exceed the slots", async () => {
   SITE.idg.earlyBird = EB;
-  await app.db.query("UPDATE orders SET idg_early_slot=NULL");
+  await app.db.query("UPDATE registrations SET idg_early_slot=NULL");
   const rs = await Promise.all(Array.from({ length: 12 }, () => place()));
   assert.ok(rs.every((r) => r.status === 200), JSON.stringify(rs.filter((r) => r.status !== 200).map((r) => r.text)));
   assert.equal(rs.filter((r) => r.json.order.amount === EB.feeVnd).length, 3);
@@ -148,25 +148,25 @@ test("concurrent creation cannot exceed the slots", async () => {
 test("the database refuses two orders on one slot", async () => {
   SITE.idg.earlyBird = EB;
   const a = await place(), b = await place();
-  await assert.rejects(app.db.query("UPDATE orders SET idg_early_slot=(SELECT idg_early_slot FROM orders WHERE code=$1) WHERE code=$2", [a.json.order.code, b.json.order.code]), /orders_idg_early_slot_uq|unique/);
+  await assert.rejects(app.db.query("UPDATE registrations SET idg_early_slot=(SELECT idg_early_slot FROM registrations WHERE code=$1) WHERE code=$2", [a.json.order.code, b.json.order.code]), /orders_idg_early_slot_uq|unique/);
   await cancel(a); await cancel(b);
 });
 
 test("a submitted voucher_code is ignored: no discount is created, Early Bird still applies", async () => {
   SITE.idg.earlyBird = EB;
-  await app.db.query("UPDATE orders SET idg_early_slot=NULL");
+  await app.db.query("UPDATE registrations SET idg_early_slot=NULL");
   const o = await place({ voucherCode: "IDGTIER1" }, { voucher_code: "IDGTIER2" });
   assert.equal(o.status, 200, o.text); assert.equal(o.json.order.amount, EB.feeVnd); assert.equal(o.json.order.voucherCode, undefined);
   const q = await call("POST", "/api/quote", { registration: { package: "idg", form: "v2" }, voucherCode: "IDGTIER1" }, { "x-region": "intl" });
   assert.equal(q.json.voucher, undefined); assert.equal(q.json.amount, EB.feeVnd);
   const unknown = await place({ voucherCode: "NOPE" });
   assert.equal(unknown.status, 200, unknown.text); assert.equal(unknown.json.order.voucherCode, undefined);
-  await app.db.query("UPDATE orders SET idg_early_slot=NULL");
+  await app.db.query("UPDATE registrations SET idg_early_slot=NULL");
 });
 
 test("Vietnam isolation: no Early Bird amount, slot count or flag in any Vietnam response, and a Vietnam order never takes a slot", async () => {
   SITE.idg.earlyBird = EB;
-  await app.db.query("UPDATE orders SET idg_early_slot=NULL");
+  await app.db.query("UPDATE registrations SET idg_early_slot=NULL");
   const vnReg = { package: "early", entity: "Hanoi", role: "Member" };
   const res = [
     await cfg("vn"),

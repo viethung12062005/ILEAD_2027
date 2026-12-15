@@ -1,0 +1,94 @@
+import crypto from "node:crypto";
+import { SITE, productById, dealById } from "./catalog.js";
+import { ts, ms } from "./db.js";
+import { HttpError, normEmail } from "./service.js";
+import { normalizeContent } from "./transfer.js";
+import { vietqrConfig, vietQrPayload, qrMemo } from "./vietqr.js";
+
+const bad = (message) => new HttpError(400, message, "bad_request");
+const missing = () => new HttpError(404, "Merch order not found.", "not_found");
+const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
+const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const cols = `*, ${ms("created_at")} AS created_ms, ${ms("expires_at")} AS expires_ms, ${ms("paid_at")} AS paid_ms`;
+const one = async (q, sql, params) => (await q.query(sql, params)).rows[0];
+
+export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin = 30 }) {
+  const view = (o, admin = false) => ({ code: o.code, kind: "merch", ...(admin ? { name: o.name, email: o.email, phone: o.phone, confirmedBy: o.confirmed_by, paidReference: o.paid_reference, paidNote: o.paid_note } : {}), items: JSON.parse(o.items_json), amount: o.amount, amountMinor: o.amount, orderCurrency: "VND", status: o.status, paymentMethod: o.payment_method, provider: o.provider, currency: o.provider_currency, chargeAmount: o.provider_amount ?? o.amount, transferContent: o.transfer_content || o.code, awaitingConfirmation: o.status === "PENDING", note: o.note, createdAt: o.created_ms, expiresAt: o.expires_ms, paidAt: o.paid_ms });
+  const price = (items) => {
+    if (!Array.isArray(items) || !items.length || items.length > 30) throw bad("Cart is empty or too large.");
+    let amount = 0, deals = 0; const lines = [];
+    for (const it of items) {
+      if (!it || typeof it !== "object") throw bad("Invalid cart item.");
+      const qty = Number(it.qty);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 20) throw bad("Invalid quantity.");
+      const deal = dealById(it.id);
+      if (deal) {
+        if (qty !== 1 || ++deals > 1) throw bad("Only one promotion deal per order.");
+        if (now() < Date.parse(SITE.promo.startsAt) || now() >= Date.parse(SITE.promo.endsAt)) throw new HttpError(409, "The promotion is not running.", "promo_closed");
+        lines.push({ id: deal.id, deal: true, name: deal.name, price: deal.price, qty }); amount += deal.price; continue;
+      }
+      const p = productById(it.id);
+      if (!p) throw bad(`Unknown product "${String(it.id).slice(0, 40)}".`);
+      if (p.type === "sizes" && !SITE.sizes.includes(it.size)) throw bad(`Choose a valid size for ${p.name}.`);
+      lines.push({ id: p.id, name: p.name, size: p.type === "sizes" ? it.size : undefined, price: p.price, qty }); amount += p.price * qty;
+    }
+    return { amount, lines };
+  };
+  async function release(q, rows) {
+    const deals = new Map();
+    for (const row of rows) for (const line of JSON.parse(row.items_json)) if (line.deal) deals.set(line.id, (deals.get(line.id) || 0) + 1);
+    for (const id of [...deals.keys()].sort()) await q.query("UPDATE deal_slots SET sold=GREATEST(sold-$2::int,0) WHERE deal_id=$1", [id, deals.get(id)]);
+  }
+  async function expire() {
+    await db.tx(async (q) => { const rows = (await q.query(`UPDATE merch_orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)} RETURNING items_json`, [now()])).rows; await release(q, rows); });
+  }
+  async function create(body) {
+    const method = String(body?.paymentMethod || "vietqr").toLowerCase();
+    if (!["vietqr", "bank"].includes(method)) throw bad("Invalid payment method.");
+    if (typeof body?.website === "string" && body.website.trim()) throw bad("Invalid request.");
+    const customer = body?.customer || {}, email = normEmail(customer.email), name = String(customer.name || "").trim().slice(0, 120);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad("A valid e-mail is required.");
+    if (!name) throw bad("Name is required.");
+    const { amount, lines } = price(body?.items); await expire();
+    const token = crypto.randomBytes(32).toString("hex"), t = now();
+    const o = await db.tx(async (q) => {
+      const deals = lines.filter((l) => l.deal);
+      if (deals.length) {
+        await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:merch-email:${email}`]);
+        const active = (await q.query("SELECT items_json FROM merch_orders WHERE email=$1 AND status='PENDING'", [email])).rows.some((r) => JSON.parse(r.items_json).some((l) => l.deal));
+        if (active) throw new HttpError(409, "You already have a pending promotion order.", "promo_pending");
+        for (const l of deals) if (!(await q.query("UPDATE deal_slots SET sold=sold+1 WHERE deal_id=$1 AND sold < total RETURNING deal_id", [l.id])).rowCount) throw new HttpError(409, "This deal is sold out.", "sold_out");
+      }
+      let code; do { code = "ILM" + Array.from(crypto.randomBytes(8), (b) => alphabet[b % alphabet.length]).join(""); } while (await one(q, "SELECT 1 FROM merch_orders WHERE code=$1", [code]));
+      const content = code;
+      await q.query(`INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11)`, [code,email,name,String(customer.phone || "").slice(0,30),JSON.stringify(lines),amount,t,t+orderTtlMin*60000,hash(token),content,JSON.stringify([normalizeContent(content)])]);
+      return one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [code]);
+    });
+    const bank = vietqrConfig(env, SITE), memo = qrMemo(o.transfer_content || o.code, undefined, o.code);
+    return { order: view(o, true), pollToken: token, paymentInstructions: { bankId: bank.bankId, accountNo: bank.accountNo, accountName: bank.accountName, memo, vietQrPayload: vietQrPayload({ bankId: bank.bankId, accountNo: bank.accountNo, amount, memo }) }, next: "Your order is awaiting payment confirmation." };
+  }
+  async function status(code, token) {
+    await expire();
+    const o = await one(db, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [String(code || "").toUpperCase()]);
+    if (!o || !o.poll_token_hash || !/^[0-9a-f]{64}$/i.test(String(token || ""))) throw missing();
+    const a = Buffer.from(o.poll_token_hash, "hex"), b = Buffer.from(hash(token), "hex");
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw missing();
+    const { items, ...result } = view(o); return result;
+  }
+  async function list() { await expire(); return (await db.query(`SELECT ${cols} FROM merch_orders ORDER BY created_at DESC`)).rows.map((o) => view(o, true)); }
+  async function change(code, body, actor, cancel) {
+    await expire();
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(body)) if (!["by", "reference", "note"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    for (const [k, max] of [["reference",120],["note",500]]) if (body[k] != null && (typeof body[k] !== "string" || body[k].trim().length > max)) throw bad(`Invalid ${k}.`);
+    return db.tx(async (q) => {
+      const o = await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
+      if (!o) throw missing();
+      if (o.status !== "PENDING") throw new HttpError(409, "This order is no longer pending.", "not_pending");
+      if (cancel) { await q.query(`UPDATE merch_orders SET status='EXPIRED', cancelled_at=${ts(2)}, cancelled_by=$3, note='Cancelled by an admin.' WHERE code=$1`, [o.code, now(), actor]); await release(q, [o]); }
+      else await q.query(`UPDATE merch_orders SET status='PAID', paid_at=${ts(2)}, confirmed_by=$3, paid_method='manual', paid_reference=$4, paid_note=$5 WHERE code=$1`, [o.code,now(),actor,body.reference?.trim() || null,body.note?.trim() || null]);
+      return view(await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [o.code]), true);
+    });
+  }
+  return { create, status, list, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
+}

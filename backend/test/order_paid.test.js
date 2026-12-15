@@ -60,7 +60,7 @@ const vn = (extra) => vnOn(base, extra);
 const idg = () => idgOn(base);
 const approve = (o, b = base) => callOn(b, "POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
 const confirm = (o, body = {}, b = base) => callOn(b, "POST", `/api/admin/orders/${o.code}/confirm`, body, adminH);
-const rowOf = async (code, a = app) => (await a.db.query("SELECT status, paid_method, paid_reference, paid_note, confirmed_by FROM orders WHERE code=$1", [code])).rows[0];
+const rowOf = async (code, a = app) => (await a.db.query("SELECT status, paid_method, paid_reference, paid_note, confirmed_by FROM registrations WHERE code=$1", [code])).rows[0];
 const adminRow = async (stage, code, b = base) => (await callOn(b, "GET", `/api/admin/orders?stage=${stage}`, null, adminH)).json.orders.find((x) => x.code === code);
 
 test("manual confirm (Vietnam order): stores method, reference and note, admin output carries them, repeat is 409 already_paid", async () => {
@@ -115,15 +115,15 @@ test("confirm on an order that was never approved is 409 not_approved; override:
   assert.equal(forced.status, 200, forced.text);
   assert.equal(forced.json.order.paidMethod, "manual");
   // a merch order has no review step and needs no approval
-  const m = await call("POST", "/api/orders", { kind: "merch", customer: { name: "Merch Paid", email: "pdm@example.org" }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
+  const m = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Merch Paid", email: "pdm@example.org" }, items: [{ id: "keychain", qty: 1 }] }, { "x-region": "vn" });
   assert.equal(m.status, 200, m.text);
-  assert.notEqual((await confirm({ code: m.json.order.code })).json?.code, "not_approved");
+  assert.notEqual((await call("POST", `/api/admin/merch-orders/${m.json.order.code}/confirm`, {}, adminH)).json?.code, "not_approved");
 });
 
 
 test("orders paid before the migration (and paid by another gateway) have no method", async () => {
   const o = await vn(); await approve(o);
-  await app.db.query("UPDATE orders SET status='PAID', paid_at=now() WHERE code=$1", [o.code]);
+  await app.db.query("UPDATE registrations SET status='PAID', paid_at=now() WHERE code=$1", [o.code]);
   const row = await adminRow("paid", o.code);
   assert.equal(row.paidMethod, null); assert.equal(row.paidReference, null); assert.equal(row.paidNote, null);
 });
@@ -267,7 +267,7 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     const m1 = await vnOn(f.base), m2 = await idgOn(f.base), p1 = await vnOn(f.base), od = await vnOn(f.base), inRev = await vnOn(f.base), cx = await vnOn(f.base);
     for (const o of [m1, m2, od, cx]) await approve(o, f.base);
     await confirm(m1, {}, f.base); await confirm(m2, {}, f.base);
-    await f.app.db.query("UPDATE orders SET status='PAID', paid_at=now() WHERE code=$1", [p1.code]); // historical payment without a recorded method
+    await f.app.db.query("UPDATE registrations SET status='PAID', paid_at=now() WHERE code=$1", [p1.code]); // historical payment without a recorded method
     // the Vietnam order is overdue after its deadline; the IDG order is paid, so only `od` counts
     setClock(DUE_VN + HOUR);
     const adj = (code, body) => call2("POST", `/api/admin/orders/${code}/adjustments`, body, adminH);

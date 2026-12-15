@@ -47,3 +47,7 @@ Security: auth for admin, rate limiting, file type and size checks (10 MB, up to
 
 ## 8. Open items
 Backend location; package list per round and IDG discount slots; Merch products and prices; venue photo permission; early bird slot count; which fee-policy dates are authoritative.
+
+## Merch backend separation
+
+Merch orders are stored separately from registrations and use `/api/merch/orders` with manual VietQR bank transfer. The backend API contract and migration details are in `backend/README.md`. Existing merch rows are copied without deleting the originals.

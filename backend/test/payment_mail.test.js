@@ -45,7 +45,7 @@ const place = async (pkg = "early", region = "vn") => {
   assert.equal(r.status, 200, r.text);
   return r;
 };
-const row = async (code) => (await app.db.query("SELECT status, provider, transfer_content, payment_mail_at FROM orders WHERE code=$1", [code])).rows[0];
+const row = async (code) => (await app.db.query("SELECT status, provider, transfer_content, payment_mail_at FROM registrations WHERE code=$1", [code])).rows[0];
 /* The order confirmation goes to the same address; the payment mail is the one with an HTML body. */
 const mailsTo = (email) => mailer.sent.filter((m) => m.to === email && m.html);
 
@@ -79,8 +79,8 @@ test("payment mail refuses expired, cancelled and paid registrations", async () 
   for (const state of ["expired", "cancelled", "paid"]) {
     const o = (await place()).json.order;
     await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
-    if (state === "cancelled") await app.db.query("UPDATE orders SET cancelled_at=now() WHERE code=$1", [o.code]);
-    else await app.db.query("UPDATE orders SET status=$2 WHERE code=$1", [o.code, state.toUpperCase()]);
+    if (state === "cancelled") await app.db.query("UPDATE registrations SET cancelled_at=now() WHERE code=$1", [o.code]);
+    else await app.db.query("UPDATE registrations SET status=$2 WHERE code=$1", [o.code, state.toUpperCase()]);
     const r = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
     assert.equal(r.status, 409); assert.equal(r.json.code, "mail_not_applicable");
     assert.equal(mailsTo(`pm${n}@example.org`).length, 0);
@@ -91,13 +91,13 @@ test("after sending, a pending package change with proof has a neutral adjustmen
   const o = (await place()).json.order;
   await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH)).status, 200);
-  await app.db.query("INSERT INTO order_files (id, order_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/png',1,now())", [`proof-${o.code}`, o.code, `proof-key-${o.code}`]);
+  await app.db.query("INSERT INTO registration_files (id, registration_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/png',1,now())", [`proof-${o.code}`, o.code, `proof-key-${o.code}`]);
   const r = await call("PATCH", `/api/admin/orders/${o.code}`, { package: "full" }, adminH);
   assert.equal(r.status, 200, r.text);
   assert.ok(!r.json.warnings.includes("topup_needed") && !r.json.warnings.includes("refund_needed"));
   assert.ok(r.json.adjustmentId);
   assert.equal(r.json.order.amount, SITE.packages.find((p) => p.id === "full").price);
-  const adjustments = (await app.db.query("SELECT id, kind, status FROM order_adjustments WHERE order_code=$1", [o.code])).rows;
+  const adjustments = (await app.db.query("SELECT id, kind, status FROM registration_adjustments WHERE registration_code=$1", [o.code])).rows;
   assert.deepEqual(adjustments, [{ id: r.json.adjustmentId, kind: "package_change", status: "waived" }]);
 });
 
@@ -122,7 +122,7 @@ test("approval sends no payment mail; confirmed send carries the inline VietQR",
   const sent = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
   assert.equal(sent.status, 200, sent.text);
   assert.ok((await row(o.code)).payment_mail_at);
-  const audit = (await app.db.query("SELECT by_user FROM order_edits WHERE order_code=$1 AND kind='payment_mail'", [o.code])).rows;
+  const audit = (await app.db.query("SELECT by_user FROM registration_edits WHERE registration_code=$1 AND kind='payment_mail'", [o.code])).rows;
   assert.equal(audit.length, 1); assert.ok(audit[0].by_user);
   const [m] = mailsTo(`pm${n}@example.org`);
   assert.ok(m, "a mail was sent");
@@ -232,7 +232,7 @@ test("a failed payment send does not change the count", async () => {
   try {
     const result = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
     assert.equal(result.status, 500);
-    const state = (await app.db.query("SELECT payment_mail_count, payment_mail_at FROM orders WHERE code=$1", [o.code])).rows[0];
+    const state = (await app.db.query("SELECT payment_mail_count, payment_mail_at FROM registrations WHERE code=$1", [o.code])).rows[0];
     assert.equal(state.payment_mail_count, 0);
     assert.equal(state.payment_mail_at, null);
   } finally { mailer.send = send; }

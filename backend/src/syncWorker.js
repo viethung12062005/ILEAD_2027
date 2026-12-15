@@ -45,7 +45,7 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
   /* The long answers by order code (an order with no registration form has none). */
   async function answersByCode() {
     const res = await db.query(
-      "SELECT o.code, r.data_json FROM orders o JOIN registrations r ON r.order_code = o.code WHERE o.kind='registration'"
+      "SELECT o.code, r.data_json FROM registrations o JOIN registration_forms r ON r.registration_code = o.code WHERE o.kind='registration'"
     );
     const out = new Map();
     for (const row of res.rows) {

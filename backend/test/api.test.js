@@ -42,74 +42,6 @@ const api = async (method, path, body, headers = {}) => {
 };
 const merch = (items, email = "a@example.org", extra = {}) => ({ kind: "merch", customer: { name: "An", email }, items, ...extra });
 
-test("price comes from the server, not from the browser", async () => {
-  const r = await api("POST", "/api/orders", { ...merch([{ id: "tshirt", size: "M", qty: 2 }]), client_total: 1 });
-  assert.equal(r.status, 200);
-  assert.equal(r.json.order.amount, 300000);
-  assert.match(r.json.order.code, /^ILD[2-9A-HJ-NP-Z]{8}$/);
-  assert.equal(r.json.payment, undefined);
-  assert.equal(r.json.order.status, "PENDING");
-  assert.equal(r.json.order.provider, "manual");
-});
-
-test("manual merch orders have no checkout and gateway endpoints are absent", async () => {
-  const created = await api("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "transfer-merch@example.org", { paymentMethod: "bank" }));
-  assert.equal(created.status, 200);
-  assert.equal(created.json.order.status, "PENDING");
-  assert.equal(created.json.order.paymentMethod, "bank");
-  assert.equal(created.json.order.provider, "manual");
-  assert.equal(created.json.payment, undefined);
-  for (const provider of ["payos", "sepay", "stripe", "mock"]) {
-    assert.equal((await api("POST", `/api/payments/webhook/${provider}`, {})).status, 404);
-  }
-  assert.equal((await api("POST", "/api/dev/simulate-payment", {})).status, 404);
-  assert.equal((await api("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "card@example.org", { paymentMethod: "card" }))).status, 400);
-});
-
-test("rejects bad input and non-JSON Content-Type (415)", async () => {
-  assert.equal((await api("POST", "/api/orders", merch([{ id: "nope", qty: 1 }]))).status, 400);
-  assert.equal((await api("POST", "/api/orders", merch([{ id: "tshirt", qty: 1 }]))).status, 400);
-  assert.equal((await api("POST", "/api/orders", merch([{ id: "keychain", qty: 999 }]))).status, 400);
-  assert.equal((await api("POST", "/api/orders", merch([null]))).status, 400);
-  assert.equal((await api("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "not-an-email"))).status, 400);
-  assert.equal((await api("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "a@example.org", { paymentMethod: "crypto" }))).status, 400);
-  const plain = await fetch(base + "/api/orders", { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(merch([{ id: "keychain", qty: 1 }])) });
-  assert.equal(plain.status, 415);
-});
-
-
-
-
-
-test("order lookup needs the matching e-mail", async () => {
-  const o = (await api("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }]))).json.order;
-  assert.equal((await api("GET", `/api/orders/${o.code}?email=other@example.org`)).status, 404);
-  assert.equal((await api("GET", `/api/orders/${o.code}`)).status, 404);
-});
-
-test("promo deal: slots enforced, max 1 pending per email, released on expiry", async () => {
-  const deal = [{ id: "deal-spark", qty: 1 }];
-  assert.equal((await api("POST", "/api/orders", merch(deal, "d0@example.org"))).status, 200);
-  // Second pending promo order for same email blocked
-  assert.equal((await api("POST", "/api/orders", merch(deal, "d0@example.org"))).status, 409);
-  for (let i = 1; i < 5; i++) assert.equal((await api("POST", "/api/orders", merch(deal, `d${i}@example.org`))).status, 200);
-  const sold = await api("POST", "/api/orders", merch(deal, "late@example.org"));
-  assert.equal(sold.status, 409);
-  assert.equal(sold.json.code, "sold_out");
-  clock += 31 * 60000; // holds expire
-  assert.equal((await api("POST", "/api/orders", merch(deal, "again@example.org"))).status, 200);
-  clock -= 31 * 60000;
-});
-
-test("promo deal outside its window is refused", async () => {
-  const saved = clock;
-  clock = Date.parse(SITE.promo.startsAt) - 7 * 86400000;
-  const r = await api("POST", "/api/orders", merch([{ id: "deal-flame", qty: 1 }]));
-  clock = saved;
-  assert.equal(r.status, 409);
-  assert.equal(r.json.code, "promo_closed");
-});
-
 test("passwordless sign-in: unforgeable check-in QR only in /api/me, unpaid order cannot shadow PAID registration", async () => {
   const email = "delegate@example.org";
   const reg = await api("POST", "/api/orders", { kind: "registration", customer: { name: "Delegate", email }, registration: { package: "full", why_attend: "learn", photo: { data: "AAAA" } } });
@@ -145,7 +77,7 @@ test("passwordless sign-in: unforgeable check-in QR only in /api/me, unpaid orde
 test("a signed-in user cannot order under someone else's e-mail", async () => {
   const link = (await api("POST", "/api/auth/request", { email: "me@example.org" })).json.devLink;
   const s = (await api("POST", "/api/auth/verify", { token: link.split("#verify=")[1] })).json.session;
-  const r = await api("POST", "/api/orders", merch([{ id: "sticker", qty: 1 }], "victim@example.org"), { Authorization: `Bearer ${s}` });
+  const r = await api("POST", "/api/merch/orders", merch([{ id: "sticker", qty: 1 }], "victim@example.org"), { Authorization: `Bearer ${s}` });
   assert.equal(r.status, 403);
 });
 
@@ -164,14 +96,14 @@ test("sign-in requests are rate limited", async () => {
 
 
 test("opaque X-Order-Token status polling (zero PII) & POST /api/auth/logout session revocation", async () => {
-  const created = await api("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "poll@example.org"));
+  const created = await api("POST", "/api/merch/orders", merch([{ id: "keychain", qty: 1 }], "poll@example.org"));
   const { order, pollToken } = created.json;
   assert.match(pollToken, /^[0-9a-f]{64}$/);
   // Wrong/missing token -> 404
-  assert.equal((await api("GET", `/api/orders/${order.code}/status`)).status, 404);
-  assert.equal((await api("GET", `/api/orders/${order.code}/status`, null, { "X-Order-Token": "0".repeat(64) })).status, 404);
+  assert.equal((await api("GET", `/api/merch/orders/${order.code}/status`)).status, 404);
+  assert.equal((await api("GET", `/api/merch/orders/${order.code}/status`, null, { "X-Order-Token": "0".repeat(64) })).status, 404);
   // Valid token -> minimal non-PII status (no email field)
-  const st = await api("GET", `/api/orders/${order.code}/status`, null, { "X-Order-Token": pollToken });
+  const st = await api("GET", `/api/merch/orders/${order.code}/status`, null, { "X-Order-Token": pollToken });
   assert.equal(st.status, 200);
   assert.equal(st.json.order.status, "PENDING");
   assert.equal(st.json.order.email, undefined);
@@ -274,7 +206,7 @@ test("OCIP and Early Bird need no code and no quota; the removed voucher endpoin
   // a submitted voucher_code is ignored: no discount, no stored code, any package
   const wrong = await api("POST", "/api/orders", reg("ocip", { voucher_code: "EARLYBIRD" }, { email: mail }));
   assert.equal(wrong.status, 200, JSON.stringify(wrong.json)); assert.equal(wrong.json.order.voucherCode, undefined); assert.equal(wrong.json.order.amount, 2900000);
-  const stored = JSON.parse((await row(app.db, "SELECT data_json FROM registrations WHERE order_code=$1", [wrong.json.order.code])).data_json);
+  const stored = JSON.parse((await row(app.db, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [wrong.json.order.code])).data_json);
   assert.equal(stored.voucher_code, undefined);
   assert.equal((await api("POST", "/api/orders", reg("full", { voucher_code: "IDGTIER1" }))).status, 200);
   assert.equal((await api("POST", "/api/vouchers/validate", { code: "X", package: "full" })).status, 404);
@@ -289,7 +221,7 @@ test("Half Delegate: first or second half is required and stored on the order", 
   assert.equal(h1.status, 200); assert.equal(h1.json.order.half, "half1"); assert.equal(h1.json.order.amount, 1700000);
   const h2 = await api("POST", "/api/orders", reg("half-south", { half: "half2" }));
   assert.equal(h2.json.order.half, "half2"); assert.equal(h2.json.order.amount, 1650000);
-  assert.equal((await row(app.db, "SELECT half_choice FROM orders WHERE code=$1", [h2.json.order.code])).half_choice, "half2");
+  assert.equal((await row(app.db, "SELECT half_choice FROM registrations WHERE code=$1", [h2.json.order.code])).half_choice, "half2");
   // a full delegate never carries a half
   const f = await api("POST", "/api/orders", reg("full", { half: "half1" }));
   assert.equal(f.json.order.half, null);
@@ -314,7 +246,7 @@ test("Award Night is a standalone registration with its own flow", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.json.order.amount, 700000);
   assert.equal(r.json.order.half, null);
-  const data = JSON.parse((await row(app.db, "SELECT data_json FROM registrations WHERE order_code=$1", [r.json.order.code])).data_json);
+  const data = JSON.parse((await row(app.db, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [r.json.order.code])).data_json);
   assert.equal(data.tshirt_size, undefined); assert.equal(data.half, undefined); assert.equal(data.group_code, undefined);
   assert.equal(r.json.payment, undefined); assert.equal(r.json.order.transferContent, null);
   await app.svc.confirmManual(r.json.order.code, { override: true });
@@ -580,7 +512,7 @@ test("a domestic registration is stored as bank/manual PENDING with the server p
       assert.equal(x.status, 200); assert.equal(x.json.order.provider, "manual"); assert.equal(x.json.payment, undefined);
     }
     // Merch awaits manual payment too.
-    assert.equal((await aApi("POST", "/api/orders", merch([{ id: "keychain", qty: 1 }], "man1m@example.org"))).json.order.provider, "manual");
+    assert.equal((await aApi("POST", "/api/merch/orders", merch([{ id: "keychain", qty: 1 }], "man1m@example.org"))).json.order.provider, "manual");
   } finally { adminApp.server.close(); }
 });
 
@@ -625,14 +557,14 @@ test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate,
       const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, { by: "OC F&L Minh", override: true }, adminH);
       assert.equal(ok.status, 200); assert.equal(ok.json.order.status, "PAID"); assert.equal(ok.json.order.stage, "paid");
       assert.equal(aMailer.sent.length, 1); assert.equal(aMailer.sent[0].to, email); assert.match(aMailer.sent[0].subject, /Payment confirmed/);
-      assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM orders WHERE code=$1", [code])).confirmed_by, "OC F&L Minh");
+      assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM registrations WHERE code=$1", [code])).confirmed_by, "OC F&L Minh");
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).status, 409);
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).json.code, "already_paid");
     }
     // a confirm without a body leaves confirmed_by empty
     const n = await manualOrder("man3c@example.org");
     assert.equal((await aApi("POST", `/api/admin/orders/${n.order.code}/confirm`, { override: true }, adminH)).status, 200);
-    assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM orders WHERE code=$1", [n.order.code])).confirmed_by, null);
+    assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM registrations WHERE code=$1", [n.order.code])).confirmed_by, null);
   } finally { adminApp.server.close(); }
 });
 

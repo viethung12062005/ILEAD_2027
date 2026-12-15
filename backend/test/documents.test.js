@@ -53,7 +53,7 @@ const list = (code, token) => call("GET", `/api/orders/${code}/documents`, null,
 
 test("a wrong e-mail, an unknown code and a merch order all get the same 404", async () => {
   const { code, email } = await place();
-  const merch = await call("POST", "/api/orders", { kind: "merch", customer: { name: "An", email: "merch@example.org" }, items: [{ id: "keychain", qty: 1 }] });
+  const merch = await call("POST", "/api/merch/orders", { kind: "merch", customer: { name: "An", email: "merch@example.org" }, items: [{ id: "keychain", qty: 1 }] });
   const wrong = await access(code, "someone-else@example.org");
   const none = await access("ILDZZZZZZZZZ", email);
   const m = await access(merch.json.order.code, "merch@example.org");
@@ -94,7 +94,7 @@ test("a made-up, foreign or expired ticket is refused", async () => {
   assert.equal((await list(a.code, "f".repeat(64))).status, 404);
   assert.equal((await list(b.code, ta)).status, 404);
   assert.equal((await upload(b.code, ta, "portrait")).status, 404);
-  await db.query("UPDATE orders SET docs_token_expires_at = now() - interval '1 minute' WHERE code=$1", [a.code]);
+  await db.query("UPDATE registrations SET docs_token_expires_at = now() - interval '1 minute' WHERE code=$1", [a.code]);
   assert.equal((await list(a.code, ta)).status, 404);
   assert.equal((await upload(a.code, ta, "portrait")).status, 404);
 });
