@@ -206,7 +206,7 @@ test("OCIP and Early Bird need no code and no quota; the removed voucher endpoin
   // a submitted voucher_code is ignored: no discount, no stored code, any package
   const wrong = await api("POST", "/api/orders", reg("ocip", { voucher_code: "EARLYBIRD" }, { email: mail }));
   assert.equal(wrong.status, 200, JSON.stringify(wrong.json)); assert.equal(wrong.json.order.voucherCode, undefined); assert.equal(wrong.json.order.amount, 2900000);
-  const stored = JSON.parse((await row(app.db, "SELECT data_json FROM registrations WHERE order_code=$1", [wrong.json.order.code])).data_json);
+  const stored = JSON.parse((await row(app.db, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [wrong.json.order.code])).data_json);
   assert.equal(stored.voucher_code, undefined);
   assert.equal((await api("POST", "/api/orders", reg("full", { voucher_code: "IDGTIER1" }))).status, 200);
   assert.equal((await api("POST", "/api/vouchers/validate", { code: "X", package: "full" })).status, 404);
@@ -221,7 +221,7 @@ test("Half Delegate: first or second half is required and stored on the order", 
   assert.equal(h1.status, 200); assert.equal(h1.json.order.half, "half1"); assert.equal(h1.json.order.amount, 1700000);
   const h2 = await api("POST", "/api/orders", reg("half-south", { half: "half2" }));
   assert.equal(h2.json.order.half, "half2"); assert.equal(h2.json.order.amount, 1650000);
-  assert.equal((await row(app.db, "SELECT half_choice FROM orders WHERE code=$1", [h2.json.order.code])).half_choice, "half2");
+  assert.equal((await row(app.db, "SELECT half_choice FROM registrations WHERE code=$1", [h2.json.order.code])).half_choice, "half2");
   // a full delegate never carries a half
   const f = await api("POST", "/api/orders", reg("full", { half: "half1" }));
   assert.equal(f.json.order.half, null);
@@ -246,7 +246,7 @@ test("Award Night is a standalone registration with its own flow", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.json.order.amount, 700000);
   assert.equal(r.json.order.half, null);
-  const data = JSON.parse((await row(app.db, "SELECT data_json FROM registrations WHERE order_code=$1", [r.json.order.code])).data_json);
+  const data = JSON.parse((await row(app.db, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [r.json.order.code])).data_json);
   assert.equal(data.tshirt_size, undefined); assert.equal(data.half, undefined); assert.equal(data.group_code, undefined);
   assert.equal(r.json.payment, undefined); assert.equal(r.json.order.transferContent, null);
   await app.svc.confirmManual(r.json.order.code, { override: true });
@@ -557,14 +557,14 @@ test("manual mode: admin confirms domestic and IDG orders, e-mails the delegate,
       const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, { by: "OC F&L Minh", override: true }, adminH);
       assert.equal(ok.status, 200); assert.equal(ok.json.order.status, "PAID"); assert.equal(ok.json.order.stage, "paid");
       assert.equal(aMailer.sent.length, 1); assert.equal(aMailer.sent[0].to, email); assert.match(aMailer.sent[0].subject, /Payment confirmed/);
-      assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM orders WHERE code=$1", [code])).confirmed_by, "OC F&L Minh");
+      assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM registrations WHERE code=$1", [code])).confirmed_by, "OC F&L Minh");
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).status, 409);
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).json.code, "already_paid");
     }
     // a confirm without a body leaves confirmed_by empty
     const n = await manualOrder("man3c@example.org");
     assert.equal((await aApi("POST", `/api/admin/orders/${n.order.code}/confirm`, { override: true }, adminH)).status, 200);
-    assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM orders WHERE code=$1", [n.order.code])).confirmed_by, null);
+    assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM registrations WHERE code=$1", [n.order.code])).confirmed_by, null);
   } finally { adminApp.server.close(); }
 });
 

@@ -94,7 +94,7 @@ test("a made-up, foreign or expired ticket is refused", async () => {
   assert.equal((await list(a.code, "f".repeat(64))).status, 404);
   assert.equal((await list(b.code, ta)).status, 404);
   assert.equal((await upload(b.code, ta, "portrait")).status, 404);
-  await db.query("UPDATE orders SET docs_token_expires_at = now() - interval '1 minute' WHERE code=$1", [a.code]);
+  await db.query("UPDATE registrations SET docs_token_expires_at = now() - interval '1 minute' WHERE code=$1", [a.code]);
   assert.equal((await list(a.code, ta)).status, 404);
   assert.equal((await upload(a.code, ta, "portrait")).status, 404);
 });

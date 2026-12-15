@@ -9,7 +9,7 @@ const STATUSES = ["recorded", "collected", "refunded", "waived", "voided"];
 const MAX_AMOUNT = 1e11;
 const ID_RE = /^adj_[0-9a-f]{32}$/;
 
-const colsOf = (p = "") => ["id", "order_code", "kind", "amount", "suggested_amount", "reason", "status", "release_slot", "slot_released", "slot_release_note"].map((c) => p + c).join(", ")
+const colsOf = (p = "") => ["id", "registration_code AS order_code", "kind", "amount", "suggested_amount", "reason", "status", "release_slot", "slot_released", "slot_release_note"].map((c) => p + c).join(", ")
   + `, ${ms(p + "created_at")} AS created_at, ${p}created_by, ${ms(p + "updated_at")} AS updated_at, ${p}updated_by, ${ms(p + "notified_at")} AS notified_at, ${p}void_reason, ${p}change_details`;
 const COLS = colsOf();
 
@@ -103,7 +103,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
 
   async function orderOr404(q, code, lock = false) {
     const o = await one(q, `SELECT code, kind, status, amount, package_id, ${ms("created_at")} AS created_at, items_json, ${ms("cancelled_at")} AS cancelled_at, ${ms("slots_released_at")} AS slots_released_at
-      FROM orders WHERE code=$1${lock ? " FOR UPDATE" : ""}`, [code]);
+      FROM registrations WHERE code=$1${lock ? " FOR UPDATE" : ""}`, [code]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     return o;
   }
@@ -112,7 +112,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     const code = vCode(codeRaw);
     await expireStale();
     const o = await orderOr404(db, code);
-    const rows = (await db.query(`SELECT ${COLS} FROM order_adjustments WHERE order_code=$1 ORDER BY seq ASC`, [code])).rows;
+    const rows = (await db.query(`SELECT ${COLS} FROM registration_adjustments WHERE registration_code=$1 ORDER BY seq ASC`, [code])).rows;
     const suggestions = suggestionsFor(o);
     if (suggestions.cancellation) {
       const plan = await slotPlan(db, o);
@@ -137,7 +137,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
       const suggested = body.kind === "late_fine" ? sug.lateFine?.amount ?? null : body.kind === "cancellation" ? sug.cancellation?.refundAmount ?? null : null;
       let slotReleased = false, slotNote = null;
       if (body.kind === "cancellation") {
-        const dup = await one(q, "SELECT id FROM order_adjustments WHERE order_code=$1 AND kind='cancellation' AND status <> 'voided'", [code]);
+        const dup = await one(q, "SELECT id FROM registration_adjustments WHERE registration_code=$1 AND kind='cancellation' AND status <> 'voided'", [code]);
         if (dup) throw new HttpError(409, "This registration already has an active cancellation.", "already_cancelled");
         if (!wantRelease) slotNote = "release skipped by the admin";
         else {
@@ -145,29 +145,29 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
           slotNote = plan.note;
           if (plan.release) {
             await releaseHolds(q, [plan.release]);
-            await q.query(`UPDATE orders SET slots_released_at=${ts(1)} WHERE code=$2`, [now(), code]);
+            await q.query(`UPDATE registrations SET slots_released_at=${ts(1)} WHERE code=$2`, [now(), code]);
             slotReleased = true;
           }
         }
-        await q.query(`UPDATE orders SET cancelled_at=${ts(1)}, cancelled_by=$3 WHERE code=$2`, [now(), code, by]);
+        await q.query(`UPDATE registrations SET cancelled_at=${ts(1)}, cancelled_by=$3 WHERE code=$2`, [now(), code, by]);
         /* IDG Early Bird: a cancelled order gives its slot back to the next registrant, always (even a paid one, and whatever
            releaseSlot says, which only concerns promo and voucher slots). Voiding the cancellation later never takes a slot again. */
-        await q.query("UPDATE orders SET idg_early_slot=NULL WHERE code=$1", [code]);
+        await q.query("UPDATE registrations SET idg_early_slot=NULL WHERE code=$1", [code]);
       }
       await q.query(
-        `INSERT INTO order_adjustments (id, order_code, kind, amount, suggested_amount, reason, release_slot, slot_released, slot_release_note, created_at, created_by, updated_at, updated_by)
+        `INSERT INTO registration_adjustments (id, registration_code, kind, amount, suggested_amount, reason, release_slot, slot_released, slot_release_note, created_at, created_by, updated_at, updated_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, ${ts(10)}, $11, ${ts(10)}, $11)`,
         [id, code, body.kind, amount, suggested, reason, body.kind === "cancellation" && wantRelease, slotReleased, slotNote, now(), by]
       );
       return { slotReleased };
     });
-    const row = await one(db, `SELECT ${COLS} FROM order_adjustments WHERE id=$1`, [id]);
+    const row = await one(db, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1`, [id]);
     return { adjustment: toRow(row), slotReleased: out.slotReleased };
   }
 
   async function lockAdj(q, idRaw) {
     const id = vId(idRaw);
-    const a = await one(q, `SELECT ${COLS} FROM order_adjustments WHERE id=$1 FOR UPDATE`, [id]);
+    const a = await one(q, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1 FOR UPDATE`, [id]);
     if (!a) throw notFound();
     return a;
   }
@@ -184,11 +184,11 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
       if (a.kind === "package_change") throw new HttpError(409, "A package change log cannot be settled or edited.", "adjustment_log_only");
       if (a.status === "voided") throw new HttpError(409, "A voided case cannot be changed.", "adjustment_voided");
       /* Unset fields keep their value; suggested_amount is never touched. */
-      await q.query(`UPDATE order_adjustments SET status=$2, amount=$3, reason=$4, updated_at=${ts(5)}, updated_by=$6 WHERE id=$1`,
+      await q.query(`UPDATE registration_adjustments SET status=$2, amount=$3, reason=$4, updated_at=${ts(5)}, updated_by=$6 WHERE id=$1`,
         [a.id, body.status ?? a.status, amount ?? a.amount, reason ?? a.reason, now(), by]);
       return a.id;
     });
-    return toRow(await one(db, `SELECT ${COLS} FROM order_adjustments WHERE id=$1`, [id]));
+    return toRow(await one(db, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1`, [id]));
   }
 
   async function voidAdjustment(idRaw, body) {
@@ -197,12 +197,12 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     const id = await tx(async (q) => {
       const a = await lockAdj(q, idRaw);
       if (a.status === "voided") throw new HttpError(409, "This case is already voided.", "adjustment_voided");
-      await q.query(`UPDATE order_adjustments SET status='voided', void_reason=$2, updated_at=${ts(3)}, updated_by=$4 WHERE id=$1`, [a.id, reason, now(), by]);
+      await q.query(`UPDATE registration_adjustments SET status='voided', void_reason=$2, updated_at=${ts(3)}, updated_by=$4 WHERE id=$1`, [a.id, reason, now(), by]);
       /* The order's cancelled_at mirrors the active cancellation; the voided row itself stays as history. Slots released earlier stay released. */
-      if (a.kind === "cancellation") await q.query("UPDATE orders SET cancelled_at=NULL, cancelled_by=NULL WHERE code=$1", [a.order_code]);
+      if (a.kind === "cancellation") await q.query("UPDATE registrations SET cancelled_at=NULL, cancelled_by=NULL WHERE code=$1", [a.order_code]);
       return a.id;
     });
-    return toRow(await one(db, `SELECT ${COLS} FROM order_adjustments WHERE id=$1`, [id]));
+    return toRow(await one(db, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1`, [id]));
   }
 
   async function markNotified(idRaw, body) {
@@ -211,10 +211,10 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     const id = await tx(async (q) => {
       const a = await lockAdj(q, idRaw);
       if (a.kind === "package_change") throw new HttpError(409, "A package change log cannot be marked notified.", "adjustment_log_only");
-      await q.query(`UPDATE order_adjustments SET notified_at=${ts(2)}, updated_at=${ts(2)}, updated_by=$3 WHERE id=$1`, [a.id, now(), by]);
+      await q.query(`UPDATE registration_adjustments SET notified_at=${ts(2)}, updated_at=${ts(2)}, updated_by=$3 WHERE id=$1`, [a.id, now(), by]);
       return a.id;
     });
-    return toRow(await one(db, `SELECT ${COLS} FROM order_adjustments WHERE id=$1`, [id]));
+    return toRow(await one(db, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1`, [id]));
   }
 
   /* Overview across orders for the OC. */
@@ -229,7 +229,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     const rows = (await db.query(
       `SELECT ${colsOf("a.")},
          o.name AS o_name, o.email AS o_email, o.package_id AS o_package, ${ms("o.cancelled_at")} AS o_cancelled_at
-       FROM order_adjustments a JOIN orders o ON o.code = a.order_code
+       FROM registration_adjustments a JOIN registrations o ON o.code = a.registration_code
        ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY a.seq DESC LIMIT 1000`, params
     )).rows;
     return rows.map((r) => ({
@@ -242,9 +242,9 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
   async function countsFor(codes) {
     if (!codes.length) return new Map();
     const rows = (await db.query(
-      `SELECT order_code, count(*)::int AS total, count(*) FILTER (WHERE status <> 'voided' AND kind <> 'package_change')::int AS active,
+      `SELECT registration_code AS order_code, count(*)::int AS total, count(*) FILTER (WHERE status <> 'voided' AND kind <> 'package_change')::int AS active,
               count(*) FILTER (WHERE kind='cancellation' AND status <> 'voided')::int AS cancellations
-       FROM order_adjustments WHERE order_code = ANY($1::text[]) GROUP BY order_code`, [codes]
+       FROM registration_adjustments WHERE registration_code = ANY($1::text[]) GROUP BY registration_code`, [codes]
     )).rows;
     return new Map(rows.map((r) => [r.order_code, { total: r.total, active: r.active, cancellations: r.cancellations }]));
   }
