@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { EMPTY_LINK } from './constants'
 import { isoDay, sum2 } from './format'
-import { api, can, errText } from './session'
-import { Campaign, Summary, TopRow, UtmLink } from './types'
+import { api, errText } from './session'
+import { Summary, TopRow, UtmLink } from './types'
 import { CopyButton, ExtLink, Field, Status, Tile } from './ui'
 
 /* Two lines on a plain grid: Vietnam in the ink colour, abroad in a muted blue. The table below the chart carries the same numbers for screen readers. */

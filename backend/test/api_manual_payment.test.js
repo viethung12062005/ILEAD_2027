@@ -14,7 +14,7 @@ const FULL_PRICE = SITE.packages.find((p) => p.id === "full").price;
 const R1 = Date.parse("2026-12-17T10:00:00+07:00");
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 let ruleClock = R1;
-let app, base, clock = Date.parse(SITE.promo.startsAt) + 3600000; // one hour into the promo window (taken from the site config)
+let app, clock = Date.parse(SITE.promo.startsAt) + 3600000; // one hour into the promo window (taken from the site config)
 const mailer = createMailer();
 
 before(async () => {
@@ -31,7 +31,6 @@ before(async () => {
     roundsNow: () => ruleClock
   });
   await new Promise((r) => app.server.listen(0, r));
-  base = `http://127.0.0.1:${app.server.address().port}`;
 });
 after(async () => { app.server.close(); await closeTestDbs(); });
 

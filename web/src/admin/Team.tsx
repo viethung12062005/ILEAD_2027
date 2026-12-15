@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { fmtWhen, makePassword } from './format'
-import { Me, ROLE_LABEL, ROLE_NOTE, Role, api, can, errText } from './session'
+import { Me, ROLE_LABEL, ROLE_NOTE, Role, api, errText } from './session'
 import { AdminUser } from './types'
 import { CopyButton, Modal, Status } from './ui'
 
@@ -116,7 +116,7 @@ export function ResetPassword({ user, onClose, onDone }: { user: AdminUser; onCl
   )
 }
 
-export function TeamTab({ me }: { me: Me }) {
+export function TeamTab(_props: { me: Me }) {
   const [users, setUsers] = useState<AdminUser[] | null>(null)
   const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string; password?: string } | null>(null)
   const [reset, setReset] = useState<AdminUser | null>(null)

@@ -8,7 +8,7 @@ import { createMerch } from "./merch.js";
 import { createMailer, mailTransportConfig } from "./mail.js";
 import { createAdminAuth } from "./admin_auth.js";
 import { createService, HttpError, isProdEnv } from "./service.js";
-import { SITE, PRIVATE_CONFIG_PRESENT } from "./catalog.js";
+import { PRIVATE_CONFIG_PRESENT } from "./catalog.js";
 import { resolveRegion, validateRegionConfig } from "./region.js";
 import { createStorage } from "./storage.js";
 import { createUploads } from "./uploads.js";
@@ -36,7 +36,7 @@ function createRateLimiter(limit, windowMs, now) {
 
 export function validateProductionConfig(env) {
   let siteUrl;
-  try { siteUrl = new URL(env.SITE_URL); } catch {}
+  try { siteUrl = new URL(env.SITE_URL); } catch { /* Invalid URLs are rejected below. */ }
   if (!siteUrl || siteUrl.protocol !== "https:") {
     throw new Error("SITE_URL must be a valid https:// URL in production.");
   }

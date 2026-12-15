@@ -3,6 +3,15 @@
   "private": true,
   "scripts": {
     "test": "npm --prefix backend test",
-    "build": "npm --prefix web run build"
+    "build": "npm --prefix web run build",
+    "lint": "eslint .",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.76.0"
   }
 }

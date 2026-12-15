@@ -63,6 +63,7 @@ export function createUploads({ db, storage, svc, now }) {
     let originalName = null;
     if (fileNameHeader !== undefined) {
       try { originalName = decodeURIComponent(fileNameHeader); } catch { throw new HttpError(400, "Invalid X-File-Name.", "bad_request"); }
+      // eslint-disable-next-line no-control-regex -- Reject control characters in file names.
       if (originalName.length > 200 || /[\x00-\x1f\x7f]/.test(originalName)) throw new HttpError(400, "Invalid X-File-Name.", "bad_request");
     }
     const regRow = (await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [registration.code])).rows[0];
