@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify'
 import { FIELD_LABEL, PKG_NAMES } from './constants'
-import { ApiError, NAME_KEY, can, errText } from './session'
+import { ApiError, NAME_KEY, errText } from './session'
 import { Order, Split } from './types'
 
 export const vnd = (n: number) => `${new Intl.NumberFormat('en-US').format(n)} VND`

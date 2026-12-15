@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { KIND_LABEL, STATUS_LABEL, TIER_LABEL } from './constants'
 import { adjError, readBy, saveBy, vnd, when } from './format'
-import { ApiError, api, can, errText, may } from './session'
-import { Adj, Suggestions, Voucher } from './types'
+import { ApiError, api, errText, may } from './session'
+import { Adj, Suggestions } from './types'
 import { Modal, Status } from './ui'
 
 export function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: string) => void }) {

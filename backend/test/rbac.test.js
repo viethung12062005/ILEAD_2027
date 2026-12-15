@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
 import { allowed, ruleFor } from "../src/rbac.js";
 import { createMailer } from "../src/mail.js";
-import { hashPassword } from "../src/admin_auth.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 

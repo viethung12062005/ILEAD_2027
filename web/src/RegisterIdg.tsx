@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, apiJson, apiUpload } from './api'
 import { loadRegionConfig } from './region'
 import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
@@ -70,7 +70,6 @@ const ERR_BY_CODE: Record<string, string> = {
   round_closed: 'Registration is not open at the moment.',
 }
 
-const money = (n: number, cur: string) => `${n.toLocaleString('en-US')} ${cur}`
 const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
 const todayIso = () => new Date().toISOString().slice(0, 10)
 
@@ -405,7 +404,6 @@ export function RegisterIdg() {
     )
   }
   const yesNo = [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }]
-  const stamp = (a: string, b: string) => (val(a) ? `${val(a)}${val(b) ? `, ${val(b)}` : ''}` : '')
 
   /* ---- steps ---- */
   let body: ReactNode = null

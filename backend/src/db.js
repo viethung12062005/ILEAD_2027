@@ -52,7 +52,7 @@ export async function runMigrations(pool, dir = MIGRATIONS_DIR) {
           await client.query("INSERT INTO schema_migrations (name) VALUES ($1)", [f]);
           await client.query("COMMIT");
         } catch (e) {
-          try { await client.query("ROLLBACK"); } catch {}
+          try { await client.query("ROLLBACK"); } catch { /* Best effort: preserve the original migration error. */ }
           throw new Error(`Migration ${f} failed: ${e.message}`);
         }
         applied.push(f);
@@ -93,7 +93,7 @@ export function createDb({ connectionString = process.env.DATABASE_URL, schema =
         await client.query("COMMIT");
         return r;
       } catch (e) {
-        try { await client.query("ROLLBACK"); } catch {}
+        try { await client.query("ROLLBACK"); } catch { /* Best effort: preserve the original transaction error. */ }
         throw e;
       } finally {
         client.release();

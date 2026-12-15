@@ -3,19 +3,10 @@ import { useState, type ReactNode } from 'react'
 import { Cards, Head } from './Pages'
 import { FeePolicy } from './FeePolicy'
 import { Backdrop, Rail, TAM_CHUC } from './scenery'
-import { CountUp, Days, Waves, StatGrid, STATS, Symbols, TakeHome, type Stat } from './story'
+import { CountUp, Waves, StatGrid, Symbols, TakeHome, type Stat } from './story'
 import { Art, Photo, Scene, asset } from './ui'
 import { HOANG_SA, TRUONG_SA, VN_CITIES, VN_EDGES, VN_H, VN_NODES, VN_PATH, VN_W } from './vietnamMap'
 
-/** A frame waiting for a photo the organisers are still collecting. */
-function Slot({ label = 'Photo coming soon' }: { label?: string }) {
-  return (
-    <div className="slot">
-      <img src={asset('art/star.webp')} alt="" />
-      <span>{label}</span>
-    </div>
-  )
-}
 
 type Line = { text: string; pink?: boolean }
 
@@ -456,36 +447,6 @@ function Hosting() {
   )
 }
 
-function Conference() {
-  return (
-    <>
-      <Head
-        tone="water"
-        eyebrow="ILEAD 2027"
-        title="The conference"
-        art={
-          <>
-            <Art name="caravan" style={{ right: '-2%', bottom: '4%', width: '46vw' }} speed={0.05} />
-          </>
-        }
-      >
-        <p>
-          ILEAD 2027 brings together AIESECers and international delegates for five days of learning, sharing and connecting beyond borders,
-          from 27 to 31 January 2027 at our venue in Ninh Binh, Vietnam.
-        </p>
-        <p>
-          Enable real changemakers: create chances for young people to connect across cultures and become part of something bigger than
-          themselves.
-        </p>
-      </Head>
-      <Scene tone="night">
-        <div className="stats-row">
-          <StatGrid stats={STATS} />
-        </div>
-      </Scene>
-    </>
-  )
-}
 
 function Theme() {
   return (
@@ -499,59 +460,8 @@ function Theme() {
   )
 }
 
-function Activities() {
-  return (
-    <>
-      <Head tone="lake" eyebrow="ILEAD 2027" title="Activities">
-        <p>Learn, share and connect: five days that go beyond sitting and listening.</p>
-      </Head>
-      <Scene tone="water">
-        <Cards
-          items={[
-            ['Learning from experience', 'Meet people who have walked different leadership journeys and hear the lessons behind their successes and setbacks.'],
-            ['Real challenges, shared', 'Bring a challenge from your team, hear how others approach it and take home ideas you can use.'],
-            ['Reflection and action planning', 'Connect what you learned with your own pace and decide what to bring back to your team after 31 January.'],
-            ['Recognition', 'Celebrate the efforts, milestones and stories of members and Local Committees.'],
-            ['Cultural exchange', 'Share what makes each community unique and discover the culture around our venue.'],
-            ['The moments in between', 'Time to make friends beyond your comfort circle.'],
-          ]}
-        />
-        <p className="fine">The full session list is to be announced.</p>
-      </Scene>
-    </>
-  )
-}
 
-function Events() {
-  return (
-    <>
-      <Head tone="dusk" eyebrow="ILEAD 2027" title="Events">
-        <p>When the sessions end, the nights begin.</p>
-      </Head>
-      <Scene tone="night">
-        <div className="cards">
-          {['Miss', 'ABDC', 'Culture Night', 'Gala Night'].map((name) => (
-            <article key={name} className="card reveal">
-              <span className="badge">Details coming soon</span>
-              <h3>{name}</h3>
-            </article>
-          ))}
-        </div>
-      </Scene>
-    </>
-  )
-}
 
-function Agenda() {
-  return (
-    <>
-      <Head tone="lake" eyebrow="27 – 31 January" title="Agenda">
-        <p>The day-by-day programme is to be updated soon.</p>
-      </Head>
-      <Days />
-    </>
-  )
-}
 
 /** One part of a combined page. The id lets the menu jump straight to it. */
 function Part({ id, children }: { id: string; children: ReactNode }) {

@@ -138,6 +138,7 @@ test("CSV: IDG columns, visa answers and itinerary only with full=1", async () =
   assert.ok(!plain.includes("Embassy-ZZ") && !plain.includes("2027-01-26T09:15"));
   const full = (await call("GET", "/api/admin/orders/export.csv?full=1", null, AUTH)).text;
   assert.ok(full.includes("Embassy-ZZ") && full.includes("2027-01-26T09:15"));
+  // eslint-disable-next-line no-irregular-whitespace -- Intentional BOM in CSV test data.
   const widths = new Set(full.replace(/^﻿/, "").trim().split("\r\n").map((l) => l.split(",").length));
   assert.ok(widths.size >= 1);
 });

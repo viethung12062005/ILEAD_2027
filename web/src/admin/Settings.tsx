@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { MAIL_KEY, MAIL_TOKENS } from './constants'
-import { fillHtml, shrinkImage, when } from './format'
-import { Me, api, can, errText } from './session'
+import { fillHtml, shrinkImage } from './format'
+import { Me, api, errText } from './session'
 import { MailHist, MailTpl } from './types'
 import { Field, Modal, Status } from './ui'
 
 /* ---------- settings (booklet links) ---------- */
-export function SettingsTab({ me }: { me: Me }) {
+export function SettingsTab(_props: { me: Me }) {
   const [vn, setVn] = useState('')
   const [idg, setIdg] = useState('')
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({})

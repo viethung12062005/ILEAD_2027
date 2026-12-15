@@ -216,6 +216,7 @@ test("CSV: paidMethod, dueAt, overdue, latePaid are appended after the existing 
   setClock(DUE_VN + HOUR);
   await confirm(l);
   for (const q of ["", "?full=1"]) {
+    // eslint-disable-next-line no-irregular-whitespace -- Intentional BOM in CSV test data.
     const csv = (await call("GET", `/api/admin/orders/export.csv${q}`, null, adminH)).text.replace(/^﻿/, "").split("\r\n");
     const head = csv[0].split(",");
     assert.deepEqual(head.slice(-4), ["paidMethod", "dueAt", "overdue", "latePaid"]);

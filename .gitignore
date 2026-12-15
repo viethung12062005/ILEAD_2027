@@ -1,4 +1,5 @@
 assets/
+node_modules/
 .claude/
 __pycache__/
 .env

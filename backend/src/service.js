@@ -6,15 +6,15 @@ import { createExport } from "./registration-export.js";
 import { createDashboard } from "./registration-dashboard.js";
 import { createLogin } from "./registration-login.js";
 import { createPricing } from "./registration-pricing.js";
-import { dueAtFor, paidState } from "./paid.js";
+import { paidState } from "./paid.js";
 import { buildTransferContent } from "./transfer.js";
 import { qrGif, vietQrPayload, vietqrConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import {
-  CODE_RE, EMAIL_RE, FORM, GROUP_SIZE, HttpError, IDG_FORM, MEMBER_FIELDS, REG_FIELDS, bad, expectedRoleList, formErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, sanitizeRegistration, sha, validateRegistrationForm,
+  CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, MEMBER_FIELDS, REG_FIELDS, bad, expectedRoleList, formErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, sanitizeRegistration, sha, validateRegistrationForm,
 } from "./registration-validation.js";
 
-import { pkgCurrency, priceMinorOf, toMajor, isIdgPkg, pkgAudience, assertAudience, fmtMoney, stageOf, registrationPkg, dueMsOf, isoOrNull, optText, reviewerName } from "./registration-helpers.js";
+import { pkgCurrency, priceMinorOf, toMajor, isIdgPkg, pkgAudience, assertAudience, stageOf, registrationPkg, dueMsOf, isoOrNull, optText, reviewerName } from "./registration-helpers.js";
 
 export { HttpError, CODE_RE, normEmail, GROUP_SIZE, isProdEnv };
 
@@ -39,7 +39,6 @@ export function createService({
     }
     return now();
   };
-  const prod = isProdEnv(env);
   const tx = (fn) => db.tx(fn);
   const SELECT_REGISTRATION = `SELECT ${REGISTRATION_COLS} FROM registrations`;
   /* First row of a statement on the pool or on a transaction client. */

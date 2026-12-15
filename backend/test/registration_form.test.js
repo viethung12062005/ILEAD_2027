@@ -190,6 +190,7 @@ test("CSV export: admin only, injection-safe, sensitive columns only with full=1
   assert.equal(r.status, 200);
   assert.match(r.headers.get("content-type"), /^text\/csv/);
   assert.match(r.headers.get("content-disposition"), /attachment/);
+  // eslint-disable-next-line no-irregular-whitespace -- Intentional BOM in CSV test data.
   const head = r.text.replace(/^﻿/, "").split("\r\n")[0];
   assert.ok(head.startsWith("order_code,stage,"));
   assert.ok(!head.includes("id_number") && !head.includes("medical"));
