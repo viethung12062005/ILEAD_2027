@@ -289,7 +289,7 @@ function OrderFiles({ code, refresh }: { code: string; refresh?: number }) {
     setBusy(true)
     setErr('')
     try {
-      const r = await api<{ files: OrderFile[] }>('GET', `/api/admin/orders/${encodeURIComponent(code)}/files`)
+      const r = await api<{ files: OrderFile[] }>('GET', `/api/admin/registrations/${encodeURIComponent(code)}/files`)
       setFiles(r.files)
     } catch (x) {
       setErr(errText(x))
@@ -391,7 +391,7 @@ function OrderUpload({ code, international, onDone }: { code: string; internatio
   const [picked, setPicked] = useState<File | null>(null)
   useEffect(() => {
     let live = true
-    api<{ registration: { members?: unknown } | null }>('GET', `/api/admin/orders/${encodeURIComponent(code)}/registration`)
+    api<{ registration: { members?: unknown } | null }>('GET', `/api/admin/registrations/${encodeURIComponent(code)}/registration`)
       .then((r) => {
         const m = r.registration?.members
         if (live) setMembers(Array.isArray(m) ? m.length : 0)
@@ -418,7 +418,7 @@ function OrderUpload({ code, international, onDone }: { code: string; internatio
     try {
       const headers: Record<string, string> = { Authorization: `Bearer ${memoryToken}`, 'Content-Type': f.type || 'application/octet-stream' }
       if (/^[\x20-\x7e]{1,200}$/.test(f.name)) headers['X-File-Name'] = f.name
-      const res = await fetch(`${API_ORIGIN}/api/admin/orders/${encodeURIComponent(code)}/files/${kind}`, { method: 'POST', headers, body: f, cache: 'no-store' })
+      const res = await fetch(`${API_ORIGIN}/api/admin/registrations/${encodeURIComponent(code)}/files/${kind}`, { method: 'POST', headers, body: f, cache: 'no-store' })
       if (res.status === 401) {
         onUnauthorized()
         throw new ApiError(401, 'unauthorized', 'Your session ended. Sign in again.')
@@ -565,7 +565,7 @@ function OrderFacts({ o }: { o: Order }) {
 
 function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void }) {
   const code = o.code
-  const base = `/api/admin/orders/${encodeURIComponent(code)}`
+  const base = `/api/admin/registrations/${encodeURIComponent(code)}`
   const [data, setData] = useState<Record<string, string> | null | undefined>(undefined)
   const [choices, setChoices] = useState<EditChoices | null>(null)
   const [editing, setEditing] = useState(false)
@@ -784,7 +784,7 @@ function CsvDownload() {
     setBusy(true)
     setErr('')
     try {
-      const res = await fetch(`${API_ORIGIN}/api/admin/orders/export.csv?stage=all${full ? '&full=1' : ''}`, { headers: { Authorization: `Bearer ${memoryToken}` }, cache: 'no-store' })
+      const res = await fetch(`${API_ORIGIN}/api/admin/registrations/export.csv?stage=all${full ? '&full=1' : ''}`, { headers: { Authorization: `Bearer ${memoryToken}` }, cache: 'no-store' })
       if (res.status === 401) {
         onUnauthorized()
         throw new ApiError(401, 'unauthorized', 'Your session ended. Sign in again.')
@@ -840,7 +840,7 @@ function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: str
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const base = `/api/admin/orders/${encodeURIComponent(order.code)}`
+  const base = `/api/admin/registrations/${encodeURIComponent(order.code)}`
   const close = () => {
     setDlg(null)
     setNote('')
@@ -1007,7 +1007,7 @@ function Orders() {
       setErr('')
       void loadCounts()
       try {
-        const r = await api<{ orders: Order[] }>('GET', `/api/admin/orders?stage=${encodeURIComponent(s)}`)
+        const r = await api<{ orders: Order[] }>('GET', `/api/admin/registrations?stage=${encodeURIComponent(s)}`)
         if (id === reqId.current) setRows(r.orders)
       } catch (x) {
         if (id === reqId.current) setErr(errText(x))
@@ -1750,7 +1750,7 @@ function OrderAdjustments({ code }: { code: string }) {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [ferr, setFerr] = useState('')
-  const base = `/api/admin/orders/${encodeURIComponent(code)}/adjustments`
+  const base = `/api/admin/registrations/${encodeURIComponent(code)}/adjustments`
   const load = useCallback(async () => {
     setErr('')
     try {
