@@ -6,7 +6,7 @@ import { MailHist, MailTpl } from './types'
 import { Field, Modal, Status } from './ui'
 
 /* ---------- settings (booklet links) ---------- */
-export function SettingsTab(_props: { me: Me }) {
+export function SettingsTab() {
   const [vn, setVn] = useState('')
   const [idg, setIdg] = useState('')
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({})

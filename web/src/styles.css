@@ -1178,8 +1178,6 @@ body { font-size: clamp(15px, min(11.75px + 0.365vw, 2.05svh), 22px); }
 .dest img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 20px; display: block; }
 .dest h3 { margin: 14px 0 4px; }
 .dest p { margin: 0; }
-.slot { aspect-ratio: 4 / 3; border-radius: 20px; border: 1.5px dashed rgb(248 232 210 / 0.55); background: rgb(248 232 210 / 0.08); display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; font-size: 14px; font-weight: 600; }
-.dest .slot img { width: 44px; aspect-ratio: auto; border-radius: 0; }
 .film { position: relative; margin: 0; border-radius: 28px; overflow: hidden; box-shadow: 0 24px 60px rgb(8 31 51 / 0.4); }
 .film img { width: 100%; aspect-ratio: 16 / 7; object-fit: cover; display: block; filter: saturate(0.9) brightness(0.8); }
 .film figcaption { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; font-weight: 700; text-align: center; }

@@ -7,7 +7,6 @@ import { CountUp, Waves, StatGrid, Symbols, TakeHome, type Stat } from './story'
 import { Art, Photo, Scene, asset } from './ui'
 import { HOANG_SA, TRUONG_SA, VN_CITIES, VN_EDGES, VN_H, VN_NODES, VN_PATH, VN_W } from './vietnamMap'
 
-
 type Line = { text: string; pink?: boolean }
 
 /** Gradient colours for each flip panel, taken from its photo: overlay on the front, three stops on the back. */
@@ -447,7 +446,6 @@ function Hosting() {
   )
 }
 
-
 function Theme() {
   return (
     <>
@@ -459,9 +457,6 @@ function Theme() {
     </>
   )
 }
-
-
-
 
 /** One part of a combined page. The id lets the menu jump straight to it. */
 function Part({ id, children }: { id: string; children: ReactNode }) {

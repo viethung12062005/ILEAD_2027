@@ -92,7 +92,7 @@ export function AdminPage() {
             <h1 className="adm-h1">{current ? VIEW_TITLE[current] : 'No access'}</h1>
           </header>
           <main className="adm-main">
-            {current === 'dashboard' ? <Dashboard /> : current === 'orders' ? <Orders /> : current === 'mail' ? <MailEditor me={me} /> : current === 'analytics' ? <AnalyticsTab /> : current === 'settings' ? <SettingsTab me={me} /> : current === 'team' ? <TeamTab me={me} /> : current === 'adjustments' ? <AdjustmentsTab /> : <p className="adm-help">This account has no sections yet. Ask an Admin to check its role.</p>}
+            {current === 'dashboard' ? <Dashboard /> : current === 'orders' ? <Orders /> : current === 'mail' ? <MailEditor me={me} /> : current === 'analytics' ? <AnalyticsTab /> : current === 'settings' ? <SettingsTab /> : current === 'team' ? <TeamTab /> : current === 'adjustments' ? <AdjustmentsTab /> : <p className="adm-help">This account has no sections yet. Ask an Admin to check its role.</p>}
           </main>
         </div>
       </div>
