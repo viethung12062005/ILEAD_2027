@@ -199,7 +199,7 @@ resource "google_cloud_run_v2_service" "staging" {
 
   # Image rollouts are done with gcloud, as for production.
   lifecycle {
-    ignore_changes = [template[0].containers[0].image, client, client_version]
+    ignore_changes = [template[0].containers[0].image, client, client_version, scaling]
   }
 
   depends_on = [google_secret_manager_secret_version.staging, google_secret_manager_secret_iam_member.staging]
