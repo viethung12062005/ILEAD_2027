@@ -1,3 +1,5 @@
+import './styles.css'
+import './admin/admin.css'
 import { useEffect, useState } from 'react'
 import { AdjustmentsTab } from './admin/Adjustments'
 import { AnalyticsTab } from './admin/Analytics'
