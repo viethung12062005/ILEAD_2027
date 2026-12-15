@@ -241,8 +241,10 @@ resource "google_cloud_run_v2_service" "backend" {
   }
 
   # The deploy workflow rolls out new images with gcloud; Terraform must not roll them back.
+  # `scaling` is the service-level block: Cloud Run returns it as zeros, so ignoring it keeps the plan clean.
+  # The instance counts that matter are in template[0].scaling above.
   lifecycle {
-    ignore_changes = [template[0].containers[0].image, client, client_version]
+    ignore_changes = [template[0].containers[0].image, client, client_version, scaling]
   }
 
   depends_on = [google_secret_manager_secret_version.s, google_secret_manager_secret_iam_member.runtime, google_secret_manager_secret_iam_member.google]
