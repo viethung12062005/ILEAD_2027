@@ -530,9 +530,15 @@ function RegisterVn() {
     clearErr(key)
   }
 
+  const round1 = cfg?.rounds.find((r) => r.id === 'round1')
+  const beforeRound1 = !!cfg && !!round1 && Date.parse(cfg.rulesTime) < Date.parse(`${round1.from}T00:00:00+07:00`)
+  /* Preview: the first page only, shown even before round 1 opens. Delegates cannot advance to any later step. */
+  const preview = cfg?.uiMode === 'preview' && !session
+  const opensOn = round1 ? new Date(`${round1.from}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '18 December 2026'
+
   const onContinue = (e: FormEvent) => {
     e.preventDefault()
-    if (phase === 'submitting') return
+    if (preview || phase === 'submitting') return
     if (step === PAY_STEP) return void submit()
     const err = check(step)
     if (Object.keys(err).length) return fail(err)
@@ -594,15 +600,21 @@ function RegisterVn() {
 
 
   /* ----- steps ----- */
+  const activeStep = preview ? 0 : step
   let body: ReactNode = null
-  if (step === 0)
+  if (activeStep === 0)
     body = (
       <div className="form">
         <PrepareNotice idg={false} templateUrl={cfg?.form.hrApproval?.templateUrl ?? ''} />
+        {preview && (
+          <p className="full notice" role="status">
+            The next round opens on <strong>{opensOn}</strong>. Please prepare the required documents above and come back on {opensOn} to register.
+          </p>
+        )}
         <p className="full notice">Fill in this form in English. If you skip questions or write in another language, the OC may ask you to resubmit.</p>
         <p className="full">You do not pay on this website. The OC team reviews your form first. If it passes, we e-mail you a QR code for your exact registration, and you pay with that e-mail only.</p>
         {!idg && cfg?.bookletUrls?.vn && <p className="full">Read the <a href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">ILEAD 2027 delegate booklet</a> before you register.</p>}
-        {!idg && (
+        {!preview && !idg && (
           <fieldset className="full delegate">
             <legend>Who are you registering?</legend>
             <label className="check-row"><input type="radio" name="mode" checked={!group} onChange={() => { setSh((p) => ({ ...p, mode: '', base: p.base === 'group3' ? '' : p.base })); setCur(0) }} /> <span>Just me</span></label>
@@ -616,17 +628,21 @@ function RegisterVn() {
             {errMsg('package')}
           </fieldset>
         )}
-        <label className="full">
-          <span><input {...ctl('ack_english')} type="checkbox" className="check" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} /> I will fill in this form in English.<Req /></span>
-          {errMsg('ack_english')}
-        </label>
-        <label className="full">
-          <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> {group ? 'I agree, for myself and on behalf of the two other members, that our data is used for AIESEC internal purposes and that event photos may be used for ILEAD.' : 'I agree that my data is used for AIESEC internal purposes and that event photos may be used for ILEAD.'}<Req /></span>
-          {errMsg('consent')}
-        </label>
+        {!preview && (
+          <>
+            <label className="full">
+              <span><input {...ctl('ack_english')} type="checkbox" className="check" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} /> I will fill in this form in English.<Req /></span>
+              {errMsg('ack_english')}
+            </label>
+            <label className="full">
+              <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> {group ? 'I agree, for myself and on behalf of the two other members, that our data is used for AIESEC internal purposes and that event photos may be used for ILEAD.' : 'I agree that my data is used for AIESEC internal purposes and that event photos may be used for ILEAD.'}<Req /></span>
+              {errMsg('consent')}
+            </label>
+          </>
+        )}
       </div>
     )
-  if (step === 1 && cfg) {
+  if (!preview && activeStep === 1 && cfg) {
     const mine = (side: IdSide | 'portrait' | 'hr') => idFiles.find((x) => x.person === cur && x.side === side)
     const sideLabel = (side: IdSide) => (idg ? (side === 'front' ? 'Photo page' : 'Second page') : side === 'front' ? 'Front' : 'Back')
     body = (
@@ -708,7 +724,7 @@ function RegisterVn() {
       </div>
     )
   }
-  if (step === 3)
+  if (!preview && activeStep === 3)
     body = (
       <div className="form">
         {members}
@@ -718,7 +734,7 @@ function RegisterVn() {
         {long({ k: 'tribe_expectation', label: 'What are your expectations for tribe activities at ILEAD 2027?', hint: 'A tribe is a group of delegates from different entities formed into a team, with cross-entity and networking goals. There are tribe activities and challenges you can do together during the conference.' })}
       </div>
     )
-  if (step === 4 && cfg)
+  if (!preview && activeStep === 4 && cfg)
     body = (
       <div className="form">
         {members}
@@ -732,7 +748,7 @@ function RegisterVn() {
         {long({ k: 'message', label: 'Message to the OC', optional: true })}
       </div>
     )
-  if (step === PKG_STEP && cfg)
+  if (!preview && activeStep === PKG_STEP && cfg)
     body = (
       <div className="form">
         {idg ? (
@@ -800,7 +816,7 @@ function RegisterVn() {
         )}
       </div>
     )
-  if (step === PAY_STEP && cfg && phase === 'form')
+  if (!preview && activeStep === PAY_STEP && cfg && phase === 'form')
     body = (
       <div>
         <PaymentStep idg={false} quote={quote.data ? { base: quote.data.basePerPerson, discount: quote.data.discountPerPerson, amount: quote.data.amount, people: quote.data.people } : null} packageName={pkg?.name ?? ''} early={pkg?.base === 'early' || pkg?.base === 'ocip'} vn={cfg.payment} />
@@ -812,13 +828,8 @@ function RegisterVn() {
     body = <Submitting code={session?.code ?? null} creating={creating} files={uploads} error="" onRetry={(id) => void retryFile(id)} onPick={(id, f) => void pickAgain(id, f)} />
   if (step === DONE_STEP && session && phase === 'form') body = <Received session={session} vn={cfg?.payment} onForget={forget} />
 
-  const showNav = step < DONE_STEP && phase === 'form'
+  const showNav = activeStep < DONE_STEP && phase === 'form'
   /* No Vietnam package is open right now: no form. A saved session of a submitted order still gets its uploads and confirmation. */
-  const round1 = cfg?.rounds.find((r) => r.id === 'round1')
-  const beforeRound1 = !!cfg && !!round1 && Date.parse(cfg.rulesTime) < Date.parse(`${round1.from}T00:00:00+07:00`)
-  /* Preview: the first page only, shown even before round 1 opens. The date comes from the server's round data. */
-  const preview = cfg?.uiMode === 'preview' && !session
-  const opensOn = round1 ? new Date(`${round1.from}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : ''
   if (cfg && cfg.openPackages.length === 0 && !session && !preview)
     return (
       <Scene tone="lake" art={<RegisterArt />}>
@@ -833,13 +844,15 @@ function RegisterVn() {
     <Scene tone="lake" art={<RegisterArt />}>
       <div className="register">
         <h1>Register</h1>
-        <ol className="steps">
-          {STEPS.map((name, i) => (
-            <li key={name} data-n={i + 1} className={i <= step ? 'on' : ''} aria-current={i === Math.min(step, PAY_STEP) ? 'step' : undefined}>
-              {i + 1}. {name}
-            </li>
-          ))}
-        </ol>
+        {!preview && (
+          <ol className="steps">
+            {STEPS.map((name, i) => (
+              <li key={name} data-n={i + 1} className={i <= step ? 'on' : ''} aria-current={i === Math.min(step, PAY_STEP) ? 'step' : undefined}>
+                {i + 1}. {name}
+              </li>
+            ))}
+          </ol>
+        )}
         {cfgErr && !session && <p className="field-err" role="alert">We could not load the registration options. Reload the page or try again later.</p>}
         {!cfg && !cfgErr && !session && <p role="status">Loading</p>}
         {cfg && !cfg.registrationOpen && !session && !preview && <p className="notice" role="status">Registration is closed right now.</p>}
@@ -866,7 +879,11 @@ function RegisterVn() {
             )}
             {body}
             <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
-            {showNav && preview && opensOn && <p className="notice" role="status">Registration opens on {opensOn}.</p>}
+            {showNav && preview && (
+              <p className="notice" role="status">
+                The next round opens on {opensOn}.
+              </p>
+            )}
             {showNav && !preview && (
               <div className="form-nav">
                 <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>
