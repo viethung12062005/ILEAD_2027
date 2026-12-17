@@ -39,6 +39,12 @@ vm.runInNewContext('if (__private) window.PRIVATE = JSON.parse(__private); __pri
 vm.runInNewContext(fs.readFileSync(file, "utf8"), ctx, { timeout: 1000 });
 export const SITE = ctx.window.SITE;
 
+/* Values of the result mails that come from the private config. Amounts use dots, as the OC writes them. */
+export const resultMailVars = () => {
+  const vnd = (n) => (Number(n) > 0 ? `${Number(n).toLocaleString("de-DE")} VND` : "");
+  const early = (SITE.packageDefs || []).find((d) => d.id === "early")?.prices || {};
+  return { fee_north: vnd(early.north), fee_south: vnd(early.south), contact_url: SITE.contactUrlVn || "", oc_phone: SITE.ocPhone || "" };
+};
 export const productById = (id) => SITE.products.find((p) => p.id === id);
 export const dealById = (id) => SITE.promo.deals.find((d) => d.id === id);
 export const packageById = (id) => SITE.packages.find((p) => p.id === id);

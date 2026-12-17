@@ -1,4 +1,5 @@
 import { HttpError } from "./service.js";
+import { SITE, resultMailVars } from "./catalog.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import { can, permissionsOf, ROLE_LABEL } from "./rbac.js";
@@ -150,6 +151,7 @@ export function createAdminRoutes(deps) {
         body_html: typeof body?.body_html === "string" ? body.body_html : saved.body_html
       };
       const sample = {
+        ...resultMailVars(),
         result: m[1] === "result_fail" ? "fail" : "pass",
         name: "Nguyen Van A",
         code: "ILDSAMPLE01",
@@ -157,12 +159,17 @@ export function createAdminRoutes(deps) {
         memo: "ILEAD2027SAMPLE01",
         due_date: "2026-12-25",
         late_fine: formatVnd(500000),
+        fee_policy_url: SITE.feePolicyUrlVn || (env.SITE_URL ? `${env.SITE_URL.replace(/\/+$/, "")}/fees` : ""),
         bank: env.BANK_ID || env.BANK_CODE || "",
         account: env.BANK_ACCOUNT_NO || "",
         holder: env.BANK_ACCOUNT_NAME || ""
       };
       const mail = renderMail(draft, sample, { qr: null, siteUrl: env.SITE_URL || "", templateKey: m[1] });
-      if (m[2] === "preview") return { ok: true, subject: mail.subject, html: mail.html.replace(/cid:([A-Za-z0-9._-]+)/g, "#") };
+      if (m[2] === "preview") {
+        /* A browser cannot open cid: links, so the preview carries the pictures inline. */
+        const inline = new Map(mail.images.map((i) => [i.cid, `data:${i.type};base64,${i.data.toString("base64")}`]));
+        return { ok: true, subject: mail.subject, html: mail.html.replace(/cid:([A-Za-z0-9._-]+)/g, (_c, cid) => inline.get(cid) || "#") };
+      }
       const to = typeof body?.to === "string" ? body.to.trim() : "";
       if (!/^[^\s@<>",;]{1,64}@[^\s@<>",;]{1,120}\.[A-Za-z]{2,}$/.test(to)) throw new HttpError(400, "\"to\" must be one e-mail address.", "bad_request");
       await mailer.send({ to, subject: `[TEST] ${mail.subject}`, text: mail.text, html: mail.html, images: mail.images });

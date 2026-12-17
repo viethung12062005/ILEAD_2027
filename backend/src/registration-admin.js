@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { SITE, packageById } from "./catalog.js";
+import { SITE, packageById, resultMailVars } from "./catalog.js";
 import { ts, ms, REGISTRATION_COLS } from "./db.js";
 import { liveSql } from "./registration-live.js";
 import { buildTransferContent } from "./transfer.js";
@@ -495,6 +495,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       const pass = o.status === "AWAITING_PAYMENT";
       const templateKey = pass ? "result_pass" : "result_fail";
       const tpl = await mailTemplates.get(templateKey);
+      const feePolicyUrl = SITE.feePolicyUrlVn || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : "");
       let vars, qr = null;
       if (pass) {
         const cfg = vietqrConfig(env, SITE.bank);
@@ -505,11 +506,11 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         const dueDate = dueIso ? new Date(Date.parse(dueIso) + 7 * 3600e3).toISOString().slice(0, 10) : "";
         const pkg = o.package_id ? packageById(o.package_id) : null;
         const fineVnd = pkg?.delegateType === "idg" ? SITE.idg?.lateFineVnd : SITE.adjustments?.lateFine?.vn?.baseVnd;
-        vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "" };
+        vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "", fee_policy_url: feePolicyUrl };
       } else {
-        vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "" };
+        vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl };
       }
-      const mail = renderMail(tpl, vars, { qr, siteUrl, templateKey });
+      const mail = renderMail(tpl, { ...resultMailVars(), ...vars }, { qr, siteUrl, templateKey });
       await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
       const sentAt = now(), actor = String(by || "admin").slice(0, 80);
       if (pass) {
