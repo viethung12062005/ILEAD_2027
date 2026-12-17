@@ -618,31 +618,31 @@ function RegisterVn() {
           </p>
         </div>
         {preview && (
-          <div className="full intro-banner" role="status">
-            <span className="intro-pill">Round 1 · Preview</span>
-            <p className="intro-banner-title">The next round opens on {opensOn}</p>
-            <p className="intro-banner-sub">Registration is not open yet. Please prepare the documents below and come back on {opensOn} to submit your registration.</p>
+          <div className="full intro-section" role="status">
+            <p className="intro-subhead">The next round opens on {opensOn}</p>
+            <p className="intro-prose">
+              Registration is not open yet. Please prepare the documents below and come back on {opensOn} to complete your registration.
+            </p>
           </div>
         )}
         <PrepareNotice idg={false} templateUrl={cfg?.form.hrApproval?.templateUrl ?? ''} />
-        <div className="full intro-rules">
-          <div className="intro-rule">
-            <strong>English only</strong>
-            <p>Fill in this form in English. Any other language or skipped questions may result in resubmission.</p>
-          </div>
-          <div className="intro-rule">
-            <strong>Review first, pay later</strong>
-            <p>You do not pay on this website. The OC team reviews your form first; if it passes, we e-mail you a personal QR code for your registration.</p>
-          </div>
+        <div className="full intro-section">
+          <p className="intro-prose">
+            <strong>Language:</strong> Please fill in this form in English. Skipping questions or writing in another language may require resubmission.
+          </p>
+          <p className="intro-prose">
+            <strong>Payment:</strong> You do not pay on this website. The OC team reviews your form first; if it passes, we e-mail you a personal QR code for your exact registration.
+          </p>
+          {!idg && cfg?.bookletUrls?.vn && (
+            <p className="intro-prose">
+              <strong>Delegate booklet:</strong> Read the{' '}
+              <a className="intro-link" href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">
+                ILEAD 2027 delegate booklet
+              </a>{' '}
+              before you apply.
+            </p>
+          )}
         </div>
-        {!idg && cfg?.bookletUrls?.vn && (
-          <div className="full intro-booklet">
-            <span>New to ILEAD 2027? Read the delegate booklet before you apply.</span>
-            <a className="prepare-btn" href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">
-              Open delegate booklet <span aria-hidden="true">↗</span>
-            </a>
-          </div>
-        )}
         {!preview && !idg && (
           <fieldset className="full delegate">
             <legend>Who are you registering?</legend>
