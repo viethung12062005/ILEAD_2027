@@ -24,6 +24,9 @@ const opened = [];
 export function makeDbForTest() {
   const schema = `t_${crypto.randomBytes(8).toString("hex")}`;
   const db = createDb({ connectionString: TEST_DATABASE_URL, schema, max: 20 });
+  /* The migration starts production in registration preview mode; tests run the public form in "open" mode unless a test switches it. */
+  const init = db.init;
+  db.init = async () => { await init(); await db.query("UPDATE app_settings SET value='open' WHERE key='registration_ui_mode'"); return db; };
   opened.push(db);
   return db;
 }

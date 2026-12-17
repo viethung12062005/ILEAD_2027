@@ -36,7 +36,7 @@ export function OrderFiles({ code, refresh }: { code: string; refresh?: number }
           {files.map((f) => (
             <li key={f.id}>
               <a href={f.url} target="_blank" rel="noopener noreferrer">
-                {fileKindLabel(f.kind)}
+                {f.label ?? fileKindLabel(f.kind)}
                 {f.downloadName ? `: ${f.downloadName}` : ''} (opens in a new tab)
               </a>{' '}
               <span className="adm-help">
@@ -60,22 +60,22 @@ export function OrderFiles({ code, refresh }: { code: string; refresh?: number }
 }
 
 export function OrderUpload({ code, international, onDone }: { code: string; international: boolean; onDone: () => void }) {
-  const [members, setMembers] = useState(0)
+  /* The list of kinds comes from the server (the same list the public form uploads use), so it cannot drift. */
+  const [serverKinds, setServerKinds] = useState<[string, string][] | null>(null)
   const [kind, setKind] = useState('id_front')
   const [picked, setPicked] = useState<File | null>(null)
   useEffect(() => {
     let live = true
-    api<{ registration: { members?: unknown } | null }>('GET', `/api/admin/registrations/${encodeURIComponent(code)}/registration`)
+    api<{ uploadKinds?: { kind: string; label: string }[] }>('GET', `/api/admin/registrations/${encodeURIComponent(code)}/files`)
       .then((r) => {
-        const m = r.registration?.members
-        if (live) setMembers(Array.isArray(m) ? m.length : 0)
+        if (live && r.uploadKinds?.length) setServerKinds(r.uploadKinds.map((k) => [k.kind, k.label]))
       })
       .catch(() => {})
     return () => {
       live = false
     }
   }, [code])
-  const kinds = uploadKinds(international, members)
+  const kinds = serverKinds ?? uploadKinds(international, 0)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')

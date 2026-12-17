@@ -10,9 +10,9 @@ export const when = (s: string | number | null | undefined) => (s == null || s =
 /* ---------- orders ---------- */
 /* Readable name for an upload kind: id_front, id_back_2, portrait_3 ... Members 2 and 3 carry a _2 or _3 suffix. */
 export function fileKindLabel(kind: string): string {
-  const m = /^(id_front|id_back|portrait)(?:_([23]))?$/.exec(kind)
+  const m = /^(id_front|id_back|portrait|hr_approval)(?:_([23]))?$/.exec(kind)
   if (!m) return kind.replace(/_/g, ' ')
-  const base = m[1] === 'id_front' ? 'ID card, front' : m[1] === 'id_back' ? 'ID card, back' : 'Portrait'
+  const base = m[1] === 'id_front' ? 'ID card, front' : m[1] === 'id_back' ? 'ID card, back' : m[1] === 'hr_approval' ? 'HR Approval letter' : 'Portrait'
   return m[2] ? `${base} (member ${m[2]})` : base
 }
 
@@ -23,10 +23,10 @@ export const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US
 /* What can be added to an order depends on its type: an international order has a passport and a Newbie letter, a Vietnam order has the two sides of the ID card, and only a group order has files for members 2 and 3. */
 export function uploadKinds(international: boolean, members: number): [string, string][] {
   if (international) {
-    return [['id_front', 'Identity card'], ['passport', 'Passport'], ['portrait', 'Portrait'], ['newbie_letter', 'Newbie letter']]
+    return [['id_front', 'Identity card'], ['passport', 'Passport'], ['portrait', 'Portrait'], ['newbie_letter', 'Newbie letter'], ['hr_approval', 'HR Approval letter']]
   }
-  const out: [string, string][] = [['id_front', 'ID card, front'], ['id_back', 'ID card, back'], ['portrait', 'Portrait']]
-  for (let n = 2; n <= Math.min(3, members + 1); n++) out.push([`id_front_${n}`, `ID card, front (member ${n})`], [`id_back_${n}`, `ID card, back (member ${n})`], [`portrait_${n}`, `Portrait (member ${n})`])
+  const out: [string, string][] = [['id_front', 'ID card, front'], ['id_back', 'ID card, back'], ['portrait', 'Portrait'], ['hr_approval', 'HR Approval letter']]
+  for (let n = 2; n <= Math.min(3, members + 1); n++) out.push([`id_front_${n}`, `ID card, front (member ${n})`], [`id_back_${n}`, `ID card, back (member ${n})`], [`portrait_${n}`, `Portrait (member ${n})`], [`hr_approval_${n}`, `HR Approval letter (member ${n})`])
   return out
 }
 

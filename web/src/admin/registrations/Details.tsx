@@ -317,11 +317,11 @@ export function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onC
         {o.name} · {o.email}
         {o.nation ? ` · ${o.nation}` : ''}
       </p>
+      {may('orders.manage') && <OrderUpload code={o.code} international={o.packageId === 'idg'} onDone={() => setFiles((n) => n + 1)} />}
       <OrderFacts o={o} />
       <OrderActions order={o} onChanged={onChanged} />
       <OrderDetails o={o} onEdited={onEdited} />
       <OrderFiles code={o.code} refresh={files} />
-      {may('orders.manage') && <OrderUpload code={o.code} international={o.packageId === 'idg'} onDone={() => setFiles((n) => n + 1)} />}
       <OrderAttachments code={o.code} isPaid={o.stage === 'paid'} onChanged={() => onEdited(`Documents updated for ${o.code}.`)} />
       {may('adjustments.view') && <OrderAdjustments code={o.code} />}
     </Modal>

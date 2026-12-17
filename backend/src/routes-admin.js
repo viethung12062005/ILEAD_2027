@@ -72,6 +72,15 @@ export function createAdminRoutes(deps) {
       await requireOwner(req);
       return { ok: true, user: await adminAuth.update(m[1], body) };
     }],
+    /* Public registration page mode: preview (first page only) or open. Changing it is logged in app_settings_log. */
+    ["GET", /^\/api\/admin\/registration-mode$/, { limiter: limitAdmin }, async ({ req }) => {
+      await requireAdmin(req);
+      return { ok: true, uiMode: await svc.getUiMode() };
+    }],
+    ["PUT", /^\/api\/admin\/registration-mode$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, ...(await svc.setUiMode(body?.uiMode, actorName(admin) || "admin")) };
+    }],
     ["GET", /^\/api\/admin\/settings$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
       return { ok: true, ...(await svc.getSettings()) };
@@ -203,7 +212,7 @@ export function createAdminRoutes(deps) {
     }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/registration$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
-      return { ok: true, ...(await svc.registrationForAdmin(m[1])), files: await uploads.listForAdmin(m[1], false) };
+      return { ok: true, ...(await svc.registrationForAdmin(m[1])), files: await uploads.listForAdmin(m[1], false), uploadKinds: await uploads.kindsForAdmin(m[1]) };
     }],
     /* Edit window: what can be changed, then the change itself (answers, members, package, voucher, half). */
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/edit$/, { limiter: limitAdmin }, async ({ req, m }) => {
@@ -221,7 +230,7 @@ export function createAdminRoutes(deps) {
     }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
-      return { ok: true, files: await uploads.listForAdmin(m[1]) };
+      return { ok: true, files: await uploads.listForAdmin(m[1]), uploadKinds: await uploads.kindsForAdmin(m[1]) };
     }],
     /* Finance documents: a link as JSON, a file as raw bytes (X-File-Name, optional X-Adjustment-Id). Adding and removing need payments.manage (rbac). */
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/attachments$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {

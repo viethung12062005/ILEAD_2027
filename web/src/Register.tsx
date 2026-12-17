@@ -4,7 +4,7 @@ import { loadRegionConfig, useRegion } from './region'
 import { SizeChart } from './SizeChart'
 import { fixLink, showFirstError } from './formHelp'
 import { PhoneInput } from './PhoneInput'
-import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
+import { PaymentStep, Received, SESSION_KEY, Submitting, PrepareNotice, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 import { RegisterIdg } from './RegisterIdg'
@@ -17,7 +17,7 @@ import { expectedIdName, idNameOk } from './fileName'
 
 type Pkg = { id: string; base: string; name: string; region: string; price: number; currency: string; note: string; needsVoucher: boolean; halfChoice: boolean; groupSize: number; standalone: boolean; delegateType: string; tshirt: boolean }
 type Config = {
-  form: { functions: string[]; roles: string[]; expectedRoles: string[]; expectedTerm: string; genders: string[]; rooms: string[]; tshirtSizes: string[]; entities: string[]; southEntities: string[]; maxTextLength: number }
+  form: { functions: string[]; roles: string[]; expectedRoles: string[]; expectedTerm: string; genders: string[]; rooms: string[]; tshirtSizes: string[]; entities: string[]; southEntities: string[]; maxTextLength: number; hrApproval?: { roles: string[]; templateUrl: string } }
   packages: Pkg[]
   halves: { id: string; name: string; dates: string }[]
   openPackages: string[]
@@ -25,6 +25,8 @@ type Config = {
   payment?: VnPayment
   uploads: { idPhoto: { maxFiles: number; maxBytes: number }; portrait?: { maxBytes: number } }
   registrationOpen: boolean
+  /* 'preview': the first page only, no Continue button (set by the OC in the admin). Absent or 'open': the full form. */
+  uiMode?: 'preview' | 'open'
   rounds: { id: string; name: string; from: string; label: string; open: boolean; packages: string[] }[]
   bookletUrls?: { vn?: string; idg?: string }
 }
@@ -35,7 +37,7 @@ type Quote = {
 }
 type F = Record<string, string>
 type IdSide = 'front' | 'back'
-type IdFile = { person: number; side: IdSide | 'portrait'; file: File; type: string }
+type IdFile = { person: number; side: IdSide | 'portrait' | 'hr'; file: File; type: string }
 
 const STEPS = ['Introduction','Personal Information', 'Package', 'Registration', 'Organizing Preference', 'Payment']
 const PKG_STEP = 2
@@ -57,6 +59,7 @@ const FIELD_STEP: Record<string, number> = {
   package: 2, half: 2, members: 2, tshirt_size: PKG_STEP,
 }
 const LABELS: Record<string, string> = {
+  hr_approval: 'HR Approval letter',
   full_name: 'Full name', email: 'Email', phone: 'Phone number', date_of_birth: 'Date of birth', gender: 'Gender', gender_other: 'Gender, in your words', id_number: 'National ID number',
   social_link: 'Facebook link', entity: 'LC / OE', nation: 'Nation', function: 'Function', role: 'Current role', expected_role: 'Expected role', tshirt_size: 'T-shirt size',
   why_attend: 'Why you attend', contribution: 'Your contribution', agenda_expectation: 'Agenda expectations', tribe_expectation: 'Tribe expectations', organizing_expectation: 'Organizing expectations',
@@ -75,6 +78,7 @@ const ERR_BY_CODE: Record<string, string> = {
   duplicate_id_number: 'This ID number is already registered. If this is a mistake, contact the OC team.',
   closed: 'Registration is closed right now.',
   round_closed: 'This package is closed in this round. Choose another package.',
+  registration_preview: 'Registration has not opened yet.',
 }
 
 const vnd = (n: number) => `${n.toLocaleString('en-US')} VND`
@@ -85,7 +89,7 @@ const splitKey = (key: string): { person: number; field: string } => {
   const m = /^p(\d)\.(.+)$/.exec(key)
   return m ? { person: Number(m[1]), field: m[2] } : { person: 0, field: key }
 }
-const kindOf = (person: number, side: IdSide | 'portrait') => `${side === 'portrait' ? 'portrait' : `id_${side}`}${person === 0 ? '' : `_${person + 1}`}`
+const kindOf = (person: number, side: IdSide | 'portrait' | 'hr') => `${side === 'portrait' ? 'portrait' : side === 'hr' ? 'hr_approval' : `id_${side}`}${person === 0 ? '' : `_${person + 1}`}`
 const emptyPeople = (): F[] => [{}, {}, {}]
 
 function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent: boolean } {
@@ -283,6 +287,8 @@ function RegisterVn() {
   }, [step, phase])
 
   /* Per-step validation (the server validates everything again). */
+  /* The HR Approval letter rule comes from the server (src/hr-approval.js): newbies only. */
+  const needsHr = (i: number) => !!cfg?.form.hrApproval?.roles.includes(ppl[i]?.role ?? '')
   const check = (s: number): F => {
     const e: F = {}
     if (s === 0) {
@@ -303,10 +309,11 @@ function RegisterVn() {
           if (!idFiles.some((x) => x.person === i && x.side === 'front')) put('id_photos', idg ? 'Add a photo or scan of your passport photo page.' : 'Add a photo or scan of the front of your ID card.')
           else if (!idFiles.some((x) => x.person === i && x.side === 'back')) put('id_photos', idg ? 'Add a second photo or scan of your passport (any other page).' : 'Add a photo or scan of the back of your ID card.')
           else if (!idg) {
-            const wrong = idFiles.find((x) => x.side !== 'portrait' && x.person === i && idNameOk(x.file.name, expectedIdName(p.full_name || '', p.entity || '', x.side)) === false) as (IdFile & { side: IdSide }) | undefined
+            const wrong = idFiles.find((x) => x.side !== 'portrait' && x.side !== 'hr' && x.person === i && idNameOk(x.file.name, expectedIdName(p.full_name || '', p.entity || '', x.side)) === false) as (IdFile & { side: IdSide }) | undefined
             if (wrong) put('id_photos', `Rename "${wrong.file.name}" to "${expectedIdName(p.full_name || '', p.entity || '', wrong.side)}" (keep the extension), then choose it again.`)
           }
           if (!idg && !idFiles.some((x) => x.person === i && x.side === 'portrait')) put('portrait', 'Add a portrait photo for your namecard.')
+          if (needsHr(i) && !idFiles.some((x) => x.person === i && x.side === 'hr')) put('hr_approval', 'Add your signed HR Approval letter (Word or PDF).')
         }
       }
       if (s === 1 && group) {
@@ -367,7 +374,7 @@ function RegisterVn() {
   }
 
   const planOf = (files: IdFile[]): PlanItem[] =>
-    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${people > 1 ? `Member ${x.person + 1}, ` : ''}${x.side === 'portrait' ? 'Portrait photo' : x.side === 'front' ? (idg ? 'Passport photo page' : 'ID front') : idg ? 'Passport second page' : 'ID back'}`, name: x.file.name, done: false }))
+    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${people > 1 ? `Member ${x.person + 1}, ` : ''}${x.side === 'portrait' ? 'Portrait photo' : x.side === 'hr' ? 'HR Approval letter' : x.side === 'front' ? (idg ? 'Passport photo page' : 'ID front') : idg ? 'Passport second page' : 'ID back'}`, name: x.file.name, done: false }))
 
   const setUp = (items: PendingFile[]) => {
     uploadsRef.current = items
@@ -484,8 +491,9 @@ function RegisterVn() {
   }
   const pickAgain = async (id: number, file: File | undefined) => {
     if (!file) return
-    const type = await sniffType(file)
-    if (!type) return patchUpload(id, { state: 'error', error: 'This file does not look like a JPG, PNG or PDF. Choose another file.' })
+    const hr = uploadsRef.current.find((x) => x.id === id)?.kind.startsWith('hr_approval') ?? false
+    const type = await sniffType(file, hr)
+    if (!type) return patchUpload(id, { state: 'error', error: hr ? 'This file does not look like a Word (.docx) or PDF file. Choose another file.' : 'This file does not look like a JPG, PNG or PDF. Choose another file.' })
     if (cfg && file.size > cfg.uploads.idPhoto.maxBytes) return patchUpload(id, { state: 'error', error: `This file is larger than ${Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB.` })
     void retryFile(id, { file, type })
   }
@@ -506,15 +514,16 @@ function RegisterVn() {
     setQuote({ state: 'idle', message: '' })
     go(0)
   }
-  const addId = async (side: IdSide | 'portrait', list: FileList | null) => {
+  const addId = async (side: IdSide | 'portrait' | 'hr', list: FileList | null) => {
     if (!list || !list[0] || !cfg) return
     const file = list[0]
     const portrait = side === 'portrait'
     const limit = portrait ? cfg.uploads.portrait?.maxBytes ?? cfg.uploads.idPhoto.maxBytes : cfg.uploads.idPhoto.maxBytes
-    const key = ek(portrait ? 'portrait' : 'id_photos', cur)
+    const key = ek(portrait ? 'portrait' : side === 'hr' ? 'hr_approval' : 'id_photos', cur)
     const bad = (m: string) => setErrors((p) => ({ ...p, [key]: m }))
     if (file.size > limit) return bad(`${file.name} is larger than ${Math.round(limit / 1048576)} MB.`)
-    const type = await sniffType(file)
+    const type = await sniffType(file, side === 'hr')
+    if (side === 'hr' && type !== 'application/pdf' && !type?.includes('wordprocessingml')) return bad(`${file.name} is not a Word (.docx) or PDF file.`)
     if (!type || (portrait && type === 'application/pdf')) return bad(portrait ? `${file.name} is not a JPG or PNG file.` : `${file.name} is not a JPG, PNG or PDF file.`)
     const who = cur
     setIdFiles((p) => [...p.filter((x) => !(x.person === who && x.side === side)), { person: who, side, file, type }])
@@ -589,6 +598,7 @@ function RegisterVn() {
   if (step === 0)
     body = (
       <div className="form">
+        <PrepareNotice idg={false} templateUrl={cfg?.form.hrApproval?.templateUrl ?? ''} />
         <p className="full notice">Fill in this form in English. If you skip questions or write in another language, the OC may ask you to resubmit.</p>
         <p className="full">You do not pay on this website. The OC team reviews your form first. If it passes, we e-mail you a QR code for your exact registration, and you pay with that e-mail only.</p>
         {!idg && cfg?.bookletUrls?.vn && <p className="full">Read the <a href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">ILEAD 2027 delegate booklet</a> before you register.</p>}
@@ -617,7 +627,7 @@ function RegisterVn() {
       </div>
     )
   if (step === 1 && cfg) {
-    const mine = (side: IdSide | 'portrait') => idFiles.find((x) => x.person === cur && x.side === side)
+    const mine = (side: IdSide | 'portrait' | 'hr') => idFiles.find((x) => x.person === cur && x.side === side)
     const sideLabel = (side: IdSide) => (idg ? (side === 'front' ? 'Photo page' : 'Second page') : side === 'front' ? 'Front' : 'Back')
     body = (
       <div className="form">
@@ -675,6 +685,24 @@ function RegisterVn() {
               </span>
             </label>
             {errMsg('portrait')}
+          </div>
+        )}
+        {needsHr(cur) && (
+          <div className="full">
+            <p className="label-like">HR Approval letter<Req /></p>
+            <p className="hint">
+              {cfg.form.hrApproval?.templateUrl && <><a href={cfg.form.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a>, fill it in and have it signed. </>}
+              Word (.docx) or PDF, up to {Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB. It is uploaded after you submit and is visible only to the OC.
+            </p>
+            <label key={`${cur}-hr`}>
+              <span>HR Approval letter{group ? `, member ${cur + 1}` : ''}</span>
+              <span className={`file-pick${mine('hr') ? ' has-file' : ''}`}>
+                <input id={`f-${ek('hr_approval', cur)}`} type="file" accept=".docx,.pdf" onChange={(e) => { void addId('hr', e.target.files); e.target.value = '' }} aria-describedby={err('hr_approval') ? `e-${ek('hr_approval', cur)}` : undefined} aria-invalid={err('hr_approval') ? true : undefined} />
+                <span className="file-btn" aria-hidden="true">{mine('hr') ? 'Replace' : 'Choose file'}</span>
+                <span className="file-name">{mine('hr') ? mine('hr')?.file.name : 'No file chosen yet'}</span>
+              </span>
+            </label>
+            {errMsg('hr_approval')}
           </div>
         )}
       </div>
@@ -788,7 +816,10 @@ function RegisterVn() {
   /* No Vietnam package is open right now: no form. A saved session of a submitted order still gets its uploads and confirmation. */
   const round1 = cfg?.rounds.find((r) => r.id === 'round1')
   const beforeRound1 = !!cfg && !!round1 && Date.parse(cfg.rulesTime) < Date.parse(`${round1.from}T00:00:00+07:00`)
-  if (cfg && cfg.openPackages.length === 0 && !session)
+  /* Preview: the first page only, shown even before round 1 opens. The date comes from the server's round data. */
+  const preview = cfg?.uiMode === 'preview' && !session
+  const opensOn = round1 ? new Date(`${round1.from}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : ''
+  if (cfg && cfg.openPackages.length === 0 && !session && !preview)
     return (
       <Scene tone="lake" art={<RegisterArt />}>
         <div className="register">
@@ -811,8 +842,8 @@ function RegisterVn() {
         </ol>
         {cfgErr && !session && <p className="field-err" role="alert">We could not load the registration options. Reload the page or try again later.</p>}
         {!cfg && !cfgErr && !session && <p role="status">Loading</p>}
-        {cfg && !cfg.registrationOpen && !session && <p className="notice" role="status">Registration is closed right now.</p>}
-        {(cfg && cfg.registrationOpen) || session ? (
+        {cfg && !cfg.registrationOpen && !session && !preview && <p className="notice" role="status">Registration is closed right now.</p>}
+        {(cfg && (cfg.registrationOpen || preview)) || session ? (
           <form className="card" onSubmit={onContinue} noValidate>
             <h2 tabIndex={-1} ref={heading} className="step-title">{phase === 'submitting' ? 'Submitting' : step === DONE_STEP ? 'Registration received' : STEPS[step]}</h2>
             {errList.length > 0 && phase === 'form' && (
@@ -835,7 +866,8 @@ function RegisterVn() {
             )}
             {body}
             <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
-            {showNav && (
+            {showNav && preview && opensOn && <p className="notice" role="status">Registration opens on {opensOn}.</p>}
+            {showNav && !preview && (
               <div className="form-nav">
                 <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>
                 <span />

@@ -10,6 +10,7 @@ import { createLogin } from "./registration-login.js";
 import { createPricing } from "./registration-pricing.js";
 import { paidState } from "./paid.js";
 import { liveSql } from "./registration-live.js";
+import { HR_APPROVAL_ROLES, HR_APPROVAL_TEMPLATE_URL } from "./hr-approval.js";
 import { buildTransferContent } from "./transfer.js";
 import {
   CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, formErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, sanitizeRegistration, sha, validateRegistrationForm,
@@ -181,6 +182,8 @@ export function createService({
     if (!EMAIL_RE.test(email)) throw bad("A valid e-mail is required.");
     if (!name) throw bad("Name is required.");
     if (!SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
+    /* Preview mode (admin switch) refuses the Vietnam form on the server too, not only in the website. IDG and admin-made registrations are not affected. */
+    if (audience !== "intl" && await getUiMode() === "preview") throw new HttpError(409, "Registration has not opened yet.", "registration_preview");
     /* Honeypot: a hidden field that people never fill in. Bots that do get the same plain refusal as any bad request. */
     if (typeof body?.website === "string" && body.website.trim()) throw bad("Invalid request.");
 
@@ -343,6 +346,20 @@ export function createService({
     });
     return getSettings();
   }
+  /* Public registration page mode: "preview" (first page only, no Continue, registrations refused) or "open". No row means open. */
+  async function getUiMode() {
+    const r = (await db.query("SELECT value FROM app_settings WHERE key='registration_ui_mode'")).rows[0];
+    return r?.value === "preview" ? "preview" : "open";
+  }
+  async function setUiMode(mode, by) {
+    if (mode !== "preview" && mode !== "open") throw new HttpError(400, "Mode must be preview or open.", "validation_failed", { uiMode: "Choose preview or open." });
+    await db.tx(async (q) => {
+      const old = (await q.query("SELECT value FROM app_settings WHERE key='registration_ui_mode' FOR UPDATE")).rows[0]?.value ?? null;
+      await q.query("INSERT INTO app_settings (key, value, updated_at) VALUES ('registration_ui_mode', $1, now()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [mode]);
+      await q.query("INSERT INTO app_settings_log (key, old_value, new_value, by_user) VALUES ('registration_ui_mode', $1, $2, $3)", [old, mode, String(by || "admin").slice(0, 80)]);
+    });
+    return { uiMode: mode };
+  }
   /* Per audience: "vn" gets the Vietnam wizard config, "intl" the IDG form config. The other audience's form, packages, prices and policy links are never included. */
   async function registrationConfig(audience) {
     const settings = await getSettings();
@@ -363,25 +380,30 @@ export function createService({
           event: { name: SITE.event?.name || "", dates: SITE.event?.dates || "", nights: SITE.event?.nights || "", venue: SITE.event?.venue || "" },
           location: IDG_FORM.location || IDG_FORM.arrivalCity || "", intro: IDG_FORM.intro || [], signoff: IDG_FORM.signoff || [],
           deadline: SITE.idg?.deadline || SITE.idg?.registration || "",
+          hrApproval: { roles: HR_APPROVAL_ROLES.idg, templateUrl: HR_APPROVAL_TEMPLATE_URL },
           bookletUrl: settings.bookletUrlIdg, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || ""
         },
         packages,
         /* Information-only payment step: no bank, QR or account is ever sent. IDG pays after the OC review, using the confirmation e-mail. */
         payment: { dueDaysAfterEmail: Number(SITE.idg.bankHoldDays) || 7, lateFineVnd: SITE.idg.lateFineVnd, lateFineUsdApprox: SITE.idg.lateFineUsdApprox || 0, feeVnd: SITE.idg.feeVnd, feeUsd: SITE.idg.feeUsd || 0, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || "" },
-        uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] }},
+        uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
+          hrApproval: { kind: "hr_approval", maxFiles: 1, maxBytes: 10 * 1024 * 1024, types: ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"] }},
         ...roundsStatus("intl")
       };
     }
     if (audience === "vn") {
       /* A delegate sees the deadline of the round that is open now, not the other rounds. */
       const openNow = SITE.registrationOpen ? SITE.openRoundIds(ruleNow()) : [];
+      const uiMode = await getUiMode();
       return {
         region: "vn",
+        uiMode,
         bookletUrls: { vn: settings.bookletUrlVn },
         form: {
           functions: rf.functions || [], roles: rf.roles || [], expectedRoles: expectedRoleList(), expectedTerm: rf.expectedTerm || "",
           genders: rf.genders || [], rooms: rf.rooms || [], tshirtSizes: rf.tshirtSizes || [], entities: SITE.entities || [],
-          southEntities: rf.southEntities || [], maxTextLength: rf.maxTextLength || 2000
+          southEntities: rf.southEntities || [], maxTextLength: rf.maxTextLength || 2000,
+          hrApproval: { roles: HR_APPROVAL_ROLES.vn, templateUrl: HR_APPROVAL_TEMPLATE_URL }
         },
         packages,
         halves: SITE.halves.map((h) => ({ id: h.id, name: h.name, dates: h.dates })),
@@ -389,6 +411,7 @@ export function createService({
         payment: { feeDeadlines: ((SITE.feeDeadlines || {}).rounds || []).map((r) => ({ id: r.id, name: r.name, roundIds: r.roundIds, deadline: r.deadline, label: r.label, open: (r.roundIds || []).some((id) => openNow.includes(id)) })), lateFineVnd: (SITE.feeDeadlines || {}).lateFineVnd || 0, feePolicyUrl: SITE.feePolicyUrlVn || "" },
         group: { size: GROUP_SIZE, memberFileKinds: { 2: ["id_front_2", "id_back_2"], 3: ["id_front_3", "id_back_3"] } },
         uploads: { idPhoto: { kinds: ["id_front", "id_back"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
+          hrApproval: { kind: "hr_approval", memberKinds: { 2: "hr_approval_2", 3: "hr_approval_3" }, maxFiles: 1, maxBytes: 10 * 1024 * 1024, types: ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"] },
           portrait: { kind: "portrait", memberKinds: { 2: "portrait_2", 3: "portrait_3" }, maxFiles: 1, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png"] }},
         ...roundsStatus("vn")
       };
@@ -510,5 +533,5 @@ export function createService({
     };
   }
 
-  return { ...adjustments, getSettings, updateSettings, createRegistration, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, financeSummary, dashboard, confirmManual, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, financeSummary, dashboard, confirmManual, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

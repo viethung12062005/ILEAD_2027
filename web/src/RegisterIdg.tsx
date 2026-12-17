@@ -6,7 +6,7 @@ import { fixLink, showFirstError } from './formHelp'
 import { Combobox } from './Combobox'
 import { PhoneInput } from './PhoneInput'
 import { COUNTRY_OPTIONS, dialFor } from './countries'
-import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
+import { PaymentStep, PrepareNotice, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 
@@ -17,6 +17,7 @@ import { DatePicker } from './DatePicker'
 
 type IdgCfg = {
   genders: string[]; socialPlatforms: string[]; functions: string[]; roles: string[]; commissions: string[]; tshirtSizes: string[]; rooms: string[]
+  hrApproval?: { roles: string[]; templateUrl: string }
   newbieRole: string; arrivalCity: string; location: string; timezoneNote: string
   event: { name: string; dates: string; nights: string; venue: string }
   deadline: string; bookletUrl: string; feePolicyUrl: string; intro: string[]; signoff: string[]
@@ -52,7 +53,7 @@ const LABELS: Record<string, string> = {
 }
 const STEP_OF: Record<string, number> = {
   ack_english: 0, consent: 0,
-  first_name: 1, surname: 1, date_of_birth: 1, gender: 1, social_platform: 1, social_platform_other: 1, social_link: 1, phone: 1, email: 1, aiesec_country: 1, citizenship: 1, lc_oe_ig: 1, function: 1, role: 1, commission: 1, tshirt_size: 1, newbie_letter: 1, file_id_front: 1, file_passport: 1, file_portrait: 1, file_newbie_letter: 1, name: 1,
+  first_name: 1, surname: 1, date_of_birth: 1, gender: 1, social_platform: 1, social_platform_other: 1, social_link: 1, phone: 1, email: 1, aiesec_country: 1, citizenship: 1, lc_oe_ig: 1, function: 1, role: 1, commission: 1, tshirt_size: 1, newbie_letter: 1, file_id_front: 1, file_passport: 1, file_portrait: 1, file_newbie_letter: 1, file_hr_approval: 1, name: 1,
   join_fully: 2, join_fully_reason: 2, transport_support: 2,
   why_attend: 3, contribution: 3, agenda_expectation: 3,
   needs_visa: 4, needs_invitation_letter: 4, visa_apply_place: 4, organizing_expectation: 4, food_preference: 4, medical: 4, room_arrangement: 4, tribe_expectation: 4, accompany_preference: 4, emergency_contact: 4, arrive_date: 4, arrive_time: 4, leave_date: 4, leave_time: 4, night_expectation: 4, night_suggestion: 4,
@@ -168,7 +169,9 @@ export function RegisterIdg() {
   const f = cfg?.idgForm
   const pkg = cfg?.packages.find((p) => p.id === 'idg')
   const isNewbie = !!f && v.role === f.newbieRole
+  /* The HR Approval letter rule comes from the server (src/hr-approval.js): newbies only. */
   const val = (k: string) => v[k] ?? ''
+  const needsHr = !!f?.hrApproval?.roles.includes(val('role'))
   const clearErr = (k: string) => setErrors((p) => { if (!p[k]) return p; const n = { ...p }; delete n[k]; return n })
   const set = (k: string, x: string) => {
     setV((p) => ({ ...p, [k]: x }))
@@ -207,6 +210,7 @@ export function RegisterIdg() {
         if (!(age >= 14 && age <= 100)) e.date_of_birth = 'Enter your real date of birth.'
       }
       for (const { kind, label } of FILE_KINDS) if (!picked[kind]) e[`file_${kind}`] = `${label} is required.`
+      if (needsHr && !picked.hr_approval) e.file_hr_approval = 'The signed HR Approval letter is required for Newbies.'
       if (isNewbie && !picked.newbie_letter) e.file_newbie_letter = 'The Newbie letter is required for Newbies.'
     }
     if (s === 2 && val('join_fully') === 'other' && !val('join_fully_reason').trim()) e.join_fully_reason = 'Tell us why you cannot join the whole conference.'
@@ -226,8 +230,8 @@ export function RegisterIdg() {
 
   /* ---- submit: create the order, then the files, then the Registration received screen ---- */
   const plan = (): PlanItem[] => {
-    const kinds = [...FILE_KINDS.map((x) => x.kind), ...(isNewbie ? ['newbie_letter'] : [])]
-    return kinds.filter((k) => picked[k]).map((k, i) => ({ id: i + 1, kind: k, label: k === 'newbie_letter' ? 'Newbie letter' : FILE_KINDS.find((x) => x.kind === k)?.label ?? k, name: picked[k].file.name, done: false }))
+    const kinds = [...FILE_KINDS.map((x) => x.kind), ...(isNewbie ? ['newbie_letter'] : []), ...(needsHr ? ['hr_approval'] : [])]
+    return kinds.filter((k) => picked[k]).map((k, i) => ({ id: i + 1, kind: k, label: k === 'newbie_letter' ? 'Newbie letter' : k === 'hr_approval' ? 'HR Approval letter' : FILE_KINDS.find((x) => x.kind === k)?.label ?? k, name: picked[k].file.name, done: false }))
   }
   const setUp = (items: PendingFile[]) => {
     uploadsRef.current = items
@@ -328,8 +332,9 @@ export function RegisterIdg() {
   }
   const pickAgain = async (id: number, file: File | undefined) => {
     if (!file) return
-    const type = await sniffType(file)
-    if (!type) return patchUpload(id, { state: 'error', error: 'This file does not look like a JPG, PNG or PDF. Choose another file.' })
+    const it = uploadsRef.current.find((x) => x.id === id)
+    const type = await sniffType(file, it?.kind === 'hr_approval')
+    if (!type) return patchUpload(id, { state: 'error', error: 'This file does not look like an accepted type. Choose another file.' })
     if (file.size > maxBytes) return patchUpload(id, { state: 'error', error: `This file is larger than ${mb} MB.` })
     void retryFile(id, { file, type })
   }
@@ -346,8 +351,9 @@ export function RegisterIdg() {
     const key = `file_${kind}`
     const bad = (m: string) => setErrors((p) => ({ ...p, [key]: m }))
     if (file.size > maxBytes) return bad(`${file.name} is larger than ${mb} MB.`)
-    const type = await sniffType(file)
-    if (!type) return bad(`${file.name} is not a JPG, PNG or PDF file.`)
+    const type = await sniffType(file, kind === 'hr_approval')
+    if (!type) return bad(kind === 'hr_approval' ? `${file.name} is not a Word (.docx) or PDF file.` : `${file.name} is not a JPG, PNG or PDF file.`)
+    if (kind === 'hr_approval' && type !== 'application/pdf' && !type.includes('wordprocessingml')) return bad('The HR Approval letter must be a Word (.docx) or PDF file.')
     setPicked((p) => ({ ...p, [kind]: { file, type } }))
     clearErr(key)
   }
@@ -419,13 +425,14 @@ export function RegisterIdg() {
   )
   const file = (kind: string, label: string, hint: string, optional?: boolean) => {
     const key = `file_${kind}`
+    const word = kind === 'hr_approval'
     return (
       <label className="full" key={kind}>
         <span>{label}{optional ? ' (optional)' : <Req />}</span>
-        <span className="hint">{hint} JPG, PNG or PDF, up to {mb} MB.</span>
+        <span className="hint">{hint} {word ? 'Word (.docx) or PDF' : 'JPG, PNG or PDF'}, up to {mb} MB.</span>
         {/* The native control is invisible on top of this row: it is reset after each pick and would always say "No file chosen". */}
         <span className={`file-pick${picked[kind] ? ' has-file' : ''}`}>
-          <input id={`f-${key}`} type="file" accept=".jpg,.jpeg,.png,.pdf" onChange={(e) => { void choose(kind, e.target.files); e.target.value = '' }} aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} />
+          <input id={`f-${key}`} type="file" accept={word ? '.docx,.pdf' : '.jpg,.jpeg,.png,.pdf'} onChange={(e) => { void choose(kind, e.target.files); e.target.value = '' }} aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} />
           <span className="file-btn" aria-hidden="true">{picked[kind] ? 'Replace' : 'Choose file'}</span>
           <span className="file-name">{picked[kind] ? picked[kind].file.name : 'No file chosen yet'}</span>
         </span>
@@ -440,6 +447,7 @@ export function RegisterIdg() {
   if (step === 0 && f)
     body = (
       <div className="form">
+        <PrepareNotice idg templateUrl={f.hrApproval?.templateUrl ?? ''} />
         {f.intro.map((p, i) => <p className="full" key={i}>{p}</p>)}
         {f.signoff.length > 0 && <p className="full"><em>{f.signoff.join(' ')}</em></p>}
         <label className="full">
@@ -479,6 +487,8 @@ export function RegisterIdg() {
         {pick('function', f.functions)}
         {pick('role', f.roles)}
         {pick('commission', f.commissions, { full: true })}
+        {needsHr && file('hr_approval', 'HR Approval letter', 'The filled in and signed letter.')}
+        {needsHr && f.hrApproval?.templateUrl && <p className="full hint"><a href={f.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a></p>}
         {isNewbie && file('newbie_letter', 'Newbie letter', 'A letter from your local committee president confirming you as a Newbie.')}
         {file('portrait', FILE_KINDS[2].label, FILE_KINDS[2].hint)}
         {pick('tshirt_size', f.tshirtSizes, { hint: 'Choose the size you normally wear.' })}

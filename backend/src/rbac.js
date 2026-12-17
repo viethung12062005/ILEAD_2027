@@ -65,6 +65,8 @@ const RULES = [
   ["PUT", /^\/api\/admin\/mail-templates\/[a-z_]{1,40}$/, "mail.manage"],
   ["POST", /^\/api\/admin\/mail-templates\/[a-z_]{1,40}\/(reset|preview|test)$/, "mail.manage"],
 
+  ["GET", /^\/api\/admin\/registration-mode$/, "orders.view"],
+  ["PUT", /^\/api\/admin\/registration-mode$/, "orders.manage"],
   ["GET", /^\/api\/admin\/settings$/, "settings.manage"],
   ["PUT", /^\/api\/admin\/settings$/, "settings.manage"],
   ["GET", /^\/api\/admin\/users$/, "users.manage"],

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COUNT_KEY, PKG_NAMES, STAGES, STAGE_LABEL } from '../constants'
 import { dayOf, pkgName, vnd } from '../format'
 import { OrderWindow } from './Details'
+import { PageMode } from './PageMode'
 import { CsvDownload } from './Files'
 import { api, errText } from '../session'
 import { Opts, Order } from '../types'
@@ -94,6 +95,7 @@ export function Orders() {
       <h2 id="adm-orders-h" className="adm-h2">
         Registrations
       </h2>
+      <PageMode />
       <div role="tablist" aria-label="Registration stage" className="adm-tabs">
         {STAGES.map(([id, label], i) => {
           const n = counts[COUNT_KEY[id]]
