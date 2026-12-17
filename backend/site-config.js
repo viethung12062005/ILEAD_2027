@@ -107,6 +107,9 @@ window.SITE = {
   feeDeadlines: PV.feeDeadlines || { rounds: [], lateFineVnd: 0 },
   /* Link to the Delegation Fee Policy for delegates in Vietnam (PRIVATE.vn.feePolicyUrl). Sent only to the Vietnam audience. */
   feePolicyUrlVn: PV.feePolicyUrl || "",
+  /* OC contact list and OC phone number printed in the result mails (PRIVATE.vn.contactUrl, PRIVATE.vn.ocPhone). */
+  contactUrlVn: PV.contactUrl || "",
+  ocPhone: PV.ocPhone || "",
 
   /* Suggestions for the OC admin page (late fines and cancellations are recorded BY HAND, nothing is charged or refunded automatically).
      Values come from the private config (PRIVATE.vn.lateFine, PRIVATE.*.cancellation, PRIVATE.cancellationKeepPercent). The OC can

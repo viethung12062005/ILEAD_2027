@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { SITE, packageById } from "./catalog.js";
+import { SITE, packageById, resultMailVars } from "./catalog.js";
 import { ts, ms, REGISTRATION_COLS } from "./db.js";
 import { liveSql } from "./registration-live.js";
 import { buildTransferContent } from "./transfer.js";
@@ -510,7 +510,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       } else {
         vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl };
       }
-      const mail = renderMail(tpl, vars, { qr, siteUrl, templateKey });
+      const mail = renderMail(tpl, { ...resultMailVars(), ...vars }, { qr, siteUrl, templateKey });
       await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
       const sentAt = now(), actor = String(by || "admin").slice(0, 80);
       if (pass) {

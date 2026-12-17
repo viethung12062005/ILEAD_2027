@@ -1,8 +1,12 @@
-/* E-mail templates the OC can edit: a fixed branded frame (this file) around a body the OC pastes from Google Docs.
-   Body HTML is cleaned to a short allow-list before it is stored and again before it is sent. Placeholders: {name} {code} {amount} {memo} {qr}. */
+import { RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, resultFrame, styleResultBody } from "./mail_result.js";
+
+/* E-mail templates the OC can edit: a fixed frame (branded here for the payment request, mail_result.js for the results)
+   around a body the OC writes or pastes from Google Docs.
+   Body HTML is cleaned to a short allow-list before it is stored and again before it is sent. Placeholders: see PLACEHOLDERS. */
 
 export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail"];
-export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature"];
+export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone"];
+const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
 
@@ -17,86 +21,41 @@ export const DEFAULTS = {
       "<p>See you in Ninh Binh!</p>"
     ].join("\n")
   },
-  result_pass: {
-    subject: "[AIESEC in Vietnam] ILEAD 2027 | APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT ({code})",
-    body_html: [
-      "<h3>Dear {name},</h3>",
-      "<p>My name is Quynh Chi, representative from <strong>OC Delegation of ILEAD 2027</strong>.</p>",
-      "<p>First and foremost, thank you for choosing to be part of ILEAD 2027. We truly appreciate the time and effort you have put into your application, and we are grateful for your interest in joining us on this journey.</p>",
-      "<p>We truly hope that the days ahead will bring you new perspectives, genuine connections, and experiences that stay with you long after the conference comes to an end. And we are so happy to take this next step with you!</p>",
-      "<p>Without further ado, we are pleased to announce the official result of your ILEAD 2027 application:</p>",
-      "<p>{result_badge}</p>",
-      "<p>To help you better prepare for ILEAD 2027, here is an overview of your delegate fee, what it covers, and what you can expect throughout your five-day experience with us.</p>",
-      "<p>{fee_card}</p>",
-      "<p><strong>What's included in your Delegate Fee:</strong></p>",
-      "<ul>",
-      "<li>A T-shirt of ILEAD 2027 &amp; Delegate Welcome Kit</li>",
-      "<li>Meals &amp; Accommodation for 5 days and 4 nights during the conference on-site (lunch &amp; dinner for day 1, full 3 meals per day from day 2 to day 4, and breakfast &amp; lunch for day 5)</li>",
-      "<li>Transportation from Hanoi to the venue (Day 1) and from the venue back to Hanoi (Day 5)</li>",
-      "<li>New friends and unforgettable memories</li>",
-      "</ul>",
-      "<p><strong>What's not included in your Delegate Fee:</strong></p>",
-      "<ul>",
-      "<li>Other personal services at the venue</li>",
-      "<li>Other damages in your room or at the venue</li>",
-      "</ul>",
-      "<p>{cta_banner}</p>",
-      "<p>To be officially recognized as an Official Delegate, please complete the payment of the participation fee for ILEAD 2027 as follows:</p>",
-      "<ul>",
-      "<li>Carefully review the ILEAD 2027 Fee Policy: {fee_policy_here}</li>",
-      "<li>Complete your bank transfer before <strong>23:59 on {due_date}</strong> using the exact transfer content below. You do not need to upload a receipt: our team reconciles directly with the bank statement.</li>",
-      "</ul>",
-      "<p>{qr}</p>",
-      "<p>{critical_notice}</p>",
-      "<p>Once again, congratulations on making it through this round! We are truly happy to have you one step closer to being part of ILEAD 2027. We sincerely hope that your time with us will be filled with wonderful experiences, meaningful connections, and beautiful memories that you will get to take home with us.</p>",
-      "<p>Wishing you all the very best for the next steps! If you have any concerns, please contact your LC/OE's OCP OCIP or our OC Delegate team.</p>",
-      "<p>Can't wait to welcome you home at ILEAD 2027!</p>",
-      "<p><em>AIESECly yours,</em></p>",
-      "<p>{signature}</p>"
-    ].join("\n")
-  },
-  result_fail: {
-    subject: "[AIESEC in Vietnam] ILEAD 2027 | APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT ({code})",
-    body_html: [
-      "<h3>Dear {name},</h3>",
-      "<p>My name is Quynh Chi, representative from <strong>OC Delegation of ILEAD 2027</strong>.</p>",
-      "<p>First and foremost, thank you for choosing to be part of ILEAD 2027. Regardless of the outcome, we truly appreciate the time and effort you have put into your application. We know that applying for an opportunity also means putting yourself out there, and we are genuinely grateful that you considered spending part of your journey with us. Sparing some moments to send you the biggest SO PROUD OF YOU for this courageous decision!</p>",
-      "<p>After carefully reviewing all applications, we are sorry to inform you that:</p>",
-      "<p>{result_badge}</p>",
-      "<p>We understand that this might not be the news you were hoping for, and it is completely okay to feel disappointed. However, we hope you will not let this result discourage you from being part of ILEAD 2027, since this is not necessarily the end of your ILEAD journey just yet!</p>",
-      "<p>We will be opening the next registration rounds soon, and there will be more opportunities for you to join us. If ILEAD 2027 is still something you would love to be part of, we sincerely hope you will give it another try.</p>",
-      "<p>In the meantime, keep an eye on our official communication channels for the upcoming registration announcements and important updates. We would love to have you with us!</p>",
-      "<p>Thank you once again for applying to become a part of ILEAD 2027. Whether you join us in this round or a later one, we sincerely hope to have the chance to welcome you and make you feel at home with us.</p>",
-      "<p>If you have any questions or concerns regarding your application result or upcoming registration rounds, please contact your LC/OE's OCP OCIP or our OC Delegate team.</p>",
-      "<p>Hope to see you soon!</p>",
-      "<p><em>AIESECly yours,</em></p>",
-      "<p>{signature}</p>"
-    ].join("\n")
-  }
+  result_pass: { subject: RESULT_SUBJECT, body_html: RESULT_PASS_BODY },
+  result_fail: { subject: RESULT_SUBJECT, body_html: RESULT_FAIL_BODY }
 };
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]);
 
-const VOID = new Set(["br", "img"]);
-const ALLOWED = new Set(["p", "br", "strong", "b", "em", "i", "u", "a", "ul", "ol", "li", "h2", "h3", "img", "div", "span"]);
+const VOID = new Set(["br", "img", "hr"]);
+const ALLOWED = new Set(["p", "br", "strong", "b", "em", "i", "u", "a", "ul", "ol", "li", "h2", "h3", "h4", "hr", "img", "div", "span", "table", "tbody", "tr", "td"]);
+const RENAMED = { h1: "h2", h5: "h4", h6: "h4", th: "td" };
 const DROP_WITH_CONTENT = new Set(["script", "style", "iframe", "object", "embed", "form", "head", "title", "svg", "math", "template"]);
+/* The only classes that survive: the layout hooks of the result mails (see mail_result.js). */
+const CLASS_NAMES = new Set(["m-header", "m-banner", "m-sec", "m-mid", "m-btn", "m-cols", "m-col", "m-center", "m-big", "m-tight", "m-signature", "m-signame", "m-sig"]);
+/* Links filled in at send time. */
+const LINK_TOKENS = new Set(["{fee_policy_url}", "{contact_url}"]);
 
 function attr(tag, name) {
   const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
   return m ? (m[1] ?? m[2] ?? m[3] ?? "") : "";
 }
 const unesc = (v) => String(v).replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/&#39;/g, "'");
-const safeHref = (v) => { const u = unesc(v).trim(); return /^(https:\/\/|mailto:)[^\s"'<>]+$/i.test(u) ? u : ""; };
+const safeHref = (v) => {
+  const u = unesc(v).trim();
+  return LINK_TOKENS.has(u) || /^(https:\/\/|mailto:)[^\s"'<>]+$/i.test(u) ? u : "";
+};
 const safeSrc = (v) => {
   const u = unesc(v).trim().replace(/\s+/g, "");
   return /^https:\/\/[^\s"'<>]+$/i.test(u) || /^data:image\/(png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/i.test(u) ? u : "";
 };
 const num = (v) => { const n = Number(String(v).replace(/[^\d]/g, "")); return Number.isFinite(n) && n > 0 && n <= 2000 ? n : 0; };
 
-/* Cleans pasted HTML down to: p br strong b em i u a ul ol li h2 h3 img div span. Only href (https, mailto), src (https or an inline
-   png/jpeg/gif), alt and numeric width survive. Everything else, event handlers and styles included, is dropped. */
+/* Cleans pasted HTML down to the tags in ALLOWED. Only href (https, mailto, a link placeholder), src (https or an inline
+   png/jpeg/gif), alt, numeric width and the "m-" layout classes survive. Everything else, event handlers and styles included,
+   is dropped. Bold, italic, underline and centring that Google Docs writes as styles are kept as tags and a class. */
 export function sanitizeHtml(input) {
-  let s = String(input ?? "").replace(/<!--[\s\S]*?-->/g, "");
+  let s = String(input ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/<![^>]*>/g, "");
   for (const t of DROP_WITH_CONTENT) s = s.replace(new RegExp(`<${t}\\b[\\s\\S]*?</${t}\\s*>`, "gi"), "");
   const open = [];
   let out = "";
@@ -105,37 +64,50 @@ export function sanitizeHtml(input) {
   while ((m = re.exec(s))) {
     if (m[4] !== undefined) { out += m[4].replace(/&(?!(?:amp|lt|gt|quot|#39|nbsp);)/g, "&amp;").replace(/>/g, "&gt;"); continue; }
     if (m[2] === undefined) { out += "&lt;"; continue; }
-    const closing = m[1] === "/", name = m[2].toLowerCase(), raw = m[3] || "";
+    const closing = m[1] === "/", raw = m[3] || "";
+    const lower = m[2].toLowerCase(), name = RENAMED[lower] || lower;
     if (!ALLOWED.has(name)) continue;
     if (closing) {
-      const i = open.lastIndexOf(name);
+      const i = open.map((o) => o.name).lastIndexOf(name);
       if (i === -1) continue;
-      while (open.length > i) out += `</${open.pop()}>`;
+      while (open.length > i) out += open.pop().close;
       continue;
     }
+    const style = unesc(attr(raw, "style")).toLowerCase();
+    const classes = attr(raw, "class").split(/\s+/).filter((c) => CLASS_NAMES.has(c));
+    const centred = /text-align\s*:\s*center/.test(style) || attr(raw, "align").toLowerCase() === "center";
+    if (centred && /^(p|h2|h3|h4)$/.test(name) && !classes.includes("m-center")) classes.push("m-center");
+    const cls = classes.length ? ` class="${classes.join(" ")}"` : "";
     if (name === "a") {
       const href = safeHref(attr(raw, "href"));
       out += href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">` : "<a>";
-      open.push("a");
+      open.push({ name, close: "</a>" });
     } else if (name === "img") {
       const src = safeSrc(attr(raw, "src"));
       if (!src) continue;
       const w = num(attr(raw, "width"));
-      out += `<img src="${esc(src)}" alt="${esc(unesc(attr(raw, "alt")).slice(0, 120))}"${w ? ` width="${w}"` : ""}>`;
+      out += `<img src="${esc(src)}" alt="${esc(unesc(attr(raw, "alt")).slice(0, 120))}"${w ? ` width="${w}"` : ""}${cls}>`;
     } else if (VOID.has(name)) {
       out += `<${name}>`;
+    } else if ((name === "b" || name === "strong") && /font-weight\s*:\s*(normal|[1-4]00)/.test(style)) {
+      open.push({ name, close: "" }); /* Google Docs wraps the whole clipboard in <b style="font-weight:normal"> */
     } else {
-      out += `<${name}>`;
-      open.push(name);
+      let start = `<${name}${cls}>`, end = `</${name}>`;
+      if (name === "span") {
+        const wraps = [[/font-weight\s*:\s*(bold|[6-9]00)/, "strong"], [/font-style\s*:\s*italic/, "em"], [/text-decoration[a-z-]*\s*:[^;]*underline/, "u"]];
+        for (const [test, tag] of wraps) if (test.test(style)) { start += `<${tag}>`; end = `</${tag}>${end}`; }
+      }
+      out += start;
+      open.push({ name, close: end });
     }
   }
-  while (open.length) out += `</${open.pop()}>`;
+  while (open.length) out += open.pop().close;
   return out;
 }
 
 export function htmlToText(html) {
   return String(html ?? "")
-    .replace(/<br\s*\/?>/gi, "\n").replace(/<\/td>/gi, ": ").replace(/<\/(p|div|h2|h3|li|ul|ol|tr)>/gi, "\n").replace(/<li>/gi, "- ")
+    .replace(/<br\s*\/?>/gi, "\n").replace(/<\/td>(?=\s*<td)/gi, ": ").replace(/<\/(p|div|h2|h3|h4|li|ul|ol|tr)>/gi, "\n").replace(/<li\b[^>]*>/gi, "- ")
     .replace(/<a [^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, h, t) => `${t.replace(/<[^>]+>/g, "")} (${unesc(h)})`)
     .replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
     .replace(/\n{3,}/g, "\n\n").trim();
@@ -145,7 +117,7 @@ export function formatVnd(n) {
   return `${Number(n).toLocaleString("en-US")} VND`;
 }
 
-/* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the brand frame.
+/* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the frame.
    Returns { subject, html, text, images:[{cid,type,data}] }. qrGifBuffer may be null: {qr} then becomes the plain transfer note. */
 export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = "", templateKey = "" } = {}) {
   const v = {
@@ -157,16 +129,33 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     account: esc(vars.account),
     holder: esc(vars.holder),
     due_date: esc(vars.due_date || ""),
-    late_fine: esc(vars.late_fine || "")
+    late_fine: esc(vars.late_fine || ""),
+    fee_north: esc(vars.fee_north),
+    fee_south: esc(vars.fee_south),
+    oc_phone: esc(vars.oc_phone),
+    bank_name: esc(BANK_NAMES[vars.bank] || vars.bank),
+    due_date_dmy: esc(String(vars.due_date || "").replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3/$2/$1"))
   };
+  const result = templateKey.startsWith("result_");
+  /* The result mails write amounts with dots, like the OC's originals. */
+  if (result) v.late_fine = v.late_fine.replace(/,/g, ".");
   const images = [];
-  let body = sanitizeHtml(body_html).replace(/\{(name|code|amount|memo|bank|account|holder|due_date|late_fine)\}/g, (_m, k) => v[k]);
+  let body = sanitizeHtml(body_html);
+  if (!v.oc_phone) body = body.replace(/<p[^>]*>(?:<em>)?Mobile: \{oc_phone\}(?:<\/em>)?<\/p>/g, "");
+  body = body.replace(/\{(name|code|amount|memo|bank|account|holder|due_date|late_fine|fee_north|fee_south|oc_phone|bank_name|due_date_dmy)\}/g, (_m, k) => v[k]);
   const isFail = vars.result === "fail" || templateKey === "result_fail";
   const rawFeeUrl = String(vars.fee_policy_url || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : "")).trim();
   const feePolicyUrl = /^(https?:\/\/)[^\s"'<>]+$/i.test(rawFeeUrl) ? rawFeeUrl : "";
+  const contactUrl = /^https:\/\/[^\s"'<>]+$/i.test(String(vars.contact_url || "")) ? String(vars.contact_url) : "";
+  for (const [token, url] of [["{fee_policy_url}", feePolicyUrl], ["{contact_url}", contactUrl]]) {
+    body = body.replaceAll(` href="${token}"`, () => (url ? ` href="${esc(url)}"` : ""));
+    body = body.replaceAll(token, () => esc(url));
+  }
   const policyHere = feePolicyUrl
     ? `<a href="${esc(feePolicyUrl)}" target="_blank" rel="noopener noreferrer" style="color:#123f65;font-weight:bold;text-decoration:underline">HERE</a>`
     : "<strong>HERE</strong>";
+  /* Layout and styling of the body first: the blocks inserted below bring their own inline styles. */
+  if (result) body = styleResultBody(body);
   body = body.replace(/\{result_badge\}/g, () =>
     isFail
       ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:14px 0"><tr><td align="center" style="padding:14px 12px;border-top:1px solid #d2dde8;border-bottom:1px solid #d2dde8"><div style="font-size:16px;font-weight:bold;letter-spacing:0.6px;color:#123f65;text-transform:uppercase">YOU HAVE NOT PASSED THE APPLICATION ROUND</div></td></tr></table>`
@@ -190,8 +179,14 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   body = body.replace(/\{signature\}/g, () =>
     `<strong>ILEAD 2027 Organising Committee</strong><br><span style="color:#52565e;font-size:13px">AIESEC in Vietnam</span>`
   );
+  const useQr = () => { if (qr && !images.some((image) => image.cid === "qr")) images.push({ cid: "qr", type: "image/gif", data: qr }); };
+  body = body.replace(/\{qr_image\}/g, () => {
+    if (!qr) return "";
+    useQr();
+    return '<img src="cid:qr" alt="Payment QR code" width="270" style="max-width:100%;height:auto;border:0">';
+  });
   body = body.replace(/\{qr\}/g, () => {
-    if (qr && !images.some((image) => image.cid === "qr")) images.push({ cid: "qr", type: "image/gif", data: qr });
+    useQr();
     const row = (label, value) => `<tr><td style="padding:4px 6px 4px 0;color:#123f65;font-weight:bold;font-size:13.5px;vertical-align:top;white-space:nowrap">${label}:</td><td style="padding:4px 0;color:#081f33;font-size:13.5px;vertical-align:top">${value}</td></tr>`;
     const details = `<table role="presentation" cellpadding="0" cellspacing="0">${row("Bank Name", v.bank || "—")}${row("Account Number", v.account || "—")}${v.holder ? row("Account Name", v.holder) : ""}${row("Amount", `<strong>${v.amount}</strong>`)}${row("Transfer content", `<strong style="font-family:monospace">${v.memo}</strong>`)}${v.due_date ? row("Deadline", `23:59, ${v.due_date}`) : ""}</table><p style="margin:10px 0 0;font-size:12.5px;font-style:italic;color:#52565e">*Delegates <strong>MUST</strong> write the transfer content in the exact format above.</p>`;
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0;border:1px solid #cdd8e3;border-radius:8px;background:#ffffff"><tr><td style="padding:16px"><div align="center" style="font-size:13px;font-weight:bold;font-style:italic;letter-spacing:0.6px;color:#123f65;text-transform:uppercase;margin-bottom:12px">BANK ACCOUNT INFORMATION</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${qr ? '<td width="210" valign="top" style="padding:0 16px 8px 0"><img src="cid:qr" alt="Payment QR code" width="195" style="display:block;width:195px;max-width:100%;height:auto;border:1px solid #e1e8f0;border-radius:6px"></td>' : ""}<td valign="top">${details}</td></tr></table></td></tr></table>`;
@@ -203,11 +198,11 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     return `<img src="cid:${cid}"`;
   });
   const subj = String(subject || "").replace(/\{(name|code|amount|memo)\}/g, (_m, k) => String(vars[k] ?? "")).replace(/[\r\n]+/g, " ").slice(0, MAX_SUBJECT);
-  const html = frame(body, esc(subj), siteUrl);
+  const html = result ? resultFrame(body, esc(subj), templateKey) : frame(body, esc(subj), siteUrl);
   return { subject: subj, html, text: htmlToText(body), images };
 }
 
-/* The fixed brand frame: ocean header, ivory page, gold rule. Tables and inline styles because mail clients ignore most CSS. */
+/* The brand frame of the payment request: ocean header, ivory page, gold rule. Tables and inline styles because mail clients ignore most CSS. */
 export function frame(bodyHtml, title, siteUrl = "") {
   const link = siteUrl ? `<a href="${esc(siteUrl)}" style="color:#f2b544;text-decoration:none">${esc(siteUrl.replace(/^https?:\/\//, ""))}</a>` : "";
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head>

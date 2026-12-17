@@ -1,6 +1,8 @@
 {
   "vn": {
     "feePolicyUrl": "https://example.com/vietnam-delegation-fee-policy",
+    "contactUrl": "https://example.com/oc-delegate-contacts",
+    "ocPhone": "+84 000 000 000",
     "prices": {
       "full": {
         "north": 1000000,

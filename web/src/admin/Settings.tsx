@@ -171,7 +171,7 @@ export function MailEditor({ me }: { me: Me }) {
         </div>
       </div>
       <p className="adm-help">
-        The header, footer and layout are fixed. You write the subject and the body here, and you can paste straight from Google Docs.
+        You write the subject and the body here, and you can paste straight from Google Docs. Colours, sizes and the outer frame are added when the mail is made; use Preview to see the result.
         {tpl?.isDefault ? ' Now showing the built-in text.' : tpl?.updatedBy ? ` Last saved by ${tpl.updatedBy}.` : ''}
       </p>
       <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
@@ -205,7 +205,7 @@ export function MailEditor({ me }: { me: Me }) {
         aria-label="Mail body"
         onInput={() => setDirty(true)}
       />
-      <p className="adm-help">Put <code>{'{qr}'}</code> where the payment QR code should appear. Colours and fonts from a pasted doc are dropped so every mail looks the same.</p>
+      <p className="adm-help">Put <code>{'{qr}'}</code> where the payment QR code should appear. Colours and fonts from a pasted doc are dropped so every mail looks the same. Add pictures with the Image button: pictures pasted from a doc stop working after a while.</p>
       <div className="adm-actions">
         <button type="button" className="adm-btn adm-primary" disabled={!!busy || !dirty} onClick={save}>{busy === 'save' ? 'Saving' : 'Save'}</button>
         <button type="button" className="adm-btn" disabled={!!busy} onClick={showPreview}>{busy === 'preview' ? 'Loading' : 'Preview'}</button>

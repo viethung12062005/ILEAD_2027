@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULTS, sanitizeHtml, renderMail } from "../src/mail_template.js";
+import { resultMailVars } from "../src/catalog.js";
+
+const vars = {
+  name: "Nguyen Van A", code: "ILDSAMPLE01", amount: "2,500,000 VND", memo: "ILEAD 2027 Early Bird A Hanoi Member", bank: "TCB", account: "000111", holder: "SAMPLE HOLDER",
+  due_date: "2026-12-22", late_fine: "500,000 VND", fee_policy_url: "https://example.com/policy", contact_url: "https://example.com/contacts",
+  fee_north: "1.000.000 VND", fee_south: "900.000 VND", oc_phone: "+84 000 000 000"
+};
+const qr = Buffer.from("GIF89a-sample");
+
+/* What a browser does to the stored body when the editor loads and saves it: entities and quoting may change, tags do not. */
+const resave = (html) => sanitizeHtml(sanitizeHtml(html));
+
+for (const key of ["result_pass", "result_fail"]) {
+  test(`${key}: the default survives sanitise, save and save again`, () => {
+    const once = sanitizeHtml(DEFAULTS[key].body_html);
+    assert.equal(resave(once), once);
+    for (const hook of ["m-banner", "m-sec", "m-signature", "data:image/jpeg", "data:image/gif", "<hr>", "<h4>", "{contact_url}"]) assert.ok(once.includes(hook), hook);
+    const render = (body_html) => renderMail({ subject: "s", body_html }, vars, { qr, templateKey: key });
+    assert.deepEqual(render(once), render(DEFAULTS[key].body_html));
+    assert.deepEqual(render(resave(once)), render(once));
+  });
+
+  test(`${key}: renders without leftover placeholders, with inline images and links`, () => {
+    const mail = renderMail(DEFAULTS[key], vars, { qr, templateKey: key });
+    assert.equal(mail.subject, "[AIESEC in Vietnam] ILEAD 2027 || EARLY BIRD APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT");
+    assert.doesNotMatch(mail.html.replace(/<style>[\s\S]*?<\/style>/, ""), /\{[a-z_]+\}/);
+    assert.doesNotMatch(mail.html, /data:image/);
+    assert.match(mail.html, /border:12px solid #104a7a/);
+    assert.match(mail.html, /href="https:\/\/example\.com\/contacts"/);
+    assert.ok(mail.html.indexOf("Organizing Committee") > mail.html.indexOf("</table></td></tr></table>"), "signature sits after the box");
+    assert.equal(mail.images.length, key === "result_pass" ? 4 : 3);
+  });
+}
+
+test("result_pass carries the delegate's own values", () => {
+  const mail = renderMail(DEFAULTS.result_pass, vars, { qr, templateKey: "result_pass" });
+  for (const value of ["CONGRATULATIONS", "1.000.000 VND", "900.000 VND", "22/12/2026", "500.000 VND/delegate", "Techcombank", "000111", "SAMPLE HOLDER", vars.memo, "cid:qr", "https://example.com/policy"]) assert.ok(mail.html.includes(value), value);
+});
+
+test("missing config leaves no broken link and no empty phone line", () => {
+  const mail = renderMail(DEFAULTS.result_fail, { ...vars, contact_url: "", oc_phone: "" }, { templateKey: "result_fail" });
+  assert.doesNotMatch(mail.html, /href=""|\{contact_url\}|Mobile:/);
+});
+
+/* Shape of the clipboard HTML Google Docs writes. */
+const DOCS = `<meta charset='utf-8'><!--StartFragment--><b style="font-weight:normal;" id="docs-internal-guid-1a2b3c4d-7fff-aaaa-bbbb-0123456789ab"><p dir="ltr" style="line-height:1.38;text-align: center;margin-top:0pt;margin-bottom:0pt;"><span style="font-size:11pt;font-family:Arial,sans-serif;color:#ff0000;background-color:transparent;font-weight:700;font-style:italic;text-decoration:underline;vertical-align:baseline;white-space:pre-wrap;">Heading {name}</span></p><br /><ul style="margin-top:0;margin-bottom:0;padding-inline-start:48px;"><li dir="ltr" style="list-style-type:disc;font-size:11pt;" aria-level="1"><p dir="ltr" style="line-height:1.38;" role="presentation"><span style="font-size:11pt;font-weight:400;font-style:normal;">Plain item </span><a href="https://example.com/x" style="text-decoration:none;"><span style="color:#1155cc;text-decoration:underline;">link</span></a></p></li></ul><div dir="ltr" style="margin-left:0pt;" align="left"><table style="border:none;border-collapse:collapse;"><colgroup><col width="300" /></colgroup><tbody><tr style="height:0pt"><td style="border-left:solid #000000 1pt;"><p dir="ltr"><span style="font-weight:400;">Cell</span></p></td></tr></tbody></table></div></b><br class="Apple-interchange-newline"><!--EndFragment-->`;
+
+test("Google Docs clipboard HTML keeps its structure and emphasis, takes the mail's own look", () => {
+  const clean = sanitizeHtml(DOCS);
+  assert.equal(resave(clean), clean);
+  assert.doesNotMatch(clean, /style=|docs-internal|<meta|colgroup|Apple-interchange|<b>/);
+  assert.match(clean, /<p class="m-center"><span><strong><em><u>Heading \{name\}<\/u><\/em><\/strong><\/span><\/p>/);
+  assert.doesNotMatch(clean, /<strong>Plain item|<em>Plain/);
+  assert.match(clean, /<ul><li><p><span>Plain item <\/span><a href="https:\/\/example\.com\/x"/);
+  assert.match(clean, /<table><tbody><tr><td><p><span>Cell<\/span><\/p><\/td><\/tr><\/tbody><\/table>/);
+  const mail = renderMail({ subject: "s", body_html: clean }, vars, { templateKey: "result_pass" });
+  assert.doesNotMatch(mail.html, /#ff0000|11pt/);
+  assert.match(mail.html, /class="m-center" style="[^"]*text-align:center/);
+  assert.match(mail.text, /Heading Nguyen Van A[\s\S]*- Plain item link \(https:\/\/example\.com\/x\)[\s\S]*Cell/);
+});
+
+test("classes, styles and links outside the allow-list are dropped", () => {
+  const clean = sanitizeHtml('<p class="evil m-center" style="x" onclick="y">a</p><a href="{memo}">b</a><a href="javascript:alert(1)">c</a><table class="x" background="https://t.example"><tbody></tbody></table>');
+  assert.equal(clean, '<p class="m-center">a</p><a>b</a><a>c</a><table><tbody></tbody></table>');
+});
+
+test("the Early Bird fees of the pass mail come from the private config", () => {
+  const { fee_north, fee_south } = resultMailVars();
+  assert.deepEqual([fee_north, fee_south], ["2.900.000 VND", "2.850.000 VND"]);
+});

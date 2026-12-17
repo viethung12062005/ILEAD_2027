@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
+import { DEFAULTS } from "../src/mail_template.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
 const ADMIN = "resmail-token";
@@ -21,7 +22,7 @@ async function call(base, method, path, body, headers = {}) {
 
 test.after(closeTestDbs);
 
-test("result mails: no auto-mail on reject, confirm:true required, pass carries QR + amount + due date, fail carries no reason, RBAC & sanitizer enforced", async () => {
+test("result mails: no auto-mail on reject, confirm:true required, pass carries QR + fees + due date, fail carries no reason, RBAC & sanitizer enforced", async () => {
   const sent = [];
   const app = createApp({
     db: await openDbForTest(),
@@ -84,21 +85,22 @@ test("result mails: no auto-mail on reject, confirm:true required, pass carries 
     const revTry = await call(base, "POST", `/api/admin/orders/${reviewOrder.code}/result-mail`, { confirm: true }, deleH);
     assert.equal(revTry.status, 409);
 
-    // 6. Send pass mail (AWAITING_PAYMENT) -> contains QR GIF, amount, memo, due date, badge, fee_card, notice, signature
+    // 6. Send pass mail (AWAITING_PAYMENT) -> contains QR GIF, Early Bird fees, due date, call-to-actions, notice, signature
     const passRes = await call(base, "POST", `/api/admin/orders/${passOrder.code}/result-mail`, { confirm: true }, deleH);
     assert.equal(passRes.status, 200, passRes.text);
     assert.equal(passRes.json.kind, "result_pass");
     assert.equal(sent.length, 1);
     const pm = sent[0];
     assert.equal(pm.to, passOrder.email);
-    assert.match(pm.html, /YOU HAVE PASSED THE APPLICATION ROUND/);
+    assert.match(pm.html, /CONGRATULATIONS/);
     assert.match(pm.html, /CALL-TO-ACTIONS/);
     assert.match(pm.html, /CRITICAL NOTICE/);
-    assert.match(pm.html, /2,900,000 VND/);
+    assert.match(pm.html, /2\.900\.000 VND[\s\S]*2\.850\.000 VND/);
     assert.match(pm.html, /cid:qr/);
-    assert.match(pm.html, /ILEAD 2027 Organising Committee/);
-    const feeLinks = pm.html.match(/<a [^>]*href="https:\/\/[^"]+"[^>]*>(?:CALL-TO-ACTIONS|HERE)<\/a>/g) || [];
-    assert.equal(feeLinks.length, 3, "result_pass must include 3 Fee Policy links (CTA pill, Fee Policy HERE, Critical Notice HERE)");
+    assert.match(pm.html, /Organizing Committee/);
+    const feeLinks = pm.html.match(/href="https:\/\/ilead\.test\/fees"/g) || [];
+    const wanted = DEFAULTS.result_pass.body_html.match(/\{fee_policy_url\}/g).length;
+    assert.equal(feeLinks.length, wanted, "every Fee Policy spot of result_pass is a link");
     assert.ok(pm.images.some((img) => img.cid === "qr" && img.type === "image/gif" && img.data.length > 50));
 
     // 7. Send fail mail (REJECTED) -> thanks, re-apply, NO reject reason, NO QR image
@@ -108,10 +110,11 @@ test("result mails: no auto-mail on reject, confirm:true required, pass carries 
     assert.equal(sent.length, 2);
     const fm = sent[1];
     assert.equal(fm.to, failOrder.email);
-    assert.match(fm.html, /YOU HAVE NOT PASSED THE APPLICATION ROUND/);
+    assert.match(fm.html, /YOUR EARLY BIRD SPOT HASN&#39;T BEEN SECURED|YOUR EARLY BIRD SPOT HASN'T BEEN SECURED/);
     assert.match(fm.html, /next registration rounds/i);
     assert.doesNotMatch(fm.html, /Internal secret reason/);
-    assert.equal(fm.images.length, 0);
+    assert.doesNotMatch(fm.html, /cid:qr/);
+    assert.ok(!fm.images.some((img) => img.cid === "qr"));
 
     // 8. Template edit + sanitizer + preview + test-send + reset
     const saveRes = await call(base, "PUT", "/api/admin/mail-templates/result_pass", {

@@ -207,6 +207,12 @@
 .adm-mail-body { min-height: 260px; max-height: 520px; overflow: auto; padding: 14px 16px; border: 1px solid var(--a-line, #d9dde3); border-radius: 8px; background: #fff; font-size: 15px; line-height: 1.6; }
 .adm-mail-body:focus { outline: 2px solid var(--a-accent); outline-offset: 1px; }
 .adm-mail-body img { max-width: 100%; height: auto; }
+.adm-mail-body table { width: 100%; border-collapse: collapse; }
+.adm-mail-body td { vertical-align: top; padding: 4px 6px; border: 1px dashed var(--a-line, #d9dde3); }
+.adm-mail-body .m-center { text-align: center; }
+.adm-mail-body .m-big { font-size: 20px; }
+.adm-mail-body .m-cols td { width: 50%; }
+.adm-mail-body .m-btn td { text-align: center; }
 .adm-mail-test { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 16px; }
 .adm-mail-test .adm-field, .adm-mail-test > div { flex: 1 1 260px; }
 .adm-mail-hist { margin-top: 16px; }
