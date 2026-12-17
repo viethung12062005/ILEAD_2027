@@ -125,7 +125,7 @@ function Rounds({ cfg, rounds, round, vn, pinned, onPick }: { cfg: Cfg; rounds: 
       <div role="tablist" aria-label="Registration round" className="fee-tabs" hidden={single}>
         {rounds.map((x) => {
           const state = roundState(x, cfg.serverTime)
-          const locked = state === 'soon' || (!!pinned && x.id !== pinned)
+          const locked = pinned && rounds.some((y) => y.id === pinned) ? x.id !== pinned : state === 'soon'
           return (
             <button key={x.id} id={`fee-tab-${x.id}`} role="tab" type="button" disabled={locked} aria-selected={x.id === round.id} aria-controls="fee-panel" tabIndex={x.id === round.id ? 0 : -1} data-state={state} onClick={() => onPick(x.id)} onKeyDown={(e) => onKey(e, x.id)}>
               <small>{x.name}</small>
