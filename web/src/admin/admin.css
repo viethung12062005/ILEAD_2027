@@ -148,6 +148,10 @@
 .adm-dialog-wide .adm-summary { margin: 14px 0 16px; padding: 12px 16px; border-radius: 8px; line-height: 1.6; }
 .adm-dialog-wide .adm-summary ul { margin: 6px 0 0 18px; padding: 0; }
 .adm-dialog-wide .adm-summary li + li { margin-top: 4px; }
+.adm-suggestions { margin: 8px 0 0; }
+.adm-suggestions div { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+.adm-suggestions dt { font-weight: 600; }
+.adm-suggestions dd { margin: 0; }
 .adm-dialog-wide .adm-card { max-width: none; padding: 18px 20px; border-radius: 10px; }
 .adm-edit { display: grid; gap: 12px; margin-top: 10px; }
 .adm-edit textarea { width: 100%; }

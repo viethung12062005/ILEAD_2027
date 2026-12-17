@@ -37,17 +37,13 @@ export function OrderFiles({ code, refresh }: { code: string; refresh?: number }
             <li key={f.id}>
               <a href={f.url} target="_blank" rel="noopener noreferrer">
                 {f.label ?? fileKindLabel(f.kind)}
-                {f.downloadName ? `: ${f.downloadName}` : ''} (opens in a new tab)
-              </a>{' '}
-              <span className="adm-help">
-                {f.contentType}, {Math.max(1, Math.round(f.size / 1024))} KB, link valid {Math.round(f.expiresInSeconds / 60)} min
-              </span>
+                {f.downloadName ? `: ${f.downloadName}` : ''}
+              </a>
               {f.nameOk === false && (
                 <p className="adm-msg adm-error">
                   File name does not follow the format. Uploaded as "{f.originalName || 'unknown'}", expected "{f.expectedName}".
                 </p>
               )}
-              {f.nameOk === true && <span className="adm-help"> File name OK.</span>}
             </li>
           ))}
         </ul>
@@ -114,7 +110,6 @@ export function OrderUpload({ code, international, onDone }: { code: string; int
   return (
     <div className="adm-upload">
       <h3 className="adm-h3">Add a file</h3>
-      <p className="adm-help">JPG, PNG or PDF, up to 10 MB. The file is stored with the registration and the change is written to its history.</p>
       <div className="adm-upload-row">
         <div className="adm-field">
           <label htmlFor={`adm-up-kind-${code}`}>Type</label>
@@ -244,11 +239,10 @@ export function OrderAttachments({ code, isPaid, onChanged }: { code: string; is
     }
   }
 
-  const kinds = Object.entries(ATTACHMENT_KIND_LABEL).filter(([k]) => isPaid || k !== 'vat_document')
+  const kinds = Object.entries(ATTACHMENT_KIND_LABEL)
   return (
     <div className="adm-files">
       <h3 className="adm-h3">Finance documents &amp; links</h3>
-      <p className="adm-help">VAT invoices, VAT adjustment records, refund proofs or external https links. Files open inline in a new tab.</p>
       {err && <Status kind="error">{err}</Status>}
       {msg && <Status kind="ok">{msg}</Status>}
       {items === null && !err && <p className="adm-help">Loading documents</p>}
@@ -290,7 +284,7 @@ export function OrderAttachments({ code, isPaid, onChanged }: { code: string; is
             <div className="adm-field">
               <label htmlFor={`adm-att-mode-${code}`}>Attach</label>
               <select id={`adm-att-mode-${code}`} className="adm-input" value={mode} onChange={(e) => setMode(e.target.value as 'file' | 'link')}>
-                <option value="file">File (PDF/JPG/PNG/WebP)</option>
+                <option value="file">File</option>
                 <option value="link">HTTPS link</option>
               </select>
             </div>
@@ -305,7 +299,7 @@ export function OrderAttachments({ code, isPaid, onChanged }: { code: string; is
               </select>
             </div>
             <div className="adm-field">
-              <label htmlFor={`adm-att-name-${code}`}>Label (optional)</label>
+              <label htmlFor={`adm-att-name-${code}`}>Label</label>
               <input id={`adm-att-name-${code}`} className="adm-input" value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
             </div>
           </div>
@@ -318,7 +312,7 @@ export function OrderAttachments({ code, isPaid, onChanged }: { code: string; is
                   <label htmlFor={`adm-att-file-${code}`} className="adm-btn adm-small">
                     {picked ? 'Change file' : 'Choose file'}
                   </label>
-                  <span className={picked ? 'adm-file-name' : 'adm-file-name adm-muted'}>{picked ? `${picked.name} · ${fileSize(picked.size)}` : 'PDF, JPG, PNG or WebP (max 10 MB)'}</span>
+                  <span className={picked ? 'adm-file-name' : 'adm-file-name adm-muted'}>{picked ? `${picked.name} · ${fileSize(picked.size)}` : 'PDF, JPG, PNG or WebP'}</span>
                 </div>
               </div>
               <button type="button" className="adm-btn adm-primary" onClick={() => void uploadFile()} disabled={busy || !picked}>

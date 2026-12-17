@@ -179,6 +179,8 @@ Every case is stored permanently in `registration_adjustments`. Nothing is delet
 
 Suggestions only (the OC can type any amount): the late fine amount per audience comes from the private pricing config (`adjustments`, `idg.lateFineVnd` in `site-config.js`).
 
+VAT invoices can be attached as files or links to registrations at any payment stage. The `attached` filter and export reflect the attachment regardless of payment status; `requested_missing` includes paid registrations that requested an invoice and do not have one.
+
 ## Admin accounts
 
 Roles are stored as `owner` (label **Admin**), `promo` (OC Promo), `dele` (OC Dele), and `fl` (OC F&L). Migration `022` converts the old `oc` role to `dele`. The legacy `ADMIN_TOKEN` has owner permissions.

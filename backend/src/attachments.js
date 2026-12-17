@@ -6,7 +6,7 @@ import { detectType, MAX_UPLOAD_BYTES } from "./uploads.js";
 /* Finance documents on a registration, or on one of its ledger rows: the VAT invoice, the signed VAT adjustment record, proof of a refund and
    other documents. An attachment is a stored file (PDF, JPG, PNG or WebP, up to 10 MB) or an https link that is only stored and shown, never
    fetched by the server. Removal is soft: the row stays with deleted_at / deleted_by (a stored file is kept in the bucket too).
-   "VAT attached" is registrations.vat_document_at IS NOT NULL: set when a vat_document is added to a PAID registration, recomputed on removal. */
+   "VAT attached" is registrations.vat_document_at IS NOT NULL: set when a vat_document is added to a registration, recomputed on removal. */
 export const ATTACHMENT_KINDS = ["vat_document", "vat_adjustment_record", "refund_proof", "other_document"];
 export const MAX_ATTACHMENTS = 30;
 export const ATTACHMENT_URL_TTL = 300;
@@ -33,7 +33,6 @@ export function createAttachments({ db, storage, now }) {
     const code = vCode(codeRaw);
     const o = await one(q, "SELECT code, status FROM registrations WHERE code=$1 FOR UPDATE", [code]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
-    if (kind === "vat_document" && o.status !== "PAID") throw new HttpError(409, "A VAT document can only be attached to a paid registration.", "not_paid");
     if (adjustmentId) {
       if (!/^adj_[0-9a-f]{32}$/.test(adjustmentId) || !(await one(q, "SELECT 1 FROM registration_adjustments WHERE id=$1 AND registration_code=$2", [adjustmentId, code]))) throw bad("\"adjustmentId\" is not a ledger row of this registration.", "bad_adjustment");
     }

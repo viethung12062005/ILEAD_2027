@@ -188,13 +188,17 @@ test("a refund of a registration with a VAT document cannot be closed without th
   assert.equal((await admin("PATCH", `/api/admin/adjustments/${(await ledger(p.code))[0].id}`, { status: "done" })).status, 200);
 });
 
-test("VAT flag: set by a vat_document on a paid registration, filtered by vat=, exported, recomputed when the document is removed", async () => {
+test("VAT flag: documents on paid and unpaid registrations are filtered, exported and recomputed on removal", async () => {
   const a = await pay(await place()), b = await pay(await place()), unpaid = await place();
   await app.db.query("UPDATE registration_forms SET data_json = jsonb_set(data_json::jsonb, '{vat_invoice}', '\"Yes\"')::text WHERE registration_code = ANY($1)", [[a.code, b.code, unpaid.code]]);
   const ids = async (q) => (await admin("GET", `/api/admin/orders?${q}`)).json.orders.map((o) => o.code);
   assert.ok((await ids("vat=requested_missing")).includes(a.code));
-  const nope = await upload(unpaid.code, "vat_document", PDF, "application/pdf");
-  assert.equal(nope.status, 409); assert.equal(nope.json.code, "not_paid");
+  const unpaidUpload = await upload(unpaid.code, "vat_document", PDF, "application/pdf");
+  assert.equal(unpaidUpload.status, 200, unpaidUpload.text);
+  assert.ok((await app.db.query("SELECT vat_document_at FROM registrations WHERE code=$1", [unpaid.code])).rows[0].vat_document_at);
+  assert.ok((await ids("stage=in_review&vat=attached")).includes(unpaid.code));
+  const unpaidLink = await admin("POST", `/api/admin/orders/${unpaid.code}/attachments`, { kind: "vat_document", url: "https://example.org/invoice" });
+  assert.equal(unpaidLink.status, 200, unpaidLink.text);
   const up = await upload(a.code, "vat_document", PDF, "application/pdf", { "X-File-Name": encodeURIComponent("Invoice 1.pdf") });
   assert.equal(up.status, 200, up.text);
   const flagged = (await app.db.query("SELECT vat_document_at FROM registrations WHERE code=$1", [a.code])).rows[0].vat_document_at;
@@ -206,6 +210,7 @@ test("VAT flag: set by a vat_document on a paid registration, filtered by vat=, 
   assert.equal((await admin("GET", "/api/admin/orders?vat=bogus")).status, 400);
   const csv = (await admin("GET", "/api/admin/orders/export.csv")).text.split("\r\n");
   const head = csv[0].split(","), line = csv.find((l) => l.startsWith(a.code)).split(",");
+  assert.equal(csv.find((l) => l.startsWith(unpaid.code)).split(",")[head.indexOf("vat_attached")], "true");
   assert.equal(line[head.indexOf("vat_requested")], "true"); assert.equal(line[head.indexOf("vat_attached")], "true");
   assert.equal(csv.find((l) => l.startsWith(b.code)).split(",")[head.indexOf("vat_attached")], "false");
   // removing the only document clears the flag; with two documents the latest remaining one is kept

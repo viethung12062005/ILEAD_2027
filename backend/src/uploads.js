@@ -180,7 +180,7 @@ export function createUploads({ db, storage, svc, now }) {
       return {
         id: r.id, kind: r.kind, label: kindLabel(r.kind, idgRegistration), contentType: r.content_type, size: r.size_bytes, downloadName,
         originalName: r.original_name, nameOk: r.name_ok, expectedName: checkFileName(r.kind, r.original_name, { name: reg?.name, delegateType: idgRegistration ? "idg" : "vn" }, data).expectedName,
-        ...(store ? { url: await store.signedGetUrl(r.object_key, SIGNED_URL_TTL, downloadName), expiresInSeconds: SIGNED_URL_TTL } : {})
+        ...(store ? { url: await store.signedGetUrl(r.object_key, SIGNED_URL_TTL, downloadName, { inline: true, contentType: r.content_type }), expiresInSeconds: SIGNED_URL_TTL } : {})
       };
     }));
   }

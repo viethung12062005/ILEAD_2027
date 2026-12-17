@@ -57,6 +57,8 @@ test("happy path: stored privately under a random key, admin gets a short-lived 
   for (const f of list.json.files) {
     assert.match(f.url, /^memory:\/\/uploads\/uploads\/[0-9a-f]{48}\./);
     assert.ok(f.expiresInSeconds <= 900);
+    assert.match(f.url, /&disposition=inline&type=/);
+    assert.ok(f.url.endsWith(`&disposition=inline&type=${encodeURIComponent(f.contentType)}`));
     assert.equal(f.objectKey, undefined);
   }
 });
