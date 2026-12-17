@@ -605,18 +605,30 @@ function RegisterVn() {
   if (activeStep === 0)
     body = (
       <div className="form intro-step">
+        <div className="full intro-letter">
+          <p>Warmest greetings from the Conference Organizing Committee of ILEAD 2027!</p>
+          <p>
+            ILEAD 2027 is the annual national conference of AIESEC in Vietnam, bringing together members and delegates across Vietnam and abroad to connect, learn, and grow together. As one of the most anticipated conferences of the term, ILEAD serves as a platform for leadership development, shared reflection, and meaningful collaboration, empowering delegates to prepare for the exciting journey ahead.
+          </p>
+          <p>
+            We are truly delighted to welcome you to ILEAD 2027 in Ninh Binh. We sincerely hope this conference will be a memorable experience filled with inspiration, friendships, and impactful moments. Thank you for your interest, and we look forward to meeting you soon!
+          </p>
+          <p className="intro-signoff">
+            <em>With warm regards, Conference Organizing Committee of ILEAD 2027</em>
+          </p>
+        </div>
         {preview && (
           <div className="full intro-banner" role="status">
             <span className="intro-pill">Round 1 · Preview</span>
             <p className="intro-banner-title">The next round opens on {opensOn}</p>
-            <p className="intro-banner-sub">Registration is not open yet. Review the checklist below and prepare your documents so you are ready when Round 1 opens.</p>
+            <p className="intro-banner-sub">Registration is not open yet. Please prepare the documents below and come back on {opensOn} to submit your registration.</p>
           </div>
         )}
         <PrepareNotice idg={false} templateUrl={cfg?.form.hrApproval?.templateUrl ?? ''} />
         <div className="full intro-rules">
           <div className="intro-rule">
             <strong>English only</strong>
-            <p>Fill in this form in English. If you skip questions or write in another language, the OC may ask you to resubmit.</p>
+            <p>Fill in this form in English. Any other language or skipped questions may result in resubmission.</p>
           </div>
           <div className="intro-rule">
             <strong>Review first, pay later</strong>
@@ -625,7 +637,7 @@ function RegisterVn() {
         </div>
         {!idg && cfg?.bookletUrls?.vn && (
           <div className="full intro-booklet">
-            <span>New to ILEAD 2027? Read the delegate guide before you apply.</span>
+            <span>New to ILEAD 2027? Read the delegate booklet before you apply.</span>
             <a className="prepare-btn" href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">
               Open delegate booklet <span aria-hidden="true">↗</span>
             </a>
