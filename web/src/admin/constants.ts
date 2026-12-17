@@ -3,17 +3,23 @@ import { Act, Preset } from './types'
 export const STAGES = [
   ['in_review', 'In review'],
   ['awaiting_payment', 'Awaiting payment'],
-  ['proof_submitted', 'Proof submitted'],
   ['paid', 'Paid'],
-  ['overdue', 'Overdue'],
-  ['cancel_requested', 'Cancel requests'],
+  ['rejected', 'Rejected'],
+  ['cancelled', 'Cancelled'],
   ['expired', 'Expired'],
 ] as const
 
 export const STAGE_LABEL: Record<string, string> = Object.fromEntries(STAGES)
 
 /* Which stage tab carries which number from GET /api/admin/counts */
-export const COUNT_KEY: Record<string, string> = { in_review: 'inReview', awaiting_payment: 'awaitingPayment', proof_submitted: 'proofSubmitted', overdue: 'overdue', cancel_requested: 'cancelRequested' }
+export const COUNT_KEY: Record<string, string> = {
+  in_review: 'inReview',
+  awaiting_payment: 'awaitingPayment',
+  paid: 'paid',
+  rejected: 'rejected',
+  cancelled: 'cancelled',
+  expired: 'expired',
+}
 
 export const PRESETS: [Preset, string][] = [
   ['early', 'Early Bird'],
@@ -61,20 +67,31 @@ export const PKG_NAMES: Record<string, string> = {}
 
 export const ACT_TITLE: Record<Act, string> = {
   approve: 'Approve registration',
+  reject: 'Reject registration',
+  unreject: 'Re-open to review',
   'send-mail': 'Send payment mail',
   unapprove: 'Send back to review',
   confirm: 'Confirm payment',
-  'cancel-approved': 'Approve the cancellation request',
-  'cancel-declined': 'Decline the cancellation request',
+  'paid-mail': 'Send payment confirmed mail',
+  cancel: 'Cancel registration',
 }
 
 export const ACT_HELP: Record<Act, string> = {
   approve: 'The registration moves to awaiting payment and the payment deadline starts now. No e-mail is sent: use Send payment mail when you are ready.',
+  reject: 'Moves the registration to Rejected and frees the ID number and any held slot. No e-mail is sent automatically.',
+  unreject: 'Moves the rejected registration back to In review if its ID number is not held by another live registration.',
   'send-mail': 'Sends the delegate the payment request with the bank details and a QR code for exactly this amount and transfer content. Nothing is sent until you press the button below.',
   unapprove: 'Moves the registration back to review. The delegate can no longer pay until you approve it again.',
-  confirm: 'Marks the registration paid and e-mails the delegate. Your name is recorded as the person who confirmed.',
-  'cancel-approved': 'Records your decision. It does not change the registration or refund anything by itself.',
-  'cancel-declined': 'Records your decision. The registration stays as it is.',
+  confirm: 'Marks the registration paid and records your name, reference and note. No e-mail is sent automatically: use Send payment confirmed mail if needed.',
+  'paid-mail': 'Sends the delegate a payment confirmation e-mail. Nothing is sent until you press the button below.',
+  cancel: 'Moves the registration to Cancelled and frees its ID number and held slots. For a paid registration, a pending refund entry is added to Adjustments. No e-mail is sent.',
+}
+
+export const ATTACHMENT_KIND_LABEL: Record<string, string> = {
+  vat_document: 'VAT invoice',
+  vat_adjustment_record: 'VAT adjustment record',
+  refund_proof: 'Refund proof',
+  other_document: 'Other document',
 }
 
 export const MAIL_KEY = 'payment_request'

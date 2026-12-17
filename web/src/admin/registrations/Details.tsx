@@ -3,7 +3,7 @@ import { OrderAdjustments } from '../Adjustments'
 import { ANSWER_LABELS, CORE_FIELDS, HIDE_FIELDS, LONG_FIELDS, WARN_TEXT } from '../constants'
 import { labelOf, money, pkgName, vnd, when } from '../format'
 import { OrderActions } from './Actions'
-import { OrderFiles, OrderUpload } from './Files'
+import { OrderAttachments, OrderFiles, OrderUpload } from './Files'
 import { api, errText, may } from '../session'
 import { EditChoices, Order } from '../types'
 import { CopyButton, Field, MailChip, Modal, StageChip, Status } from '../ui'
@@ -58,22 +58,30 @@ export function OrderFacts({ o }: { o: Order }) {
           </dd>
         </>
       )}
-      {o.cancelRequestStatus && (
+      {o.rejectedAt ? (
         <>
-          <dt>Cancellation request</dt>
-          <dd>
-            {o.cancelRequestStatus}
-            {o.cancelRequestedAt ? `, asked ${when(o.cancelRequestedAt)}` : ''}
-            {o.cancelRequestReason ? `: ${o.cancelRequestReason}` : ''}
-          </dd>
+          <dt>Rejected</dt>
+          <dd>{when(o.rejectedAt)}</dd>
         </>
-      )}
+      ) : null}
       {o.cancelledAt ? (
         <>
           <dt>Cancelled</dt>
-          <dd>{when(o.cancelledAt)} (recorded by the OC; the registration itself is unchanged)</dd>
+          <dd>{when(o.cancelledAt)}</dd>
         </>
       ) : null}
+      {(o.vatRequested || o.vatAttached) && (
+        <>
+          <dt>VAT invoice</dt>
+          <dd>
+            {o.vatAttached
+              ? `Attached${o.vatDocumentAt ? ` (${when(o.vatDocumentAt)})` : ''}`
+              : o.stage === 'paid'
+                ? 'VAT: requested, not attached'
+                : 'Requested'}
+          </dd>
+        </>
+      )}
       {o.adjustments && o.adjustments.total > 0 && (
         <>
           <dt>Adjustments</dt>
@@ -294,7 +302,8 @@ export function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onC
       <OrderDetails o={o} onEdited={onEdited} />
       <OrderFiles code={o.code} refresh={files} />
       {may('orders.manage') && <OrderUpload code={o.code} international={o.packageId === 'idg'} onDone={() => setFiles((n) => n + 1)} />}
-      {o.stage !== 'in_review' && may('adjustments.view') && <OrderAdjustments code={o.code} />}
+      <OrderAttachments code={o.code} isPaid={o.stage === 'paid'} onChanged={() => onEdited(`Documents updated for ${o.code}.`)} />
+      {may('adjustments.view') && <OrderAdjustments code={o.code} />}
     </Modal>
   )
 }

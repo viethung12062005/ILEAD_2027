@@ -21,9 +21,10 @@ export function Dashboard() {
     ['Registrations', fmt(t.registrations)],
     ['Approved', fmt(t.approved), pct(t.approved, t.registrations) + ' of registered'],
     ['Paid', fmt(t.paid), pct(t.paid, t.registrations) + ' of registered'],
-    ['Cancelled', fmt(t.cancelled)]
+    ['Overdue', fmt(t.overdue ?? 0)],
+    ['Cancelled', fmt(t.cancelled)],
   ]
-  if (d.money) tiles.push(['Collected', fmt(d.money.paidVnd) + ' VND'])
+  const m = d.money
   return (
     <>
       <div className="adm-kpis">
@@ -35,7 +36,40 @@ export function Dashboard() {
           </div>
         ))}
       </div>
-      {t.cancelRequestsPending > 0 && <Status kind="info">{t.cancelRequestsPending} cancellation request(s) are waiting for a decision.</Status>}
+      {m && (
+        <div className="adm-card">
+          <h2 className="adm-h2">Finance</h2>
+          <div className="adm-kpis">
+            <div className="adm-kpi">
+              <span>Net revenue</span>
+              <strong>{fmt(m.netVnd)} VND</strong>
+              <small>Collected − refunded + extras</small>
+            </div>
+            <div className="adm-kpi">
+              <span>Collected</span>
+              <strong>{fmt(m.collectedVnd)} VND</strong>
+              <small>Includes paid cancellations until refunded</small>
+            </div>
+            <div className="adm-kpi">
+              <span>Expected</span>
+              <strong>{fmt(m.expectedVnd)} VND</strong>
+              <small>Awaiting payment</small>
+            </div>
+            <div className="adm-kpi">
+              <span>Refund owed</span>
+              <strong>{fmt(m.refundOwedVnd)} VND</strong>
+              <small>Refunded: {fmt(m.refundedVnd)} VND</small>
+            </div>
+            <div className="adm-kpi">
+              <span>Extras collected</span>
+              <strong>{fmt(m.extrasCollectedVnd)} VND</strong>
+              <small>
+                Fines {fmt(m.lateFinesCollectedVnd)} · Fees {fmt(m.cancellationFeesCollectedVnd)} · Owed {fmt(m.extrasOwedVnd)}
+              </small>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="adm-card">
         <h2 className="adm-h2">Funnel</h2>
         {d.funnel.map((f) => (

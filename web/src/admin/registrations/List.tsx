@@ -9,6 +9,8 @@ import { CopyButton, MailChip, StageChip, Status } from '../ui'
 
 export function Orders() {
   const [stage, setStage] = useState<string>('in_review')
+  const [overdueOnly, setOverdueOnly] = useState(false)
+  const [vatFilter, setVatFilter] = useState('')
   const [rows, setRows] = useState<Order[] | null>(null)
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [err, setErr] = useState('')
@@ -29,13 +31,16 @@ export function Orders() {
     }
   }, [])
   const load = useCallback(
-    async (s: string) => {
+    async (s: string, ov: boolean, vat: string) => {
       const id = ++reqId.current
       setRows(null)
       setErr('')
       void loadCounts()
+      const params = new URLSearchParams({ stage: s })
+      if (s === 'awaiting_payment' && ov) params.set('overdue', '1')
+      if (s === 'paid' && vat) params.set('vat', vat)
       try {
-        const r = await api<{ orders: Order[] }>('GET', `/api/admin/registrations?stage=${encodeURIComponent(s)}`)
+        const r = await api<{ orders: Order[] }>('GET', `/api/admin/registrations?${params.toString()}`)
         if (id === reqId.current) setRows(r.orders)
       } catch (x) {
         if (id === reqId.current) setErr(errText(x))
@@ -44,8 +49,8 @@ export function Orders() {
     [loadCounts]
   )
   useEffect(() => {
-    void load(stage)
-  }, [stage, load])
+    void load(stage, overdueOnly, vatFilter)
+  }, [stage, overdueOnly, vatFilter, load])
 
   /* Every package of the catalogue, so the filter does not depend on which orders happen to be loaded. */
   const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
@@ -140,7 +145,26 @@ export function Orders() {
             <option value="new">Newest first</option>
             <option value="old">Oldest first</option>
           </select>
-          <button type="button" className="adm-btn" onClick={() => load(stage)}>
+          {stage === 'awaiting_payment' && (
+            <label className="adm-check">
+              <input type="checkbox" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} />
+              Overdue only{counts.overdue ? ` (${counts.overdue})` : ''}
+            </label>
+          )}
+          {stage === 'paid' && (
+            <>
+              <label htmlFor="adm-vat" className="adm-vh">
+                VAT invoice filter
+              </label>
+              <select id="adm-vat" value={vatFilter} onChange={(e) => setVatFilter(e.target.value)}>
+                <option value="">All VAT</option>
+                <option value="requested_missing">VAT requested, not attached</option>
+                <option value="attached">VAT attached</option>
+                <option value="none">No VAT</option>
+              </select>
+            </>
+          )}
+          <button type="button" className="adm-btn" onClick={() => load(stage, overdueOnly, vatFilter)}>
             Reload
           </button>
         </div>
@@ -191,11 +215,11 @@ export function Orders() {
             onChanged={(m) => {
               setNote(m)
               setOpen(null)
-              void load(stage)
+              void load(stage, overdueOnly, vatFilter)
             }}
             onEdited={(m) => {
               setNote(m)
-              void load(stage)
+              void load(stage, overdueOnly, vatFilter)
             }}
           />
         )}
@@ -226,11 +250,15 @@ export function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; tog
         <td>
           <div className="adm-flags">
             <StageChip o={o} />
-            {o.proofSubmitted && o.stage !== 'proof_submitted' && o.stage !== 'paid' && <span className="adm-chip adm-chip-warn">Proof</span>}
             {o.stage === 'awaiting_payment' && <MailChip o={o} />}
-            {o.overdue && o.stage !== 'overdue' && <span className="adm-chip adm-chip-bad">Overdue</span>}
-            {o.cancelRequestStatus === 'pending' && <span className="adm-chip adm-chip-bad">Cancel request</span>}
-            {o.cancelledAt ? <span className="adm-chip adm-chip-off">Cancelled</span> : null}
+            {o.overdue && o.stage === 'awaiting_payment' && <span className="adm-chip adm-chip-bad">Overdue</span>}
+            {o.vatAttached ? (
+              <span className="adm-chip adm-chip-ok">VAT attached</span>
+            ) : o.vatRequested && o.stage === 'paid' ? (
+              <span className="adm-chip adm-chip-warn">VAT missing</span>
+            ) : o.vatRequested ? (
+              <span className="adm-chip">VAT requested</span>
+            ) : null}
           </div>
         </td>
         <td className="adm-row-actions">

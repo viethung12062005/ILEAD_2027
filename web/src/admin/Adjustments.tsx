@@ -11,6 +11,7 @@ export function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: str
   const [reason, setReason] = useState('')
   const [amount, setAmount] = useState(String(a.amount))
   const [status, setStatus] = useState<string>(a.status)
+  const [reference, setReference] = useState(a.reference ?? '')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const close = () => {
@@ -103,6 +104,8 @@ export function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: str
               </option>
             ))}
           </select>
+          <label htmlFor="adm-edit-ref">Bank reference (optional)</label>
+          <input id="adm-edit-ref" value={reference} maxLength={120} autoComplete="off" onChange={(e) => setReference(e.target.value)} />
           <label htmlFor="adm-edit-by">Your name</label>
           <input id="adm-edit-by" value={by} maxLength={80} autoComplete="off" onChange={(e) => setBy(e.target.value)} />
           {err && <Status kind="error">{err}</Status>}
@@ -114,7 +117,12 @@ export function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: str
               onClick={() =>
                 go(async () => {
                   if (!/^\d+$/.test(amount.trim())) throw new ApiError(0, 'amount', 'Amount must be a whole number of VND, 0 or more.')
-                  await api('PATCH', `/api/admin/adjustments/${encodeURIComponent(a.id)}`, { amount: Number(amount), status, by: needBy() })
+                  await api('PATCH', `/api/admin/adjustments/${encodeURIComponent(a.id)}`, {
+                    amount: Number(amount),
+                    status,
+                    ...(reference.trim() ? { reference: reference.trim() } : {}),
+                    by: needBy(),
+                  })
                 }, 'Case updated.')
               }
             >
@@ -138,7 +146,7 @@ export function AdjTable({ rows, withOrder, onChanged }: { rows: Adj[]; withOrde
         <caption className="adm-vh">Adjustment cases</caption>
         <thead>
           <tr>
-            {[...(withOrder ? ['Registration', 'Delegate'] : []), 'Recorded', 'Kind', 'Amount', 'Suggested', 'Status', 'Reason', 'Voucher slot', 'Notified', 'Actions'].map((h) => (
+            {[...(withOrder ? ['Registration', 'Delegate'] : []), 'Recorded', 'Kind', 'Amount', 'Suggested', 'Status', 'Reason', 'Reference', 'Notified', 'Actions'].map((h) => (
               <th key={h} scope="col">
                 {h}
               </th>
@@ -162,11 +170,14 @@ export function AdjTable({ rows, withOrder, onChanged }: { rows: Adj[]; withOrde
                 </>
               )}
               {!withOrder ? <th scope="row">{when(a.createdAt)}</th> : <td>{when(a.createdAt)}</td>}
-              <td>{KIND_LABEL[a.kind]}</td>
+              <td>
+                {KIND_LABEL[a.kind] ?? a.kind}
+                {a.direction ? <span className="adm-help"> ({a.direction})</span> : null}
+              </td>
               <td className="adm-num">{vnd(a.amount)}</td>
               <td className="adm-num">{a.suggestedAmount == null ? 'none' : vnd(a.suggestedAmount)}</td>
               <td>
-                {STATUS_LABEL[a.status]}
+                {STATUS_LABEL[a.status] ?? a.status}
                 {a.status === 'voided' && a.voidReason ? <span className="adm-help"> ({a.voidReason})</span> : null}
               </td>
               <td>
@@ -174,7 +185,7 @@ export function AdjTable({ rows, withOrder, onChanged }: { rows: Adj[]; withOrde
                 <br />
                 <span className="adm-help">by {a.createdBy ?? 'unknown'}</span>
               </td>
-              <td>{a.kind === 'cancellation' ? (a.slotReleased ? 'Released' : 'Not released') + (a.slotReleaseNote ? `: ${a.slotReleaseNote}` : '') : 'n/a'}</td>
+              <td>{a.reference || '–'}</td>
               <td>{a.notifiedAt ? when(a.notifiedAt) : 'Not yet'}</td>
               <td>
                 <AdjustmentActions a={a} onChanged={onChanged} />
@@ -187,16 +198,17 @@ export function AdjTable({ rows, withOrder, onChanged }: { rows: Adj[]; withOrde
   )
 }
 
+type RecordKind = 'late_fine' | 'cancellation_fee' | 'refund' | 'package_diff' | 'other'
+
 export function OrderAdjustments({ code }: { code: string }) {
   const [data, setData] = useState<{ adjustments: Adj[]; suggestions: Suggestions } | null>(null)
   const [err, setErr] = useState('')
   const [note, setNote] = useState('')
-  const [kind, setKind] = useState<'late_fine' | 'cancellation' | 'other'>('late_fine')
+  const [kind, setKind] = useState<RecordKind>('late_fine')
+  const [direction, setDirection] = useState<'in' | 'out'>('in')
   const [amount, setAmount] = useState('')
   const [reason, setReason] = useState('')
   const [by, setBy] = useState(readBy)
-  const [release, setRelease] = useState(true)
-  const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [ferr, setFerr] = useState('')
   const base = `/api/admin/registrations/${encodeURIComponent(code)}/adjustments`
@@ -212,8 +224,9 @@ export function OrderAdjustments({ code }: { code: string }) {
     void load()
   }, [load])
   const sug = data?.suggestions
-  const suggestedFor = (k: string): number | null => (k === 'late_fine' ? (sug?.lateFine?.amount ?? null) : k === 'cancellation' ? (sug?.cancellation?.refundAmount ?? null) : null)
-  const pickKind = (k: 'late_fine' | 'cancellation' | 'other') => {
+  const suggestedFor = (k: RecordKind): number | null =>
+    k === 'late_fine' ? (sug?.lateFine?.amount ?? null) : k === 'refund' ? (sug?.cancellation?.refundAmount ?? null) : null
+  const pickKind = (k: RecordKind) => {
     setKind(k)
     const v = suggestedFor(k)
     setAmount(v == null ? '' : String(v))
@@ -228,27 +241,21 @@ export function OrderAdjustments({ code }: { code: string }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!check()) return
-    if (kind === 'cancellation') setConfirm(true)
-    else void send()
-  }
-  const send = async () => {
     setBusy(true)
     setFerr('')
     try {
       saveBy(by.trim())
-      const r = await api<{ adjustment: Adj; slotReleased: boolean }>('POST', base, {
+      await api<{ adjustment: Adj }>('POST', base, {
         kind,
+        ...(kind === 'other' ? { direction } : {}),
         amount: Number(amount),
         reason: reason.trim(),
         by: by.trim(),
-        ...(kind === 'cancellation' ? { releaseSlot: release } : {}),
       })
-      setConfirm(false)
       setReason('')
-      setNote(`${KIND_LABEL[kind]} recorded.${kind === 'cancellation' ? ` Voucher slot: ${r.adjustment.slotReleased ? 'released' : 'not released'}${r.adjustment.slotReleaseNote ? ` (${r.adjustment.slotReleaseNote})` : ''}.` : ''}`)
+      setNote(`${KIND_LABEL[kind]} recorded.`)
       await load()
     } catch (x) {
-      setConfirm(false)
       setFerr(adjError(x))
     } finally {
       setBusy(false)
@@ -256,11 +263,10 @@ export function OrderAdjustments({ code }: { code: string }) {
   }
   const c = sug?.cancellation
   const l = sug?.lateFine
-  const slotText = !release ? 'The voucher slot will NOT be released (you unticked the box).' : c?.slotRelease ? (c.slotRelease.willRelease ? `Voucher slot will be released (${c.slotRelease.note}).` : `No slot released: ${c.slotRelease.note}.`) : ''
   return (
     <div className="adm-adjust">
       <h3 className="adm-h3">Adjustments</h3>
-      <p className="adm-help">Late fines and cancellations are handled by hand. Recording a case does not charge, refund or e-mail anyone. Cases are never deleted; a mistake is voided.</p>
+      <p className="adm-help">Late fines, cancellation fees, package differences and refunds are handled by hand. Recording a case does not charge, refund or e-mail anyone. Cases are never deleted; a mistake is voided.</p>
       {err && <Status kind="error">{err}</Status>}
       {!data && !err && <p className="adm-help">Loading adjustments</p>}
       <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
@@ -287,12 +293,23 @@ export function OrderAdjustments({ code }: { code: string }) {
             <div className="adm-grid">
               <div>
                 <label htmlFor={`adm-adj-kind-${code}`}>Kind</label>
-                <select id={`adm-adj-kind-${code}`} value={kind} onChange={(e) => pickKind(e.target.value as 'late_fine' | 'cancellation' | 'other')}>
-                  <option value="late_fine">Late fine (amount to collect)</option>
-                  <option value="cancellation">Cancellation (amount to refund)</option>
+                <select id={`adm-adj-kind-${code}`} value={kind} onChange={(e) => pickKind(e.target.value as RecordKind)}>
+                  <option value="late_fine">Late fine (to collect)</option>
+                  <option value="cancellation_fee">Cancellation fee (to collect)</option>
+                  <option value="refund">Refund (to pay back)</option>
+                  <option value="package_diff">Package change: extra payment (to collect)</option>
                   <option value="other">Other</option>
                 </select>
               </div>
+              {kind === 'other' && (
+                <div>
+                  <label htmlFor={`adm-adj-dir-${code}`}>Direction</label>
+                  <select id={`adm-adj-dir-${code}`} value={direction} onChange={(e) => setDirection(e.target.value as 'in' | 'out')}>
+                    <option value="in">In (OC collects)</option>
+                    <option value="out">Out (OC pays back)</option>
+                  </select>
+                </div>
+              )}
               <div>
                 <label htmlFor={`adm-adj-amount-${code}`}>Amount (VND)</label>
                 <input id={`adm-adj-amount-${code}`} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} aria-describedby={`adm-adj-amount-help-${code}`} />
@@ -307,12 +324,6 @@ export function OrderAdjustments({ code }: { code: string }) {
             </div>
             <label htmlFor={`adm-adj-reason-${code}`}>Reason (required, 500 characters at most)</label>
             <textarea id={`adm-adj-reason-${code}`} value={reason} maxLength={500} rows={3} onChange={(e) => setReason(e.target.value)} />
-            {kind === 'cancellation' && (
-              <label className="adm-check">
-                <input type="checkbox" checked={release} onChange={(e) => setRelease(e.target.checked)} />
-                Give the voucher slot back (only done while the voucher is still valid)
-              </label>
-            )}
             {ferr && <Status kind="error">{ferr}</Status>}
             <div className="adm-actions">
               <button className="adm-btn adm-primary" disabled={busy}>
@@ -320,27 +331,6 @@ export function OrderAdjustments({ code }: { code: string }) {
               </button>
             </div>
           </form>
-          {confirm && (
-            <Modal title="Record this cancellation" onClose={() => setConfirm(false)}>
-              <dl className="adm-dl">
-                <dt>Registration</dt>
-                <dd>{code}</dd>
-                <dt>Refund amount</dt>
-                <dd>{vnd(Number(amount))}</dd>
-                <dt>Voucher slot</dt>
-                <dd>{slotText || 'No voucher or promo slot on this registration.'}</dd>
-              </dl>
-              <p className="adm-help">The registration stays as it is and all files are kept. Nothing is refunded by the system and the delegate is not e-mailed.</p>
-              <div className="adm-actions">
-                <button type="button" className="adm-btn adm-primary" onClick={() => void send()} disabled={busy}>
-                  {busy ? 'Saving' : 'Record cancellation'}
-                </button>
-                <button type="button" className="adm-btn" onClick={() => setConfirm(false)} disabled={busy}>
-                  Cancel
-                </button>
-              </div>
-            </Modal>
-          )}
         </>
       )}
     </div>
@@ -384,14 +374,11 @@ export function AdjustmentsTab() {
         <select id="adm-f-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
           <option value="">All</option>
           <option value="late_fine">Late fine</option>
-          <option value="cancellation">Cancellation</option>
-          <option value="other">Other</option>
-          <option value="package_refund">Package change: refund</option>
-          <option value="package_topup">Package change: extra payment</option>
-          <option value="package_change">Package change (log only)</option>
+          <option value="cancellation_fee">Cancellation fee</option>
           <option value="refund">Refund</option>
           <option value="package_diff">Package change: extra payment</option>
-          <option value="cancellation_fee">Cancellation fee</option>
+          <option value="other">Other</option>
+          <option value="package_change">Package change (log only)</option>
         </select>
         <label htmlFor="adm-f-status">Status</label>
         <select id="adm-f-status" value={status} onChange={(e) => setStatus(e.target.value)}>

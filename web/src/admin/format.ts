@@ -22,12 +22,10 @@ export const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US
 
 /* What can be added to an order depends on its type: an international order has a passport and a Newbie letter, a Vietnam order has the two sides of the ID card, and only a group order has files for members 2 and 3. */
 export function uploadKinds(international: boolean, members: number): [string, string][] {
-  const out: [string, string][] = [['payment_proof', 'Payment proof']]
   if (international) {
-    out.push(['id_front', 'Identity card'], ['passport', 'Passport'], ['portrait', 'Portrait'], ['newbie_letter', 'Newbie letter'])
-    return out
+    return [['id_front', 'Identity card'], ['passport', 'Passport'], ['portrait', 'Portrait'], ['newbie_letter', 'Newbie letter']]
   }
-  out.push(['id_front', 'ID card, front'], ['id_back', 'ID card, back'], ['portrait', 'Portrait'])
+  const out: [string, string][] = [['id_front', 'ID card, front'], ['id_back', 'ID card, back'], ['portrait', 'Portrait']]
   for (let n = 2; n <= Math.min(3, members + 1); n++) out.push([`id_front_${n}`, `ID card, front (member ${n})`], [`id_back_${n}`, `ID card, back (member ${n})`], [`portrait_${n}`, `Portrait (member ${n})`])
   return out
 }
