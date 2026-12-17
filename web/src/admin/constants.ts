@@ -114,6 +114,7 @@ export const MAIL_TOKENS: [string, string][] = [
   ['{result_badge}', 'Pass/Fail banner'],
   ['{fee_card}', 'Fee summary card'],
   ['{cta_banner}', 'Call-to-actions pill'],
+  ['{fee_policy_here}', 'Fee policy HERE link'],
   ['{critical_notice}', 'Critical notice block'],
   ['{signature}', 'OC signature'],
 ]

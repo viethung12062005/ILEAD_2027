@@ -2,7 +2,7 @@
    Body HTML is cleaned to a short allow-list before it is stored and again before it is sent. Placeholders: {name} {code} {amount} {memo} {qr}. */
 
 export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail"];
-export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "critical_notice", "signature"];
+export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature"];
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
 
@@ -43,7 +43,7 @@ export const DEFAULTS = {
       "<p>{cta_banner}</p>",
       "<p>To be officially recognized as an Official Delegate, please complete the payment of the participation fee for ILEAD 2027 as follows:</p>",
       "<ul>",
-      "<li>Carefully review the ILEAD 2027 Fee Policy on our website.</li>",
+      "<li>Carefully review the ILEAD 2027 Fee Policy: {fee_policy_here}</li>",
       "<li>Complete your bank transfer before <strong>23:59 on {due_date}</strong> using the exact transfer content below. You do not need to upload a receipt: our team reconciles directly with the bank statement.</li>",
       "</ul>",
       "<p>{qr}</p>",
@@ -162,20 +162,30 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   const images = [];
   let body = sanitizeHtml(body_html).replace(/\{(name|code|amount|memo|bank|account|holder|due_date|late_fine)\}/g, (_m, k) => v[k]);
   const isFail = vars.result === "fail" || templateKey === "result_fail";
+  const rawFeeUrl = String(vars.fee_policy_url || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : "")).trim();
+  const feePolicyUrl = /^(https?:\/\/)[^\s"'<>]+$/i.test(rawFeeUrl) ? rawFeeUrl : "";
+  const policyHere = feePolicyUrl
+    ? `<a href="${esc(feePolicyUrl)}" target="_blank" rel="noopener noreferrer" style="color:#123f65;font-weight:bold;text-decoration:underline">HERE</a>`
+    : "<strong>HERE</strong>";
   body = body.replace(/\{result_badge\}/g, () =>
     isFail
       ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:14px 0"><tr><td align="center" style="padding:14px 12px;border-top:1px solid #d2dde8;border-bottom:1px solid #d2dde8"><div style="font-size:16px;font-weight:bold;letter-spacing:0.6px;color:#123f65;text-transform:uppercase">YOU HAVE NOT PASSED THE APPLICATION ROUND</div></td></tr></table>`
       : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:14px 0"><tr><td align="center" style="padding:14px 12px;border-top:1px solid #d2dde8;border-bottom:1px solid #d2dde8"><div style="font-size:15px;font-weight:bold;letter-spacing:0.8px;color:#123f65;text-transform:uppercase">&#10024; CONGRATULATIONS &#10024;</div><div style="font-size:16px;font-weight:bold;letter-spacing:0.5px;color:#123f65;text-transform:uppercase;margin-top:4px">YOU HAVE PASSED THE APPLICATION ROUND</div></td></tr></table>`
   );
-  body = body.replace(/\{cta_banner\}/g, () =>
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 12px"><tr><td align="center"><span style="display:inline-block;padding:9px 26px;border-radius:999px;background:#123f65;color:#ffffff;font-size:13px;font-weight:bold;letter-spacing:0.9px;text-transform:uppercase">CALL-TO-ACTIONS</span></td></tr></table>`
-  );
+  body = body.replace(/\{cta_banner\}/g, () => {
+    const pillStyle = "display:inline-block;padding:9px 26px;border-radius:999px;background:#123f65;color:#ffffff;font-size:13px;font-weight:bold;letter-spacing:0.9px;text-transform:uppercase;text-decoration:none";
+    const pill = feePolicyUrl
+      ? `<a href="${esc(feePolicyUrl)}" target="_blank" rel="noopener noreferrer" style="${pillStyle}">CALL-TO-ACTIONS</a>`
+      : `<span style="${pillStyle}">CALL-TO-ACTIONS</span>`;
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 12px"><tr><td align="center">${pill}</td></tr></table>`;
+  });
+  body = body.replace(/\{fee_policy_here\}/g, () => policyHere);
   body = body.replace(/\{fee_card\}/g, () => {
     const row = (label, value) => `<tr><td style="padding:5px 8px;color:#52565e;font-size:14px">${label}</td><td style="padding:5px 8px;color:#123f65;font-size:14px;font-weight:bold">${value}</td></tr>`;
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:10px 0;border:1px solid #cdd8e3;border-radius:8px;background:#f7fafd"><tr><td style="padding:14px 16px"><div style="font-size:13px;font-weight:bold;color:#123f65;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Your Delegate Fee</div><table role="presentation" cellpadding="0" cellspacing="0" width="100%">${row("Registration code", v.code)}${row("Delegate fee", v.amount)}${row("Transfer content", `<span style="font-family:monospace">${v.memo}</span>`)}${v.due_date ? row("Payment deadline", `23:59, ${v.due_date}`) : ""}</table></td></tr></table>`;
   });
   body = body.replace(/\{critical_notice\}/g, () =>
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0"><tr><td style="padding:14px 16px;border-top:1px solid #cdd8e3;border-bottom:1px solid #cdd8e3;background:#fbfdff"><div align="center" style="font-size:13px;font-weight:bold;font-style:italic;letter-spacing:0.8px;color:#123f65;text-transform:uppercase;margin-bottom:8px">CRITICAL NOTICE</div><p style="margin:0 0 8px;font-size:13.5px;line-height:1.55;font-style:italic;color:#123f65">${v.late_fine ? `For delegates who submit the fee after the deadline, the late payment fine will be <strong>${v.late_fine}/delegate</strong>.` : "Please complete your transfer before the deadline to avoid a late payment fine."} Keep the transfer content <strong style="font-family:monospace;font-style:normal">${v.memo}</strong> exactly as shown.</p><p style="margin:0;font-size:13.5px;line-height:1.55;font-style:italic;color:#123f65">If the deadline of the late payment fee is not met, your LC/OE has to submit 100% of your late payment fine to the MC's bank account.</p></td></tr></table>`
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0"><tr><td style="padding:14px 16px;border-top:1px solid #cdd8e3;border-bottom:1px solid #cdd8e3;background:#fbfdff"><div align="center" style="font-size:13px;font-weight:bold;font-style:italic;letter-spacing:0.8px;color:#123f65;text-transform:uppercase;margin-bottom:8px">CRITICAL NOTICE</div><p style="margin:0 0 8px;font-size:13.5px;line-height:1.55;font-style:italic;color:#123f65">${v.late_fine ? `For delegates who submit the fee after the deadline, the late payment fine will be <strong>${v.late_fine}/delegate</strong>.` : "Please complete your transfer before the deadline to avoid a late payment fine."} Keep the transfer content <strong style="font-family:monospace;font-style:normal">${v.memo}</strong> exactly as shown.</p><p style="margin:0;font-size:13.5px;line-height:1.55;font-style:italic;color:#123f65">If the deadline of the late payment fee is not met, your LC/OE has to submit 100% of your late payment fine to the MC's bank account. You may check the policy ${policyHere}.</p></td></tr></table>`
   );
   body = body.replace(/\{signature\}/g, () =>
     `<strong>ILEAD 2027 Organising Committee</strong><br><span style="color:#52565e;font-size:13px">AIESEC in Vietnam</span>`

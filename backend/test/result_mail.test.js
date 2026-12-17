@@ -97,6 +97,8 @@ test("result mails: no auto-mail on reject, confirm:true required, pass carries 
     assert.match(pm.html, /2,900,000 VND/);
     assert.match(pm.html, /cid:qr/);
     assert.match(pm.html, /ILEAD 2027 Organising Committee/);
+    const feeLinks = pm.html.match(/<a [^>]*href="https:\/\/[^"]+"[^>]*>(?:CALL-TO-ACTIONS|HERE)<\/a>/g) || [];
+    assert.equal(feeLinks.length, 3, "result_pass must include 3 Fee Policy links (CTA pill, Fee Policy HERE, Critical Notice HERE)");
     assert.ok(pm.images.some((img) => img.cid === "qr" && img.type === "image/gif" && img.data.length > 50));
 
     // 7. Send fail mail (REJECTED) -> thanks, re-apply, NO reject reason, NO QR image

@@ -1,4 +1,5 @@
 import { HttpError } from "./service.js";
+import { SITE } from "./catalog.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import { can, permissionsOf, ROLE_LABEL } from "./rbac.js";
@@ -157,6 +158,7 @@ export function createAdminRoutes(deps) {
         memo: "ILEAD2027SAMPLE01",
         due_date: "2026-12-25",
         late_fine: formatVnd(500000),
+        fee_policy_url: SITE.feePolicyUrlVn || (env.SITE_URL ? `${env.SITE_URL.replace(/\/+$/, "")}/fees` : ""),
         bank: env.BANK_ID || env.BANK_CODE || "",
         account: env.BANK_ACCOUNT_NO || "",
         holder: env.BANK_ACCOUNT_NAME || ""
