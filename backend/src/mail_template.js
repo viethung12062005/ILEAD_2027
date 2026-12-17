@@ -7,7 +7,7 @@ import { RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_
 export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail", "payment_reminder", "payment_confirmed"];
 /* Keys drawn in the OC's frame (header image, thick border, signature) instead of the plain branded one. */
 const OC_FRAME_KEYS = new Set(["result_pass", "result_fail", "payment_reminder", "payment_confirmed"]);
-export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone"];
+export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example"];
 const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
@@ -147,6 +147,17 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   if (result) v.late_fine = v.late_fine.replace(/,/g, ".");
   const images = [];
   let body = sanitizeHtml(body_html);
+  /* The payment parts that differ for international delegates (vars.idg): fee list, extra bank lines, memo example. */
+  const feeItem = (label, value) => `<li><strong>${label}</strong>: <span>${value}</span></li>`;
+  const feeLines = vars.idg
+    ? feeItem("For International Delegates", esc(vars.idg.fee))
+    : feeItem("For North Region", v.fee_north) + feeItem("For Other Region", v.fee_south);
+  const bankExtra = vars.idg
+    ? [["SWIFT/BIC code", vars.swift], ["Amount", vars.amount]].filter(([, x]) => x).map(([label, x]) => `<p><strong>${label}</strong>: <span>${esc(x)}</span></p>`).join("")
+    : "";
+  const example = vars.idg ? "ILEAD 2027 DISC15 Le Xuan Tung Vietnam" : "ILEAD 2027 Early Bird Pham Quynh Chi Hanoi oGV";
+  body = body.replaceAll("{fee_lines}", () => feeLines).replaceAll("{bank_extra}", () => bankExtra).replaceAll("{transfer_example}", () => example);
+  if (vars.idg) body = body.replace(/<td class="m-col">\s*<p>\{qr_image\}<\/p>\s*<\/td>\s*/g, "");
   if (!v.oc_phone) body = body.replace(/<p[^>]*>(?:<em>)?Mobile: \{oc_phone\}(?:<\/em>)?<\/p>/g, "");
   if (!checkin) body = body.replace(/<p[^>]*>[^<]*(?:<(?!\/p>)[^<]*)*\{checkin_code\}[\s\S]*?<\/p>/g, "");
   body = body.replaceAll("{checkin_code}", () => checkin);
@@ -155,7 +166,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   body = body.replaceAll("{account_url}", () => accountUrl);
   body = body.replace(/\{(name|code|amount|memo|bank|account|holder|due_date|late_fine|fee_north|fee_south|oc_phone|bank_name|due_date_dmy)\}/g, (_m, k) => v[k]);
   const isFail = vars.result === "fail" || templateKey === "result_fail";
-  const rawFeeUrl = String(vars.fee_policy_url || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : "")).trim();
+  const rawFeeUrl = String(vars.fee_policy_url || (!vars.idg && siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : "")).trim();
   const feePolicyUrl = /^(https?:\/\/)[^\s"'<>]+$/i.test(rawFeeUrl) ? rawFeeUrl : "";
   const contactUrl = /^https:\/\/[^\s"'<>]+$/i.test(String(vars.contact_url || "")) ? String(vars.contact_url) : "";
   for (const [token, url] of [["{fee_policy_url}", feePolicyUrl], ["{contact_url}", contactUrl]]) {
@@ -199,7 +210,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   body = body.replace(/\{qr\}/g, () => {
     useQr();
     const row = (label, value) => `<tr><td style="padding:4px 6px 4px 0;color:#123f65;font-weight:bold;font-size:13.5px;vertical-align:top;white-space:nowrap">${label}:</td><td style="padding:4px 0;color:#081f33;font-size:13.5px;vertical-align:top">${value}</td></tr>`;
-    const details = `<table role="presentation" cellpadding="0" cellspacing="0">${row("Bank Name", v.bank || "—")}${row("Account Number", v.account || "—")}${v.holder ? row("Account Name", v.holder) : ""}${row("Amount", `<strong>${v.amount}</strong>`)}${row("Transfer content", `<strong style="font-family:monospace">${v.memo}</strong>`)}${v.due_date ? row("Deadline", `23:59, ${v.due_date}`) : ""}</table><p style="margin:10px 0 0;font-size:12.5px;font-style:italic;color:#52565e">*Delegates <strong>MUST</strong> write the transfer content in the exact format above.</p>`;
+    const details = `<table role="presentation" cellpadding="0" cellspacing="0">${row("Bank Name", v.bank || "—")}${row("Account Number", v.account || "—")}${v.holder ? row("Account Name", v.holder) : ""}${vars.swift ? row("SWIFT/BIC code", esc(vars.swift)) : ""}${row("Amount", `<strong>${v.amount}</strong>`)}${row("Transfer content", `<strong style="font-family:monospace">${v.memo}</strong>`)}${v.due_date ? row("Deadline", `23:59, ${v.due_date}`) : ""}</table><p style="margin:10px 0 0;font-size:12.5px;font-style:italic;color:#52565e">*Delegates <strong>MUST</strong> write the transfer content in the exact format above.</p>`;
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0;border:1px solid #cdd8e3;border-radius:8px;background:#ffffff"><tr><td style="padding:16px"><div align="center" style="font-size:13px;font-weight:bold;font-style:italic;letter-spacing:0.6px;color:#123f65;text-transform:uppercase;margin-bottom:12px">BANK ACCOUNT INFORMATION</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${qr ? '<td width="210" valign="top" style="padding:0 16px 8px 0"><img src="cid:qr" alt="Payment QR code" width="195" style="display:block;width:195px;max-width:100%;height:auto;border:1px solid #e1e8f0;border-radius:6px"></td>' : ""}<td valign="top">${details}</td></tr></table></td></tr></table>`;
   });
   let n = 0;

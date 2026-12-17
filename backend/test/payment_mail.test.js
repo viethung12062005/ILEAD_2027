@@ -22,7 +22,7 @@ const capture = (m) => { const orig = m.send; m.send = async (msg) => { await or
 before(async () => {
   mailer = capture(createMailer());
   app = createApp({
-    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", BANK_ID: "TCB", BANK_ACCOUNT_NO: "0000000000", BANK_ACCOUNT_NAME: "TEST", SITE_URL: "https://example.org",
+    env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", BANK_ID: "TCB", BANK_ACCOUNT_NO: "0000000000", BANK_ACCOUNT_NAME: "TEST", IDG_BANK_NAME: "TCB", IDG_BANK_ACCOUNT_NO: "9999999999", IDG_BANK_BENEFICIARY: "IDG TEST", IDG_BANK_SWIFT: "VTCBVNVX", SITE_URL: "https://example.org",
       ADMIN_TOKEN: ADMIN, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000" },
     db: await openDbForTest(), mailer, now: () => NOW, roundsNow: () => NOW, fetchImpl: noNetwork
   });
@@ -201,6 +201,24 @@ test("payment-mail guards: unknown registration, not approved, IDG", async () =>
   assert.equal((await call("POST", `/api/admin/orders/${idg.code}/payment-mail`, { confirm: true }, adminH)).status, 409);
   await call("POST", `/api/admin/orders/${idg.code}/approve`, {}, adminH);
   assert.equal((await call("POST", `/api/admin/orders/${idg.code}/payment-mail`, { confirm: true }, adminH)).status, 200);
+  const idgMail = mailer.sent.at(-1);
+  assert.doesNotMatch(idgMail.html, /cid:qr|https:\/\/example.org\/fees/);
+  if (SITE.feePolicyUrlVn) assert.ok(!idgMail.html.includes(SITE.feePolicyUrlVn));
+  assert.ok(!idgMail.images?.includes("qr"));
+  assert.doesNotMatch(idgMail.html, /scan|use (?:the |a )?QR/i);
+  assert.match(idgMail.text, /9999999999/);
+  assert.match(idgMail.text, /VTCBVNVX/);
+  assert.doesNotMatch(idgMail.text, /0000000000/);
+  assert.equal((await call("POST", `/api/admin/orders/${idg.code}/result-mail`, { confirm: true }, adminH)).status, 200);
+  const pass = mailer.sent.at(-1);
+  assert.doesNotMatch(pass.html, /cid:qr|https:\/\/example.org\/fees/);
+  assert.ok(!pass.images?.includes("qr"));
+  if (SITE.feePolicyUrlVn) assert.ok(!pass.html.includes(SITE.feePolicyUrlVn));
+  assert.doesNotMatch(pass.html, /scan|use (?:the |a )?QR/i);
+  assert.match(pass.text, /For International Delegates/);
+  assert.match(pass.text, /9999999999/);
+  assert.match(pass.text, /SWIFT\/BIC code/);
+  assert.doesNotMatch(pass.text, /North Region|0000000000|\{fee_lines\}|\{bank_extra\}/);
 });
 
 test("without a bank account the mail includes details without a QR", async () => {
@@ -289,4 +307,16 @@ test("mail builder: html + inline image produce multipart/related, plain text st
   assert.match(raw, /Content-ID: <qr>/);
   const plain = buildRawMessage({ from: "a@example.org", to: "b@example.org", subject: "s", text: "plain" }).toString();
   assert.ok(!/multipart/.test(plain));
+});
+
+
+test("IDG default mails omit QR instructions, empty QR column, and domestic fee policy fallback", () => {
+  const vars = { name: "Test", code: "ILD1", amount: "1,000 VND", memo: "MEMO", bank: "TCB", account: "123", holder: "TEST", swift: "SWIFT", idg: { fee: "1,000 VND" }, fee_policy_url: "" };
+  for (const key of ["payment_request", "payment_reminder", "result_pass"]) {
+    const mail = renderMail(DEFAULTS[key], vars, { siteUrl: "https://example.org", templateKey: key });
+    assert.doesNotMatch(mail.html, /cid:qr|https:\/\/example.org\/fees/i);
+    assert.doesNotMatch(mail.text, /scan|use (?:the |a )?QR/i);
+    assert.ok(!mail.images.some((image) => image.cid === "qr"));
+    if (key === "result_pass") assert.doesNotMatch(mail.html, /<td[^>]*class="m-col"[^>]*>\s*<p[^>]*>\s*<\/p>\s*<\/td>/);
+  }
 });

@@ -3,7 +3,7 @@ import { SITE, packageById, resultMailVars } from "./catalog.js";
 import { ts, ms, REGISTRATION_COLS } from "./db.js";
 import { liveSql } from "./registration-live.js";
 import { buildTransferContent } from "./transfer.js";
-import { qrGif, vietQrPayload, vietqrConfig, qrMemo } from "./vietqr.js";
+import { qrGif, vietQrPayload, vietqrConfig, idgBankConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import { GROUP_SIZE, HttpError, MEMBER_FIELDS, REG_FIELDS, bad, normId } from "./registration-validation.js";
 import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName, vatRequested, tierOfItems } from "./registration-helpers.js";
@@ -74,6 +74,16 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     return publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE code=$1`, [c]), { admin: true, ops: true });
   }
 
+  /* Who is paid and the matching mail variables. International delegates pay their own account and never the domestic one. */
+  function payee(packageId) {
+    const pkg = packageId ? packageById(packageId) : null;
+    if (pkg?.delegateType !== "idg") return { cfg: vietqrConfig(env, SITE.bank), extra: {} };
+    const cfg = idgBankConfig(env);
+    if (!cfg.accountNo) throw new HttpError(409, "The bank account for international delegates is not set up.", "idg_bank_off");
+    const usd = Number(SITE.idg?.feeUsd) > 0 ? ` ($${SITE.idg.feeUsd})` : "";
+    return { cfg, extra: { idg: { fee: `${Number(SITE.idg?.feeVnd).toLocaleString("de-DE")} VND${usd}` }, swift: cfg.swift } };
+  }
+
   /* Payment mail is a separate, confirmed admin action for approved registrations. */
   async function sendPaymentMail(code, by, templateKey = "payment_request") {
     await expireStale();
@@ -85,13 +95,13 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     if (o.status !== "AWAITING_PAYMENT") throw new HttpError(409, "This registration cannot receive a payment e-mail.", "mail_not_applicable");
     /* The QR is built here from our own bank account, the amount and the registration's transfer content. No network call, no gateway. */
     if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
-    const cfg = vietqrConfig(env, SITE.bank);
+    const { cfg, extra } = payee(o.package_id);
     const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
-    const qrData = vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
+    const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
     const bank = cfg.bankId, account = cfg.accountNo;
     const tpl = await mailTemplates.get(templateKey);
     const stage = templateKey === "payment_request" ? {} : resultMailVars();
-    const mail = renderMail(tpl, { ...stage, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey });
+    const mail = renderMail(tpl, { ...stage, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey });
     await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
     const sentAt = now();
     const updated = await one(q, `UPDATE registrations SET payment_mail_at=${ts(1)}, payment_mail_count=payment_mail_count+1 WHERE code=$2 RETURNING payment_mail_count`, [sentAt, o.code]);
@@ -495,20 +505,21 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       const pass = o.status === "AWAITING_PAYMENT";
       const templateKey = pass ? "result_pass" : "result_fail";
       const tpl = await mailTemplates.get(templateKey);
-      const feePolicyUrl = SITE.feePolicyUrlVn || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : "");
+      const isIdg = o.package_id && packageById(o.package_id)?.delegateType === "idg";
+      const feePolicyUrl = isIdg ? (env.IDG_FEE_POLICY_URL || SITE.idg?.feePolicyUrl || "") : (SITE.feePolicyUrlVn || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : ""));
       let vars, qr = null;
       if (pass) {
-        const cfg = vietqrConfig(env, SITE.bank);
+        const { cfg, extra } = payee(o.package_id);
         const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
-        const qrData = vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
+        const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
         qr = qrData ? qrGif(qrData) : null;
         const dueIso = opsFields(o).dueAt;
         const dueDate = dueIso ? new Date(Date.parse(dueIso) + 7 * 3600e3).toISOString().slice(0, 10) : "";
         const pkg = o.package_id ? packageById(o.package_id) : null;
         const fineVnd = pkg?.delegateType === "idg" ? SITE.idg?.lateFineVnd : SITE.adjustments?.lateFine?.vn?.baseVnd;
-        vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "", fee_policy_url: feePolicyUrl };
+        vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "", fee_policy_url: feePolicyUrl, ...extra };
       } else {
-        vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl };
+        vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl, ...(isIdg ? { idg: {} } : {}) };
       }
       const mail = renderMail(tpl, { ...resultMailVars(), ...vars }, { qr, siteUrl, templateKey });
       await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });

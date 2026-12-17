@@ -31,6 +31,12 @@ export function qrMemo(content, max = MEMO_MAX, code = "") {
   return ascii.slice(0, max).trim();
 }
 
+/* International delegates pay the LC Host account, not the domestic one. There is no fallback: a missing account stays empty. */
+export function idgBankConfig(env = {}) {
+  const bankId = String(env.IDG_BANK_NAME || "").trim();
+  return { bankId, bin: bankBin(bankId), accountNo: String(env.IDG_BANK_ACCOUNT_NO || "").replace(/\s+/g, ""), accountName: String(env.IDG_BANK_BENEFICIARY || "").trim(), swift: String(env.IDG_BANK_SWIFT || "").trim() };
+}
+
 export function bankBin(bankId) {
   const v = String(bankId ?? "").trim();
   if (/^\d{6}$/.test(v)) return v;
