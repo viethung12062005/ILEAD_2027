@@ -72,29 +72,40 @@ export function createPricing({ db, one, ruleNow, now }) {
     return { amount: perPerson * qty, perPerson, lines: [line], pkg, groupRegistration };
   }
 
-  /* ---------- IDG Early Bird slots ----------
-     Not public: nobody gets the price by registering. The OC grants it by hand to an existing IDG registration (adminEditRegistration), at most
-     SITE.idg.earlyBird.slots at a time. A slot is a number 1..slots held in registrations.idg_early_slot
-     (partial UNIQUE index, migration 023) and set back to NULL when the registration expires or is cancelled. Without the key in the private
-     pricing config the feature is off: no price, field or slot changes anywhere. */
-  const earlyBirdCfg = () => SITE.idg.earlyBird || null;
-  async function earlyBirdLeft(q) {
-    const eb = earlyBirdCfg();
-    if (!eb) return null;
-    const used = (await one(q, "SELECT COUNT(*)::int AS n FROM registrations WHERE idg_early_slot IS NOT NULL")).n;
-    return Math.max(eb.slots - used, 0);
+  /* ---------- IDG discount tiers (admin-granted) ----------
+     Not public: nobody gets a discount by registering. The OC grants a tier by hand to an existing IDG registration (adminEditRegistration).
+     Tiers: disc25 and disc15, each with its own fee, label and slot count (PRIVATE.idg.discounts). A slot is a number 1..slots held in
+     registrations.idg_early_slot together with registrations.idg_discount_tier (unique per tier, migration 029) and set back to NULL when the
+     registration expires or is cancelled. A row with a slot and no tier is the legacy single Early Bird = disc25.
+     When PRIVATE.idg.discounts is absent the old PRIVATE.idg.earlyBird is the disc25 tier, so production keeps working before the private config
+     is updated. Without any of them the feature is off: no price, field or slot changes anywhere. */
+  const TIER_ORDER = ["disc25", "disc15"];
+  const discountTiers = () => {
+    if (SITE.idg.discounts) return SITE.idg.discounts;
+    return SITE.idg.earlyBird ? { disc25: SITE.idg.earlyBird } : {};
+  };
+  const discountTier = (id) => discountTiers()[id] || null;
+  const earlyBirdCfg = () => discountTier("disc25");
+  const TIER_SLOT = "COALESCE(idg_discount_tier, 'disc25')";
+  async function discountLeft(q, id) {
+    const t = discountTier(id);
+    if (!t) return null;
+    const used = (await one(q, `SELECT COUNT(*)::int AS n FROM registrations WHERE idg_early_slot IS NOT NULL AND ${TIER_SLOT} = $1`, [id])).n;
+    return Math.max(t.slots - used, 0);
   }
-  /* Takes the lowest free slot inside the registration's transaction (null when none is left). The per-feature advisory lock serialises
-     claims, so two concurrent registrations never choose the same number; the unique index is the backstop. Released with the transaction. */
-  async function claimEarlySlot(q) {
-    const eb = earlyBirdCfg();
-    if (!eb) return null;
+  const earlyBirdLeft = (q) => discountLeft(q, "disc25");
+  /* Takes the lowest free slot of one tier inside the caller's transaction (null when none is left). One advisory lock serialises every claim
+     and release of every tier, so two concurrent changes never choose the same number; the unique index is the backstop. Released with the transaction. */
+  async function claimDiscountSlot(q, id) {
+    const t = discountTier(id);
+    if (!t) return null;
     await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:idg-early-bird"]);
     const r = await one(q,
-      `SELECT s FROM generate_series(1, $1::int) s WHERE s NOT IN (SELECT idg_early_slot FROM registrations WHERE idg_early_slot IS NOT NULL) ORDER BY s LIMIT 1`,
-      [eb.slots]);
+      `SELECT s FROM generate_series(1, $1::int) s WHERE s NOT IN (SELECT idg_early_slot FROM registrations WHERE idg_early_slot IS NOT NULL AND ${TIER_SLOT} = $2) ORDER BY s LIMIT 1`,
+      [t.slots, id]);
     return r ? Number(r.s) : null;
   }
+  const claimEarlySlot = (q) => claimDiscountSlot(q, "disc25");
   /* Public price quote: the same pricing code as createRegistration (priceRegistration), without creating anything or taking a slot.
      Send the registration the way a registration would carry it: { registration: { package, form: "v2", entity, half } }.
      The IDG Early Bird price is never quoted here.
@@ -116,5 +127,5 @@ export function createPricing({ db, one, ruleNow, now }) {
     };
   }
 
-  return { roundsStatus, assertGroupHasRoom, priceRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, quote };
+  return { roundsStatus, assertGroupHasRoom, priceRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, quote };
 }

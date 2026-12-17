@@ -5,7 +5,7 @@ import { labelOf, money, pkgName, vnd, when } from '../format'
 import { OrderActions } from './Actions'
 import { OrderAttachments, OrderFiles, OrderUpload } from './Files'
 import { api, errText, may } from '../session'
-import { EditChoices, Order } from '../types'
+import { DiscountTierId, EditChoices, Order } from '../types'
 import { CopyButton, Field, MailChip, Modal, StageChip, Status } from '../ui'
 
 export function OrderFacts({ o }: { o: Order }) {
@@ -103,7 +103,8 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [pkg, setPkg] = useState('')
   const [half, setHalf] = useState('')
-  const [eb, setEb] = useState(false)
+  const [tier, setTier] = useState<DiscountTierId>('standard')
+  const [confirmPaid, setConfirmPaid] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -136,7 +137,8 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
       setDraft(next)
       setPkg(o.packageId)
       setHalf(d.half ? String(d.half) : '')
-      setEb(Boolean(c.earlyBird?.active))
+      setTier(c.discounts?.current ?? 'standard')
+      setConfirmPaid(false)
       setReason('')
       setEditing(true)
     } catch (x) {
@@ -157,11 +159,20 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
       if (pkg !== o.packageId) body.package = pkg
       if (chosen?.halfChoice && (pkg !== o.packageId || half !== String(data.half ?? ''))) body.half = half
     }
+    if (choices.discounts && tier !== choices.discounts.current) {
+      body.discountTier = tier
+      if (choices.discounts.paid) {
+        if (!confirmPaid) {
+          setErr('This registration is already paid. Tick the confirmation to switch it.')
+          return
+        }
+        body.confirm = true
+      }
+    }
     if (!Object.keys(body).length) {
       setErr('Nothing changed yet.')
       return
     }
-    if (choices.earlyBird && eb !== choices.earlyBird.active) body.earlyBird = eb
     if (reason.trim()) body.note = reason.trim()
     setBusy(true)
     setErr('')
@@ -246,20 +257,29 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
               )}
             </fieldset>
           )}
-          {choices.earlyBird && (choices.earlyBird.eligible || choices.earlyBird.active) && (
+          {choices.discounts && (
             <fieldset className="adm-fieldset">
-              <legend>Early Bird</legend>
-              <label className="adm-check">
-                <input type="checkbox" checked={eb} onChange={(e) => setEb(e.target.checked)} />
-                <span>Early Bird price for this registration</span>
-              </label>
-              <p className="adm-help">
-                {choices.earlyBird.active ? 'This registration holds an Early Bird place.' : `${choices.earlyBird.remaining} Early Bird place${choices.earlyBird.remaining === 1 ? '' : 's'} left.`}
-              </p>
-              {eb !== choices.earlyBird.active && (
+              <legend>Delegation fee</legend>
+              {choices.discounts.tiers.map((t) => (
+                <label key={t.id} className="adm-check">
+                  <input type="radio" name={`adm-e-tier-${code}`} checked={tier === t.id} disabled={!t.available && t.id !== choices.discounts?.current} onChange={() => setTier(t.id)} />
+                  <span>
+                    {t.name} ({vnd(t.amount)})
+                    {t.slots != null && ` – ${t.remaining ?? 0} of ${t.slots} left`}
+                    {t.id === choices.discounts?.current && ' – current'}
+                  </span>
+                </label>
+              ))}
+              {tier !== choices.discounts.current && (
                 <p className="adm-summary">
-                  Now {vnd(o.amount)}, new price {vnd(eb ? choices.earlyBird.amount : choices.earlyBird.baseAmount)}. If the registration is already paid, the difference is added to Adjustments for the OC to {eb ? 'refund' : 'collect'}.
+                  Now {vnd(o.amount)}, new price {vnd(choices.discounts.tiers.find((t) => t.id === tier)?.amount ?? 0)}. The payment reference changes to match while the registration is pending. If the registration is already paid, the difference is added to Adjustments for the OC to settle by hand.
                 </p>
+              )}
+              {tier !== choices.discounts.current && choices.discounts.paid && (
+                <label className="adm-check">
+                  <input type="checkbox" checked={confirmPaid} onChange={(e) => setConfirmPaid(e.target.checked)} />
+                  <span>This registration is paid. I understand no money is moved automatically.</span>
+                </label>
               )}
             </fieldset>
           )}

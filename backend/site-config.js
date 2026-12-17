@@ -81,6 +81,23 @@ window.SITE = {
       if (!Number.isSafeInteger(e.slots) || e.slots < 1 || e.slots > 100) return null;
       if (!Number.isSafeInteger(e.feeVnd) || e.feeVnd < 1 || e.feeVnd >= base) return null;
       return { slots: e.slots, feeVnd: e.feeVnd, transferLabel: String(e.transferLabel || "DISC25").slice(0, 40) };
+    })(),
+    /* IDG discount tiers granted by the OC by hand (admin page only, never public): PRIVATE.idg.discounts = { disc25: {slots, feeVnd, transferLabel},
+       disc15: {...} }. Each tier has its own slot counter. A tier without a valid entry is off. When the key is absent this is null and the
+       single PRIVATE.idg.earlyBird above is used as the disc25 tier (see discountTiers in registration-pricing.js). */
+    discounts: (function () {
+      const d = PI.discounts;
+      if (!d || typeof d !== "object") return null;
+      const base = PI.feeVnd != null ? PI.feeVnd : 1000000;
+      const out = {};
+      for (const id of ["disc25", "disc15"]) {
+        const e = d[id];
+        if (!e || typeof e !== "object") continue;
+        if (!Number.isSafeInteger(e.slots) || e.slots < 1 || e.slots > 100) continue;
+        if (!Number.isSafeInteger(e.feeVnd) || e.feeVnd < 1 || e.feeVnd >= base) continue;
+        out[id] = { slots: e.slots, feeVnd: e.feeVnd, transferLabel: String(e.transferLabel || id.toUpperCase()).slice(0, 40) };
+      }
+      return Object.keys(out).length ? out : null;
     })()
   },
 

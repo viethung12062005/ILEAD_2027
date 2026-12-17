@@ -30,6 +30,11 @@ export const vatRequested = (data) => {
   return v !== "" && !/^(no|n|false|0|none|khong|không)$/i.test(v);
 };
 
+/* The discount tier a registration is priced at, read from its price lines: "standard", "disc25" or "disc15" (a legacy Early Bird line is disc25). */
+export const tierOfItems = (itemsJson) => {
+  const l = JSON.parse(itemsJson).find((x) => x.earlyBird === true || x.discountTier);
+  return l ? (l.discountTier || "disc25") : "standard";
+};
 export const isoOrNull = (v) => (v == null ? null : new Date(Number(v)).toISOString());
 
 /* CSV for the organisers. Cells that a spreadsheet could read as a formula start with a quote. ID number, date of birth, emergency

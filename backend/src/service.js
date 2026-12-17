@@ -15,7 +15,7 @@ import {
   CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, formErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, sanitizeRegistration, sha, validateRegistrationForm,
 } from "./registration-validation.js";
 
-import { pkgCurrency, toMajor, pkgAudience, assertAudience, stageOf, registrationPkg, dueMsOf, isoOrNull } from "./registration-helpers.js";
+import { pkgCurrency, toMajor, pkgAudience, assertAudience, stageOf, registrationPkg, dueMsOf, isoOrNull, tierOfItems } from "./registration-helpers.js";
 
 export { HttpError, CODE_RE, normEmail, GROUP_SIZE, isProdEnv };
 
@@ -44,7 +44,7 @@ export function createService({
   /* First row of a statement on the pool or on a transaction client. */
   const one = async (q, text, params) => (await q.query(text, params)).rows[0];
 
-  const { roundsStatus, assertGroupHasRoom, priceRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, quote } = createPricing({ db, one, ruleNow, now });
+  const { roundsStatus, assertGroupHasRoom, priceRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, quote } = createPricing({ db, one, ruleNow, now });
 
   /* ---------- registrations ---------- */
   /* Give back the promo slots held by registrations. Call inside a transaction, after the registrations were set to EXPIRED by this same
@@ -97,7 +97,7 @@ export function createService({
       params.push(v);
       cols.push(TS_COLS.has(k) ? `${k}=${ts(params.length)}` : `${k}=$${params.length}`);
     }
-    if (FREES_SLOTS.has(action)) cols.push("idg_early_slot=NULL");
+    if (FREES_SLOTS.has(action)) cols.push("idg_early_slot=NULL, idg_discount_tier=NULL");
     await q.query(`UPDATE registrations SET ${cols.join(", ")} WHERE code=$1`, params);
     await logStatus(q, code, o.status, rule.to, by, note);
     return o;
@@ -144,6 +144,7 @@ export function createService({
     packageId: o.package_id || null,
     /* IDG only: true when the registration was priced at the Early Bird amount (stays true after a cancellation; the slot itself is given back). */
     ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true) } : {}),
+    ...(o.package_id === "idg" && admin ? { discountTier: tierOfItems(o.items_json) } : {}),
     half: o.half_choice || null,
     transferContent: !admin ? null : (o.transfer_content || o.code),
     paymentMethod: o.payment_method || "vietqr",
@@ -497,7 +498,7 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  const { listAdminRegistrations, confirmManual, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration } = createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, transition, releaseHolds });
+  const { listAdminRegistrations, confirmManual, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration } = createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, transition, releaseHolds });
 
   /* Choices for the admin registration editor: packages (with who they are for), local entities and the registration types. */
   function registrationOptions() {

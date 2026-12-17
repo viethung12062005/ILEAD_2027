@@ -81,7 +81,15 @@ export type EditChoices = {
   editableFields: string[]
   memberFields: string[]
   earlyBird?: { eligible: boolean; active: boolean; remaining: number; amount: number; baseAmount: number }
+  discounts?: {
+    current: DiscountTierId
+    baseAmount: number
+    paid: boolean
+    tiers: { id: DiscountTierId; name: string; amount: number; slots: number | null; remaining: number | null; available: boolean }[]
+  }
 }
+
+export type DiscountTierId = 'standard' | 'disc25' | 'disc15'
 
 export type Act = 'approve' | 'reject' | 'unreject' | 'send-mail' | 'result-mail' | 'unapprove' | 'confirm' | 'paid-mail' | 'cancel'
 

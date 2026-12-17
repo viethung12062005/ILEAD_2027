@@ -6,10 +6,12 @@ import { buildTransferContent } from "./transfer.js";
 import { qrGif, vietQrPayload, vietqrConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import { GROUP_SIZE, HttpError, MEMBER_FIELDS, REG_FIELDS, bad, normId } from "./registration-validation.js";
-import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName, vatRequested } from "./registration-helpers.js";
+import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName, vatRequested, tierOfItems } from "./registration-helpers.js";
+
+const TIER_NAMES = { standard: "Standard", disc25: "Discount 25%", disc15: "Discount 15%" };
 
 /* OC actions on a registration: the stage lists, manual payment confirmation, approval, the payment e-mail and the admin editor. */
-export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, transition, releaseHolds }) {
+export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, transition, releaseHolds }) {
   /* filters: { overdue: true } keeps only approved, unpaid registrations past their due moment (a computed flag, nothing expires);
      { vat: "requested_missing" | "attached" | "none" } filters on the VAT document of paid registrations (attached = vat_document_at is set). */
   const VAT_FILTERS = ["requested_missing", "attached", "none"];
@@ -36,7 +38,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
         reviewedAt: isoOrNull(o.reviewed_at), reviewedBy: o.reviewed_by || null,
         cancelledAt: o.cancelled_at || null, rejectedAt: o.rejected_at || null, paymentMailCount: o.payment_mail_count, paymentMailAt: isoOrNull(o.payment_mail_at),
-        ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true) } : {}),
+        ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true), discountTier: tierOfItems(o.items_json) } : {}),
         adjustments: counts.get(o.code) || { total: 0, active: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
         ...opsFields(o), vatRequested: vat.requested, vatAttached: vat.attached, vatDocumentAt: isoOrNull(o.vat_document_at)
       };
@@ -170,10 +172,13 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     await tx(async (q) => {
       const o = await one(q, "SELECT status, package_id, items_json FROM registrations WHERE code=$1 FOR UPDATE", [c]);
       if (o?.status === "REJECTED") {
-        if (o.package_id === "idg" && JSON.parse(o.items_json).some((line) => line.earlyBird === true)) {
-          const slot = await claimEarlySlot(q);
-          if (!slot) throw new HttpError(409, "No Early Bird slot is available.", "early_bird_unavailable");
-          await q.query("UPDATE registrations SET idg_early_slot=$2 WHERE code=$1", [c, slot]);
+        if (o.package_id === "idg") {
+          const tier = tierOfItems(o.items_json);
+          if (tier !== "standard") {
+            const slot = await claimDiscountSlot(q, tier);
+            if (!slot) throw new HttpError(409, "No discount slot is available.", "early_bird_unavailable");
+            await q.query("UPDATE registrations SET idg_early_slot=$2, idg_discount_tier=$3 WHERE code=$1", [c, slot, tier]);
+          }
         }
         const f = await one(q, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [c]);
         const keys = [normId(JSON.parse(f?.data_json || "{}").id_number),
@@ -252,29 +257,41 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
 
   /* What the edit window offers: packages the registration may move to (same delegate type, no group package) and the half choices. */
   async function adminEditChoices(codeRaw) {
-    const o = await one(db, `SELECT ${REGISTRATION_COLS}, idg_early_slot FROM registrations WHERE code=$1`, [String(codeRaw || "").toUpperCase()]);
+    const o = await one(db, `SELECT ${REGISTRATION_COLS}, idg_early_slot, idg_discount_tier FROM registrations WHERE code=$1`, [String(codeRaw || "").toUpperCase()]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     const cur = packageById(o.package_id);
     const type = cur?.delegateType || "vn";
     const fixed = !cur || cur.groupSize === GROUP_SIZE;
     const packages = fixed || type === "idg" ? [] : SITE.packages.filter((p) => (p.delegateType || "vn") === type && p.groupSize !== GROUP_SIZE)
       .map((p) => ({ id: p.id, name: p.name, price: toMajor(priceMinorOf(p), p), currency: pkgCurrency(p), halfChoice: Boolean(p.halfChoice), standalone: Boolean(p.standalone) }));
-    /* IDG Early Bird on this registration: only for a live (pending or paid, not cancelled) international registration, never in the Vietnam payload. */
-    let earlyBird;
-    const eb = earlyBirdCfg();
-    if (isIdgPkg(cur) && eb) {
-      const active = o.idg_early_slot != null;
-      const remaining = await earlyBirdLeft(db);
+    /* IDG discount tiers on this registration: only for a live international registration, never in the Vietnam payload.
+       `earlyBird` is the old single-tier answer (disc25), kept for older admin pages; `discounts` lists Standard and every configured tier. */
+    let earlyBird, discounts;
+    const tiers = discountTiers();
+    if (isIdgPkg(cur) && Object.keys(tiers).length) {
+      const heldTier = o.idg_early_slot != null ? (o.idg_discount_tier || "disc25") : "standard";
       const live = ["IN_REVIEW", "AWAITING_PAYMENT", "PAID"].includes(o.status);
-      earlyBird = { eligible: live && (active || remaining > 0), active, remaining, amount: toMajor(eb.feeVnd, cur), baseAmount: toMajor(priceMinorOf(cur), cur) };
+      const baseAmount = toMajor(priceMinorOf(cur), cur);
+      const list = [{ id: "standard", name: TIER_NAMES.standard, amount: baseAmount, slots: null, remaining: null, available: live }];
+      for (const id of TIER_ORDER) {
+        const t = tiers[id];
+        if (!t) continue;
+        const remaining = await discountLeft(db, id);
+        list.push({ id, name: TIER_NAMES[id], amount: toMajor(t.feeVnd, cur), slots: t.slots, remaining, available: live && (heldTier === id || remaining > 0) });
+      }
+      discounts = { current: heldTier, baseAmount, paid: o.status === "PAID", tiers: list };
+      if (tiers.disc25) {
+        const active = heldTier === "disc25", remaining = list.find((t) => t.id === "disc25").remaining;
+        earlyBird = { eligible: live && (active || remaining > 0), active, remaining, amount: toMajor(tiers.disc25.feeVnd, cur), baseAmount };
+      }
     }
-    return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, ...(cur?.groupSize === GROUP_SIZE ? { lockReason: "group" } : {}), ...(earlyBird ? { earlyBird } : {}), editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
+    return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, ...(cur?.groupSize === GROUP_SIZE ? { lockReason: "group" } : {}), ...(earlyBird ? { earlyBird } : {}), ...(discounts ? { discounts } : {}), editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
   }
 
   async function adminEditRegistration(codeRaw, body, by) {
     const code = String(codeRaw || "").toUpperCase();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
-    for (const k of Object.keys(body)) if (!["fields", "members", "package", "half", "earlyBird", "note"].includes(k)) throw bad(`Unknown field "${String(k).slice(0, 40)}".`);
+    for (const k of Object.keys(body)) if (!["fields", "members", "package", "half", "earlyBird", "discountTier", "confirm", "note"].includes(k)) throw bad(`Unknown field "${String(k).slice(0, 40)}".`);
     const actor = String(by || "admin").slice(0, 80);
     const note = body.note == null ? null : (String(body.note).trim().slice(0, 500) || null);
     await expireStale();
@@ -321,7 +338,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       let target = cur, amount = Number(o.amount), lines = JSON.parse(o.items_json), priced = false;
       let earlyChange = null;
       if (wantPrice) {
-        if (!cur || cur.groupSize === GROUP_SIZE || (cur.delegateType || "vn") === "idg") throw new HttpError(409, "The price of a group or international registration cannot be changed here.", "package_change_not_supported");
+        if (!cur || cur.groupSize === GROUP_SIZE || (cur.delegateType || "vn") === "idg") throw new HttpError(409, (cur?.delegateType || "vn") === "idg" ? "An international registration is priced with the discount choice (Standard, Discount 25% or Discount 15%), not a package change." : "The price of a group registration cannot be changed here.", "package_change_not_supported");
         target = wantPkg ? packageById(body.package) : cur;
         if (!target) throw bad("Choose a valid package.");
         if ((target.delegateType || "vn") !== (cur.delegateType || "vn") || target.groupSize === GROUP_SIZE) throw new HttpError(409, "This package cannot be chosen for this registration.", "package_change_not_supported");
@@ -339,34 +356,56 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         priced = target.id !== cur.id || amount !== Number(o.amount) || (data.half || null) !== (before.half || null);
       }
 
-      /* IDG Early Bird on an existing registration: apply (claims a slot under the same advisory lock as registration creation) or remove (frees the slot).
-         The registration is repriced; a paid registration gets a package_refund / package_topup adjustment below. */
-      if (body.earlyBird !== undefined) {
-        if (typeof body.earlyBird !== "boolean") throw bad("\"earlyBird\" must be true or false.");
-        if (wantPrice) throw bad("Change the Early Bird price on its own, without a package change.");
-        if (!isIdgPkg(cur)) throw new HttpError(409, "The Early Bird price applies to international registrations only.", "early_bird_not_supported");
-        const eb = earlyBirdCfg();
-        if (!eb) throw new HttpError(409, "The Early Bird price is not configured.", "early_bird_unavailable");
-        const held = (await one(q, "SELECT idg_early_slot FROM registrations WHERE code=$1", [code])).idg_early_slot;
-        const base = priceMinorOf(cur), qty = Math.max(Number(lines[0]?.qty) || 1, 1);
-        const line = { ...lines[0] };
-        if (body.earlyBird) {
-          if (held != null) throw new HttpError(409, "This registration already has the Early Bird price.", "already_early_bird");
-          const slot = await claimEarlySlot(q);
-          if (!slot) throw new HttpError(409, "No Early Bird slot is left.", "early_bird_full");
-          await q.query("UPDATE registrations SET idg_early_slot=$2 WHERE code=$1", [code, slot]);
-          amount = eb.feeVnd * qty;
-          line.price = toMajor(eb.feeVnd, cur); line.earlyBird = true; line.basePrice = toMajor(base, cur);
-          earlyChange = { applied: true, slot };
+      /* IDG discount tier on an existing registration: move it to Standard, disc25 or disc15 (body.discountTier), or the old on/off switch
+         (body.earlyBird, true = disc25). The old slot is released and the new one claimed under the same advisory lock, in this transaction. The
+         registration is repriced; a paid registration gets a package_refund / package_topup adjustment below and needs body.confirm === true
+         with discountTier (money is never moved by the system). */
+      let discountLog = null;
+      if (body.earlyBird !== undefined || body.discountTier !== undefined) {
+        if (body.earlyBird !== undefined && body.discountTier !== undefined) throw bad("Send either \"discountTier\" or \"earlyBird\", not both.");
+        const legacy = body.discountTier === undefined;
+        let want;
+        if (legacy) {
+          if (typeof body.earlyBird !== "boolean") throw bad("\"earlyBird\" must be true or false.");
+          want = body.earlyBird ? "disc25" : "standard";
         } else {
-          if (held == null) throw new HttpError(409, "This registration does not have the Early Bird price.", "not_early_bird");
-          await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:idg-early-bird"]);
-          await q.query("UPDATE registrations SET idg_early_slot=NULL WHERE code=$1", [code]);
-          amount = base * qty;
-          line.price = toMajor(base, cur); delete line.earlyBird; delete line.basePrice;
-          earlyChange = { applied: false, slot: held };
+          if (!["standard", ...TIER_ORDER].includes(body.discountTier)) throw bad("\"discountTier\" must be \"standard\", \"disc25\" or \"disc15\".");
+          want = body.discountTier;
         }
+        if (body.confirm !== undefined && typeof body.confirm !== "boolean") throw bad("\"confirm\" must be true or false.");
+        if (wantPrice) throw bad("Change the discount on its own, without a package change.");
+        if (!isIdgPkg(cur)) throw new HttpError(409, "The Early Bird price applies to international registrations only.", "early_bird_not_supported");
+        const tiers = discountTiers();
+        const tier = want === "standard" ? null : tiers[want];
+        if (want !== "standard" && !tier) throw new HttpError(409, legacy ? "The Early Bird price is not configured." : `${TIER_NAMES[want]} is not configured.`, "early_bird_unavailable");
+        const heldRow = await one(q, "SELECT idg_early_slot, idg_discount_tier FROM registrations WHERE code=$1", [code]);
+        const held = heldRow.idg_early_slot, heldTier = held != null ? (heldRow.idg_discount_tier || "disc25") : "standard";
+        if (heldTier === want) {
+          if (legacy) throw new HttpError(409, want === "standard" ? "This registration does not have the Early Bird price." : "This registration already has the Early Bird price.", want === "standard" ? "not_early_bird" : "already_early_bird");
+          throw new HttpError(409, `This registration is already on ${TIER_NAMES[want]}.`, "same_tier");
+        }
+        const base = priceMinorOf(cur), qty = Math.max(Number(lines[0]?.qty) || 1, 1);
+        const newAmount = (tier ? tier.feeVnd : base) * qty;
+        if (o.status === "PAID" && !legacy && body.confirm !== true) {
+          const d = newAmount - Number(o.amount);
+          throw new HttpError(409, `This registration is already paid. Switching to ${TIER_NAMES[want]} changes the amount by ${d > 0 ? "+" : ""}${toMajor(d, cur)} VND; the difference is only recorded in Adjustments and money is settled by hand. Send confirm: true to continue.`, "confirm_required");
+        }
+        const line = { ...lines[0] };
+        let slot = null;
+        if (tier) {
+          slot = await claimDiscountSlot(q, want); // takes the advisory lock
+          if (!slot) throw new HttpError(409, legacy ? "No Early Bird slot is left." : `No ${TIER_NAMES[want]} slot is left.`, legacy ? "early_bird_full" : "discount_full");
+          await q.query("UPDATE registrations SET idg_early_slot=$2, idg_discount_tier=$3 WHERE code=$1", [code, slot, want]);
+          line.price = toMajor(tier.feeVnd, cur); line.earlyBird = true; line.discountTier = want; line.basePrice = toMajor(base, cur);
+        } else {
+          await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:idg-early-bird"]);
+          await q.query("UPDATE registrations SET idg_early_slot=NULL, idg_discount_tier=NULL WHERE code=$1", [code]);
+          line.price = toMajor(base, cur); delete line.earlyBird; delete line.discountTier; delete line.basePrice;
+        }
+        amount = newAmount;
         lines = [line, ...lines.slice(1)];
+        earlyChange = { applied: Boolean(tier), slot: tier ? slot : held, tier: want };
+        discountLog = { from: heldTier, to: want, fromSlot: held, toSlot: slot, ...(o.status === "PAID" ? { paid: true, confirmed: !legacy } : {}), ...(legacy ? { legacy: true } : {}) };
         priced = true;
       }
 
@@ -401,7 +440,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         if (o.status !== "PAID") {
           const taken = new Set();
           for (const r of (await q.query("SELECT match_keys FROM registrations WHERE status IN ('IN_REVIEW','AWAITING_PAYMENT') AND match_keys IS NOT NULL AND code <> $1", [code])).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
-          let tc = buildTransferContent({ pkg: target, earlyTag: earlyChange?.applied ? earlyBirdCfg().transferLabel : null, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
+          let tc = buildTransferContent({ pkg: target, earlyTag: earlyChange?.applied ? discountTiers()[earlyChange.tier].transferLabel : null, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
           if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
           params.push(tc.content, JSON.stringify(tc.keys));
           tcSql = ", transfer_content=$6, match_keys=$7";
@@ -416,21 +455,21 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
             `INSERT INTO registration_adjustments (id, registration_code, kind, direction, amount, suggested_amount, reason, created_at, created_by, updated_at, updated_by)
              VALUES ($1,$2,$3,$8,$4,$4,$5,${ts(6)},$7,${ts(6)},$7)`,
             [adjustmentId, code, kind, vnd, earlyChange
-              ? `Early Bird price ${earlyChange.applied ? "applied" : "removed"} (${cur.id}): ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`
+              ? `Discount changed ${discountLog.from} -> ${discountLog.to} (${cur.id}): ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`
               : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor, direction]
           );
           warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
         } else if (o.status !== "PAID" && (wantPkg || earlyChange)) {
           adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
-          const details = { package: { from: cur.id, to: target.id }, amount: { from: toMajor(Number(o.amount), cur), to: toMajor(amount, target) }, difference: toMajor(diff, target), note, ...(earlyChange ? { earlyBird: { applied: earlyChange.applied } } : {}) };
+          const details = { package: { from: cur.id, to: target.id }, amount: { from: toMajor(Number(o.amount), cur), to: toMajor(amount, target) }, difference: toMajor(diff, target), note, ...(earlyChange ? { earlyBird: { applied: earlyChange.applied } } : {}), ...(discountLog && !discountLog.legacy ? { discount: discountLog } : {}) };
           await q.query(
             `INSERT INTO registration_adjustments (id, registration_code, kind, direction, amount, suggested_amount, reason, status, change_details, created_at, created_by, updated_at, updated_by)
              VALUES ($1,$2,'package_change','in',$3,$3,$4,'waived',$5,${ts(6)},$7,${ts(6)},$7)`,
-            [adjustmentId, code, toMajor(Math.abs(diff), target), earlyChange ? `Early Bird ${earlyChange.applied ? "applied" : "removed"} (${cur.id})` : `Package change ${cur.id} -> ${target.id}`, JSON.stringify(details), now(), actor]
+            [adjustmentId, code, toMajor(Math.abs(diff), target), earlyChange ? `Discount changed ${discountLog.from} -> ${discountLog.to} (${cur.id})` : `Package change ${cur.id} -> ${target.id}`, JSON.stringify(details), now(), actor]
           );
           if (diff !== 0) warnings.push("amount_changed");
         } else if (diff !== 0 && o.status !== "PAID") warnings.push("amount_changed");
-        edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: earlyChange } : {}) }]);
+        edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: { applied: earlyChange.applied, slot: earlyChange.slot }, discount: discountLog } : {}) }]);
       }
       for (const [kind, changes] of edits) {
         await q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes, note) VALUES ($1,${ts(2)},$3,$4,$5,$6)`, [code, now(), actor, kind, JSON.stringify(changes), note]);

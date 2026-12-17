@@ -92,13 +92,13 @@
     ]
   },
   "idg": {
-    "feeVnd": 1000000, "feeUsd": 100,
+    "feeVnd": 6095000, "feeUsd": 230,
     "method": "Paid in VND by bank transfer (sample method)",
     "registration": "12 to 31 December 2026",
     "deadline": "30 December 2026",
     "cancelFreeUntil": "within 2 days after registration",
     "noCancelAfter": "5 January 2027",
-    "lateFineVnd": 100000,
+    "lateFineVnd": 530000,
     "lateFineUsdApprox": 0,
     "bankHoldDays": 9,
     "accountBank": "",
@@ -121,7 +121,10 @@
         "Sample answer for international delegates: the last day to cancel is 5 January 2027."
       ]
     ],
-    "earlyBird": { "slots": 3, "feeVnd": 750000, "transferLabel": "DISC25" },
+    "discounts": {
+      "disc25": { "slots": 3, "feeVnd": 4571250, "transferLabel": "DISC25" },
+      "disc15": { "slots": 6, "feeVnd": 5180750, "transferLabel": "DISC15" }
+    },
     "transferLabels": {
       "TIER1": "TIER1",
       "TIER2": "TIER2"
