@@ -171,3 +171,54 @@ test("notified flag and the overview with filters", async () => {
   assert.equal((await admin("GET", "/api/admin/adjustments?notified=maybe")).status, 400);
   assert.equal(pkgPrice("full") > 0, true);
 });
+
+test("new ledger kinds: cancellation_fee uniqueness, refund/package_diff directions, and done reference/audit", async () => {
+  const { code } = await paidRegistration();
+  // cancellation_fee: direction=in, only one active per registration, voiding allows a new one
+  const cf1 = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation_fee", amount: 250000, reason: "Cancel fee", by: "fl1" });
+  assert.equal(cf1.status, 201, JSON.stringify(cf1.json));
+  assert.equal(cf1.json.adjustment.kind, "cancellation_fee");
+  assert.equal(cf1.json.adjustment.direction, "in");
+  assert.equal(cf1.json.adjustment.status, "pending");
+  assert.equal(cf1.json.adjustment.doneAt, null);
+  assert.equal(cf1.json.adjustment.doneBy, null);
+  const cfDup = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation_fee", amount: 100000, reason: "Second fee" });
+  assert.equal(cfDup.status, 409);
+  assert.equal(cfDup.json.code, "cancellation_fee_exists");
+  const cfVoid = await admin("POST", `/api/admin/adjustments/${cf1.json.adjustment.id}/void`, { reason: "Wrong amount", by: "fl1" });
+  assert.equal(cfVoid.status, 200);
+  assert.equal(cfVoid.json.adjustment.status, "voided");
+  const cf2 = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "cancellation_fee", amount: 300000, reason: "Corrected fee", by: "fl2" });
+  assert.equal(cf2.status, 201);
+  assert.equal(cf2.json.adjustment.amount, 300000);
+
+  // refund (direction=out) and package_diff (direction=in)
+  const ref = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "refund", amount: 500000, reason: "Partial refund", by: "fl2" });
+  assert.equal(ref.status, 201);
+  assert.equal(ref.json.adjustment.kind, "refund");
+  assert.equal(ref.json.adjustment.direction, "out");
+  assert.equal(ref.json.adjustment.status, "pending");
+  const diff = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "package_diff", amount: 400000, reason: "Upgrade diff", by: "fl2" });
+  assert.equal(diff.status, 201);
+  assert.equal(diff.json.adjustment.kind, "package_diff");
+  assert.equal(diff.json.adjustment.direction, "in");
+
+  // settling to done stores reference, doneAt, doneBy
+  const done = await admin("PATCH", `/api/admin/adjustments/${ref.json.adjustment.id}`, { status: "done", reference: "BANK-REF-99", by: "fl3" });
+  assert.equal(done.status, 200, JSON.stringify(done.json));
+  assert.equal(done.json.adjustment.status, "done");
+  assert.equal(done.json.adjustment.reference, "BANK-REF-99");
+  assert.ok(done.json.adjustment.doneAt > 0);
+  assert.equal(done.json.adjustment.doneBy, "fl3");
+
+  // other accepts explicit in/out direction
+  const othOut = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "other", direction: "out", amount: 50000, reason: "Reimburse" });
+  assert.equal(othOut.status, 201);
+  assert.equal(othOut.json.adjustment.direction, "out");
+  const othIn = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "other", direction: "in", amount: 25000, reason: "Extra" });
+  assert.equal(othIn.status, 201);
+  assert.equal(othIn.json.adjustment.direction, "in");
+  assert.equal((await admin("GET", "/api/admin/adjustments?kind=refund&status=done")).json.adjustments.some((x) => x.id === ref.json.adjustment.id), true);
+  assert.equal((await admin("GET", "/api/admin/adjustments?kind=cancellation_fee&status=pending")).json.adjustments.some((x) => x.id === cf2.json.adjustment.id), true);
+  assert.equal((await admin("GET", "/api/admin/adjustments?kind=package_diff")).json.adjustments.some((x) => x.id === diff.json.adjustment.id), true);
+});
