@@ -5,6 +5,15 @@ import { ApiError, api, errText, may } from './session'
 import { Adj, Suggestions } from './types'
 import { Modal, Status } from './ui'
 
+const vietnamDate = (value: string | null | undefined) => {
+  if (!value) return 'None'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'None'
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', day: 'numeric', month: 'short', year: 'numeric' }).formatToParts(date)
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? ''
+  return `${part('hour')}:${part('minute')}, ${part('day')} ${part('month')} ${part('year')}`
+}
+
 export function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: string) => void }) {
   const [dlg, setDlg] = useState<'void' | 'edit' | null>(null)
   const [by, setBy] = useState(readBy)
@@ -274,17 +283,16 @@ export function OrderAdjustments({ code }: { code: string }) {
         <>
           {data.adjustments.length === 0 ? <p className="adm-help">No cases recorded for this registration.</p> : <AdjTable rows={data.adjustments} withOrder={false} onChanged={(m) => { setNote(m); void load() }} />}
           <div className="adm-summary">
-            <strong>Suggestions (server time, you can override)</strong>
-            <ul>
-              <li>{l ? `Late fine: ${vnd(l.amount)}${l.merchAmount ? ` (plus ${vnd(l.merchAmount)} if merchandise is late too, ${vnd(l.withMerchAmount ?? l.amount)})` : ''}.` : 'Late fine: no suggestion for this registration.'}</li>
-              <li>
-                {c
-                  ? c.tier
-                    ? `Cancellation: ${TIER_LABEL[c.tier]}, suggested refund ${vnd(c.refundAmount ?? 0)} of ${vnd(c.paidAmount ?? 0)} paid. Free until ${when(c.freeUntil)} UTC, fee-bearing until ${when(c.cutoff)} UTC.`
-                    : `Cancellation: no suggestion. ${c.note}`
-                  : 'Cancellation: no suggestion for this registration.'}
-              </li>
-            </ul>
+            <strong>Suggested amounts</strong>
+            <p className="adm-help">You can change them when you record a case.</p>
+            <dl className="adm-suggestions">
+              <div><dt>Late payment fine</dt><dd>{l ? vnd(l.amount) : 'None'}</dd></div>
+              {l && l.merchAmount > 0 && <div><dt>If merchandise is also late</dt><dd>{vnd(l.withMerchAmount ?? l.amount + l.merchAmount)} in total</dd></div>}
+              <div><dt>Cancellation today</dt><dd>{c?.tier ? TIER_LABEL[c.tier].replace(' (nothing to refund)', ', nothing to refund') : 'None'}</dd></div>
+              <div><dt>Refund</dt><dd>{c?.tier ? c.paidAmount ? `${vnd(c.refundAmount ?? 0)} of ${vnd(c.paidAmount)} paid` : 'Nothing paid yet' : c?.note || 'None'}</dd></div>
+              <div><dt>Free cancellation until</dt><dd>{vietnamDate(c?.freeUntil)}</dd></div>
+              <div><dt>Cancellation with a fee until</dt><dd>{vietnamDate(c?.cutoff)}</dd></div>
+            </dl>
           </div>
           <form className="adm-card" onSubmit={submit} noValidate aria-labelledby="adm-adj-form-h" hidden={!may('payments.manage')}>
             <h4 id="adm-adj-form-h" className="adm-h3">

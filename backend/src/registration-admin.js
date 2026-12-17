@@ -13,7 +13,7 @@ const TIER_NAMES = { standard: "Standard", disc25: "Discount 25%", disc15: "Disc
 /* OC actions on a registration: the stage lists, manual payment confirmation, approval, the payment e-mail and the admin editor. */
 export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, transition, releaseHolds }) {
   /* filters: { overdue: true } keeps only approved, unpaid registrations past their due moment (a computed flag, nothing expires);
-     { vat: "requested_missing" | "attached" | "none" } filters on the VAT document of paid registrations (attached = vat_document_at is set). */
+     { vat: "requested_missing" | "attached" | "none" } filters VAT attachments at any stage; requested_missing applies to paid registrations. */
   const VAT_FILTERS = ["requested_missing", "attached", "none"];
   async function listAdminRegistrations(stageIn = "in_review", filters = {}) {
     if (filters.vat !== undefined && !VAT_FILTERS.includes(filters.vat)) throw bad("\"vat\" must be requested_missing, attached or none.");
