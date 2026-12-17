@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { SITE, packageById } from "./catalog.js";
 import { ts, REGISTRATION_COLS } from "./db.js";
+import { liveSql } from "./registration-live.js";
 import { buildTransferContent } from "./transfer.js";
 import { qrGif, vietQrPayload, vietqrConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
@@ -8,29 +9,32 @@ import { GROUP_SIZE, HttpError, MEMBER_FIELDS, REG_FIELDS, bad, normId } from ".
 import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName } from "./registration-helpers.js";
 
 /* OC actions on a registration: the stage lists, manual payment confirmation, approval, the payment e-mail and the admin editor. */
-export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, ADMIN_REGISTRATION, stageRows, opsFields, expireStale, publicRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot }) {
-  async function listAdminRegistrations(stage = "proof_submitted") {
+export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, transition, releaseHolds }) {
+  async function listAdminRegistrations(stageIn = "in_review") {
     await expireStale();
+    const stage = STAGE_ALIAS[stageIn] || stageIn;
     if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
-    const rows = stageRows((await db.query(`${SELECT_REGISTRATION} WHERE kind='registration' AND ${ADMIN_STAGES[stage]} AND payment_method='bank' ORDER BY ${ADMIN_REGISTRATION[stage] || "created_at ASC"}`)).rows, stage);
+    const rows = stageRows((await db.query(`${SELECT_REGISTRATION} WHERE ${ADMIN_STAGES[stage]} ORDER BY created_at ASC`)).rows, stage);
     const counts = await adjustments.adjustmentCounts(rows.map((o) => o.code));
     return Promise.all(rows.map(async (o) => {
-      const reg = o.kind === "registration" ? await one(db, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [o.code]) : null;
+      const reg = await one(db, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [o.code]);
       const data = reg ? JSON.parse(reg.data_json) : {};
       return {
-        code: o.code, status: stageOf(o), stage: stageOf(o), proofSubmitted: Boolean(o.has_proof), name: o.name, email: o.email, nation: data.nation || "",
+        code: o.code, status: stageOf(o), stage: stageOf(o), name: o.name, email: o.email, nation: data.nation || "",
         packageId: o.package_id || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
         reviewedAt: isoOrNull(o.reviewed_at), reviewedBy: o.reviewed_by || null,
-        cancelledAt: o.cancelled_at || null, paymentMailCount: o.payment_mail_count, paymentMailAt: isoOrNull(o.payment_mail_at),
+        cancelledAt: o.cancelled_at || null, rejectedAt: o.rejected_at || null, paymentMailCount: o.payment_mail_count, paymentMailAt: isoOrNull(o.payment_mail_at),
         ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true) } : {}),
-        adjustments: counts.get(o.code) || { total: 0, active: 0, cancellations: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
+        adjustments: counts.get(o.code) || { total: 0, active: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
         ...opsFields(o)
       };
     }));
   }
 
-  /* body: { by (80), reference (120), note (500), override }. Unknown fields are refused. A plain string is read as "by" (older callers). */
+  /* body: { by (80), reference (120), note (500), override }. Unknown fields are refused. A plain string is read as "by" (older callers).
+     Paying is the AWAITING_PAYMENT -> PAID step. override: true also approves a registration that is still in review (two logged steps).
+     No mail is sent: the "payment confirmed" mail is its own action (sendPaidMail). */
   const CONFIRM_FIELDS = ["by", "reference", "note", "override"];
   async function confirmManual(code, body) {
     const b = typeof body === "string" ? { by: body } : (body ?? {});
@@ -39,31 +43,22 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const confirmedBy = optText(b.by, "by", 80), reference = optText(b.reference, "reference", 120), payNote = optText(b.note, "note", 500);
     if (b.override !== undefined && typeof b.override !== "boolean") throw bad("\"override\" must be true or false.");
     await expireStale();
-    const result = await tx(async (q) => {
-      const o = await one(q, `${SELECT_REGISTRATION} WHERE kind='registration' AND code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
-      if (!o || o.payment_method !== "bank") throw new HttpError(404, "Registration not found.", "not_found");
+    const c = String(code || "").toUpperCase();
+    await tx(async (q) => {
+      const o = await one(q, "SELECT code, status FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.status === "PAID") throw new HttpError(409, "This registration is already paid.", "already_paid");
-      if (o.status !== "PENDING") throw new HttpError(409, "This registration is no longer pending (expired or under review).", "not_pending");
-      if (o.kind === "registration" && o.reviewed_at == null && b.override !== true) {
-        throw new HttpError(409, "This registration was never approved. Approve it first, or send override: true.", "not_approved");
+      if (o.status === "IN_REVIEW") {
+        if (b.override !== true) throw new HttpError(409, "This registration was never approved. Approve it first, or send override: true.", "not_approved");
+        await transition(q, c, "approve", { by: confirmedBy || "admin", note: "approved by override", set: { reviewed_at: now(), reviewed_by: confirmedBy } });
       }
-      const token = o.kind === "registration" ? crypto.randomBytes(16).toString("hex") : null;
-      await q.query(`UPDATE registrations SET status='PAID', paid_at=${ts(1)}, checkin_token=$2, note=$3, confirmed_by=$5, paid_method='manual', paid_reference=$6, paid_note=$7 WHERE code=$4`,
-        [now(), token, "Confirmed manually by an administrator.", o.code, confirmedBy, reference, payNote]);
-      return { o, token };
-    });
-    const { o, token } = result;
-    const qrLine = token ? `\nYour personal check-in code: ILEAD27:${o.code}:${token}` : "";
-    try {
-      await mailer.send({
-        to: o.email,
-        subject: `Payment confirmed for ${o.code}`,
-        text: `Hi ${o.name},\n\nWe received your payment for ${o.code}. Your registration is confirmed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
+      await transition(q, c, "confirm", {
+        by: confirmedBy || "admin", note: reference,
+        set: { paid_at: now(), confirmed_by: confirmedBy, paid_method: "manual", paid_reference: reference, paid_note: payNote }
       });
-    } catch (mailErr) {
-      console.error("[mail_error]", mailErr?.message || mailErr);
-    }
-    return publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE kind='registration' AND code=$1`, [o.code]), { admin: true, ops: true });
+      await q.query("UPDATE registrations SET checkin_token=$2, note=$3 WHERE code=$1", [c, crypto.randomBytes(16).toString("hex"), "Confirmed manually by an administrator."]);
+    });
+    return publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE code=$1`, [c]), { admin: true, ops: true });
   }
 
   /* Payment mail is a separate, confirmed admin action for approved registrations. */
@@ -71,10 +66,10 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     await expireStale();
     const c = String(code || "").toUpperCase();
     return tx(async (q) => {
-    const o = await one(q, "SELECT code, kind, status, reviewed_at, cancelled_at, name, email, amount, package_id, transfer_content FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+    const o = await one(q, "SELECT code, status, reviewed_at, name, email, amount, package_id, transfer_content FROM registrations WHERE code=$1 FOR UPDATE", [c]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
-    if (o.kind !== "registration" || o.status !== "PENDING" || o.cancelled_at != null) throw new HttpError(409, "This registration cannot receive a payment e-mail.", "mail_not_applicable");
-    if (o.reviewed_at == null) throw new HttpError(409, "This registration must be approved before a payment link can be sent.", "not_approved");
+    if (o.status === "IN_REVIEW") throw new HttpError(409, "This registration must be approved before a payment link can be sent.", "not_approved");
+    if (o.status !== "AWAITING_PAYMENT") throw new HttpError(409, "This registration cannot receive a payment e-mail.", "mail_not_applicable");
     /* The QR is built here from our own bank account, the amount and the registration's transfer content. No network call, no gateway. */
     if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
     const cfg = vietqrConfig(env, SITE.bank);
@@ -90,35 +85,111 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     return { sent: true, count: updated.payment_mail_count, to: o.email, memo, sentAt: new Date(sentAt).toISOString() };
     });
   }
+
+  /* "Payment confirmed" mail: a separate, confirmed admin action for a PAID registration (confirming a payment never sends it). The sent time,
+     the actor and a registration_edits row are recorded, like the payment mail. */
+  async function sendPaidMail(code, by) {
+    const c = String(code || "").toUpperCase();
+    return tx(async (q) => {
+      const o = await one(q, "SELECT code, status, name, email, checkin_token FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
+      if (o.status !== "PAID") throw new HttpError(409, "Only a paid registration can receive the payment confirmed e-mail.", "not_paid");
+      const qrLine = o.checkin_token ? `\nYour personal check-in code: ILEAD27:${o.code}:${o.checkin_token}` : "";
+      await mailer.send({
+        to: o.email,
+        subject: `Payment confirmed for ${o.code}`,
+        text: `Hi ${o.name},\n\nWe received your payment for ${o.code}. Your registration is confirmed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
+      });
+      const sentAt = now(), actor = String(by || "admin").slice(0, 80);
+      const updated = await one(q, `UPDATE registrations SET paid_mail_at=${ts(1)}, paid_mail_by=$3, paid_mail_count=paid_mail_count+1 WHERE code=$2 RETURNING paid_mail_count`, [sentAt, o.code, actor]);
+      await q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'paid_mail',$4)`, [o.code, sentAt, actor, JSON.stringify({ sent: true })]);
+      return { sent: true, count: updated.paid_mail_count, to: o.email, sentAt: new Date(sentAt).toISOString() };
+    });
+  }
+
+  const reload = async (c) => publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE code=$1`, [c]), { admin: true, ops: true });
+
   async function approveRegistration(code, by) {
     const reviewedBy = reviewerName(by);
     await expireStale();
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
-      const o = await one(q, `${SELECT_REGISTRATION} WHERE kind='registration' AND code=$1 FOR UPDATE`, [c]);
-      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
-      if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be reviewed.", "not_registration");
-      if (o.status === "PAID") throw new HttpError(409, "This registration is already paid.", "already_paid");
-      if (o.status !== "PENDING") throw new HttpError(409, "This registration is no longer pending (expired or under review).", "not_pending");
-      if (o.reviewed_at != null) throw new HttpError(409, "This registration is already approved.", "already_reviewed");
-      await q.query(`UPDATE registrations SET reviewed_at=${ts(1)}, reviewed_by=$3 WHERE code=$2`, [now(), o.code, reviewedBy]);
+      const st = await one(q, "SELECT status FROM registrations WHERE code=$1", [c]);
+      if (st?.status === "PAID") throw new HttpError(409, "This registration is already paid.", "already_paid");
+      if (st?.status === "AWAITING_PAYMENT") throw new HttpError(409, "This registration is already approved.", "already_reviewed");
+      await transition(q, c, "approve", { by: reviewedBy || "admin", set: { reviewed_at: now(), reviewed_by: reviewedBy } });
     });
-    return publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE kind='registration' AND code=$1`, [c]), { admin: true, ops: true });
+    return reload(c);
   }
-  /* Undo a mistaken approval while nothing depends on it: still PENDING and no payment proof yet. */
-  async function unapproveRegistration(code) {
+  /* Undo a mistaken approval while nothing depends on it: still awaiting payment. */
+  async function unapproveRegistration(code, by) {
+    const who = reviewerName(by);
     await expireStale();
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
-      const o = await one(q, `${SELECT_REGISTRATION} WHERE kind='registration' AND code=$1 FOR UPDATE`, [c]);
-      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
-      if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be reviewed.", "not_registration");
-      if (o.status !== "PENDING") throw new HttpError(409, "Only a pending registration can be taken back to review.", "not_pending");
-      if (o.has_proof) throw new HttpError(409, "A payment proof is already uploaded.", "has_proof");
-      if (o.reviewed_at == null) throw new HttpError(409, "This registration is not approved.", "not_reviewed");
-      await q.query("UPDATE registrations SET reviewed_at=NULL, reviewed_by=NULL WHERE code=$1", [o.code]);
+      await transition(q, c, "unapprove", { by: who || "admin", set: { reviewed_at: null, reviewed_by: null } });
     });
-    return publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE kind='registration' AND code=$1`, [c]), { admin: true, ops: true });
+    return reload(c);
+  }
+
+  /* Reject a registration that is in review: it frees its ID number, its group seat, its IDG early slot and its promo slots at once. The reason is
+     internal (never shown to the delegate). No mail is sent. */
+  async function rejectRegistration(code, body) {
+    const b = body ?? {};
+    if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(b)) if (!["by", "reason"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    const by = reviewerName(b.by), reason = optText(b.reason, "reason", 500);
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    await tx(async (q) => {
+      const o = await transition(q, c, "reject", { by: by || "admin", note: reason, set: { rejected_at: now(), rejected_by: by, reject_reason: reason } });
+      await releaseHolds(q, [o]);
+    });
+    return reload(c);
+  }
+
+  /* Take a rejected registration back to review. Refused when the same ID number has registered again in the meantime. */
+  async function unrejectRegistration(code, body) {
+    const b = body ?? {};
+    if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(b)) if (!["by"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    const by = reviewerName(b.by);
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    await tx(async (q) => {
+      const o = await one(q, "SELECT status, package_id, items_json FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+      if (o?.status === "REJECTED") {
+        if (o.package_id === "idg" && JSON.parse(o.items_json).some((line) => line.earlyBird === true)) {
+          const slot = await claimEarlySlot(q);
+          if (!slot) throw new HttpError(409, "No Early Bird slot is available.", "early_bird_unavailable");
+          await q.query("UPDATE registrations SET idg_early_slot=$2 WHERE code=$1", [c, slot]);
+        }
+        const f = await one(q, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [c]);
+        const keys = [normId(JSON.parse(f?.data_json || "{}").id_number),
+          ...(await q.query("SELECT id_key FROM registration_members WHERE registration_code=$1", [c])).rows.map((r) => r.id_key)].filter(Boolean);
+        for (const k of [...new Set(keys)].sort()) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:reg-id:${k}`]);
+        for (const k of keys) if (await idTaken(q, k, c)) throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
+      }
+      await transition(q, c, "unreject", { by: by || "admin", set: { rejected_at: null, rejected_by: null, reject_reason: null } });
+    });
+    return reload(c);
+  }
+
+  /* The OC cancels a registration in review, awaiting payment or paid. A reason is required and kept in the status log. No money is handled here
+     and no mail is sent. */
+  async function cancelRegistrationByAdmin(code, body) {
+    const b = body ?? {};
+    if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(b)) if (!["by", "reason"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    const by = reviewerName(b.by), reason = optText(b.reason, "reason", 500);
+    if (!reason) throw bad("\"reason\" is required (1 to 500 characters).");
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    await tx(async (q) => {
+      const o = await transition(q, c, "cancel", { by: by || "admin", note: reason, set: { cancelled_at: now(), cancelled_by: by } });
+      await releaseHolds(q, [o]);
+    });
+    return reload(c);
   }
 
   /* ---------- admin edit of a registration ----------
@@ -136,7 +207,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
 
   async function idTaken(q, key, code) {
     if (!key) return false;
-    const live = "o.kind='registration' AND o.package_id <> 'night' AND o.status IN ('PENDING','PAID','REVIEW') AND o.code <> $2";
+    const live = `${liveSql("o")} AND o.code <> $2`;
     return Boolean(await one(q, `SELECT 1 FROM registration_forms r JOIN registrations o ON o.code=r.registration_code WHERE ${live}
          AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [key, code])
       || await one(q, `SELECT 1 FROM registration_members om JOIN registrations o ON o.code=om.registration_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [key, code]));
@@ -144,7 +215,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
 
   /* What the edit window offers: packages the registration may move to (same delegate type, no group package) and the half choices. */
   async function adminEditChoices(codeRaw) {
-    const o = await one(db, `SELECT ${REGISTRATION_COLS}, idg_early_slot FROM registrations WHERE kind='registration' AND code=$1`, [String(codeRaw || "").toUpperCase()]);
+    const o = await one(db, `SELECT ${REGISTRATION_COLS}, idg_early_slot FROM registrations WHERE code=$1`, [String(codeRaw || "").toUpperCase()]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     const cur = packageById(o.package_id);
     const type = cur?.delegateType || "vn";
@@ -157,7 +228,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     if (isIdgPkg(cur) && eb) {
       const active = o.idg_early_slot != null;
       const remaining = await earlyBirdLeft(db);
-      const live = ["PENDING", "PAID"].includes(o.status) && o.cancelled_at == null && o.kind === "registration";
+      const live = ["IN_REVIEW", "AWAITING_PAYMENT", "PAID"].includes(o.status);
       earlyBird = { eligible: live && (active || remaining > 0), active, remaining, amount: toMajor(eb.feeVnd, cur), baseAmount: toMajor(priceMinorOf(cur), cur) };
     }
     return { packages, halves: SITE.halves.map((h) => ({ id: h.id, name: h.name })), packageLocked: fixed, ...(cur?.groupSize === GROUP_SIZE ? { lockReason: "group" } : {}), ...(earlyBird ? { earlyBird } : {}), editableFields: [...LEAD_EDITABLE], memberFields: [...MEMBER_EDITABLE] };
@@ -173,11 +244,10 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const warnings = [];
     let adjustmentId = null, finalData = null;
     await tx(async (q) => {
-      const o = await one(q, `${SELECT_REGISTRATION} WHERE kind='registration' AND code=$1 FOR UPDATE`, [code]);
+      const o = await one(q, `${SELECT_REGISTRATION} WHERE code=$1 FOR UPDATE`, [code]);
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
-      if (o.kind !== "registration") throw new HttpError(409, "Only a registration can be edited.", "not_registration");
-      if (!["PENDING", "PAID"].includes(o.status) || (await one(q, "SELECT cancelled_at FROM registrations WHERE code=$1", [code])).cancelled_at) {
-        throw new HttpError(409, "This registration is expired or cancelled and can no longer be edited.", "not_editable");
+      if (!["IN_REVIEW", "AWAITING_PAYMENT", "PAID"].includes(o.status)) {
+        throw new HttpError(409, "This registration is rejected, expired or cancelled and can no longer be edited.", "not_editable");
       }
       const regRow = await one(q, "SELECT data_json FROM registration_forms WHERE registration_code=$1 FOR UPDATE", [code]);
       const before = regRow?.data_json ? JSON.parse(regRow.data_json) : {};
@@ -265,7 +335,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
 
       /* The ID number must stay unique among live registrations (and members of group registrations). */
       const idChanged = normId(data.id_number) !== normId(before.id_number);
-      if (!target?.standalone && normId(data.id_number) && (idChanged || (priced && cur?.standalone))) {
+      if (normId(data.id_number) && idChanged) {
         await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:reg-id:${normId(data.id_number)}`]);
         if (await idTaken(q, normId(data.id_number), code)) throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number", { id_number: "A registration with this ID number already exists." });
       }
@@ -291,9 +361,9 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         const diff = amount - Number(o.amount);
         let tcSql = "";
         const params = [code, target.id, data.half || null, amount, JSON.stringify(lines)];
-        if (o.status === "PENDING") {
+        if (o.status !== "PAID") {
           const taken = new Set();
-          for (const r of (await q.query("SELECT match_keys FROM registrations WHERE status='PENDING' AND match_keys IS NOT NULL AND code <> $1", [code])).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
+          for (const r of (await q.query("SELECT match_keys FROM registrations WHERE status IN ('IN_REVIEW','AWAITING_PAYMENT') AND match_keys IS NOT NULL AND code <> $1", [code])).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
           let tc = buildTransferContent({ pkg: target, earlyTag: earlyChange?.applied ? earlyBirdCfg().transferLabel : null, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
           if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
           params.push(tc.content, JSON.stringify(tc.keys));
@@ -313,7 +383,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
               : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
           );
           warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
-        } else if (o.status === "PENDING" && (wantPkg || earlyChange)) {
+        } else if (o.status !== "PAID" && (wantPkg || earlyChange)) {
           adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
           const details = { package: { from: cur.id, to: target.id }, amount: { from: toMajor(Number(o.amount), cur), to: toMajor(amount, target) }, difference: toMajor(diff, target), note, ...(earlyChange ? { earlyBird: { applied: earlyChange.applied } } : {}) };
           await q.query(
@@ -322,7 +392,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
             [adjustmentId, code, toMajor(Math.abs(diff), target), earlyChange ? `Early Bird ${earlyChange.applied ? "applied" : "removed"} (${cur.id})` : `Package change ${cur.id} -> ${target.id}`, JSON.stringify(details), now(), actor]
           );
           if (diff !== 0) warnings.push("amount_changed");
-        } else if (diff !== 0 && o.status === "PENDING") warnings.push("amount_changed");
+        } else if (diff !== 0 && o.status !== "PAID") warnings.push("amount_changed");
         edits.push(["package", { package: { from: cur.id, to: target.id }, amount: { from: Number(o.amount), to: amount }, half: { from: before.half || null, to: data.half || null }, adjustment: adjustmentId, ...(earlyChange ? { earlyBird: earlyChange } : {}) }]);
       }
       for (const [kind, changes] of edits) {
@@ -330,8 +400,8 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       }
       finalData = data;
     });
-    return { order: publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE kind='registration' AND code=$1`, [code]), { admin: true, ops: true }), registration: finalData, warnings, adjustmentId };
+    return { order: publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE code=$1`, [code]), { admin: true, ops: true }), registration: finalData, warnings, adjustmentId };
   }
 
-  return { listAdminRegistrations, confirmManual, sendPaymentMail, approveRegistration, unapproveRegistration, adminEditChoices, adminEditRegistration };
+  return { listAdminRegistrations, confirmManual, sendPaymentMail, sendPaidMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration };
 }

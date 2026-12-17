@@ -88,7 +88,7 @@ test("no payment payload at registration creation for Vietnam and IDG, whatever 
       const r = await call("POST", "/api/orders", method ? { ...body, customer: { ...body.customer, email: `m${++n}@example.org` }, paymentMethod: method } : body, { "x-region": who });
       assert.equal(r.status, 200, r.text);
       assert.equal(r.json.payment, undefined);
-      assert.equal(r.json.order.status, "PENDING");
+      assert.equal(r.json.order.status, "IN_REVIEW");
       assert.equal(r.json.order.transferContent, null);
       assert.ok(r.json.order.code && r.json.order.amount > 0 && r.json.order.currency && r.json.pollToken);
       assert.match(r.json.next, /review/i);

@@ -2,24 +2,24 @@ import crypto from "node:crypto";
 import { SITE, packageById } from "./catalog.js";
 import { ts, ms } from "./db.js";
 
-/* Late fines and cancellations are recorded BY HAND by the OC. The system never charges or refunds anything and never e-mails
+/* Late fines and other charges are recorded BY HAND by the OC. The system never charges or refunds anything and never e-mails
    the delegate (that is a later step). Every case is stored for good: rows are never deleted, voiding is a status change. */
-const KINDS = ["late_fine", "cancellation", "other", "package_refund", "package_topup", "package_change"];
+const KINDS = ["late_fine", "other", "package_refund", "package_topup", "package_change"];
 const STATUSES = ["recorded", "collected", "refunded", "waived", "voided"];
 const MAX_AMOUNT = 1e11;
 const ID_RE = /^adj_[0-9a-f]{32}$/;
 
-const colsOf = (p = "") => ["id", "registration_code AS order_code", "kind", "amount", "suggested_amount", "reason", "status", "release_slot", "slot_released", "slot_release_note"].map((c) => p + c).join(", ")
+const colsOf = (p = "") => ["id", "registration_code AS order_code", "kind", "amount", "suggested_amount", "reason", "status"] .map((c) => p + c).join(", ")
   + `, ${ms(p + "created_at")} AS created_at, ${p}created_by, ${ms(p + "updated_at")} AS updated_at, ${p}updated_by, ${ms(p + "notified_at")} AS notified_at, ${p}void_reason, ${p}change_details`;
 const COLS = colsOf();
 
-export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale }) {
+export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) {
   const bad = (m) => new HttpError(400, m, "bad_request");
   const notFound = () => new HttpError(404, "Not found.", "not_found");
 
   const toRow = (r) => ({
     id: r.id, orderCode: r.order_code, kind: r.kind, amount: r.amount, suggestedAmount: r.suggested_amount,
-    reason: r.reason, status: r.status, releaseSlot: r.release_slot, slotReleased: r.slot_released, slotReleaseNote: r.slot_release_note,
+    reason: r.reason, status: r.status,
     createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at, updatedBy: r.updated_by,
     notifiedAt: r.notified_at, voidReason: r.void_reason, changeDetails: r.change_details
   });
@@ -48,61 +48,25 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
   };
   const vId = (id) => { if (!ID_RE.test(String(id || ""))) throw notFound(); return String(id); };
 
-  /* Cancellation tiers from the config and the registration's round. free: until the end of the day after the round's last registration day
-     (the round is the one that offers the package on the day the registration was placed; date-only config means end of day, Vietnam time);
-     half: keepPercent of the paid amount is kept; full_fee: after the cutoff, nothing is refunded. Nothing is guessed: when the round
-     or the paid amount is unknown the tier is null with a note. */
-  function cancellationTier(o, pkg, dt) {
-    const c = SITE.adjustments?.cancellation;
-    const cutoff = Date.parse(c?.cutoff?.[dt] || "");
-    const keep = Number(c?.keepPercent);
-    const base = { tier: null, feePercent: null, refundAmount: null, paidAmount: null, freeUntil: null, cutoff: Number.isFinite(cutoff) ? new Date(cutoff).toISOString() : null, round: null, delegateType: dt, note: "" };
-    if (!Number.isFinite(cutoff) || !Number.isFinite(keep)) return { ...base, note: "The cancellation policy is not configured." };
-    if (o.status !== "PAID") return { ...base, note: "The registration is not paid, so there is no paid amount to base a refund on." };
-    const created = o.created_at;
-    const round = (SITE.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= SITE.dayStart(r.from) && created <= SITE.dayEnd(r.to));
-    if (!round) return { ...base, paidAmount: o.amount, note: "The registration round of this registration could not be determined." };
-    const freeUntil = SITE.dayEnd(round.to) + 24 * 3600 * 1000;
-    const t = ruleNow();
-    const paid = o.amount;
-    const tier = t <= freeUntil ? "free" : t <= cutoff ? "half" : "full_fee";
-    const feePercent = tier === "free" ? 0 : tier === "half" ? keep : 100;
-    return { ...base, tier, feePercent, paidAmount: paid, refundAmount: Math.round(paid * (100 - feePercent) / 100),
-      freeUntil: new Date(freeUntil).toISOString(), round: round.id,
-      note: `Free until the end of the day after the last day of ${round.name} (end of day, Vietnam time).` };
-  }
-
-  /* What the config rules suggest for this registration, with the server clock. Only suggestions: the OC decides the amount. */
+  /* What the config rules suggest for this registration. Only suggestions: the OC decides the amount. */
   function suggestionsFor(o) {
     const pkg = o.package_id ? packageById(o.package_id) : null;
     const idg = pkg?.delegateType === "idg";
-    const dt = pkg ? (idg ? "idg" : "vn") : null;
     const cfg = SITE.adjustments || {};
-    let lateFine = null, cancellation = null;
-    if (dt && o.kind === "registration") {
+    let lateFine = null;
+    if (pkg) {
       const lf = cfg.lateFine?.vn;
       if (idg && Number.isSafeInteger(SITE.idg?.lateFineVnd)) {
         lateFine = { amount: SITE.idg.lateFineVnd, baseAmount: SITE.idg.lateFineVnd, merchAmount: 0, delegateType: "idg" };
       } else if (!idg && lf) {
         lateFine = { amount: lf.baseVnd, baseAmount: lf.baseVnd, merchAmount: lf.merchVnd, withMerchAmount: lf.baseVnd + lf.merchVnd, delegateType: "vn" };
       }
-      cancellation = cancellationTier(o, pkg, dt);
     }
-    return { lateFine, cancellation };
-  }
-
-  /* What a cancellation may give back: a promo deal slot, only while the promotion window is open. Nothing is released twice:
-     an expired registration already gave its slots back, and registrations.slots_released_at marks an earlier release. */
-  async function slotPlan(q, o) {
-    if (o.status === "EXPIRED" || o.slots_released_at) return { release: null, note: "already released" };
-    let deals = []; try { deals = JSON.parse(o.items_json).filter((l) => l.deal); } catch { deals = []; }
-    if (!deals.length) return { release: null, note: "no promo slot" };
-    if (now() < Date.parse(SITE.promo.endsAt)) return { release: { items_json: JSON.stringify(deals) }, note: "released: promo slot" };
-    return { release: null, note: "promo ended" };
+    return { lateFine };
   }
 
   async function registrationOr404(q, code, lock = false) {
-    const o = await one(q, `SELECT code, kind, status, amount, package_id, ${ms("created_at")} AS created_at, items_json, ${ms("cancelled_at")} AS cancelled_at, ${ms("slots_released_at")} AS slots_released_at
+    const o = await one(q, `SELECT code, status, amount, package_id, ${ms("created_at")} AS created_at, items_json, ${ms("cancelled_at")} AS cancelled_at
       FROM registrations WHERE code=$1${lock ? " FOR UPDATE" : ""}`, [code]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     return o;
@@ -114,55 +78,28 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
     const o = await registrationOr404(db, code);
     const rows = (await db.query(`SELECT ${COLS} FROM registration_adjustments WHERE registration_code=$1 ORDER BY seq ASC`, [code])).rows;
     const suggestions = suggestionsFor(o);
-    if (suggestions.cancellation) {
-      const plan = await slotPlan(db, o);
-      suggestions.cancellation.slotRelease = { willRelease: !!plan.release, note: plan.note };
-    }
     return { adjustments: rows.map(toRow), suggestions, cancelledAt: o.cancelled_at || null };
   }
 
   async function record(codeRaw, body) {
     const code = vCode(codeRaw);
-    checkKeys(body, ["kind", "amount", "reason", "releaseSlot", "by"]);
-    if (!KINDS.includes(body.kind) || body.kind === "package_change") throw bad("\"kind\" must be late_fine, cancellation, other, package_refund or package_topup.");
+    checkKeys(body, ["kind", "amount", "reason", "by"]);
+    if (!KINDS.includes(body.kind) || body.kind === "package_change") throw bad("\"kind\" must be late_fine, other, package_refund or package_topup.");
     const amount = vAmount(body.amount), reason = vReason(body.reason), by = vBy(body.by);
-    if (body.releaseSlot !== undefined && typeof body.releaseSlot !== "boolean") throw bad("\"releaseSlot\" must be true or false.");
-    if (body.releaseSlot !== undefined && body.kind !== "cancellation") throw bad("\"releaseSlot\" only applies to a cancellation.");
-    const wantRelease = body.releaseSlot !== false;
     const id = "adj_" + crypto.randomBytes(16).toString("hex");
     await expireStale();
-    const out = await tx(async (q) => {
+    await tx(async (q) => {
       const o = await registrationOr404(q, code, true);
       const sug = suggestionsFor(o);
-      const suggested = body.kind === "late_fine" ? sug.lateFine?.amount ?? null : body.kind === "cancellation" ? sug.cancellation?.refundAmount ?? null : null;
-      let slotReleased = false, slotNote = null;
-      if (body.kind === "cancellation") {
-        const dup = await one(q, "SELECT id FROM registration_adjustments WHERE registration_code=$1 AND kind='cancellation' AND status <> 'voided'", [code]);
-        if (dup) throw new HttpError(409, "This registration already has an active cancellation.", "already_cancelled");
-        if (!wantRelease) slotNote = "release skipped by the admin";
-        else {
-          const plan = await slotPlan(q, o);
-          slotNote = plan.note;
-          if (plan.release) {
-            await releaseHolds(q, [plan.release]);
-            await q.query(`UPDATE registrations SET slots_released_at=${ts(1)} WHERE code=$2`, [now(), code]);
-            slotReleased = true;
-          }
-        }
-        await q.query(`UPDATE registrations SET cancelled_at=${ts(1)}, cancelled_by=$3 WHERE code=$2`, [now(), code, by]);
-        /* IDG Early Bird: a cancelled registration gives its slot back to the next registrant, always (even a paid one, and whatever
-           releaseSlot says, which only concerns promo and voucher slots). Voiding the cancellation later never takes a slot again. */
-        await q.query("UPDATE registrations SET idg_early_slot=NULL WHERE code=$1", [code]);
-      }
+      const suggested = body.kind === "late_fine" ? sug.lateFine?.amount ?? null : null;
       await q.query(
-        `INSERT INTO registration_adjustments (id, registration_code, kind, amount, suggested_amount, reason, release_slot, slot_released, slot_release_note, created_at, created_by, updated_at, updated_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, ${ts(10)}, $11, ${ts(10)}, $11)`,
-        [id, code, body.kind, amount, suggested, reason, body.kind === "cancellation" && wantRelease, slotReleased, slotNote, now(), by]
+        `INSERT INTO registration_adjustments (id, registration_code, kind, amount, suggested_amount, reason, created_at, created_by, updated_at, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $6, ${ts(7)}, $8, ${ts(7)}, $8)`,
+        [id, code, body.kind, amount, suggested, reason, now(), by]
       );
-      return { slotReleased };
     });
     const row = await one(db, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1`, [id]);
-    return { adjustment: toRow(row), slotReleased: out.slotReleased };
+    return { adjustment: toRow(row) };
   }
 
   async function lockAdj(q, idRaw) {
@@ -198,8 +135,6 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
       const a = await lockAdj(q, idRaw);
       if (a.status === "voided") throw new HttpError(409, "This case is already voided.", "adjustment_voided");
       await q.query(`UPDATE registration_adjustments SET status='voided', void_reason=$2, updated_at=${ts(3)}, updated_by=$4 WHERE id=$1`, [a.id, reason, now(), by]);
-      /* The registration's cancelled_at mirrors the active cancellation; the voided row itself stays as history. Slots released earlier stay released. */
-      if (a.kind === "cancellation") await q.query("UPDATE registrations SET cancelled_at=NULL, cancelled_by=NULL WHERE code=$1", [a.order_code]);
       return a.id;
     });
     return toRow(await one(db, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1`, [id]));
@@ -242,11 +177,10 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, releas
   async function countsFor(codes) {
     if (!codes.length) return new Map();
     const rows = (await db.query(
-      `SELECT registration_code AS order_code, count(*)::int AS total, count(*) FILTER (WHERE status <> 'voided' AND kind <> 'package_change')::int AS active,
-              count(*) FILTER (WHERE kind='cancellation' AND status <> 'voided')::int AS cancellations
+      `SELECT registration_code AS order_code, count(*)::int AS total, count(*) FILTER (WHERE status <> 'voided' AND kind <> 'package_change')::int AS active
        FROM registration_adjustments WHERE registration_code = ANY($1::text[]) GROUP BY registration_code`, [codes]
     )).rows;
-    return new Map(rows.map((r) => [r.order_code, { total: r.total, active: r.active, cancellations: r.cancellations }]));
+    return new Map(rows.map((r) => [r.order_code, { total: r.total, active: r.active }]));
   }
 
   return { listAdjustmentsForRegistration: listForRegistration, recordAdjustment: record, updateAdjustment: update, voidAdjustment, markAdjustmentNotified: markNotified, listAllAdjustments: listAll, adjustmentCounts: countsFor };

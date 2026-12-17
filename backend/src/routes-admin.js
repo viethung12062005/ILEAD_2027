@@ -11,7 +11,7 @@ export function createAdminRoutes(deps) {
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.cancel(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       await requireAdmin(req);
-      return { ok: true, orders: await svc.listAdminRegistrations(url.searchParams.get("stage") || url.searchParams.get("status") || "proof_submitted") };
+      return { ok: true, orders: await svc.listAdminRegistrations(url.searchParams.get("stage") || url.searchParams.get("status") || "in_review") };
     }],
     ["GET", /^\/api\/admin\/order-options$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
@@ -40,10 +40,6 @@ export function createAdminRoutes(deps) {
     ["GET", /^\/api\/admin\/counts$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
       return { ok: true, counts: await svc.adminCounts() };
-    }],
-    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/cancel-request\/decide$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
-      const admin = await requireAdmin(req);
-      return { ok: true, order: await svc.decideCancel(m[1], body, admin.name) };
     }],
     ["POST", /^\/api\/admin\/login$/, { jsonOnly: true }, async ({ req, body }) => {
       if (!adminAuth) throw new HttpError(404, "Not found.", "not_found");
@@ -90,6 +86,24 @@ export function createAdminRoutes(deps) {
       const admin = await requireAdmin(req);
       return { ok: true, order: await svc.approveRegistration(m[1], body?.by ?? actorName(admin)) };
     }],
+    /* Lifecycle transitions (design/LIFECYCLE_PLAN.md table b). None of them sends mail. */
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/reject$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, order: await svc.rejectRegistration(m[1], withBy(body, admin)) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/unreject$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, order: await svc.unrejectRegistration(m[1], withBy(body, admin)) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, order: await svc.cancelRegistrationByAdmin(m[1], withBy(body, admin)) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/paid-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the payment confirmed e-mail.", "confirmation_required");
+      return { ok: true, ...(await svc.sendPaidMail(m[1], actorName(admin))) };
+    }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/payment-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
       if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the payment e-mail.", "confirmation_required");
@@ -128,8 +142,8 @@ export function createAdminRoutes(deps) {
       return { ok: true, sent: true, to };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/unapprove$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
-      await requireAdmin(req);
-      return { ok: true, order: await svc.unapproveRegistration(m[1]) };
+      const admin = await requireAdmin(req);
+      return { ok: true, order: await svc.unapproveRegistration(m[1], actorName(admin)) };
     }],
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/adjustments$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);

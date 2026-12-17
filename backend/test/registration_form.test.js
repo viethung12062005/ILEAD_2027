@@ -115,8 +115,8 @@ test("duplicates: the same ID number is refused (the e-mail may repeat), ignorin
   assert.equal(sameId.status, 409);
   assert.equal(sameId.json.code, "duplicate_id_number");
   assert.ok(!JSON.stringify(sameId.json).toLowerCase().includes("ab123456"));
-  // after the first registration is cancelled the e-mail and the ID are free again
-  assert.equal((await call("POST", `/api/orders/${a.json.order.code}/cancel`, null, { "X-Order-Token": a.json.pollToken })).status, 200);
+  // after the first registration is rejected the e-mail and the ID are free again
+  assert.equal((await call("POST", `/api/admin/orders/${a.json.order.code}/reject`, {}, AUTH)).status, 200);
   assert.equal((await place({ id_number: "ab123456" }, { email: "dup.two@example.org" })).status, 200);
 });
 

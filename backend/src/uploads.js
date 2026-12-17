@@ -1,10 +1,11 @@
 import crypto from "node:crypto";
 import { ts } from "./db.js";
+import { liveSql } from "./registration-live.js";
 import { HttpError } from "./service.js";
 import { packageById } from "./catalog.js";
 import { checkFileName } from "./filename.js";
 
-export const MAX_FILE_BYTES = 5 * 1024 * 1024; // payment proof and the older ID photo kind
+export const MAX_FILE_BYTES = 5 * 1024 * 1024; // the older ID photo kind
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // largest per-kind limit (ID card photos); the route reads at most this much
 export const MAX_FILES_PER_KIND = 3;
 export const SIGNED_URL_TTL = 300; // seconds
@@ -19,7 +20,6 @@ const SIGNATURES = [
 const IMAGES = ["image/jpeg", "image/png", "image/webp"];
 export const KINDS = {
   id_photo: IMAGES,
-  payment_proof: [...IMAGES, "application/pdf"],
   /* National ID card, front and back (design/REGISTRATION.md): JPG, PNG or PDF, up to 5 files of 10 MB each per side. */
   id_front: ["image/jpeg", "image/png", "application/pdf"],
   id_back: ["image/jpeg", "image/png", "application/pdf"]
@@ -34,7 +34,6 @@ export const VN_PORTRAIT_TYPES = ["image/jpeg", "image/png"];
 export const IDG_ONLY_KINDS = ["passport", "newbie_letter"];
 export const LIMITS = {
   id_photo: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
-  payment_proof: { maxBytes: 5 * 1024 * 1024, maxFiles: 3 },
   id_front: { maxBytes: 10 * 1024 * 1024, maxFiles: 5 },
   id_back: { maxBytes: 10 * 1024 * 1024, maxFiles: 5 }
 };
@@ -48,13 +47,13 @@ export function detectType(buf) {
 export function createUploads({ db, storage, svc, now }) {
   const need = () => { if (!storage) throw new HttpError(503, "File storage not configured.", "unconfigured"); return storage; };
 
-  /* Customer side: the registration's poll token (X-Order-Token) proves ownership, as for cancel and status. */
+  /* Customer side: the registration's poll token (X-Order-Token) proves ownership, as for status. */
   async function attach(code, pollToken, kind, buf, declaredType, fileNameHeader, { admin = null } = {}) {
     const store = need();
     if (!Object.hasOwn(KINDS, kind)) throw new HttpError(400, "Unknown file kind.", "bad_request");
     /* Admin route: the signed-in admin stands in for the registration token, but only a live registration takes files. */
     const registration = admin
-      ? (await db.query("SELECT code, name, package_id FROM registrations WHERE code=$1 AND kind='registration' AND status IN ('PENDING','PAID')", [String(code || "").toUpperCase()])).rows[0]
+      ? (await db.query(`SELECT code, name, package_id FROM registrations WHERE code=$1 AND ${liveSql()}`, [String(code || "").toUpperCase()])).rows[0]
         || (() => { throw new HttpError(404, "Registration not found.", "not_found"); })()
       : await svc.registrationByUploadToken(code, pollToken);
     /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */

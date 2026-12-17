@@ -10,8 +10,8 @@ export const ROLE_LABEL = { owner: "Admin", promo: "OC Promo", dele: "OC Dele", 
 export const PERMISSIONS = {
   "dashboard.view": ["promo", "dele", "fl"],
   "orders.view": ["dele", "fl"],              // list, registration detail, file list, CSV export
-  "orders.manage": ["dele"],                  // approve, unapprove, edit, upload files, decide cancellation requests
-  "payments.manage": ["fl"],                  // confirm payment, resend payment mail, adjustments (fines, refunds), finance summary
+  "orders.manage": ["dele"],                  // approve, unapprove, reject, unreject, cancel, edit, upload files
+  "payments.manage": ["fl"],                  // confirm payment, payment mail, paid mail, adjustments (fines, refunds), finance summary
   "adjustments.view": ["dele", "fl"],
   "analytics.view": ["promo"],                // visit analytics and UTM links
   "analytics.manage": ["promo"],
@@ -42,9 +42,8 @@ const RULES = [
   ["GET", new RegExp(`^/api/admin/orders/${P}/edit$`), "orders.manage"],
   ["PATCH", new RegExp(`^/api/admin/orders/${P}$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/files/[a-z0-9_]+$`), "orders.manage"],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/(approve|unapprove)$`), "orders.manage"],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/cancel-request/decide$`), "orders.manage"],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|payment-mail)$`), "payments.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/(approve|unapprove|reject|unreject|cancel)$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|payment-mail|paid-mail)$`), "payments.manage"],
 
   ["GET", /^\/api\/admin\/finance-summary$/, "payments.manage"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "adjustments.view"],

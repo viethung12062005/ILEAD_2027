@@ -1,6 +1,7 @@
 import { SITE, packageById } from "./catalog.js";
 import { normalizeContent } from "./transfer.js";
 import { HttpError, GROUP_SIZE, bad, sanitizeRegistration } from "./registration-validation.js";
+import { liveSql } from "./registration-live.js";
 import { pkgCurrency, pkgMinor, priceMinorOf, toMajor, isIdgPkg, pkgAudience, assertAudience } from "./registration-helpers.js";
 
 export function createPricing({ db, one, ruleNow, now }) {
@@ -39,7 +40,7 @@ export function createPricing({ db, one, ruleNow, now }) {
   async function assertGroupHasRoom(q, code) {
     const used = (await one(q,
       `SELECT COUNT(*)::int AS n FROM registration_forms r JOIN registrations o ON o.code=r.registration_code
-       WHERE o.status <> 'EXPIRED' AND o.package_id LIKE 'group3%' AND (r.data_json::jsonb)->>'group_code' = $1`,
+       WHERE ${liveSql("o")} AND o.package_id LIKE 'group3%' AND (r.data_json::jsonb)->>'group_code' = $1`,
       [code])).n;
     if (used >= 3) throw new HttpError(409, "This group already has 3 members.", "group_full");
   }

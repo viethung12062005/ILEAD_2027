@@ -196,7 +196,7 @@ test("expired and cancelled registrations are refused", async () => {
   const r1 = await eb(exp, true);
   assert.equal(r1.status, 409); assert.equal(r1.json.code, "not_editable");
   const can = await placeFull();
-  await app.db.query("UPDATE registrations SET cancelled_at=now() WHERE code=$1", [can]);
+  await app.db.query("UPDATE registrations SET status='CANCELLED', cancelled_at=now() WHERE code=$1", [can]);
   const r2 = await eb(can, true);
   assert.equal(r2.status, 409); assert.equal(r2.json.code, "not_editable");
   assert.deepEqual(await slotsHeld(), []);

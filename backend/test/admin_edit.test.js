@@ -99,7 +99,7 @@ test("pending registration: a package change is logged without an action", async
   const filtered = await call("GET", "/api/admin/adjustments?kind=package_change", null, adminH);
   assert.ok(filtered.json.adjustments.some((item) => item.id === a.id));
   const registrations = await call("GET", "/api/admin/orders?stage=awaiting_payment", null, adminH);
-  assert.deepEqual(registrations.json.orders.find((item) => item.code === code).adjustments, { total: 1, active: 0, cancellations: 0 });
+  assert.deepEqual(registrations.json.orders.find((item) => item.code === code).adjustments, { total: 1, active: 0 });
   const edit = await row("SELECT kind, changes FROM registration_edits WHERE registration_code=$1 AND kind='package'", [code]);
   assert.equal(JSON.parse(edit.changes).package.to, "full");
 });
@@ -123,9 +123,8 @@ test("paid registration: the package can still change; the difference lands in t
   assert.ok(list.json.adjustments.some((a) => a.orderCode === code));
 });
 
-test("pending registration with proof: package changes in either direction create neutral logs", async () => {
+test("pending registration: package changes in either direction create neutral logs", async () => {
   const code = await place("early");
-  await app.db.query("INSERT INTO registration_files (id, registration_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/jpeg',1,now())", [`proof-${code}`, code, `proof-${code}`]);
   for (const pkg of ["full", "early"]) {
     const r = await patch(code, { package: pkg });
     assert.equal(r.status, 200, r.text);

@@ -79,19 +79,17 @@ test("payment mail refuses expired, cancelled and paid registrations", async () 
   for (const state of ["expired", "cancelled", "paid"]) {
     const o = (await place()).json.order;
     await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
-    if (state === "cancelled") await app.db.query("UPDATE registrations SET cancelled_at=now() WHERE code=$1", [o.code]);
-    else await app.db.query("UPDATE registrations SET status=$2 WHERE code=$1", [o.code, state.toUpperCase()]);
+    await app.db.query("UPDATE registrations SET status=$2 WHERE code=$1", [o.code, state.toUpperCase()]);
     const r = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);
     assert.equal(r.status, 409); assert.equal(r.json.code, "mail_not_applicable");
     assert.equal(mailsTo(`pm${n}@example.org`).length, 0);
   }
 });
 
-test("after sending, a pending package change with proof has a neutral adjustment", async () => {
+test("after sending, an awaiting-payment package change has a neutral adjustment", async () => {
   const o = (await place()).json.order;
   await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH)).status, 200);
-  await app.db.query("INSERT INTO registration_files (id, registration_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/png',1,now())", [`proof-${o.code}`, o.code, `proof-key-${o.code}`]);
   const r = await call("PATCH", `/api/admin/orders/${o.code}`, { package: "full" }, adminH);
   assert.equal(r.status, 200, r.text);
   assert.ok(!r.json.warnings.includes("topup_needed") && !r.json.warnings.includes("refund_needed"));
@@ -116,7 +114,7 @@ test("approval sends no payment mail; confirmed send carries the inline VietQR",
   assert.ok(!/000201|qrPayload|qrData/.test(r.text), "no QR in the admin response");
   const db = await row(o.code);
   assert.equal(db.provider, "manual");
-  assert.equal(db.status, "PENDING");
+  assert.equal(db.status, "AWAITING_PAYMENT");
   assert.equal(db.payment_mail_at, null);
   assert.equal(mailsTo(`pm${n}@example.org`).length, 0);
   const sent = await call("POST", `/api/admin/orders/${o.code}/payment-mail`, { confirm: true }, adminH);

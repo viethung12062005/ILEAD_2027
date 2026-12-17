@@ -274,7 +274,7 @@ test("the last active owner cannot be deactivated or demoted (the legacy token d
   } finally { lone.app.server.close(); }
 });
 
-test("\"by\" defaults to the signed-in person's name on confirm, approve, adjustments and decide; an explicit by wins; the shared token adds none", async () => {
+test("\"by\" defaults to the signed-in person's name on confirm, approve, reject, cancel and adjustments; an explicit by wins; the shared token adds none", async () => {
   const u = await mkUser("owner");
   const t = await session(u);
   const h = bearer(t);
@@ -294,21 +294,17 @@ test("\"by\" defaults to the signed-in person's name on confirm, approve, adjust
   assert.equal(vd.json.adjustment.updatedBy, u.name);
   // an explicit by is kept
   assert.equal((await call("POST", `/api/admin/orders/${b}/approve`, { by: "Someone Else" }, h)).json.order.reviewedBy, "Someone Else");
-  // decide
-  const tk = (await call("GET", "/api/admin/me", null, h)).status; assert.equal(tk, 200);
-  const o = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Decide By", email: "decby@example.org", phone: "0900000000" }, registration: { package: "early", entity: "Hanoi", role: "Member" } }, { "x-region": "vn" });
-  await call("POST", `/api/orders/${o.json.order.code}/cancel-request`, { reason: "x" }, { "X-Order-Token": o.json.pollToken });
-  const dc = await call("POST", `/api/admin/orders/${o.json.order.code}/cancel-request/decide`, { decision: "approved" }, h);
-  assert.equal(dc.status, 200, dc.text); assert.equal(dc.json.order.cancelRequestDecidedBy, u.name);
+  // cancel and reject take the same default
+  const rj = await call("POST", `/api/admin/orders/${d}/reject`, { reason: "dup" }, h);
+  assert.equal(rj.status, 200, rj.text); assert.equal(rj.json.order.rejectedBy, u.name);
+  const cn = await call("POST", `/api/admin/orders/${a}/cancel`, { reason: "withdrew" }, h);
+  assert.equal(cn.status, 200, cn.text); assert.equal(cn.json.order.cancelledBy, u.name);
   // the shared token is not a person: no default on the old routes (behaviour unchanged), "token" on the new decide route
   const lg = await call("POST", `/api/admin/orders/${c}/approve`, {}, legacyH);
   assert.equal(lg.json.order.reviewedBy, null);
-  const lg2 = await call("POST", `/api/admin/orders/${d}/approve`, { by: "Named" }, legacyH);
-  assert.equal(lg2.json.order.reviewedBy, "Named");
-  const dc2 = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Decide Two", email: "decby2@example.org", phone: "0900000000" }, registration: { package: "early", entity: "Hanoi", role: "Member" } }, { "x-region": "vn" });
-  await call("POST", `/api/orders/${dc2.json.order.code}/cancel-request`, { reason: "x" }, { "X-Order-Token": dc2.json.pollToken });
-  const r2 = await call("POST", `/api/admin/orders/${dc2.json.order.code}/cancel-request/decide`, { decision: "declined" }, legacyH);
-  assert.equal(r2.json.order.cancelRequestDecidedBy, "token");
+  const lg2 = await call("POST", `/api/admin/orders/${d}/unreject`, { by: "Named" }, legacyH);
+  assert.equal(lg2.status, 200, lg2.text);
+  assert.equal((await app.db.query("SELECT by FROM registration_status_log WHERE registration_code=$1 ORDER BY id DESC LIMIT 1", [d])).rows[0].by, "Named");
 });
 
 test("no hash or secret leaks anywhere: list, create, patch, login, me, errors", async () => {

@@ -17,16 +17,15 @@ export const ms = (col) => `(extract(epoch from ${col}) * 1000)::bigint`;
 export const ts = (n) => `to_timestamp($${Number(n)}::bigint / 1000.0)`;
 
 export const REGISTRATION_COLS = [
-  "code", "kind", "email", "name", "phone", "items_json", "amount", "status", "note",
+  "code", "email", "name", "phone", "items_json", "amount", "status", "note",
   `${ms("created_at")} AS created_at`, `${ms("expires_at")} AS expires_at`, `${ms("paid_at")} AS paid_at`,
   "payment_method", "provider", "provider_ref", "provider_currency", "provider_amount", "checkin_token", "poll_token_hash",
   "package_id", "voucher_code", "half_choice", "transfer_content", "match_keys",
-  `${ms("host_submitted_at")} AS host_submitted_at`, "confirmed_by", `${ms("cancelled_at")} AS cancelled_at`, "cancelled_by", `${ms("slots_released_at")} AS slots_released_at`,
+  `${ms("host_submitted_at")} AS host_submitted_at`, "confirmed_by", `${ms("cancelled_at")} AS cancelled_at`, "cancelled_by",
   `${ms("reviewed_at")} AS reviewed_at`, "reviewed_by", `${ms("payment_mail_at")} AS payment_mail_at`, "payment_mail_count",
-  "paid_method", "paid_reference", "paid_note",
-  `${ms("cancel_requested_at")} AS cancel_requested_at`, "cancel_request_reason", `${ms("cancel_request_decided_at")} AS cancel_request_decided_at`,
-  "cancel_request_decision", "cancel_request_decided_by", "cancel_request_note",
-  "EXISTS (SELECT 1 FROM registration_files f WHERE f.registration_code = registrations.code AND f.kind = 'payment_proof') AS has_proof"
+  `${ms("paid_mail_at")} AS paid_mail_at`, "paid_mail_by", "paid_mail_count",
+  `${ms("rejected_at")} AS rejected_at`, "rejected_by", "reject_reason",
+  "paid_method", "paid_reference", "paid_note"
 ].join(", ");
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;

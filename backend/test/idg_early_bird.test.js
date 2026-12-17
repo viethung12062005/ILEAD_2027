@@ -40,7 +40,7 @@ const idgBody = (extra = {}, reg = {}) => ({
 });
 const place = (extra, reg) => call("POST", "/api/orders", idgBody(extra, reg), { "x-region": "intl" });
 const slotsHeld = async () => (await app.db.query("SELECT idg_early_slot AS s FROM registrations WHERE idg_early_slot IS NOT NULL ORDER BY 1")).rows.map((r) => r.s);
-const cancel = (o) => call("POST", `/api/orders/${o.json.order.code}/cancel`, {}, { "x-order-token": o.json.pollToken });
+const cancel = (o) => admin("POST", `/api/admin/orders/${o.json.order.code}/reject`, {}); // frees the slot, like cancel and expiry
 /* A public registration that the OC then moves to Early Bird, while a slot is left. */
 const grant = async () => {
   const o = await place();
@@ -100,7 +100,7 @@ test("an admin grant takes the slots 1..3 in turn and the 4th grant is refused; 
   assert.deepEqual(await slotsHeld(), []);
 });
 
-test("a customer cancel gives the slot back, once", async () => {
+test("a rejection gives the slot to the next registration, once", async () => {
   SITE.idg.earlyBird = EB;
   const os = []; for (let i = 0; i < 3; i++) os.push(await grant());
   assert.ok(os.every((o) => o.granted));
@@ -128,19 +128,24 @@ test("expiry releases the slot", async () => {
   await cancel(b);
 });
 
-test("an admin cancellation of a paid registration gives the slot back, and voiding it never takes or gives one twice", async () => {
+test("an admin cancellation of a paid registration gives the slot back", async () => {
   SITE.idg.earlyBird = EB;
   const a = await grant(), b = await grant(), c = await grant();
   assert.deepEqual(await slotsHeld(), [1, 2, 3]);
   assert.equal((await admin("POST", `/api/admin/orders/${a.json.order.code}/confirm`, { by: "t", override: true })).status, 200);
-  const adj = await admin("POST", `/api/admin/orders/${a.json.order.code}/adjustments`, { kind: "cancellation", amount: 0, reason: "Withdrew", releaseSlot: false });
-  assert.equal(adj.status, 201, JSON.stringify(adj.json));
-  assert.equal((await slotsHeld()).length, 2); // the Early Bird slot is freed whatever releaseSlot says
+  assert.equal((await admin("POST", `/api/admin/orders/${a.json.order.code}/cancel`, {})).status, 400); // a reason is required
+  const cn = await admin("POST", `/api/admin/orders/${a.json.order.code}/cancel`, { reason: "Withdrew" });
+  assert.equal(cn.status, 200, JSON.stringify(cn.json));
+  const cancelled = (await app.db.query("SELECT status, idg_early_slot FROM registrations WHERE code=$1", [a.json.order.code])).rows[0];
+  assert.equal(cancelled.status, "CANCELLED");
+  assert.equal(cancelled.idg_early_slot, null);
+  assert.deepEqual(await slotsHeld(), [2, 3]); // the Early Bird slot is freed
   const d = await grant(); assert.ok(d.granted);
   assert.ok(!(await grant()).granted);
-  assert.equal((await admin("POST", `/api/admin/adjustments/${adj.json.adjustment.id}/void`, { reason: "Mistake" })).status, 200);
-  assert.equal((await slotsHeld()).length, 3); // the freed slot now belongs to d: voiding gives nothing back
-  assert.ok(!(await grant()).granted);
+  const repeated = await admin("POST", `/api/admin/orders/${a.json.order.code}/cancel`, { reason: "Withdrew" });
+  assert.equal(repeated.status, 409);
+  assert.equal(repeated.json.code, "wrong_state");
+  assert.deepEqual(await slotsHeld(), [1, 2, 3]); // a repeated cancel gives nothing back
   for (const o of [b, c, d]) await cancel(o);
 });
 

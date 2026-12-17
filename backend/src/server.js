@@ -176,7 +176,6 @@ export function createApp(opts = {}) {
   const limitAdmin = createRateLimiter(Number(env.ADMIN_RATE_LIMIT || 600), 10 * 60 * 1000, now);
   const limitAdminLogin = createRateLimiter(Number(env.ADMIN_LOGIN_RATE_LIMIT || 10), 10 * 60 * 1000, now);
   const limitAdminLoginEmail = createRateLimiter(Number(env.ADMIN_LOGIN_EMAIL_RATE_LIMIT || 10), 10 * 60 * 1000, now);
-  const limitCancelRequest = createRateLimiter(Number(env.CANCEL_REQUEST_RATE_LIMIT || 10), 10 * 60 * 1000, now);
   const limitDocsAccess = createRateLimiter(Number(env.DOCS_ACCESS_RATE_LIMIT || 10), 10 * 60 * 1000, now);
   const adminToken = String(env.ADMIN_TOKEN || "");
   const sha256 = (v) => crypto.createHash("sha256").update(String(v)).digest();
@@ -211,7 +210,7 @@ export function createApp(opts = {}) {
 
   /* Route entries: [method, regex, { auth, jsonOnly, limiter, rawBody (max bytes; body is not parsed) }, handler] */
   const routes = [
-    ...createPublicRoutes({ svc, merch, uploads, analytics, limitLookup, limitRegistration, limitCancelRequest, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, requireRegion, env, now, clientIp, isTest, prod, bearer }),
+    ...createPublicRoutes({ svc, merch, uploads, analytics, limitLookup, limitRegistration, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, requireRegion, env, now, clientIp, isTest, prod, bearer }),
     ...createAdminRoutes({ svc, merch, uploads, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker })
   ];
 

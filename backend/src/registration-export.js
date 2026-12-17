@@ -1,12 +1,13 @@
 import { bad } from "./registration-validation.js";
 import { stageOf, csvCell } from "./registration-helpers.js";
 
-export function createExport({ db, SELECT_REGISTRATION, ADMIN_STAGES, stageRows, expireStale, registrationData, opsFields }) {
-  async function exportRows({ stage = "all", full = false } = {}) {
+export function createExport({ db, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS = {}, stageRows, expireStale, registrationData, opsFields }) {
+  async function exportRows({ stage: stageIn = "all", full = false } = {}) {
     await expireStale();
+    const stage = STAGE_ALIAS[stageIn] || stageIn;
     if (stage !== "all" && !Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
     const where = stage === "all" ? "TRUE" : ADMIN_STAGES[stage];
-    const rows = stageRows((await db.query(`${SELECT_REGISTRATION} WHERE kind='registration' AND ${where} ORDER BY created_at ASC`)).rows, stage);
+    const rows = stageRows((await db.query(`${SELECT_REGISTRATION} WHERE ${where} ORDER BY created_at ASC`)).rows, stage);
     const cols = ["order_code", "stage", "created_at", "paid_at", "package", "amount_vnd", "name", "email", "phone", "entity", "nation",
       "function", "role", "expected_role", "gender", "tshirt_size", "half", "food_preference", "room_arrangement", "facebook", "consent_at"];
     const tailCols = ["group_code", "member_no"];

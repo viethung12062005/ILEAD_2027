@@ -144,7 +144,7 @@ test("a stale IDG voucher_code never changes the price, the currency or blocks a
   assert.equal(q.json.amount, 7000000); assert.equal(q.json.voucher, undefined);
 });
 
-test("Award Night is a standalone registration with its own flow", async () => {
+test("Award Night is an ordinary package: it has no T-shirt, half or group, and /api/me treats it like any other registration", async () => {
   const email = "night-only@example.org";
   const r = await api("POST", "/api/orders", reg("night", { tshirt_size: "M", half: "half1", group_code: "ABCD" }, { name: "Night Guest", email }));
   assert.equal(r.status, 200);
@@ -156,13 +156,14 @@ test("Award Night is a standalone registration with its own flow", async () => {
   await app.svc.confirmManual(r.json.order.code, { override: true });
   assert.equal((await api("POST", "/api/orders", reg("night", { voucher_code: "OCIP" }))).status, 200); // a code is never read
   assert.equal((await api("GET", `/api/orders/${r.json.order.code}?email=${email}`)).json.order.status, "PAID");
-  // it never replaces a delegate registration in /api/me
+  // Night is an ordinary package: /api/me gives one of the paid registrations of this e-mail, and lists them all
   const delegate = await api("POST", "/api/orders", reg("full", {}, { name: "Del Egate", email }));
   await app.svc.confirmManual(delegate.json.order.code, { override: true });
   const link = (await api("POST", "/api/auth/request", { email })).json.devLink;
   const s = (await api("POST", "/api/auth/verify", { token: link.split("verify=")[1] })).json.session;
   const me = (await api("GET", "/api/me", null, { Authorization: `Bearer ${s}` })).json;
-  assert.equal(me.registration.orderCode, delegate.json.order.code);
+  assert.ok([r.json.order.code, delegate.json.order.code].includes(me.registration.orderCode));
+  assert.ok(me.orders.some((o) => o.code === delegate.json.order.code) && me.orders.some((o) => o.code === r.json.order.code));
 });
 
 test("Group of 3: needs a group code or exactly 3 different names", async () => {
@@ -234,11 +235,11 @@ test("IDG registration: VND amount, no payment payload, review message by e-mail
     assert.equal(r.json.order.amount, 7000000); assert.equal(r.json.order.voucherCode, undefined);
     const { order: savedRegistration } = r.json;
     assert.equal(r.json.payment, undefined); assert.ok(r.json.next && r.json.pollToken);
-    assert.equal(savedRegistration.status, "PENDING"); assert.equal(savedRegistration.stage, "in_review"); assert.equal(savedRegistration.proofSubmitted, false);
+    assert.equal(savedRegistration.status, "IN_REVIEW"); assert.equal(savedRegistration.stage, "in_review");
     assert.equal(savedRegistration.orderCurrency, "VND"); assert.equal(savedRegistration.amount, 7000000); assert.equal(savedRegistration.chargeAmount, 7000000);
     assert.equal(savedRegistration.transferContent, null);
     assert.equal(aMailer.sent.length, 0);
-    const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((o) => o.code === savedRegistration.code);
+    const adminRow = (await aApi("GET", "/api/admin/orders?stage=in_review", null, adminH)).json.orders.find((o) => o.code === savedRegistration.code);
     assert.equal(adminRow.transferContent, "ILEAD 2027 Standard IDG Mai Lao Laos");
     // card payment is rejected
     const card = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { email: "bank2@example.org" }, { paymentMethod: "card" }));
@@ -330,7 +331,7 @@ test("IDG Early Bird: registering pays the regular fee; the admin grant sets the
     assert.equal(granted.status, 200, JSON.stringify(granted.json));
     assert.equal(granted.json.order.amount, EB.feeVnd); assert.equal(granted.json.order.earlyBird, true);
     assert.equal(granted.json.order.items[0].basePrice, SITE.idg.feeVnd); assert.equal(granted.json.order.items[0].earlyBird, true);
-    const adminRow = (await aApi("GET", "/api/admin/orders?status=awaiting_confirmation", null, adminH)).json.orders.find((x) => x.code === o.code);
+    const adminRow = (await aApi("GET", "/api/admin/orders?stage=in_review", null, adminH)).json.orders.find((x) => x.code === o.code);
     assert.equal(adminRow.transferContent, "ILEAD 2027 DISC25 Eb Lao Laos"); assert.equal(adminRow.earlyBird, true); assert.equal(adminRow.voucherCode, undefined);
     const next = await aApi("POST", "/api/orders", reg("idg", { nation: "Laos" }, { name: "Reg Lao", email: "eb-api2@example.org" }, { paymentMethod: "bank" }));
     assert.equal(next.json.order.amount, SITE.idg.feeVnd); assert.equal(next.json.order.earlyBird, false);

@@ -3,21 +3,13 @@ import { resolveRegion } from "./region.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 
 export function createPublicRoutes(deps) {
-  const { svc, merch, uploads, analytics, limitLookup, limitRegistration, limitCancelRequest, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, requireRegion, env, now, clientIp, isTest, prod, bearer } = deps;
+  const { svc, merch, uploads, analytics, limitLookup, limitRegistration, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, requireRegion, env, now, clientIp, isTest, prod, bearer } = deps;
   return [
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
     ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots() })],
     ["GET", /^\/api\/rounds$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...svc.roundsStatus(region) })],
     ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...(await svc.registrationConfig(region)) })],
     ["POST", /^\/api\/quote$/, { jsonOnly: true, limiter: limitLookup, region: true }, async ({ body, region }) => ({ ok: true, ...(await svc.quote(body, region)) })],
-    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel-request$/, { jsonOnly: true, limiter: limitCancelRequest, region: true, status: 201 }, async ({ req, m, body, region }) => ({
-      ok: true,
-      ...(await svc.requestCancel(m[1], req.headers["x-order-token"], body, region))
-    })],
-    ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitLookup }, async ({ req, m }) => ({
-      ok: true,
-      order: await svc.cancelRegistration(m[1], req.headers["x-order-token"])
-    })],
     ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitRegistration }, async ({ req, body, user }) => {
       if (body?.kind === "merch") throw new HttpError(400, "Merch orders use /api/merch/orders.", "bad_request");
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) {
@@ -42,7 +34,7 @@ export function createPublicRoutes(deps) {
     ["GET", /^\/api\/orders\/([A-Za-z0-9]+)\/payment$/, { limiter: limitLookup }, async ({ req, m }) => ({
       ok: true, ...(await svc.paymentDetails(m[1], req.headers["x-order-token"]))
     })],
-    /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the registration is yours. kind = id_front | id_back | id_photo | payment_proof. */
+    /* Raw bytes, not JSON: Content-Type is the file's type; X-Order-Token proves the registration is yours. kind = id_front | id_back | id_photo */
     ["POST", /^\/api\/orders\/([A-Za-z0-9]+)\/files\/([a-z0-9_]+)$/, { rawBody: MAX_UPLOAD_BYTES, limiter: limitUpload }, async ({ req, m, raw }) => ({
       ok: true,
       file: await uploads.attach(m[1], req.headers["x-order-token"], m[2], raw, req.headers["content-type"], req.headers["x-file-name"])

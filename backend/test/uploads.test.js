@@ -46,7 +46,7 @@ test("happy path: stored privately under a random key, admin gets a short-lived 
   const r = await upload(code, token, "id_photo", JPEG, "image/jpeg");
   assert.equal(r.status, 200);
   assert.deepEqual([r.json.file.kind, r.json.file.contentType, r.json.file.size], ["id_photo", "image/jpeg", JPEG.length]);
-  const proof = await upload(code, token, "payment_proof", PDF, "application/pdf");
+  const proof = await upload(code, token, "id_front", PDF, "application/pdf");
   assert.equal(proof.status, 200);
   const keys = [...storage.objects.keys()];
   assert.ok(keys.length >= 2);
@@ -71,10 +71,10 @@ test("rejects empty files, oversize files, bad types and wrong magic bytes", asy
   const { code, token } = await newRegistration();
   assert.equal((await upload(code, token, "id_photo", Buffer.alloc(0), "image/jpeg")).json.code, "empty_file");
   const big = Buffer.concat([JPEG, Buffer.alloc(MAX_FILE_BYTES)]);
-  const tooBig = await upload(code, token, "payment_proof", big, "image/jpeg");
+  const tooBig = await upload(code, token, "id_photo", big, "image/jpeg");
   assert.equal(tooBig.status, 413);
   const exact = Buffer.concat([JPEG, Buffer.alloc(MAX_FILE_BYTES - JPEG.length)]);
-  assert.equal((await upload(code, token, "payment_proof", exact, "image/jpeg")).status, 200);
+  assert.equal((await upload(code, token, "id_photo", exact, "image/jpeg")).status, 200);
   // a PDF is not allowed for the ID photo
   assert.equal((await upload(code, token, "id_photo", PDF, "application/pdf")).status, 415);
   // text claiming to be an image: right header, wrong bytes
@@ -82,7 +82,7 @@ test("rejects empty files, oversize files, bad types and wrong magic bytes", asy
   // real PNG bytes declared as JPEG
   assert.equal((await upload(code, token, "id_photo", PNG, "image/jpeg")).json.code, "type_mismatch");
   // a type outside the allow-list
-  assert.equal((await upload(code, token, "payment_proof", Buffer.from("GIF89a....."), "image/gif")).status, 415);
+  assert.equal((await upload(code, token, "id_photo", Buffer.from("GIF89a....."), "image/gif")).status, 415);
   assert.equal((await upload(code, token, "selfie", JPEG, "image/jpeg")).status, 400);
 });
 
