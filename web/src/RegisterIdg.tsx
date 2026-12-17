@@ -444,10 +444,12 @@ export function RegisterIdg() {
   let body: ReactNode = null
   if (step === 0 && f)
     body = (
-      <div className="form">
+      <div className="form intro-step">
+        <div className="full intro-letter">
+          {f.intro.map((p, i) => <p key={i}>{p}</p>)}
+          {f.signoff.length > 0 && <p className="intro-signoff"><em>{f.signoff.join(' ')}</em></p>}
+        </div>
         <PrepareNotice idg templateUrl={f.hrApproval?.templateUrl ?? ''} />
-        {f.intro.map((p, i) => <p className="full" key={i}>{p}</p>)}
-        {f.signoff.length > 0 && <p className="full"><em>{f.signoff.join(' ')}</em></p>}
         <label className="full">
           <span><input {...ctl('ack_english')} type="checkbox" className="check" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} /> Yes, I am fully aware that I have to fill in this form in English. Any other language might result in disqualification of the registration form.<Req /></span>
           {errMsg('ack_english')}

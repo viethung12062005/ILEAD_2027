@@ -142,7 +142,7 @@ export function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: str
 export function AdjTable({ rows, withOrder, onChanged }: { rows: Adj[]; withOrder: boolean; onChanged: (m: string) => void }) {
   return (
     <div className="adm-scroll">
-      <table className="adm-table">
+      <table className={withOrder ? 'adm-table adm-table-wide' : 'adm-table'}>
         <caption className="adm-vh">Adjustment cases</caption>
         <thead>
           <tr>
