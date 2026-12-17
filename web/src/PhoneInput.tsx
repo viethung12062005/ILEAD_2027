@@ -13,7 +13,7 @@ export function PhoneInput({ id, value, defaultDial, onChange, autoComplete, inv
   const [chosen, setChosen] = useState(() => (parsed ? isoOfDial(parsed.dial) : ''))
   const [typed, setTyped] = useState(parsed ? parsed.number : value)
   /* What is typed (a leading 0, a half-typed "+8") stays on screen as long as it still means the stored value. */
-  const code = parsed?.dial ?? (dialOfIso(chosen) || defaultDial)
+  const code = parsed?.dial ?? (dialOfIso(chosen) || defaultDial || '+84')
   const number = joinPhone(code, typed) === value || (!value && !typed.trim()) ? typed : parsed?.number ?? value
   const iso = dialOfIso(chosen) === code ? chosen : isoOfDial(code)
 
