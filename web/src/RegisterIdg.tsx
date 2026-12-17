@@ -349,9 +349,9 @@ export function RegisterIdg() {
     const key = `file_${kind}`
     const bad = (m: string) => setErrors((p) => ({ ...p, [key]: m }))
     if (file.size > maxBytes) return bad(`${file.name} is larger than ${mb} MB.`)
-    const type = await sniffType(file, kind === 'hr_approval')
-    if (!type) return bad(kind === 'hr_approval' ? `${file.name} is not a Word (.docx) or PDF file.` : `${file.name} is not a JPG, PNG or PDF file.`)
-    if (kind === 'hr_approval' && type !== 'application/pdf' && !type.includes('wordprocessingml')) return bad('The HR Approval letter must be a Word (.docx) or PDF file.')
+    const type = await sniffType(file, false)
+    if (!type) return bad(kind === 'hr_approval' ? `${file.name} is not a PDF file.` : `${file.name} is not a JPG, PNG or PDF file.`)
+    if (kind === 'hr_approval' && type !== 'application/pdf') return bad('The HR Approval letter must be a PDF file.')
     setPicked((p) => ({ ...p, [kind]: { file, type } }))
     clearErr(key)
   }
@@ -423,14 +423,14 @@ export function RegisterIdg() {
   )
   const file = (kind: string, label: string, hint: string, optional?: boolean) => {
     const key = `file_${kind}`
-    const word = kind === 'hr_approval'
+    const pdfOnly = kind === 'hr_approval'
     return (
       <label className="full" key={kind}>
         <span>{label}{optional ? ' (optional)' : <Req />}</span>
-        <span className="hint">{hint} {word ? 'Word (.docx) or PDF' : 'JPG, PNG or PDF'}, up to {mb} MB.</span>
+        <span className="hint">{hint} {pdfOnly ? 'PDF only' : 'JPG, PNG or PDF'}, up to {mb} MB.</span>
         {/* The native control is invisible on top of this row: it is reset after each pick and would always say "No file chosen". */}
         <span className={`file-pick${picked[kind] ? ' has-file' : ''}`}>
-          <input id={`f-${key}`} type="file" accept={word ? '.docx,.pdf' : '.jpg,.jpeg,.png,.pdf'} onChange={(e) => { void choose(kind, e.target.files); e.target.value = '' }} aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} />
+          <input id={`f-${key}`} type="file" accept={pdfOnly ? '.pdf,application/pdf' : '.jpg,.jpeg,.png,.pdf'} onChange={(e) => { void choose(kind, e.target.files); e.target.value = '' }} aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} />
           <span className="file-btn" aria-hidden="true">{picked[kind] ? 'Replace' : 'Choose file'}</span>
           <span className="file-name">{picked[kind] ? picked[kind].file.name : 'No file chosen yet'}</span>
         </span>
@@ -487,7 +487,7 @@ export function RegisterIdg() {
         {pick('function', f.functions)}
         {pick('role', f.roles)}
         {pick('commission', f.commissions, { full: true })}
-        {needsHr && file('hr_approval', 'HR Approval letter', 'The filled in and signed HR Approval letter for Newbies (Word .docx or PDF).')}
+        {needsHr && file('hr_approval', 'HR Approval letter', 'The filled in and signed HR Approval letter for Newbies.')}
         {needsHr && f.hrApproval?.templateUrl && <p className="full"><a className="intro-link intro-link-lg" href={f.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a></p>}
         {file('portrait', FILE_KINDS[2].label, FILE_KINDS[2].hint)}
         {pick('tshirt_size', f.tshirtSizes, { hint: 'Choose the size you normally wear.' })}

@@ -220,7 +220,7 @@ export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl:
           <a className="intro-link intro-link-lg" href={hrUrl} target="_blank" rel="noreferrer noopener">
             Open the HR Approval letter template
           </a>
-          , fill it in, have it signed, and save it as a Word document (.docx) or PDF.
+          , fill it in, have it signed, and export it as a {idg ? 'PDF' : 'PDF (or Word .docx)'}.
         </li>
       </ul>
     </div>
