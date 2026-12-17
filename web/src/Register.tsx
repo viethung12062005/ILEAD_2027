@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, apiJson, apiUpload } from './api'
 import { loadRegionConfig, useRegion } from './region'
+import { SizeChart } from './SizeChart'
+import { fixLink, showFirstError } from './formHelp'
+import { PhoneInput } from './PhoneInput'
 import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
@@ -18,10 +21,11 @@ type Config = {
   packages: Pkg[]
   halves: { id: string; name: string; dates: string }[]
   openPackages: string[]
+  rulesTime: string
   payment?: VnPayment
   uploads: { idPhoto: { maxFiles: number; maxBytes: number }; portrait?: { maxBytes: number } }
   registrationOpen: boolean
-  rounds: { id: string; name: string; label: string; open: boolean; packages: string[] }[]
+  rounds: { id: string; name: string; from: string; label: string; open: boolean; packages: string[] }[]
   bookletUrls?: { vn?: string; idg?: string }
 }
 type Quote = {
@@ -47,10 +51,10 @@ const PERSON_KEYS = ['gender', 'gender_other', 'social_link', 'entity', 'nation'
 
 const FIELD_STEP: Record<string, number> = {
   ack_english: 0, consent: 0,
-  full_name: 1, email: 1, phone: 1, date_of_birth: 1, gender: 1, gender_other: 1, id_number: 1, social_link: 1, entity: 1, nation: 1, function: 1, role: 1, expected_role: 1, tshirt_size: 1, id_photos: 1,
+  full_name: 1, email: 1, phone: 1, date_of_birth: 1, gender: 1, gender_other: 1, id_number: 1, social_link: 1, entity: 1, nation: 1, function: 1, role: 1, expected_role: 1, id_photos: 1,
   why_attend: 3, contribution: 3, agenda_expectation: 3, tribe_expectation: 3, organizing_expectation: 4,
   food_preference: 4, medical: 4, room_arrangement: 4, emergency_contact: 4, night_expectation: 4, night_suggestion: 4, message: 4,
-  package: 2, half: 2, members: 2,
+  package: 2, half: 2, members: 2, tshirt_size: PKG_STEP,
 }
 const LABELS: Record<string, string> = {
   full_name: 'Full name', email: 'Email', phone: 'Phone number', date_of_birth: 'Date of birth', gender: 'Gender', gender_other: 'Gender, in your words', id_number: 'National ID number',
@@ -241,9 +245,9 @@ function RegisterVn() {
   const south = !idg && regionOf(ppl[0].entity || '')
   const pkgId = idg ? 'idg' : group ? (south ? 'group3-south' : 'group3') : sh.base ? sh.base + (south ? '-south' : '') : ''
   const pkg = cfg?.packages.find((p) => p.id === pkgId) ?? (sh.base && !group && !idg ? cfg?.packages.find((p) => p.id === sh.base) : undefined)
-  /* Open or closed is one static list kept by the server (openPackages in site-config.js). The page only reads it. */
+  /* The server decides what is open right now (site-config.js). The page only reads openPackages. */
   const openIds = new Set(cfg?.openPackages ?? [])
-  const choices = (cfg?.packages ?? []).filter((p) => !idg && p.delegateType === 'vn' && (p.region === 'north' || p.region === 'all') && p.groupSize === 0)
+  const choices = (cfg?.packages ?? []).filter((p) => !idg && p.delegateType === 'vn' && (p.region === 'north' || p.region === 'all') && p.groupSize === 0 && ((p.base !== 'early' && p.base !== 'ocip') || (cfg?.openPackages ?? []).includes(p.id)))
   const groupBase = cfg?.packages.find((p) => p.id === 'group3')
   const groupOpen = !!groupBase && openIds.has('group3')
   const idgPkg = cfg?.packages.find((p) => p.id === 'idg')
@@ -296,7 +300,6 @@ function RegisterVn() {
           if (p.phone && !/^\+?[0-9 ().-]{7,20}$/.test(p.phone)) put('phone', 'Enter a valid phone number.')
           if (p.gender === 'Other' && !(p.gender_other || '').trim()) put('gender_other', 'Describe your gender in your own words.')
           if (idg ? !(p.nation || '').trim() : !p.entity) put(idg ? 'nation' : 'entity', idg ? 'Nation is required.' : 'Choose your LC / OE.')
-          if (pkg?.tshirt !== false && !idg && !p.tshirt_size) put('tshirt_size', 'T-shirt size is required.')
           if (!idFiles.some((x) => x.person === i && x.side === 'front')) put('id_photos', idg ? 'Add a photo or scan of your passport photo page.' : 'Add a photo or scan of the front of your ID card.')
           else if (!idFiles.some((x) => x.person === i && x.side === 'back')) put('id_photos', idg ? 'Add a second photo or scan of your passport (any other page).' : 'Add a photo or scan of the back of your ID card.')
           else if (!idg) {
@@ -320,6 +323,7 @@ function RegisterVn() {
       else {
         if (!idg && !openIds.has(pkg.id)) e.package = 'This package is closed in this round.'
         if (pkg.halfChoice && !sh.half) e.half = 'Choose which half you attend.'
+        if (!idg && pkg.tshirt) for (let i = 0; i < people; i++) if (!ppl[i].tshirt_size) e[ek('tshirt_size', i)] = 'T-shirt size is required.'
         if (group) for (let i = 1; i < GROUP; i++) if (ppl[i].entity && regionOf(ppl[i].entity) !== south) e[ek('entity', i)] = 'Every member must be in the same region as member 1 for the group price.'
       }
     }
@@ -334,7 +338,7 @@ function RegisterVn() {
     setErrors(e)
     setCur(firstPersonWithErrors(e))
     if (goStep !== undefined) setStep(goStep)
-    window.setTimeout(() => summary.current?.focus(), 0)
+    window.setTimeout(() => showFirstError(summary.current), 0)
   }
   const go = (s: number) => {
     setErrors({})
@@ -350,9 +354,9 @@ function RegisterVn() {
     for (const k of PERSON_KEYS) {
       if (k === 'entity' && idg) continue
       if (k === 'nation' && !idg) continue
-      if (k === 'tshirt_size' && idg) continue
+      if (k === 'tshirt_size' && (idg || !pkg?.tshirt)) continue
       if (k === 'gender_other' && p.gender !== 'Other') continue
-      if ((p[k] || '').trim()) r[k] = p[k].trim()
+      if ((p[k] || '').trim()) r[k] = k === 'social_link' ? fixLink(p[k]) : p[k].trim()
     }
     if (forMember) {
       r.full_name = (p.full_name || '').trim()
@@ -620,17 +624,20 @@ function RegisterVn() {
         {members}
         {text({ k: 'full_name', label: 'Full name', auto: 'name', full: true })}
         {text({ k: 'email', label: 'Email', type: 'email', auto: 'email' })}
-        {text({ k: 'phone', label: 'Phone number', type: 'tel', auto: 'tel' })}
+        <div className="field">
+          <label htmlFor={`f-${ek('phone', cur)}`}><span>Phone number<Req /></span></label>
+          <PhoneInput key={cur} id={`f-${ek('phone', cur)}`} autoComplete={group && cur > 0 ? 'off' : 'tel'} value={value('phone')} defaultDial="+84" onChange={(x) => setValue('phone', x)} invalid={!!err('phone')} describedBy={err('phone') ? `e-${ek('phone', cur)}` : undefined} />
+          {errMsg('phone')}
+        </div>
         {text({ k: 'date_of_birth', label: 'Date of birth', type: 'date', auto: 'bday' })}
         {pick({ k: 'gender', label: 'Gender', options: cfg.form.genders })}
         {value('gender') === 'Other' && text({ k: 'gender_other', label: 'Gender, in your own words' })}
         {text({ k: 'id_number', label: idg ? 'Passport number' : 'National ID number', hint: 'Used only to check for duplicate registrations.' })}
-        {text({ k: 'social_link', label: 'Facebook link', type: 'url', hint: 'Start with https://' })}
+        {text({ k: 'social_link', label: 'Facebook link', type: 'url', hint: 'Paste the link to your profile.' })}
         {idg ? text({ k: 'nation', label: 'Nation' }) : pick({ k: 'entity', label: 'LC / OE', options: cfg.form.entities })}
         {pick({ k: 'function', label: 'Function', options: cfg.form.functions })}
         {pick({ k: 'role', label: 'Current role', options: cfg.form.roles })}
         {pick({ k: 'expected_role', label: `Expected role, ${cfg.form.expectedTerm}`, options: cfg.form.expectedRoles })}
-        {!idg && pick({ k: 'tshirt_size', label: 'T-shirt size', options: cfg.form.tshirtSizes })}
         <div className="full">
           <p className="label-like">{idg ? 'Passport photos' : 'ID card photos'}<Req /></p>
           <p className="hint">{idg ? 'The photo page and one more page' : 'Front and back'}, JPG, PNG or PDF, up to {Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB each. They are uploaded after you submit and are visible only to the OC.</p>
@@ -743,6 +750,26 @@ function RegisterVn() {
             {errors.half && <span className="field-err" id="e-half">{errors.half}</span>}
           </label>
         )}
+        {!idg && pkg?.tshirt && (
+          <>
+            {Array.from({ length: people }, (_, i) => {
+              const key = ek('tshirt_size', i)
+              return (
+                <label key={key} className={group ? 'full' : undefined}>
+                  <span>T-shirt size{group ? `, member ${i + 1}${ppl[i].full_name?.trim() ? ` (${ppl[i].full_name.trim()})` : ''}` : ''}<Req /></span>
+                  <select id={`f-${key}`} required aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} value={ppl[i].tshirt_size || ''}
+                    onChange={(e) => { const size = e.target.value; setPpl((p) => p.map((x, j) => (j === i ? { ...x, tshirt_size: size } : x))); clearErr(key) }}>
+                    <option value="" disabled>Choose</option>
+                    {cfg.form.tshirtSizes.map((o) => <option key={o}>{o}</option>)}
+                  </select>
+                  <span className="hint">Choose the size you normally wear.</span>
+                  {errors[key] && <span className="field-err" id={`e-${key}`}>{errors[key]}</span>}
+                </label>
+              )
+            })}
+            <SizeChart />
+          </>
+        )}
       </div>
     )
   if (step === PAY_STEP && cfg && phase === 'form')
@@ -758,6 +785,19 @@ function RegisterVn() {
   if (step === DONE_STEP && session && phase === 'form') body = <Received session={session} vn={cfg?.payment} onForget={forget} />
 
   const showNav = step < DONE_STEP && phase === 'form'
+  /* No Vietnam package is open right now: no form. A saved session of a submitted order still gets its uploads and confirmation. */
+  const round1 = cfg?.rounds.find((r) => r.id === 'round1')
+  const beforeRound1 = !!cfg && !!round1 && Date.parse(cfg.rulesTime) < Date.parse(`${round1.from}T00:00:00+07:00`)
+  if (cfg && cfg.openPackages.length === 0 && !session)
+    return (
+      <Scene tone="lake" art={<RegisterArt />}>
+        <div className="register">
+          <h1>Register</h1>
+          <p className="notice" role="status">{beforeRound1 ? `Registration is closed for now. Round 1 is open from ${round1!.label} (Vietnam time).` : 'Registration is closed.'}</p>
+        </div>
+      </Scene>
+    )
+
   return (
     <Scene tone="lake" art={<RegisterArt />}>
       <div className="register">
