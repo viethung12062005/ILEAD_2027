@@ -70,6 +70,7 @@ export const ACT_TITLE: Record<Act, string> = {
   reject: 'Reject registration',
   unreject: 'Re-open to review',
   'send-mail': 'Send payment mail',
+  'send-reminder': 'Send payment reminder',
   'result-mail': 'Send result mail',
   unapprove: 'Send back to review',
   confirm: 'Confirm payment',
@@ -82,6 +83,7 @@ export const ACT_HELP: Record<Act, string> = {
   reject: 'Moves the registration to Rejected and frees the ID number and any held slot. No e-mail is sent automatically.',
   unreject: 'Moves the rejected registration back to In review if its ID number is not held by another live registration.',
   'send-mail': 'Sends the delegate the payment request with the bank details and a QR code for exactly this amount and transfer content. Nothing is sent until you press the button below.',
+  'send-reminder': 'Sends the payment reminder with the bank details and QR code. Nothing is sent until you press the button below.',
   'result-mail': 'Sends the pass mail (with QR code, amount, transfer content and due date) for an approved registration, or the fail mail (no rejection reason) for a rejected registration. Nothing is sent until you confirm.',
   unapprove: 'Moves the registration back to review. The delegate can no longer pay until you approve it again.',
   confirm: 'Marks the registration paid and records your name, reference and note. No e-mail is sent automatically: use Send payment confirmed mail if needed.',
@@ -102,6 +104,8 @@ export const MAIL_TEMPLATES: [string, string][] = [
   ['payment_request', 'Payment request'],
   ['result_pass', 'Result: Pass (with QR)'],
   ['result_fail', 'Result: Fail'],
+  ['payment_reminder', 'Payment reminder'],
+  ['payment_confirmed', 'Payment confirmed'],
 ]
 
 export const MAIL_TOKENS: [string, string][] = [
@@ -119,6 +123,8 @@ export const MAIL_TOKENS: [string, string][] = [
   ['{bank_name}', 'Bank name'],
   ['{qr_image}', 'Payment QR picture only'],
   ['{oc_phone}', 'OC phone number'],
+  ['{checkin_code}', 'Check-in code (payment confirmed)'],
+  ['{account_url}', 'Delegate account link'],
   ['{cta_banner}', 'Call-to-actions pill'],
   ['{fee_policy_here}', 'Fee policy HERE link'],
   ['{critical_notice}', 'Critical notice block'],

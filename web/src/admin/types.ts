@@ -91,7 +91,7 @@ export type EditChoices = {
 
 export type DiscountTierId = 'standard' | 'disc25' | 'disc15'
 
-export type Act = 'approve' | 'reject' | 'unreject' | 'send-mail' | 'result-mail' | 'unapprove' | 'confirm' | 'paid-mail' | 'cancel'
+export type Act = 'approve' | 'reject' | 'unreject' | 'send-mail' | 'send-reminder' | 'result-mail' | 'unapprove' | 'confirm' | 'paid-mail' | 'cancel'
 
 /* ---------- e-mail template editor ---------- */
 export type MailTpl = { key: string; subject: string; body_html: string; updatedAt: string | null; updatedBy: string | null; isDefault?: boolean }

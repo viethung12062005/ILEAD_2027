@@ -34,6 +34,23 @@ const signature = block("m-signature",
 const intro = "<p>My name is Quynh Chi, representative from <strong>OC Delegation of ILEAD 2027</strong>.</p>";
 const contact = "please contact your LC/OE’s OCP OCIP or our OC Delegate at";
 
+/* Stage mails with no OC original: the same frame, header and signature, with short text the OC can rewrite. */
+const stageBody = (...lines) => [header, block("m-sec", "<h4><strong>Dear {name},</strong></h4>", ...lines, "<p><strong><em>AIESECly yours.</em></strong></p>"), signature].join("\n");
+
+export const PAID_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || Payment confirmed for {code}";
+export const PAID_BODY = () => stageBody(
+  "<p>We have received your payment for registration <strong>{code}</strong>. You are now an <strong>Official Delegate of ILEAD 2027</strong>.</p>",
+  "<p>Your personal check-in code: <strong>{checkin_code}</strong></p>",
+  '<p>You can follow your registration in <a href="{account_url}">your account</a>.</p>',
+  "<p>We can't wait to welcome you home at ILEAD 2027!</p>");
+
+export const REMINDER_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || Payment reminder for {code}";
+export const REMINDER_BODY = () => stageBody(
+  "<p>This is a friendly reminder that we have not received the delegate fee for your registration <strong>{code}</strong> yet.</p>",
+  "<p>Please complete the payment of <strong>{amount}</strong> VND before the deadline, using the information below.</p>",
+  "<p>{qr}</p>",
+  "<p>If you have already paid, please submit your payment proof or ignore this e-mail while we check it.</p>");
+
 export const RESULT_PASS_BODY = [
   header,
   block("m-sec",
@@ -158,8 +175,8 @@ const CLASSES = {
   "m-big": "font-size:20px",
   "m-tight": "line-height:1.2",
   "m-banner": "display:block;width:100%",
-  "m-signame": "margin:0;font-family:Lato,Arial,sans-serif;font-size:18px;color:#3366ff",
-  "m-sig": "margin:0;font-family:Lato,Arial,sans-serif;font-size:10.7px;line-height:1.56;color:#666666"
+  "m-signame": "margin:0 0 6px;font-family:Lato,Arial,sans-serif;font-size:18px;color:#3366ff",
+  "m-sig": "margin:0;font-family:Lato,Arial,sans-serif;font-size:11px;line-height:1.73;color:#666666"
 };
 const BUTTON_CELL = `padding:12px 18px;text-align:center;background-color:${BLUE};background-image:linear-gradient(${BLUE} 0%,${BLUE} 85%,#092944 100%);border-radius:12px`;
 const BUTTON_LINK = "color:#ffffff;font-size:16px;font-weight:bold;text-decoration:none";
