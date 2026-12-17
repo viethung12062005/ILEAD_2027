@@ -46,7 +46,7 @@ export function createPricing({ db, one, ruleNow, now }) {
 
   /* group = true: a Group of 3 registration (form v2). One registration for three people: the amount is three times the per-person price
      and the group code is made by the server. */
-  async function priceRegistration(data, { group = false, early = false } = {}) {
+  async function priceRegistration(data, { group = false } = {}) {
     const pkg = packageById(data?.package);
     if (!pkg) throw bad("Choose a valid package.");
     assertPackageOpen(pkg);
@@ -54,6 +54,8 @@ export function createPricing({ db, one, ruleNow, now }) {
     if (pkg.standalone) {
       for (const k of ["tshirt_size", "half", "group_code", "group_members"]) delete data[k];
     }
+    /* A Vietnam package without a T-shirt stores no size (the IDG form always asks for one). */
+    if (!pkg.tshirt && !isIdgPkg(pkg)) delete data.tshirt_size;
     if (pkg.halfChoice) {
       if (!SITE.halves.some((h) => h.id === data.half)) throw new HttpError(400, "Choose the first half or the second half.", "half_required");
     } else delete data.half;
@@ -62,18 +64,16 @@ export function createPricing({ db, one, ruleNow, now }) {
     else { delete data.group_code; delete data.group_members; }
     if (!groupRegistration) delete data.members;
 
-    /* IDG Early Bird: `early` is decided by the caller (the registration claims a slot in its own transaction, the quote only looks). */
-    const earlyBird = early && isIdgPkg(pkg) && SITE.idg.earlyBird ? SITE.idg.earlyBird : null;
-    const amount = earlyBird ? earlyBird.feeVnd : priceMinorOf(pkg); // minor units
+    const amount = priceMinorOf(pkg); // minor units
     const perPerson = amount, qty = groupRegistration ? GROUP_SIZE : 1;
     const line = { id: pkg.id, name: pkg.name, price: toMajor(perPerson, pkg), currency: pkgCurrency(pkg), qty };
-    if (earlyBird) { line.earlyBird = true; line.basePrice = toMajor(priceMinorOf(pkg), pkg); }
     if (data.half) line.half = data.half;
-    return { amount: perPerson * qty, perPerson, lines: [line], pkg, earlyBird: !!earlyBird, groupRegistration };
+    return { amount: perPerson * qty, perPerson, lines: [line], pkg, groupRegistration };
   }
 
   /* ---------- IDG Early Bird slots ----------
-     The first SITE.idg.earlyBird.slots IDG registrations get the Early Bird price. A slot is a number 1..slots held in registrations.idg_early_slot
+     Not public: nobody gets the price by registering. The OC grants it by hand to an existing IDG registration (adminEditRegistration), at most
+     SITE.idg.earlyBird.slots at a time. A slot is a number 1..slots held in registrations.idg_early_slot
      (partial UNIQUE index, migration 023) and set back to NULL when the registration expires or is cancelled. Without the key in the private
      pricing config the feature is off: no price, field or slot changes anywhere. */
   const earlyBirdCfg = () => SITE.idg.earlyBird || null;
@@ -94,17 +94,9 @@ export function createPricing({ db, one, ruleNow, now }) {
       [eb.slots]);
     return r ? Number(r.s) : null;
   }
-  /* What the website may show for the IDG audience only. */
-  async function idgEarlyBirdInfo() {
-    const eb = earlyBirdCfg();
-    if (!eb) return null;
-    const remaining = await earlyBirdLeft(db);
-    return { slots: eb.slots, remaining, amount: eb.feeVnd, baseAmount: SITE.idg.feeVnd, currency: "VND", active: remaining > 0 };
-  }
-
   /* Public price quote: the same pricing code as createRegistration (priceRegistration), without creating anything or taking a slot.
      Send the registration the way a registration would carry it: { registration: { package, form: "v2", entity, half } }.
-     For IDG the Early Bird price is quoted while a slot is left; nothing is claimed.
+     The IDG Early Bird price is never quoted here.
      A Group of 3 is priced as a group only with form "v2" (exactly like the registration). */
   async function quote(body, audience) {
     const reg = sanitizeRegistration(body?.registration);
@@ -113,17 +105,15 @@ export function createPricing({ db, one, ruleNow, now }) {
     assertAudience(p0, audience);
     const group = reg.form === "v2" && p0.groupSize === GROUP_SIZE;
     delete reg.form;
-    const left = isIdgPkg(p0) ? await earlyBirdLeft(db) : null;
-    const r = await priceRegistration(reg, { group, early: left != null && left > 0 });
+    const r = await priceRegistration(reg, { group });
     const pkg = r.pkg, base = priceMinorOf(pkg), people = r.groupRegistration ? GROUP_SIZE : 1;
     return {
       package: pkg.id, name: pkg.name, currency: pkgCurrency(pkg), minorUnit: pkgMinor(pkg), people, group: r.groupRegistration,
       basePerPerson: toMajor(base, pkg), perPerson: toMajor(r.perPerson, pkg), discountPerPerson: toMajor(base - r.perPerson, pkg),
       amount: toMajor(r.amount, pkg), amountMinor: r.amount,
-      ...(isIdgPkg(pkg) && SITE.idg.earlyBird ? { earlyBird: r.earlyBird, earlyBirdRemaining: left } : {}),
       lines: r.lines
     };
   }
 
-  return { roundsStatus, assertGroupHasRoom, priceRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, idgEarlyBirdInfo, quote };
+  return { roundsStatus, assertGroupHasRoom, priceRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, quote };
 }

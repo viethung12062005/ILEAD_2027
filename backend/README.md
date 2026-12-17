@@ -24,9 +24,9 @@ Product decision (2026-12-12): delegates do not pay on the website. The web show
 
 Early Bird and OCIP are requests, not quota-limited: anyone can pick them without a code and the OC confirms who gets that price during the review. There are no discount codes.
 
-Open packages are one static list, `openPackages` in `site-config.js` (ids `full`, `half`, `early`, `ocip`, `group3`, `night`, `idg`). Now: `["early", "ocip", "idg"]`. Edit it by hand to open or close packages in waves: no dates, no round timers. The web "closed in this round" label and the server refusal (409 `round_closed` on `POST /api/orders` and `POST /api/quote`) both read it. `/api/registration/config` exposes the open ids as `openPackages`.
+Open packages: `openPackages` in `site-config.js` (ids `full`, `half`, `early`, `ocip`, `group3`, `night`, `idg`) is open all the time. Now: `["idg"]`. `openInRound` (`{ round: "round1", packages: ["full", "half", "group3", "night"] }`) opens those packages by the server clock from the first to the last day of that round, Vietnam time (UTC+7): Round 1 is 18 to 22 December 2026, so nothing in Vietnam opens before 18 December 00:00 or after 22 December 23:59, and no redeploy is needed. Early Bird and OCIP stay locked. The web "closed in this round" label and the server refusal (409 `round_closed` on `POST /api/orders` and `POST /api/quote`) both read the same rule. `/api/registration/config` exposes the open ids as `openPackages`.
 
-Registrations wait `SITE.reviewHoldDays` (60) days for the OC review, then `expireStale` expires them and gives any promo slot back. `GET /api/registration/config` carries no discount-code field, and for IDG `idgEarlyBird` (see "IDG Early Bird"). It carries only the matching audience's payment facts (`payment.feeDeadlines`, `payment.lateFineVnd`, and for IDG also `payment.dueDaysAfterEmail`, `payment.lateFineUsdApprox`, `payment.feeVnd`). The values come from the private pricing config, never from this repository. `GET /api/orders/:code/payment` now answers `{ payment: null, order }`.
+Registrations wait `SITE.reviewHoldDays` (60) days for the OC review, then `expireStale` expires them and gives any promo slot back. `GET /api/registration/config` carries no discount-code field and nothing about IDG Early Bird. It carries only the matching audience's payment facts (`payment.feeDeadlines`, `payment.lateFineVnd`, and for IDG also `payment.dueDaysAfterEmail`, `payment.lateFineUsdApprox`, `payment.feeVnd`). The values come from the private pricing config, never from this repository. `GET /api/orders/:code/payment` now answers `{ payment: null, order }`.
 
 ### Transfer content and the QR memo
 
@@ -73,7 +73,7 @@ Fees, deadlines, discount tiers and the per-audience fee policy (Vietnam and IDG
 
 ### IDG Early Bird (`idg.earlyBird`)
 
-The first N IDG registrations get the Early Bird fee. There is no deadline and no code: it is applied automatically when the registration is created. The numbers live only in the private config, under `idg`:
+Early Bird is not offered to the public: every public IDG registration and quote pays the normal fee, and registering takes no slot. The OC grants the Early Bird fee by hand to an existing IDG registration (`PATCH /api/admin/orders/:code` with `earlyBird: true`), at most `slots` at a time. The numbers live only in the private config, under `idg`:
 
 ```json
 "idg": {
@@ -84,9 +84,9 @@ The first N IDG registrations get the Early Bird fee. There is no deadline and n
 
 - `slots`: how many registrations get it (whole number, 1 to 100). `feeVnd`: the Early Bird fee in VND (whole number, 1 or more and below `idg.feeVnd`). `transferLabel` (optional, default `DISC25`): the tag that replaces the package label in the transfer content of an Early Bird registration (`ILEAD 2027 DISC25 <name> <nation>`).
 - If the `earlyBird` key is missing or invalid, the feature is off: IDG pays `idg.feeVnd` and no response mentions Early Bird. A later tier (for example a second one with more slots) can sit next to `earlyBird` under `idg`; only `earlyBird` is read today.
-- A slot is the number 1..`slots` in `registrations.idg_early_slot` (migration `023_idg_early_bird.sql`, a partial unique index). It is claimed inside the registration transaction under one advisory lock, so parallel registrations cannot exceed `slots`; the lowest free number is taken.
+- A slot is the number 1..`slots` in `registrations.idg_early_slot` (migration `023_idg_early_bird.sql`, a partial unique index). It is taken only by the admin grant, under one advisory lock, so parallel grants cannot exceed `slots`; the lowest free number is taken.
 - The slot is given back (set to NULL) when the IDG registration is cancelled by the delegate, expires, fails to start, or is cancelled by the OC through a `cancellation` adjustment (also when it was already paid, and whatever `releaseSlot` says). Voiding the cancellation does not take a slot again. A slot is never given twice.
-- Response fields (IDG audience only; nothing of this reaches a Vietnam response): `GET /api/registration/config` has `idgEarlyBird: { slots, remaining, amount, baseAmount, currency, active }` (`null` when off; `active` is false when `remaining` is 0); `POST /api/quote` for an IDG package has `earlyBird` and `earlyBirdRemaining`; an IDG registration has `earlyBird` (true when it holds the price), `items[0].earlyBird` and `items[0].basePrice` (the full fee); admin registration rows carry `earlyBird` for IDG registrations.
+- Response fields: no public response (config, quote, registration creation) carries Early Bird data except the registration's own `earlyBird` flag, which is false until the OC grants it; after a grant the registration has `earlyBird: true`, `items[0].earlyBird` and `items[0].basePrice` (the full fee); admin registration rows carry `earlyBird` for IDG registrations.
 
 Tests do not need the real file: `npm test` preloads `test/private-config.fixture.json` (fake round numbers) with `node --import ./test/private-env.js`. `test/private_config.test.js` checks that a Vietnam response never carries IDG amounts or policy text and the other way round, and that production fails closed.
 
@@ -147,7 +147,7 @@ Registrations are paid by bank transfer after the OC emails the VietQR. The OC c
 | GET, POST | `/api/admin/utm-links` | Saved UTM links: name, base address, source, medium, campaign, content, Google Drive content link, post image link, note. Both links must be `https://`. A duplicate source/medium/campaign/content answers 409. |
 | PATCH | `/api/admin/utm-links/:id` | Edit a saved link or archive it. |
 | GET | `/api/admin/orders/:code/files` | Admin only (`ADMIN_TOKEN`): file list with 5-minute signed links |
-| POST | `/api/quote` | Public price check, per-IP rate limit, `{ registration:{ package, form?, entity?, half? } }`. Prices with the same code as registration creation (`priceRegistration`), so the answer equals the registration amount. Takes no slot and stores nothing. For an IDG package with Early Bird on, the answer adds `earlyBird` (true while a slot is free) and `earlyBirdRemaining`, and `amount` is the Early Bird fee when a slot is free (the registration takes the slot at creation, so it can still end at the full fee if someone else was first). A v2 registration on the group package is priced as 3 people. Answer: `{ ok, package, name, currency, minorUnit, people, group, basePerPerson, perPerson, discountPerPerson, amount, amountMinor, lines }`. Errors as for registrations: 400 `half_required`, unknown package; 409 `round_closed` |
+| POST | `/api/quote` | Public price check, per-IP rate limit, `{ registration:{ package, form?, entity?, half? } }`. Prices with the same code as registration creation (`priceRegistration`), so the answer equals the registration amount. Takes no slot and stores nothing. The IDG Early Bird fee is never quoted. A v2 registration on the group package is priced as 3 people. Answer: `{ ok, package, name, currency, minorUnit, people, group, basePerPerson, perPerson, discountPerPerson, amount, amountMinor, lines }`. Errors as for registrations: 400 `half_required`, unknown package; 409 `round_closed` |
 | POST | `/api/auth/request`, `/api/auth/verify` | Passwordless sign-in |
 | GET | `/api/me` | `Authorization: Bearer <session>` |
 

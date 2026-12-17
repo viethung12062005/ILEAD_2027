@@ -6,8 +6,8 @@ import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
 /* Late fines and cancellations are recorded by hand; every case is kept (no deletes). */
-SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
-const NOW = Date.parse("2026-12-17T10:00:00+07:00");
+SITE.roundsNowOverride = "2026-12-19T10:00:00+07:00";
+const NOW = Date.parse("2026-12-19T10:00:00+07:00");
 let rulesClock = NOW;
 const ADMIN = "admin-token-for-tests";
 const AUTH = { Authorization: `Bearer ${ADMIN}` };
@@ -103,12 +103,12 @@ test("cancellation tiers (free, half, full_fee) for a domestic and an IDG regist
   const dom = await paidRegistration();
   const idg = await paidRegistration("idg");
   const at = async (o, iso) => { rulesClock = Date.parse(iso); try { return (await list(o.code)).json.suggestions.cancellation; } finally { rulesClock = NOW; } };
-  /* Domestic, Round 1 (last registration day 20/12/2026): free until the end of 21/12, 40% until 15/01/2027 22:00, then 100%. */
-  let c = await at(dom, "2026-12-21T23:59:00+07:00");
+  /* Domestic, Round 1 (last registration day 22/12/2026): free until the end of 23/12, 40% until 15/01/2027 22:00, then 100%. */
+  let c = await at(dom, "2026-12-23T23:59:00+07:00");
   assert.equal(c.tier, "free"); assert.equal(c.feePercent, 0); assert.equal(c.refundAmount, dom.amount); assert.equal(c.paidAmount, dom.amount);
-  assert.equal(c.freeUntil, new Date("2026-12-21T23:59:59+07:00").toISOString());
+  assert.equal(c.freeUntil, new Date("2026-12-23T23:59:59+07:00").toISOString());
   assert.equal(c.cutoff, new Date("2027-01-15T22:00:00+07:00").toISOString());
-  c = await at(dom, "2026-12-22T00:30:00+07:00");
+  c = await at(dom, "2026-12-24T00:30:00+07:00");
   assert.equal(c.tier, "half"); assert.equal(c.feePercent, 40); assert.equal(c.refundAmount, Math.round(dom.amount * 0.6));
   c = await at(dom, "2027-01-15T21:59:00+07:00");
   assert.equal(c.tier, "half");
@@ -128,7 +128,7 @@ test("cancellation tiers (free, half, full_fee) for a domestic and an IDG regist
   const u = (await list(un.json.order.code)).json.suggestions.cancellation;
   assert.equal(u.tier, null); assert.equal(u.refundAmount, null); assert.match(u.note, /not paid/);
   /* Recording keeps the suggestion next to the (overridden) amount; one active cancellation per registration. */
-  rulesClock = Date.parse("2026-12-22T09:00:00+07:00");
+  rulesClock = Date.parse("2026-12-24T09:00:00+07:00");
   const amount = dom.amount;
   const before = await admin("GET", "/api/admin/orders?stage=paid");
   const row0 = before.json.orders.find((o) => o.code === dom.code);

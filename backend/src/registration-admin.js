@@ -219,6 +219,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         if (!target) throw bad("Choose a valid package.");
         if ((target.delegateType || "vn") !== (cur.delegateType || "vn") || target.groupSize === GROUP_SIZE) throw new HttpError(409, "This package cannot be chosen for this registration.", "package_change_not_supported");
         if (target.standalone) for (const k of ["tshirt_size", "half", "group_code", "group_members"]) delete data[k];
+        if (!target.tshirt) delete data.tshirt_size; // IDG prices are refused above
         if (target.halfChoice) {
           const half = body.half !== undefined ? body.half : data.half;
           if (!SITE.halves.some((h) => h.id === half)) throw new HttpError(400, "Choose the first half or the second half.", "half_required");

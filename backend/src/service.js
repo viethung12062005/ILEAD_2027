@@ -15,7 +15,7 @@ import {
   CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, formErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, sanitizeRegistration, sha, validateRegistrationForm,
 } from "./registration-validation.js";
 
-import { pkgCurrency, toMajor, isIdgPkg, pkgAudience, assertAudience, stageOf, registrationPkg, dueMsOf, isoOrNull } from "./registration-helpers.js";
+import { pkgCurrency, toMajor, pkgAudience, assertAudience, stageOf, registrationPkg, dueMsOf, isoOrNull } from "./registration-helpers.js";
 
 export { HttpError, CODE_RE, normEmail, GROUP_SIZE, isProdEnv };
 
@@ -45,7 +45,7 @@ export function createService({
   /* First row of a statement on the pool or on a transaction client. */
   const one = async (q, text, params) => (await q.query(text, params)).rows[0];
 
-  const { roundsStatus, assertGroupHasRoom, priceRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, idgEarlyBirdInfo, quote } = createPricing({ db, one, ruleNow, now });
+  const { roundsStatus, assertGroupHasRoom, priceRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, quote } = createPricing({ db, one, ruleNow, now });
 
   /* ---------- registrations ---------- */
   /* Give back the promo slots held by registrations. Call inside a transaction, after the registrations were set to EXPIRED by this same
@@ -204,18 +204,15 @@ export function createService({
       cleanReg.email = email;
       if (c.phone) cleanReg.phone = String(c.phone).trim().slice(0, 30);
     }
-    let { amount, lines, pkg } = await priceRegistration(cleanReg, { group: groupRegistration });
+    const { amount, lines, pkg } = await priceRegistration(cleanReg, { group: groupRegistration });
     if (groupRegistration) cleanReg.group_code = newGroupCode();
-    const transferFor = (earlyTag) => (pkg
-      ? buildTransferContent({ pkg, earlyTag, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation })
-      : null);
-    let transfer = transferFor(null);
-    /* IDG Early Bird: this registration tries to take a slot inside its transaction (below); the price is final only after that. */
-    const tryEarly = kind === "registration" && isIdgPkg(pkg) && !!earlyBirdCfg();
+    const transfer = pkg
+      ? buildTransferContent({ pkg, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation })
+      : null;
 
     const review = kind === "registration";
     const storedMethod = "bank", provider = "manual", providerCurrency = "vnd", initProviderRef = null;
-    let providerAmount = amount;
+    const providerAmount = amount;
     const ttlMin = review ? Math.round((Number(SITE.reviewHoldDays) || 60) * 1440) : registrationTtlMin;
     const t = now();
 
@@ -263,16 +260,6 @@ export function createService({
         await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:group:${cleanReg.group_code}`]);
         await assertGroupHasRoom(q, cleanReg.group_code);
       }
-      let earlySlot = null;
-      if (tryEarly) {
-        earlySlot = await claimEarlySlot(q);
-        if (earlySlot) {
-          /* Got a slot: reprice this registration at the Early Bird amount (same rules, same transaction as the insert). */
-          const eb = await priceRegistration(cleanReg, { group: groupRegistration, early: true });
-          amount = eb.amount; lines = eb.lines; providerAmount = amount;
-          transfer = transferFor(earlyBirdCfg().transferLabel);
-        }
-      }
       let code; do { code = newCode(); } while (await one(q, "SELECT 1 FROM registrations WHERE code=$1", [code]));
       let tc = transfer;
       if (tc) {
@@ -283,12 +270,12 @@ export function createService({
       }
       const reg = kind === "registration";
       await q.query(
-        `INSERT INTO registrations (code,kind,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys,idg_early_slot)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING',${ts(8)},${ts(9)},$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+        `INSERT INTO registrations (code,kind,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING',${ts(8)},${ts(9)},$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
         [code, kind, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, storedMethod, provider,
           initProviderRef, providerCurrency, providerAmount, sha(pollToken),
           reg ? pkg.id : null, null, reg ? (cleanReg.half ?? null) : null,
-          reg && tc ? tc.content : null, reg && tc ? JSON.stringify(tc.keys) : null, earlySlot]
+          reg && tc ? tc.content : null, reg && tc ? JSON.stringify(tc.keys) : null]
       );
       if (reg) {
         await q.query(`INSERT INTO registration_forms (registration_code,email,data_json,created_at) VALUES ($1,$2,$3,${ts(4)})`, [code, email, JSON.stringify(cleanReg), t]);
@@ -357,9 +344,6 @@ export function createService({
         },
         packages,
         /* Information-only payment step: no bank, QR or account is ever sent. IDG pays after the OC review, using the confirmation e-mail. */
-        /* IDG Early Bird (null when the feature is off): slots = how many in total, remaining = how many are left now, amount = Early Bird fee,
-           baseAmount = normal fee, all VND. Discount codes no longer exist for registration: discountCodes is always false. */
-        idgEarlyBird: await idgEarlyBirdInfo(),
         payment: { dueDaysAfterEmail: Number(SITE.idg.bankHoldDays) || 7, lateFineVnd: SITE.idg.lateFineVnd, lateFineUsdApprox: SITE.idg.lateFineUsdApprox || 0, feeVnd: SITE.idg.feeVnd, feeUsd: SITE.idg.feeUsd || 0, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || "" },
         uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] }},
         ...roundsStatus("intl")

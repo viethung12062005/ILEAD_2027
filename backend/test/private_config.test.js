@@ -125,7 +125,7 @@ test("the IDG dollar price from the private config reaches the site config", () 
   assert.equal(SITE.idg.feeUsd, FIX.idg.feeUsd);
 });
 
-test("Early Bird (IDG only): its amount, slot count and tag never appear in a Vietnam response; the fixture keys load into the catalog", async () => {
+test("Early Bird (IDG only): its amount, slot count and tag never appear in a public Vietnam or international response; the fixture keys load into the catalog", async () => {
   assert.deepEqual(JSON.parse(JSON.stringify(EARLY_BIRD_FIXTURE)), { slots: FIX.idg.earlyBird.slots, feeVnd: FIX.idg.earlyBird.feeVnd, transferLabel: FIX.idg.earlyBird.transferLabel });
   SITE.idg.earlyBird = EARLY_BIRD_FIXTURE;
   try {
@@ -138,6 +138,6 @@ test("Early Bird (IDG only): its amount, slot count and tag never appear in a Vi
     ];
     for (const r of vn) for (const x of needles) assert.ok(!r.text.includes(x), `vn response carries ${x}`);
     const intl = await call("GET", "/api/registration/config", null, { "x-region": "intl" });
-    assert.equal(intl.json.idgEarlyBird.amount, FIX.idg.earlyBird.feeVnd); assert.equal(intl.json.idgEarlyBird.slots, FIX.idg.earlyBird.slots);
+    for (const x of needles) assert.ok(!intl.text.includes(x), `intl config carries ${x}`);
   } finally { SITE.idg.earlyBird = null; }
 });

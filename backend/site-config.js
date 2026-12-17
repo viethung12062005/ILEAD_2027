@@ -71,8 +71,8 @@ window.SITE = {
     account: { beneficiary: "", bank: PI.accountBank || "", accountNo: "", reference: "" },
     /* Pending IDG orders wait for manual confirmation this many days after the confirmation e-mail. */
     bankHoldDays: PI.bankHoldDays != null ? PI.bankHoldDays : 7,
-    /* IDG Early Bird: the first `slots` IDG registrations pay `feeVnd` (below the normal fee) instead of idg.feeVnd. No deadline. All three
-       values come from PRIVATE.idg.earlyBird; without a valid entry this is null and the feature is off. transferLabel is the tag used in
+    /* IDG Early Bird: not offered to the public. The OC grants `feeVnd` (below the normal fee) by hand on the admin page to at most `slots`
+       international registrations. All three values come from PRIVATE.idg.earlyBird; without a valid entry this is null and the feature is off. transferLabel is the tag used in
        the transfer content of an Early Bird order. Later tiers can be added as sibling keys next to earlyBird. */
     earlyBird: (function () {
       const e = PI.earlyBird;
@@ -111,7 +111,7 @@ window.SITE = {
      is generated at the bottom of this file. */
   rounds: [
     { id: "earlybird", name: "Early Bird",  from: "2026-12-12", to: "2026-12-12", label: "12 December 2026" },
-    { id: "round1",    name: "Round 1",     from: "2026-12-16", to: "2026-12-20", label: "16 to 20 December 2026" },
+    { id: "round1",    name: "Round 1",     from: "2026-12-18", to: "2026-12-22", label: "18 to 22 December 2026" },
     { id: "idg",       name: "IDG window",  from: "2026-12-12", to: "2026-12-31", label: "12 to 31 December 2026" },
     { id: "round2",    name: "Round 2",     from: "2026-12-23", to: "2026-12-27", label: "23 to 27 December 2026" },
     { id: "extra",     name: "Extra Round", from: "2027-01-09", to: "2027-01-10", label: "9 to 10 January 2027" }
@@ -192,10 +192,12 @@ window.SITE = {
        standalone    true = its own flow, not tied to a delegate pass (Award Night)
        priceConfirmed false = the fee policy does not state this price; placeholder to confirm with the organising committee
      The international delegate package ("idg") is priced in VND from idg.feeVnd and is kept separate from this list. */
-  /* WHICH PACKAGES CAN BE REGISTERED RIGHT NOW. The only switch for opening or closing a package: edit this list by hand.
+  /* WHICH PACKAGES CAN BE REGISTERED RIGHT NOW. Edit by hand: openPackages (open all the time) and openInRound (below).
      Ids: full, half, early, ocip, group3, night, idg. A package that is not listed is shown as "closed in this round" and the
-     server refuses its orders and quotes (error round_closed). No dates or round timers are involved. */
-  openPackages: ["early", "ocip", "idg"],
+     server refuses its registrations and quotes (error round_closed). */
+  openPackages: ["idg"],
+  /* Also open, by the server clock, from the first to the last day (Vietnam time) of one round above. No redeploy is needed. */
+  openInRound: { round: "round1", packages: ["full", "half", "group3", "night"] },
   packageDefs: [
     { id: "full",   name: "Full Delegate",  group: "full",   prices: PRICES.full, tshirt: true,
       rounds: ["round1", "round2", "extra"],
@@ -207,7 +209,7 @@ window.SITE = {
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
     { id: "ocip",   name: "OCIP",           group: "ocip",   prices: PRICES.ocip, tshirt: true,
-      rounds: ["earlybird", "round1"],
+      rounds: ["earlybird"],
       note: "Full delegate programme for OCIP members" },
     { id: "group3", name: "Group of 3",     group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
       rounds: ["round1"],
@@ -341,8 +343,9 @@ window.SITE = {
   };
   /* True when the package entry (from S.packages) is on sale at `now`. */
   S.packageOnSale = function (pkg, now) {
-    /* One plain list decides what is open: S.openPackages. No dates, no rounds. */
-    return (S.openPackages || []).indexOf(pkg.base) >= 0;
+    if ((S.openPackages || []).indexOf(pkg.base) >= 0) return true;
+    const timed = S.openInRound;
+    return !!timed && timed.packages.indexOf(pkg.base) >= 0 && S.openRoundIds(now).indexOf(timed.round) >= 0;
   };
   S.dayStart = function (d) { return day(d); };
   S.dayEnd = function (d) { return day(d, true); };

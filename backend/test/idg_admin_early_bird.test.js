@@ -169,12 +169,12 @@ test("removing from a pending registration frees the slot for the next registrat
   assert.match((await registrationRow(a)).transfer_content, /^ILEAD 2027 Standard IDG /);
   assert.equal((await adjustments(a)).length, 2);
   assert.deepEqual(await slotsHeld(), []);
-  // the freed slot goes to a brand new registration
+  // a brand new public registration does not take the freed slot
   const fresh = await call("POST", "/api/orders", {
     kind: "registration", paymentMethod: "bank", customer: { name: "Next One", email: "next-eb@example.org" }, registration: { package: "idg", nation: "Laos" }
   }, { "x-region": "intl" });
-  assert.equal(fresh.json.order.amount, EB.feeVnd);
-  assert.deepEqual(await slotsHeld(), [1]);
+  assert.equal(fresh.json.order.amount, FEE);
+  assert.deepEqual(await slotsHeld(), []);
   await reset();
 });
 
@@ -225,14 +225,14 @@ test("two admins racing for the last slot: exactly one wins, the other gets earl
   assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
   assert.equal(rs.find((r) => r.status === 409).json.code, "early_bird_full");
   assert.deepEqual(await slotsHeld(), [1, 2, 3]);
-  // a new registration racing an edit for one free slot also cannot exceed the limit
+  // a new public registration racing an edit takes no slot: the edit gets it
   await app.db.query("UPDATE registrations SET idg_early_slot=NULL WHERE idg_early_slot=3");
   const late = await placeFull();
   const [pa, pb] = await Promise.all([eb(late, true), call("POST", "/api/orders", {
     kind: "registration", paymentMethod: "bank", customer: { name: "Racer", email: "racer-eb@example.org" }, registration: { package: "idg", nation: "Laos" }
   }, { "x-region": "intl" })]);
   assert.equal(pb.status, 200, pb.text);
-  assert.ok((await slotsHeld()).length <= 3);
-  assert.equal([pa.status === 200, pb.json.order.amount === EB.feeVnd].filter(Boolean).length, 1);
+  assert.equal(pa.status, 200, pa.text); assert.equal(pb.json.order.amount, FEE);
+  assert.deepEqual(await slotsHeld(), [1, 2, 3]);
   await reset();
 });
