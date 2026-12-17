@@ -497,7 +497,7 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  const { listAdminRegistrations, confirmManual, sendPaymentMail, sendPaidMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration } = createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, transition, releaseHolds });
+  const { listAdminRegistrations, confirmManual, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration } = createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, transition, releaseHolds });
 
   /* Choices for the admin registration editor: packages (with who they are for), local entities and the registration types. */
   function registrationOptions() {
@@ -509,5 +509,5 @@ export function createService({
     };
   }
 
-  return { ...adjustments, getSettings, updateSettings, createRegistration, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, financeSummary, dashboard, confirmManual, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, getSettings, updateSettings, createRegistration, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, financeSummary, dashboard, confirmManual, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

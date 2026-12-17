@@ -111,6 +111,11 @@ export function createAdminRoutes(deps) {
       if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the payment e-mail.", "confirmation_required");
       return { ok: true, ...(await svc.sendPaymentMail(m[1], actorName(admin))) };
     }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/result-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the result e-mail.", "confirmation_required");
+      return { ok: true, ...(await svc.sendResultMail(m[1], actorName(admin))) };
+    }],
     ["GET", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
       return { ok: true, template: await mailTemplates.get(m[1]) };
@@ -135,8 +140,18 @@ export function createAdminRoutes(deps) {
         subject: typeof body?.subject === "string" && body.subject.trim() ? body.subject : saved.subject,
         body_html: typeof body?.body_html === "string" ? body.body_html : saved.body_html
       };
-      const sample = { name: "Nguyen Van A", code: "ILDSAMPLE01", amount: formatVnd(2500000), memo: "ILEAD2027SAMPLE01", bank: env.BANK_ID || env.BANK_CODE || "", account: env.BANK_ACCOUNT_NO || "", holder: env.BANK_ACCOUNT_NAME || "" };
-      const mail = renderMail(draft, sample, { qr: null, siteUrl: env.SITE_URL || "" });
+      const sample = {
+        result: m[1] === "result_fail" ? "fail" : "pass",
+        name: "Nguyen Van A",
+        code: "ILDSAMPLE01",
+        amount: formatVnd(2500000),
+        memo: "ILEAD2027SAMPLE01",
+        due_date: "2026-12-25",
+        bank: env.BANK_ID || env.BANK_CODE || "",
+        account: env.BANK_ACCOUNT_NO || "",
+        holder: env.BANK_ACCOUNT_NAME || ""
+      };
+      const mail = renderMail(draft, sample, { qr: null, siteUrl: env.SITE_URL || "", templateKey: m[1] });
       if (m[2] === "preview") return { ok: true, subject: mail.subject, html: mail.html.replace(/cid:([A-Za-z0-9._-]+)/g, "#") };
       const to = typeof body?.to === "string" ? body.to.trim() : "";
       if (!/^[^\s@<>",;]{1,64}@[^\s@<>",;]{1,120}\.[A-Za-z]{2,}$/.test(to)) throw new HttpError(400, "\"to\" must be one e-mail address.", "bad_request");

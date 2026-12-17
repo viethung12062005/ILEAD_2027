@@ -42,7 +42,7 @@ const RULES = [
   ["GET", new RegExp(`^/api/admin/orders/${P}/edit$`), "orders.manage"],
   ["PATCH", new RegExp(`^/api/admin/orders/${P}$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/files/[a-z0-9_]+$`), "orders.manage"],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/(approve|unapprove|reject|unreject|cancel)$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/(approve|unapprove|reject|unreject|cancel|result-mail)$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|payment-mail|paid-mail)$`), "payments.manage"],
 
   ["GET", /^\/api\/admin\/finance-summary$/, "payments.manage"],

@@ -70,6 +70,7 @@ export const ACT_TITLE: Record<Act, string> = {
   reject: 'Reject registration',
   unreject: 'Re-open to review',
   'send-mail': 'Send payment mail',
+  'result-mail': 'Send result mail',
   unapprove: 'Send back to review',
   confirm: 'Confirm payment',
   'paid-mail': 'Send payment confirmed mail',
@@ -81,6 +82,7 @@ export const ACT_HELP: Record<Act, string> = {
   reject: 'Moves the registration to Rejected and frees the ID number and any held slot. No e-mail is sent automatically.',
   unreject: 'Moves the rejected registration back to In review if its ID number is not held by another live registration.',
   'send-mail': 'Sends the delegate the payment request with the bank details and a QR code for exactly this amount and transfer content. Nothing is sent until you press the button below.',
+  'result-mail': 'Sends the pass mail (with QR code, amount, transfer content and due date) for an approved registration, or the fail mail (no rejection reason) for a rejected registration. Nothing is sent until you confirm.',
   unapprove: 'Moves the registration back to review. The delegate can no longer pay until you approve it again.',
   confirm: 'Marks the registration paid and records your name, reference and note. No e-mail is sent automatically: use Send payment confirmed mail if needed.',
   'paid-mail': 'Sends the delegate a payment confirmation e-mail. Nothing is sent until you press the button below.',
@@ -96,12 +98,23 @@ export const ATTACHMENT_KIND_LABEL: Record<string, string> = {
 
 export const MAIL_KEY = 'payment_request'
 
+export const MAIL_TEMPLATES: [string, string][] = [
+  ['payment_request', 'Payment request'],
+  ['result_pass', 'Result: Pass (with QR)'],
+  ['result_fail', 'Result: Fail'],
+]
+
 export const MAIL_TOKENS: [string, string][] = [
   ['{name}', 'Delegate name'],
   ['{code}', 'Registration code'],
   ['{amount}', 'Amount to pay'],
   ['{memo}', 'Transfer content'],
+  ['{due_date}', 'Payment due date'],
   ['{qr}', 'Payment QR code image'],
+  ['{result_badge}', 'Pass/Fail badge'],
+  ['{fee_card}', 'Fee summary card'],
+  ['{critical_notice}', 'Critical transfer notice'],
+  ['{signature}', 'OC signature'],
 ]
 
 export const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other', package_refund: 'Package change: refund', package_topup: 'Package change: extra payment', refund: 'Refund', package_diff: 'Package change: extra payment', cancellation_fee: 'Cancellation fee', package_change: 'Package change (log only)' }

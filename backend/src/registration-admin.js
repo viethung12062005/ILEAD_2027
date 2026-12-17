@@ -440,5 +440,46 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     return { order: publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE code=$1`, [code]), { admin: true, ops: true }), registration: finalData, warnings, adjustmentId };
   }
 
-  return { listAdminRegistrations, confirmManual, sendPaymentMail, sendPaidMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration };
+  /* Pass/fail result mail: a separate, confirmed admin action owned by OC Dele (orders.manage).
+     AWAITING_PAYMENT sends result_pass (with the system QR, recipient amount, memo and due date);
+     REJECTED sends result_fail (thanks, no reason, re-apply in a later round, no QR). */
+  async function sendResultMail(code, by) {
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    return tx(async (q) => {
+      const o = await one(q, `SELECT code, status, name, email, amount, package_id, transfer_content, ${ms("created_at")} AS created_at, ${ms("reviewed_at")} AS reviewed_at, ${ms("paid_at")} AS paid_at FROM registrations WHERE code=$1 FOR UPDATE`, [c]);
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
+      if (o.status !== "AWAITING_PAYMENT" && o.status !== "REJECTED") {
+        throw new HttpError(409, "Result mail can only be sent when a registration is awaiting payment (pass) or rejected (fail).", "mail_not_applicable");
+      }
+      if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
+      const pass = o.status === "AWAITING_PAYMENT";
+      const templateKey = pass ? "result_pass" : "result_fail";
+      const tpl = await mailTemplates.get(templateKey);
+      let vars, qr = null;
+      if (pass) {
+        const cfg = vietqrConfig(env, SITE.bank);
+        const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
+        const qrData = vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
+        qr = qrData ? qrGif(qrData) : null;
+        const dueIso = opsFields(o).dueAt;
+        const dueDate = dueIso ? new Date(Date.parse(dueIso) + 7 * 3600e3).toISOString().slice(0, 10) : "";
+        vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate };
+      } else {
+        vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "" };
+      }
+      const mail = renderMail(tpl, vars, { qr, siteUrl, templateKey });
+      await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
+      const sentAt = now(), actor = String(by || "admin").slice(0, 80);
+      if (pass) {
+        await q.query(`UPDATE registrations SET result_mail_sent_at=${ts(1)}, payment_mail_at=${ts(1)}, payment_mail_count=payment_mail_count+1 WHERE code=$2`, [sentAt, o.code]);
+      } else {
+        await q.query(`UPDATE registrations SET result_mail_sent_at=${ts(1)} WHERE code=$2`, [sentAt, o.code]);
+      }
+      await q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'result_mail',$4)`, [o.code, sentAt, actor, JSON.stringify({ kind: templateKey, sent: true })]);
+      return { sent: true, kind: templateKey, to: o.email, sentAt: new Date(sentAt).toISOString() };
+    });
+  }
+
+  return { listAdminRegistrations, confirmManual, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration };
 }
