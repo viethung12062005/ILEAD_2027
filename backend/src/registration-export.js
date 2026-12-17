@@ -32,7 +32,7 @@ export function createExport({ db, SELECT_REGISTRATION, ADMIN_STAGES, stageRows,
       out.push(cells.map((x) => (x instanceof Date ? x.toISOString() : x)));
       /* A group is one registration and one amount: the other members follow as extra rows, with no amount of their own. */
       if (grp) d.members.forEach((m, i) => {
-        const mc = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), o.package_id, "", "", m.full_name, m.email, m.phone,
+        const mc = [o.code, stageOf(o), iso(o.created_at), iso(o.paid_at), o.package_id, "", m.full_name, m.email, m.phone,
           m.entity, m.nation, m.function || m.role, m.function ? m.role : "", m.expected_role, genderOf(m), m.tshirt_size, "", m.food_preference, m.room_arrangement,
           m.social_link, d.consent_at, ...idgCells({}), d.group_code, i + 2];
         if (full) mc.push(m.date_of_birth, m.id_number, m.emergency_contact, m.medical, ...idgFullCells({}));

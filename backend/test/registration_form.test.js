@@ -205,3 +205,32 @@ test("CSV export: admin only, injection-safe, sensitive columns only with full=1
   assert.ok(!filtered.text.includes(o.json.order.code));
   assert.equal((await call("GET", "/api/admin/orders/export.csv?stage=nope", null, AUTH)).status, 400);
 });
+
+test("T-shirt size: required for Full and for each Group of 3 member, not stored for Half or Award Night", async () => {
+  for (const tshirt_size of ["", "XXXL"]) {
+    const bad = await place({ tshirt_size });
+    assert.equal(bad.status, 400);
+    assert.ok(bad.json.fields.tshirt_size, JSON.stringify(bad.json));
+  }
+  const stored = async (o) => (await call("GET", `/api/admin/orders/${o.json.order.code}/registration`, null, AUTH)).json.registration;
+  for (const [pkg, over] of [["half", { half: SITE.halves[0].id }], ["night", {}]]) {
+    const none = await place({ package: pkg, tshirt_size: undefined, ...over });
+    assert.equal(none.status, 200, JSON.stringify(none.json));
+    const sent = await place({ package: pkg, ...over });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+    assert.equal((await stored(sent)).tshirt_size, undefined, pkg);
+  }
+  const member = (i, tshirt_size) => answers({ full_name: `Member ${i}`, email: `tee${n}@example.org`, phone: "0900000000", tshirt_size });
+  const missing = await place({ package: "group3", members: [member(2, "L"), member(3, "")] });
+  assert.equal(missing.status, 400);
+  assert.ok(missing.json.fields["members.2.tshirt_size"], JSON.stringify(missing.json));
+  const ok = await place({ package: "group3", tshirt_size: "S", members: [member(2, "L"), member(3, "2XL")] });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  const d = await stored(ok);
+  assert.deepEqual([d.tshirt_size, ...d.members.map((m) => m.tshirt_size)], ["S", "L", "2XL"]);
+  const csv = await call("GET", "/api/admin/orders/export.csv", null, AUTH);
+  // eslint-disable-next-line no-irregular-whitespace -- Intentional BOM in CSV test data.
+  const rows = csv.text.replace(/^﻿/, "").split("\r\n").map((r) => r.split(","));
+  const col = rows[0].indexOf("tshirt_size");
+  assert.deepEqual(rows.filter((r) => r[0] === ok.json.order.code).map((r) => r[col]), ["S", "L", "2XL"]);
+});
