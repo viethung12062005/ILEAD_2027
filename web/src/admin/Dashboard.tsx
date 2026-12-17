@@ -70,6 +70,25 @@ export function Dashboard() {
           </div>
         </div>
       )}
+      {d.idgDiscounts && d.idgDiscounts.length > 0 && (
+        <div className="adm-card">
+          <h2 className="adm-h2">IDG discount slots</h2>
+          <div className="adm-kpis">
+            {d.idgDiscounts.map((tier) => (
+              <div className="adm-kpi" key={tier.id}>
+                <span>
+                  {tier.name}{' '}
+                  {tier.remaining === 0 && <span className="adm-chip adm-chip-bad">Full</span>}
+                </span>
+                <strong>
+                  {tier.used} / {tier.total} used
+                </strong>
+                <small>{tier.remaining === 0 ? 'No slots left' : `${tier.remaining} slot${tier.remaining === 1 ? '' : 's'} left`}</small>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="adm-card">
         <h2 className="adm-h2">Funnel</h2>
         {d.funnel.map((f) => (

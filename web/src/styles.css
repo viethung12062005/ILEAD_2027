@@ -1849,6 +1849,11 @@ main:has(#hosting) + .footer::before {
   text-underline-offset: 3px;
   text-decoration-thickness: 1.5px;
 }
+.intro-link-lg {
+  font-size: 16.5px;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 2px;
+}
 .intro-link:hover { opacity: 0.78; }
 
 /* Registration: a rarely used silk ribbon drifts along the right edge, behind the card */

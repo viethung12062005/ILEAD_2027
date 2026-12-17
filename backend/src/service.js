@@ -479,7 +479,7 @@ export function createService({
     return out;
   }
 
-  const { dashboard, financeTotals } = createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots, opsFields });
+  const { dashboard, financeTotals } = createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots, opsFields, discountTiers, discountLeft, TIER_ORDER });
 
   /* Counts and VND sums for the OC finance view. No names, e-mails or registration codes. */
   async function financeSummary() {

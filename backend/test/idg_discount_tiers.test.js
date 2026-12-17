@@ -218,3 +218,16 @@ test("cancelling a discounted registration frees its slot and tier; the public p
   assert.equal(o.status, "EXPIRED"); assert.equal(o.slot, null); assert.equal(o.tier, null);
   assert.deepEqual(await held("disc15"), []);
 });
+
+test("dashboard reports IDG discount tier used/total/remaining slots accurately", async () => {
+  const c1 = await place("Dash One", "Thailand");
+  const c2 = await place("Dash Two", "Malaysia");
+  assert.equal((await tier(c1, "disc25")).status, 200);
+  assert.equal((await tier(c2, "disc15")).status, 200);
+  const d = await admin("GET", "/api/admin/dashboard");
+  assert.equal(d.status, 200, d.text);
+  assert.deepEqual(d.json.idgDiscounts, [
+    { id: "disc25", name: "Discount 25%", total: 3, used: 1, remaining: 2 },
+    { id: "disc15", name: "Discount 15%", total: 6, used: 1, remaining: 5 }
+  ]);
+});
