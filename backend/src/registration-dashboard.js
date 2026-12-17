@@ -1,13 +1,13 @@
 import { stageOf, registrationPkg, pkgAudience } from "./registration-helpers.js";
 
-export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots }) {
+export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots, opsFields }) {
     /* Dashboard numbers for the OC: registrations only, counts by stage, audience and package, a daily series and the funnel.
        No names, e-mails or registration codes. VND sums only when money is true (roles that may see payments). */
     async function dashboard({ money = false, days = 45 } = {}) {
       await expireStale();
       const rows = (await db.query(SELECT_REGISTRATION)).rows;
       const byStage = {}, byAudience = { vn: { total: 0, paid: 0 }, intl: { total: 0, paid: 0 } }, byPackage = {}, series = {};
-      let approved = 0, paid = 0, cancelled = 0, paidVnd = 0;
+      let approved = 0, paid = 0, cancelled = 0, paidVnd = 0, overdue = 0;
       const dayKey = (ms) => new Date(Number(ms) + 7 * 3600e3).toISOString().slice(0, 10); // Vietnam time
       for (const o of rows) {
         const st = stageOf(o);
@@ -18,6 +18,7 @@ export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slo
         p.total += 1;
         if (o.reviewed_at != null) approved += 1;
         if (o.status === "CANCELLED") cancelled += 1;
+        if (o.status === "AWAITING_PAYMENT" && opsFields(o).overdue) overdue += 1;
         const d = dayKey(o.created_at);
         (series[d] ||= { day: d, registered: 0, paid: 0 }).registered += 1;
         if (o.status === "PAID") {
@@ -28,7 +29,7 @@ export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slo
       }
       const from = dayKey(now() - days * 86400e3);
       const out = {
-        totals: { registrations: rows.length, approved, paid, cancelled },
+        totals: { registrations: rows.length, approved, paid, cancelled, overdue },
         funnel: [
           { key: "submitted", label: "Submitted", n: rows.length },
           { key: "approved", label: "Approved by OC", n: approved },

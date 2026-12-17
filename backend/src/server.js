@@ -12,6 +12,7 @@ import { PRIVATE_CONFIG_PRESENT } from "./catalog.js";
 import { resolveRegion, validateRegionConfig } from "./region.js";
 import { createStorage } from "./storage.js";
 import { createUploads } from "./uploads.js";
+import { createAttachments } from "./attachments.js";
 import { createAnalytics } from "./analytics.js";
 import { createMailTemplates } from "./mail_template.js";
 import { createSheetsClient, metadataTokenProvider } from "./sheets.js";
@@ -98,6 +99,7 @@ export function createApp(opts = {}) {
   /* Private file storage: R2 when configured, an in-memory fake outside production, none (uploads answer 503) in production without R2. */
   const storage = opts.storage !== undefined ? opts.storage : createStorage(env, { prod });
   const uploads = createUploads({ db, storage, svc, now });
+  const attachments = createAttachments({ db, storage, now });
   const analytics = createAnalytics({ db, now, HttpError, salt: String(env.ANALYTICS_SALT || env.REGION_SECRET || env.ADMIN_TOKEN || "ilead-dev-salt") });
 
   /* One-way copy of registrations to Google Sheets: off unless SHEETS_SYNC=on. In production a missing spreadsheet id stops the start. */
@@ -211,7 +213,7 @@ export function createApp(opts = {}) {
   /* Route entries: [method, regex, { auth, jsonOnly, limiter, rawBody (max bytes; body is not parsed) }, handler] */
   const routes = [
     ...createPublicRoutes({ svc, merch, uploads, analytics, limitLookup, limitRegistration, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, requireRegion, env, now, clientIp, isTest, prod, bearer }),
-    ...createAdminRoutes({ svc, merch, uploads, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker })
+    ...createAdminRoutes({ svc, merch, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker })
   ];
 
   const server = http.createServer(async (req, res) => {
@@ -219,8 +221,8 @@ export function createApp(opts = {}) {
     if (origin && origins.includes(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Order-Token, X-Admin-Token, X-File-Name" + (env.NODE_ENV === "development" ? ", X-Region, X-Dev-Region" : ""));
-      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Order-Token, X-Admin-Token, X-File-Name, X-Adjustment-Id" + (env.NODE_ENV === "development" ? ", X-Region, X-Dev-Region" : ""));
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");

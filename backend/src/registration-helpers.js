@@ -24,6 +24,12 @@ export const registrationPkg = (o) => (o.package_id ? packageById(o.package_id) 
 
 export const dueMsOf = (o) => dueAtFor(o, registrationPkg(o), { site: SITE, idgDays: Number(SITE.idg?.bankHoldDays) || 7 });
 
+/* The delegate asked for a VAT invoice: the form answer is present and not an explicit "no". (The form field is free text up to 2000 characters.) */
+export const vatRequested = (data) => {
+  const v = String(data?.vat_invoice ?? "").trim();
+  return v !== "" && !/^(no|n|false|0|none|khong|không)$/i.test(v);
+};
+
 export const isoOrNull = (v) => (v == null ? null : new Date(Number(v)).toISOString());
 
 /* CSV for the organisers. Cells that a spreadsheet could read as a formula start with a quote. ID number, date of birth, emergency

@@ -76,11 +76,11 @@ export type MailHist = { id: number; subject: string; body_html: string; savedAt
 export type Adj = {
   id: string
   orderCode: string
-  kind: 'late_fine' | 'cancellation' | 'other' | 'package_refund' | 'package_topup' | 'package_change'
+  kind: 'late_fine' | 'cancellation' | 'other' | 'package_refund' | 'package_topup' | 'package_change' | 'refund' | 'package_diff' | 'cancellation_fee'
   amount: number
   suggestedAmount: number | null
   reason: string
-  status: 'recorded' | 'collected' | 'refunded' | 'waived' | 'voided'
+  status: 'pending' | 'done' | 'recorded' | 'collected' | 'refunded' | 'waived' | 'voided'
   releaseSlot: boolean
   slotReleased: boolean
   slotReleaseNote: string | null

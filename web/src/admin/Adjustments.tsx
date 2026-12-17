@@ -97,7 +97,7 @@ export function AdjustmentActions({ a, onChanged }: { a: Adj; onChanged: (m: str
           <p className="adm-help">The suggested amount ({a.suggestedAmount == null ? 'none' : vnd(a.suggestedAmount)}) stays stored for the record.</p>
           <label htmlFor="adm-edit-status">Status</label>
           <select id="adm-edit-status" value={status} onChange={(e) => setStatus(e.target.value)}>
-            {['recorded', 'collected', 'refunded', 'waived'].map((k) => (
+            {['pending', 'done', 'waived'].map((k) => (
               <option key={k} value={k}>
                 {STATUS_LABEL[k]}
               </option>
@@ -389,11 +389,14 @@ export function AdjustmentsTab() {
           <option value="package_refund">Package change: refund</option>
           <option value="package_topup">Package change: extra payment</option>
           <option value="package_change">Package change (log only)</option>
+          <option value="refund">Refund</option>
+          <option value="package_diff">Package change: extra payment</option>
+          <option value="cancellation_fee">Cancellation fee</option>
         </select>
         <label htmlFor="adm-f-status">Status</label>
         <select id="adm-f-status" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">All</option>
-          {Object.entries(STATUS_LABEL).map(([k, v]) => (
+          {Object.entries(STATUS_LABEL).filter(([k]) => !['recorded', 'collected', 'refunded'].includes(k)).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
             </option>

@@ -48,6 +48,10 @@ const RULES = [
   ["GET", /^\/api\/admin\/finance-summary$/, "payments.manage"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "adjustments.view"],
   ["GET", /^\/api\/admin\/adjustments$/, "adjustments.view"],
+  /* Finance documents (VAT invoice, VAT adjustment record, refund proof): everyone who sees registrations may open them, only finance adds or removes. */
+  ["GET", new RegExp(`^/api/admin/orders/${P}/attachments$`), "orders.view"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/attachments(/[a-z_]+)?$`), "payments.manage"],
+  ["DELETE", /^\/api\/admin\/attachments\/att_[0-9a-f]{32}$/, "payments.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "payments.manage"],
   ["PATCH", /^\/api\/admin\/adjustments\/[A-Za-z0-9_]+$/, "payments.manage"],
   ["POST", /^\/api\/admin\/adjustments\/[A-Za-z0-9_]+\/(void|notified)$/, "payments.manage"],

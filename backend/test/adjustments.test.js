@@ -76,7 +76,7 @@ test("late fine can be recorded twice; suggestion kept when the amount is overri
   assert.equal(s.lateFine.merchAmount, 150000);
   const a = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "late_fine", amount: 400000, reason: "Paid 2 days late", by: "oc1" });
   assert.equal(a.status, 201, JSON.stringify(a.json));
-  assert.equal(a.json.adjustment.status, "recorded");
+  assert.equal(a.json.adjustment.status, "pending");
   assert.equal(a.json.adjustment.suggestedAmount, 400000);
   const b = await admin("POST", `/api/admin/orders/${code}/adjustments`, { kind: "late_fine", amount: 777000, reason: "Second fine incl. merchandise" });
   assert.equal(b.status, 201);
@@ -84,11 +84,11 @@ test("late fine can be recorded twice; suggestion kept when the amount is overri
   assert.equal(l.length, 2);
   assert.equal(l[0].createdBy, "oc1");
   assert.equal(l[1].createdBy, "admin");
-  const p = await admin("PATCH", `/api/admin/adjustments/${a.json.adjustment.id}`, { amount: 333000, status: "collected" });
+  const p = await admin("PATCH", `/api/admin/adjustments/${a.json.adjustment.id}`, { amount: 333000, status: "done" });
   assert.equal(p.status, 200);
   assert.equal(p.json.adjustment.amount, 333000);
   assert.equal(p.json.adjustment.suggestedAmount, 400000);
-  assert.equal(p.json.adjustment.status, "collected");
+  assert.equal(p.json.adjustment.status, "done");
   assert.equal(p.json.adjustment.reason, "Paid 2 days late");
 });
 
@@ -166,7 +166,7 @@ test("notified flag and the overview with filters", async () => {
   assert.ok(nt.json.adjustment.notifiedAt > 0);
   all = (await admin("GET", "/api/admin/adjustments?notified=false")).json.adjustments;
   assert.ok(!all.some((x) => x.id === a.id));
-  assert.ok((await admin("GET", "/api/admin/adjustments?notified=true&status=recorded")).json.adjustments.some((x) => x.id === a.id));
+  assert.ok((await admin("GET", "/api/admin/adjustments?notified=true&status=pending")).json.adjustments.some((x) => x.id === a.id));
   assert.equal((await admin("GET", "/api/admin/adjustments?kind=zzz")).status, 400);
   assert.equal((await admin("GET", "/api/admin/adjustments?notified=maybe")).status, 400);
   assert.equal(pkgPrice("full") > 0, true);

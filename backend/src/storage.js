@@ -5,6 +5,8 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export const MAX_SIGNED_TTL = 900; // seconds; links stay short-lived whatever the caller asks for
 
+export const INLINE_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
+
 const clampTtl = (s) => Math.min(Math.max(Math.floor(Number(s) || 0), 1), MAX_SIGNED_TTL);
 
 /* Cloudflare R2 through its S3-compatible API. */
@@ -22,11 +24,16 @@ export function createR2Storage({ accountId, accessKeyId, secretAccessKey, bucke
     async delete(key) {
       await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     },
-    /* downloadName (optional) becomes the file name the browser saves under, through Content-Disposition on the signed response. */
-    signedGetUrl(key, ttlSeconds = 300, downloadName = null) {
+    /* downloadName (optional) becomes the file name the browser saves under, through Content-Disposition on the signed response.
+       { inline: true, contentType } opens the file in the browser instead (PDF and images only, from an allow-list): the signed response then
+       carries Content-Disposition inline and the stored content type, so an uploaded file can never be served as HTML. */
+    signedGetUrl(key, ttlSeconds = 300, downloadName = null, { inline = false, contentType = null } = {}) {
+      const showInline = inline && INLINE_TYPES.includes(contentType);
       const cmd = new GetObjectCommand({
         Bucket: bucket, Key: key,
-        ...(downloadName ? { ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}` } : {})
+        ...(showInline
+          ? { ResponseContentDisposition: `inline${downloadName ? `; filename*=UTF-8''${encodeURIComponent(downloadName)}` : ""}`, ResponseContentType: contentType }
+          : downloadName ? { ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}` } : {})
       });
       return getSignedUrl(s3, cmd, { expiresIn: clampTtl(ttlSeconds) });
     }
@@ -41,9 +48,10 @@ export function createMemoryStorage({ now = () => Date.now() } = {}) {
     objects,
     async put(key, body, contentType) { objects.set(key, { body: Buffer.from(body), contentType }); },
     async delete(key) { objects.delete(key); },
-    async signedGetUrl(key, ttlSeconds = 300, _downloadName = null) {
+    async signedGetUrl(key, ttlSeconds = 300, _downloadName = null, { inline = false, contentType = null } = {}) {
       if (!objects.has(key)) throw new Error("No such object.");
-      return `memory://uploads/${key}?expires=${now() + clampTtl(ttlSeconds) * 1000}`;
+      const show = inline && INLINE_TYPES.includes(contentType);
+      return `memory://uploads/${key}?expires=${now() + clampTtl(ttlSeconds) * 1000}${show ? `&disposition=inline&type=${encodeURIComponent(contentType)}` : ""}`;
     }
   };
 }

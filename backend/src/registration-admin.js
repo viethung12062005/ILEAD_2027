@@ -1,24 +1,35 @@
 import crypto from "node:crypto";
 import { SITE, packageById } from "./catalog.js";
-import { ts, REGISTRATION_COLS } from "./db.js";
+import { ts, ms, REGISTRATION_COLS } from "./db.js";
 import { liveSql } from "./registration-live.js";
 import { buildTransferContent } from "./transfer.js";
 import { qrGif, vietQrPayload, vietqrConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import { GROUP_SIZE, HttpError, MEMBER_FIELDS, REG_FIELDS, bad, normId } from "./registration-validation.js";
-import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName } from "./registration-helpers.js";
+import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName, vatRequested } from "./registration-helpers.js";
 
 /* OC actions on a registration: the stage lists, manual payment confirmation, approval, the payment e-mail and the admin editor. */
 export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, earlyBirdCfg, earlyBirdLeft, claimEarlySlot, transition, releaseHolds }) {
-  async function listAdminRegistrations(stageIn = "in_review") {
+  /* filters: { overdue: true } keeps only approved, unpaid registrations past their due moment (a computed flag, nothing expires);
+     { vat: "requested_missing" | "attached" | "none" } filters on the VAT document of paid registrations (attached = vat_document_at is set). */
+  const VAT_FILTERS = ["requested_missing", "attached", "none"];
+  async function listAdminRegistrations(stageIn = "in_review", filters = {}) {
+    if (filters.vat !== undefined && !VAT_FILTERS.includes(filters.vat)) throw bad("\"vat\" must be requested_missing, attached or none.");
     await expireStale();
     const stage = STAGE_ALIAS[stageIn] || stageIn;
     if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
-    const rows = stageRows((await db.query(`${SELECT_REGISTRATION} WHERE ${ADMIN_STAGES[stage]} ORDER BY created_at ASC`)).rows, stage);
+    let rows = stageRows((await db.query(`${SELECT_REGISTRATION} WHERE ${ADMIN_STAGES[stage]} ORDER BY created_at ASC`)).rows, stage);
+    if (filters.overdue) rows = rows.filter((o) => opsFields(o).overdue === true);
+    const forms = new Map((await db.query("SELECT registration_code, data_json FROM registration_forms WHERE registration_code = ANY($1::text[])", [rows.map((o) => o.code)])).rows.map((r) => [r.registration_code, r.data_json]));
+    const vatOf = (o) => {
+      const requested = vatRequested(forms.get(o.code) ? JSON.parse(forms.get(o.code)) : {}), attached = o.vat_document_at != null;
+      return { requested, attached, filter: attached ? "attached" : requested && o.status === "PAID" ? "requested_missing" : "none" };
+    };
+    if (filters.vat) rows = rows.filter((o) => vatOf(o).filter === filters.vat);
     const counts = await adjustments.adjustmentCounts(rows.map((o) => o.code));
     return Promise.all(rows.map(async (o) => {
-      const reg = await one(db, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [o.code]);
-      const data = reg ? JSON.parse(reg.data_json) : {};
+      const data = forms.get(o.code) ? JSON.parse(forms.get(o.code)) : {};
+      const vat = vatOf(o);
       return {
         code: o.code, status: stageOf(o), stage: stageOf(o), name: o.name, email: o.email, nation: data.nation || "",
         packageId: o.package_id || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
@@ -27,7 +38,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         cancelledAt: o.cancelled_at || null, rejectedAt: o.rejected_at || null, paymentMailCount: o.payment_mail_count, paymentMailAt: isoOrNull(o.payment_mail_at),
         ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true) } : {}),
         adjustments: counts.get(o.code) || { total: 0, active: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
-        ...opsFields(o)
+        ...opsFields(o), vatRequested: vat.requested, vatAttached: vat.attached, vatDocumentAt: isoOrNull(o.vat_document_at)
       };
     }));
   }
@@ -175,19 +186,45 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     return reload(c);
   }
 
-  /* The OC cancels a registration in review, awaiting payment or paid. A reason is required and kept in the status log. No money is handled here
-     and no mail is sent. */
-  async function cancelRegistrationByAdmin(code, body) {
+  /* The OC cancels a registration in review, awaiting payment or paid. A reason is required and kept in the status log. Nothing is charged or
+     refunded and no mail is sent; the money is recorded as ledger rows for finance to settle by hand:
+     - PAID: one pending "refund" row (direction out). Its amount is refundAmount if given, else the suggested tier refund (see
+       GET /adjustments suggestions.cancellation), never more than the amount paid. The rest stays with the OC (paid - refund), it is not a row.
+       A paid cancel needs payments.manage (ctx.canPay), because it creates a refund for finance.
+     - IN_REVIEW / AWAITING_PAYMENT: a pending "cancellation_fee" row (direction in) only when feeAmount is given (or > 0 is chosen from the suggestion).
+     The collected amount of a cancelled, paid registration stays collected until its refund row is done (see COLLECTED_SQL). */
+  async function cancelRegistrationByAdmin(code, body, ctx = {}) {
     const b = body ?? {};
     if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
-    for (const k of Object.keys(b)) if (!["by", "reason"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    for (const k of Object.keys(b)) if (!["by", "reason", "feeAmount", "refundAmount"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
     const by = reviewerName(b.by), reason = optText(b.reason, "reason", 500);
     if (!reason) throw bad("\"reason\" is required (1 to 500 characters).");
+    const money = (v, name) => {
+      if (v === undefined || v === null) return null;
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0 || v > 1e11) throw bad(`"${name}" must be a whole number of VND, 0 or more.`);
+      return v;
+    };
+    const feeIn = money(b.feeAmount, "feeAmount"), refundIn = money(b.refundAmount, "refundAmount");
     await expireStale();
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
+      const cur = await one(q, `SELECT code, status, amount, package_id, ${ms("created_at")} AS created_at FROM registrations WHERE code=$1 FOR UPDATE`, [c]);
+      if (!cur) throw new HttpError(404, "Registration not found.", "not_found");
+      const paid = cur.status === "PAID";
+      if (paid && ctx.canPay === false) throw new HttpError(403, "Cancelling a paid registration creates a refund and needs the payments permission.", "forbidden");
+      if (!paid && refundIn !== null && refundIn > 0) throw bad("Nothing was paid, so there is nothing to refund.");
+      const sug = adjustments.adjustmentLedger.cancellationSuggestion(cur);
+      const refund = paid ? (refundIn ?? sug?.refundAmount ?? 0) : 0;
+      if (paid && refund > cur.amount) throw bad("\"refundAmount\" cannot be more than the amount paid.");
+      if (paid && feeIn !== null && feeIn !== cur.amount - refund) throw bad("For a paid registration the fee is what is kept: amount paid minus the refund. Send refundAmount only.");
       const o = await transition(q, c, "cancel", { by: by || "admin", note: reason, set: { cancelled_at: now(), cancelled_by: by } });
       await releaseHolds(q, [o]);
+      const detail = sug?.tier ? ` (suggested tier ${sug.tier})` : "";
+      if (paid && refund > 0) {
+        await adjustments.adjustmentLedger.insertRow(q, { code: c, kind: "refund", direction: "out", amount: refund, suggested: sug?.refundAmount ?? null, reason: `Cancellation refund${detail}: ${reason}`.slice(0, 500), by: by || "admin" });
+      } else if (!paid && feeIn !== null && feeIn > 0) {
+        await adjustments.adjustmentLedger.insertRow(q, { code: c, kind: "cancellation_fee", direction: "in", amount: feeIn, suggested: sug?.feeAmount ?? null, reason: `Cancellation fee${detail}: ${reason}`.slice(0, 500), by: by || "admin" });
+      }
     });
     return reload(c);
   }
@@ -374,21 +411,21 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         if (diff !== 0 && o.status === "PAID") {
           adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
           const vnd = toMajor(Math.abs(diff), target);
-          const kind = diff > 0 ? "package_topup" : "package_refund";
+          const kind = diff > 0 ? "package_diff" : "refund", direction = diff > 0 ? "in" : "out";
           await q.query(
-            `INSERT INTO registration_adjustments (id, registration_code, kind, amount, suggested_amount, reason, created_at, created_by, updated_at, updated_by)
-             VALUES ($1,$2,$3,$4,$4,$5,${ts(6)},$7,${ts(6)},$7)`,
+            `INSERT INTO registration_adjustments (id, registration_code, kind, direction, amount, suggested_amount, reason, created_at, created_by, updated_at, updated_by)
+             VALUES ($1,$2,$3,$8,$4,$4,$5,${ts(6)},$7,${ts(6)},$7)`,
             [adjustmentId, code, kind, vnd, earlyChange
               ? `Early Bird price ${earlyChange.applied ? "applied" : "removed"} (${cur.id}): ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`
-              : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor]
+              : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor, direction]
           );
           warnings.push(diff > 0 ? "topup_needed" : "refund_needed");
         } else if (o.status !== "PAID" && (wantPkg || earlyChange)) {
           adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
           const details = { package: { from: cur.id, to: target.id }, amount: { from: toMajor(Number(o.amount), cur), to: toMajor(amount, target) }, difference: toMajor(diff, target), note, ...(earlyChange ? { earlyBird: { applied: earlyChange.applied } } : {}) };
           await q.query(
-            `INSERT INTO registration_adjustments (id, registration_code, kind, amount, suggested_amount, reason, status, change_details, created_at, created_by, updated_at, updated_by)
-             VALUES ($1,$2,'package_change',$3,$3,$4,'waived',$5,${ts(6)},$7,${ts(6)},$7)`,
+            `INSERT INTO registration_adjustments (id, registration_code, kind, direction, amount, suggested_amount, reason, status, change_details, created_at, created_by, updated_at, updated_by)
+             VALUES ($1,$2,'package_change','in',$3,$3,$4,'waived',$5,${ts(6)},$7,${ts(6)},$7)`,
             [adjustmentId, code, toMajor(Math.abs(diff), target), earlyChange ? `Early Bird ${earlyChange.applied ? "applied" : "removed"} (${cur.id})` : `Package change ${cur.id} -> ${target.id}`, JSON.stringify(details), now(), actor]
           );
           if (diff !== 0) warnings.push("amount_changed");

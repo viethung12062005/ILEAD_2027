@@ -7,7 +7,7 @@ const COMMON = {
   package: "Package", amount_vnd: "Amount (VND)", name: "Full name", email: "Email", phone: "Phone number",
   function: "Function", role: "Role", gender: "Gender", tshirt_size: "T-shirt size", food_preference: "Food preference", room_arrangement: "Room arrangement",
   consent_at: "Consent given at (UTC)", date_of_birth: "Date of birth", emergency_contact: "Emergency contact (name - phone - relationship)",
-  medical: "Medical conditions", paidMethod: "Payment method", dueAt: "Payment due at (UTC)", overdue: "Overdue", latePaid: "Paid late",
+  medical: "Medical conditions", paidMethod: "Payment method", dueAt: "Payment due at (UTC)", overdue: "Overdue", latePaid: "Paid late", vat_requested: "VAT requested", vat_attached: "VAT document attached",
   facebook: "Social account link"
 };
 

@@ -127,7 +127,7 @@ test("already_early_bird, not_early_bird and a non-boolean value are refused", a
   await reset();
 });
 
-test("a paid registration that gets Early Bird records a package_refund for the difference, settled by hand", async () => {
+test("a paid registration that gets Early Bird records a refund for the difference, settled by hand", async () => {
   const code = await placeFull();
   assert.equal((await admin("POST", `/api/admin/orders/${code}/confirm`, { by: "t", override: true })).status, 200);
   const r = await eb(code, true);
@@ -135,22 +135,22 @@ test("a paid registration that gets Early Bird records a package_refund for the 
   assert.ok(r.json.warnings.includes("refund_needed"));
   assert.ok(r.json.adjustmentId);
   const adj = await adjustments(code);
-  assert.equal(adj.length, 1); assert.equal(adj[0].kind, "package_refund"); assert.equal(Number(adj[0].amount), FEE - EB.feeVnd);
+  assert.equal(adj.length, 1); assert.equal(adj[0].kind, "refund"); assert.equal(Number(adj[0].amount), FEE - EB.feeVnd);
   const o = await registrationRow(code);
   assert.equal(o.status, "PAID"); assert.equal(Number(o.amount), EB.feeVnd);
-  const list = await admin("GET", "/api/admin/adjustments?kind=package_refund");
+  const list = await admin("GET", "/api/admin/adjustments?kind=refund");
   assert.ok(list.json.adjustments.some((a) => a.orderCode === code));
   const log = JSON.parse((await app.db.query("SELECT changes FROM registration_edits WHERE registration_code=$1 AND kind='package'", [code])).rows[0].changes);
   assert.equal(log.adjustment, r.json.adjustmentId);
 });
 
-test("removing Early Bird from a paid registration records a package_topup and frees the slot", async () => {
+test("removing Early Bird from a paid registration records a package_diff and frees the slot", async () => {
   const code = (await app.db.query("SELECT code FROM registrations WHERE idg_early_slot IS NOT NULL AND status='PAID'")).rows[0].code;
   const held = await slotsHeld(); assert.equal(held.length, 1);
   const r = await eb(code, false);
   assert.equal(r.status, 200, r.text);
   assert.ok(r.json.warnings.includes("topup_needed"));
-  const adj = (await adjustments(code)).filter((a) => a.kind === "package_topup");
+  const adj = (await adjustments(code)).filter((a) => a.kind === "package_diff");
   assert.equal(adj.length, 1); assert.equal(Number(adj[0].amount), FEE - EB.feeVnd);
   const o = await registrationRow(code);
   assert.equal(Number(o.amount), FEE); assert.equal(o.idg_early_slot, null);

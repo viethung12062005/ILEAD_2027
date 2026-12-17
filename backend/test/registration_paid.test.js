@@ -218,13 +218,13 @@ test("CSV: paidMethod, dueAt, overdue, latePaid are appended after the existing 
     // eslint-disable-next-line no-irregular-whitespace -- Intentional BOM in CSV test data.
     const csv = (await call("GET", `/api/admin/orders/export.csv${q}`, null, adminH)).text.replace(/^﻿/, "").split("\r\n");
     const head = csv[0].split(",");
-    assert.deepEqual(head.slice(-4), ["paidMethod", "dueAt", "overdue", "latePaid"]);
+    assert.deepEqual(head.slice(-6), ["paidMethod", "dueAt", "overdue", "latePaid", "vat_requested", "vat_attached"]);
     assert.equal(head[0], "order_code"); assert.ok(head.includes("member_no"));
     const rowO = csv.find((l) => l.startsWith(o.code)).split(","), rowP = csv.find((l) => l.startsWith(p.code)).split(",");
     const rowL = csv.find((l2) => l2.startsWith(l.code)).split(",");
-    assert.deepEqual(rowO.slice(-4), ["manual", new Date(DUE_VN).toISOString(), "false", "false"]);
-    assert.deepEqual(rowL.slice(-4), ["manual", new Date(DUE_VN).toISOString(), "false", "true"]);
-    assert.deepEqual(rowP.slice(-4), ["", new Date(DUE_VN).toISOString(), "true", "false"]);
+    assert.deepEqual(rowO.slice(-6), ["manual", new Date(DUE_VN).toISOString(), "false", "false", "false", "false"]);
+    assert.deepEqual(rowL.slice(-6), ["manual", new Date(DUE_VN).toISOString(), "false", "true", "false", "false"]);
+    assert.deepEqual(rowP.slice(-6), ["", new Date(DUE_VN).toISOString(), "true", "false", "false", "false"]);
   }
   const only = (await call("GET", "/api/admin/orders/export.csv?stage=overdue", null, adminH)).text;
   assert.ok(only.includes(p.code) && !only.includes(o.code));
@@ -274,10 +274,10 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     const fine1 = await adj(m1.code, { kind: "late_fine", amount: 11111, reason: "late" });
     const fine2 = await adj(m2.code, { kind: "late_fine", amount: 2222, reason: "late" });
     const fine3 = await adj(od.code, { kind: "late_fine", amount: 333, reason: "late" });
-    const canc = await adj(cx.code, { kind: "other", amount: 4444, reason: "refund note" });
+    const canc = await adj(cx.code, { kind: "other", direction: "out", amount: 4444, reason: "refund note" });
     for (const r of [fine1, fine2, fine3, canc]) assert.equal(r.status, 201, r.text);
-    for (const r of [fine1, fine2]) assert.equal((await call2("PATCH", `/api/admin/adjustments/${r.json.adjustment.id}`, { status: "collected" }, adminH)).status, 200);
-    assert.equal((await call2("PATCH", `/api/admin/adjustments/${canc.json.adjustment.id}`, { status: "refunded" }, adminH)).status, 200);
+    for (const r of [fine1, fine2]) assert.equal((await call2("PATCH", `/api/admin/adjustments/${r.json.adjustment.id}`, { status: "done" }, adminH)).status, 200);
+    assert.equal((await call2("PATCH", `/api/admin/adjustments/${canc.json.adjustment.id}`, { status: "done" }, adminH)).status, 200);
     assert.equal((await call2("POST", `/api/admin/orders/${cx.code}/cancel`, { reason: "withdrew" }, adminH)).status, 200);
 
     const r = await call2("GET", "/api/admin/finance-summary", null, adminH);
@@ -292,7 +292,7 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     assert.equal(r.json.orders.overdue, 1, "od is approved, unpaid and past the deadline");
     assert.equal(r.json.orders.latePaid, 0, "paid before the deadline");
     assert.equal(r.json.orders.cancelled, 1);
-    assert.deepEqual(r.json.adjustments.byKind, { late_fine: { collected: 2, recorded: 1 }, other: { refunded: 1 } });
+    assert.deepEqual(r.json.adjustments.byKind, { late_fine: { done: 2, pending: 1 }, other: { done: 1 } });
     assert.equal(r.json.adjustments.lateFinesCollectedVnd, 11111 + 2222);
     assert.equal(r.json.adjustments.refundedVnd, 4444);
     for (const o of [m1, m2, p1, od, inRev, cx]) assert.ok(!r.text.includes(o.code) && !r.text.includes(o.email));

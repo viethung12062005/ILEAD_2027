@@ -4,14 +4,16 @@ import { renderMail, formatVnd } from "./mail_template.js";
 import { can, permissionsOf, ROLE_LABEL } from "./rbac.js";
 
 export function createAdminRoutes(deps) {
-  const { svc, merch, uploads, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker } = deps;
+  const { svc, merch, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker } = deps;
   return [
     ["GET", /^\/api\/admin\/merch-orders$/, { limiter: limitAdmin }, async () => ({ ok: true, orders: await merch.list() })],
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.confirm(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.cancel(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       await requireAdmin(req);
-      return { ok: true, orders: await svc.listAdminRegistrations(url.searchParams.get("stage") || url.searchParams.get("status") || "in_review") };
+      const overdue = url.searchParams.get("overdue") === "1", vat = url.searchParams.get("vat") || undefined;
+      const stage = url.searchParams.get("stage") || url.searchParams.get("status") || (overdue ? "overdue" : vat ? "paid" : "in_review");
+      return { ok: true, orders: await svc.listAdminRegistrations(stage, { overdue, vat }) };
     }],
     ["GET", /^\/api\/admin\/order-options$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
@@ -97,7 +99,7 @@ export function createAdminRoutes(deps) {
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
-      return { ok: true, order: await svc.cancelRegistrationByAdmin(m[1], withBy(body, admin)) };
+      return { ok: true, order: await svc.cancelRegistrationByAdmin(m[1], withBy(body, admin), { canPay: can(admin.role, "payments.manage") }) };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/paid-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
@@ -205,6 +207,23 @@ export function createAdminRoutes(deps) {
     ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/files$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
       return { ok: true, files: await uploads.listForAdmin(m[1]) };
+    }],
+    /* Finance documents: a link as JSON, a file as raw bytes (X-File-Name, optional X-Adjustment-Id). Adding and removing need payments.manage (rbac). */
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/attachments$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, attachment: await attachments.addLink(m[1], body, actorName(admin) || "admin") };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/attachments\/([a-z_]+)$/, { rawBody: MAX_UPLOAD_BYTES, limiter: limitAdmin }, async ({ req, m, raw }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, attachment: await attachments.addFile(m[1], m[2], raw, req.headers["content-type"], req.headers["x-file-name"], req.headers["x-adjustment-id"], actorName(admin) || "admin") };
+    }],
+    ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/attachments$/, { limiter: limitAdmin }, async ({ req, m }) => {
+      await requireAdmin(req);
+      return { ok: true, attachments: await attachments.list(m[1]) };
+    }],
+    ["DELETE", /^\/api\/admin\/attachments\/([A-Za-z0-9_]+)$/, { limiter: limitAdmin }, async ({ req, m }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, ...(await attachments.remove(m[1], actorName(admin) || "admin")) };
     }],
   ];
 }

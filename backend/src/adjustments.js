@@ -2,24 +2,32 @@ import crypto from "node:crypto";
 import { SITE, packageById } from "./catalog.js";
 import { ts, ms } from "./db.js";
 
-/* Late fines and other charges are recorded BY HAND by the OC. The system never charges or refunds anything and never e-mails
-   the delegate (that is a later step). Every case is stored for good: rows are never deleted, voiding is a status change. */
-const KINDS = ["late_fine", "other", "package_refund", "package_topup", "package_change"];
-const STATUSES = ["recorded", "collected", "refunded", "waived", "voided"];
+/* The money ledger of a registration. Late fines, cancellation fees, package differences and refunds are rows the OC records and settles BY HAND.
+   The system never charges or refunds anything and never e-mails the delegate. Every case is stored for good: rows are never deleted, voiding is
+   a status change. direction: "in" = the OC collects money, "out" = the OC pays money back. package_change is a log row only.
+   Statuses: pending (to do), done (money moved, with a bank reference), waived, voided.
+   Older callers may still send package_refund / package_topup (kinds) and recorded / collected / refunded (statuses); they are read as refund /
+   package_diff and pending / done / done. */
+export const KINDS = ["late_fine", "cancellation_fee", "package_diff", "refund", "other", "package_change"];
+export const STATUSES = ["pending", "done", "waived", "voided"];
+const KIND_ALIAS = { package_refund: "refund", package_topup: "package_diff" };
+const STATUS_ALIAS = { recorded: "pending", collected: "done", refunded: "done" };
+const DIRECTION_OF = { late_fine: "in", cancellation_fee: "in", package_diff: "in", refund: "out", package_change: "in" };
+const LIVE = ["IN_REVIEW", "AWAITING_PAYMENT", "PAID"];
 const MAX_AMOUNT = 1e11;
 const ID_RE = /^adj_[0-9a-f]{32}$/;
 
-const colsOf = (p = "") => ["id", "registration_code AS order_code", "kind", "amount", "suggested_amount", "reason", "status"] .map((c) => p + c).join(", ")
-  + `, ${ms(p + "created_at")} AS created_at, ${p}created_by, ${ms(p + "updated_at")} AS updated_at, ${p}updated_by, ${ms(p + "notified_at")} AS notified_at, ${p}void_reason, ${p}change_details`;
+const colsOf = (p = "") => ["id", "registration_code AS order_code", "kind", "direction", "amount", "suggested_amount", "reason", "status", "reference"] .map((c) => p + c).join(", ")
+  + `, ${ms(p + "done_at")} AS done_at, ${p}done_by, ${ms(p + "created_at")} AS created_at, ${p}created_by, ${ms(p + "updated_at")} AS updated_at, ${p}updated_by, ${ms(p + "notified_at")} AS notified_at, ${p}void_reason, ${p}change_details`;
 const COLS = colsOf();
 
-export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) {
+export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, expireStale }) {
   const bad = (m) => new HttpError(400, m, "bad_request");
   const notFound = () => new HttpError(404, "Not found.", "not_found");
 
   const toRow = (r) => ({
-    id: r.id, orderCode: r.order_code, kind: r.kind, amount: r.amount, suggestedAmount: r.suggested_amount,
-    reason: r.reason, status: r.status,
+    id: r.id, orderCode: r.order_code, kind: r.kind, direction: r.direction, amount: r.amount, suggestedAmount: r.suggested_amount,
+    reason: r.reason, status: r.status, reference: r.reference, doneAt: r.done_at, doneBy: r.done_by,
     createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at, updatedBy: r.updated_by,
     notifiedAt: r.notified_at, voidReason: r.void_reason, changeDetails: r.change_details
   });
@@ -48,6 +56,31 @@ export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) 
   };
   const vId = (id) => { if (!ID_RE.test(String(id || ""))) throw notFound(); return String(id); };
 
+  /* Cancellation tier from the config and the registration's round. free: until the end of the day after the last day of the round that offered the
+     package when the registration was placed (end of day, Vietnam time, so for Round 1 until 23 Dec 2026 23:59:59.999 UTC+7); half: keepPercent of the
+     amount is kept; full_fee: after the cutoff everything is kept. This is only a SUGGESTION for the OC and finance, who edit it: nothing is charged or
+     refunded by the system. It is computed for registrations in review, awaiting payment and paid; the refund suggestion is 0 until money was paid.
+     When the config or the round is unknown the tier is null with a note, nothing is guessed. */
+  function cancellationTier(o, pkg, dt) {
+    const c = SITE.adjustments?.cancellation;
+    const cutoff = Date.parse(c?.cutoff?.[dt] || "");
+    const keep = Number(c?.keepPercent);
+    const paid = o.status === "PAID" ? o.amount : 0;
+    const base = { tier: null, feePercent: null, feeAmount: null, refundAmount: null, paidAmount: paid, amount: o.amount, freeUntil: null, cutoff: Number.isFinite(cutoff) ? new Date(cutoff).toISOString() : null, round: null, delegateType: dt, note: "" };
+    if (!Number.isFinite(cutoff) || !Number.isFinite(keep)) return { ...base, note: "The cancellation policy is not configured." };
+    const created = o.created_at;
+    const round = (SITE.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= SITE.dayStart(r.from) && created <= SITE.dayEnd(r.to));
+    if (!round) return { ...base, note: "The registration round of this registration could not be determined." };
+    const freeUntil = SITE.dayEnd(round.to) + 24 * 3600 * 1000;
+    const t = ruleNow();
+    const tier = t <= freeUntil ? "free" : t <= cutoff ? "half" : "full_fee";
+    const feePercent = tier === "free" ? 0 : tier === "half" ? keep : 100;
+    const refundAmount = Math.round(paid * (100 - feePercent) / 100);
+    return { ...base, tier, feePercent, refundAmount, feeAmount: Math.round((paid || o.amount) * feePercent / 100),
+      freeUntil: new Date(freeUntil).toISOString(), round: round.id,
+      note: `Free until the end of the day after the last day of ${round.name} (end of day, Vietnam time). Only a suggestion: finance edits the amounts.` };
+  }
+
   /* What the config rules suggest for this registration. Only suggestions: the OC decides the amount. */
   function suggestionsFor(o) {
     const pkg = o.package_id ? packageById(o.package_id) : null;
@@ -62,7 +95,9 @@ export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) 
         lateFine = { amount: lf.baseVnd, baseAmount: lf.baseVnd, merchAmount: lf.merchVnd, withMerchAmount: lf.baseVnd + lf.merchVnd, delegateType: "vn" };
       }
     }
-    return { lateFine };
+    const dt = pkg ? (idg ? "idg" : "vn") : null;
+    const cancellation = dt && LIVE.includes(o.status) ? cancellationTier(o, pkg, dt) : null;
+    return { lateFine, cancellation };
   }
 
   async function registrationOr404(q, code, lock = false) {
@@ -70,6 +105,16 @@ export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) 
       FROM registrations WHERE code=$1${lock ? " FOR UPDATE" : ""}`, [code]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     return o;
+  }
+
+  /* The single insert of a ledger row; every writer (manual, cancel, package change) goes through it. */
+  async function insertRow(q, { id = "adj_" + crypto.randomBytes(16).toString("hex"), code, kind, direction, amount, suggested = null, reason, by, status = "pending", details = null }) {
+    await q.query(
+      `INSERT INTO registration_adjustments (id, registration_code, kind, direction, amount, suggested_amount, reason, status, change_details, created_at, created_by, updated_at, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, ${ts(10)}, $11, ${ts(10)}, $11)`,
+      [id, code, kind, direction, amount, suggested, reason, status, details ? JSON.stringify(details) : null, now(), by]
+    );
+    return id;
   }
 
   async function listForRegistration(codeRaw) {
@@ -83,20 +128,23 @@ export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) 
 
   async function record(codeRaw, body) {
     const code = vCode(codeRaw);
-    checkKeys(body, ["kind", "amount", "reason", "by"]);
-    if (!KINDS.includes(body.kind) || body.kind === "package_change") throw bad("\"kind\" must be late_fine, other, package_refund or package_topup.");
+    checkKeys(body, ["kind", "amount", "reason", "by", "direction"]);
+    const kind = KIND_ALIAS[body.kind] || body.kind;
+    if (!KINDS.includes(kind) || kind === "package_change") throw bad("\"kind\" must be late_fine, cancellation_fee, package_diff, refund or other.");
+    if (body.direction !== undefined && !["in", "out"].includes(body.direction)) throw bad("\"direction\" must be in or out.");
+    if (body.direction !== undefined && DIRECTION_OF[kind] && body.direction !== DIRECTION_OF[kind]) throw bad(`A ${kind} row is always direction "${DIRECTION_OF[kind]}".`);
+    const direction = DIRECTION_OF[kind] || body.direction || "in";
     const amount = vAmount(body.amount), reason = vReason(body.reason), by = vBy(body.by);
     const id = "adj_" + crypto.randomBytes(16).toString("hex");
     await expireStale();
     await tx(async (q) => {
       const o = await registrationOr404(q, code, true);
       const sug = suggestionsFor(o);
-      const suggested = body.kind === "late_fine" ? sug.lateFine?.amount ?? null : null;
-      await q.query(
-        `INSERT INTO registration_adjustments (id, registration_code, kind, amount, suggested_amount, reason, created_at, created_by, updated_at, updated_by)
-         VALUES ($1, $2, $3, $4, $5, $6, ${ts(7)}, $8, ${ts(7)}, $8)`,
-        [id, code, body.kind, amount, suggested, reason, now(), by]
-      );
+      const suggested = kind === "late_fine" ? sug.lateFine?.amount ?? null : kind === "cancellation_fee" ? sug.cancellation?.feeAmount ?? null : null;
+      if (kind === "cancellation_fee" && await one(q, "SELECT 1 FROM registration_adjustments WHERE registration_code=$1 AND kind='cancellation_fee' AND status <> 'voided'", [code])) {
+        throw new HttpError(409, "This registration already has a cancellation fee. Edit or void it first.", "cancellation_fee_exists");
+      }
+      await insertRow(q, { id, code, kind, direction, amount, suggested, reason, by });
     });
     const row = await one(db, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1`, [id]);
     return { adjustment: toRow(row) };
@@ -110,9 +158,15 @@ export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) 
   }
 
   async function update(idRaw, body) {
-    checkKeys(body, ["status", "amount", "reason", "by"]);
-    if (body.status === undefined && body.amount === undefined && body.reason === undefined) throw bad("Nothing to update.");
-    if (body.status !== undefined && (!STATUSES.includes(body.status) || body.status === "voided")) throw bad("\"status\" must be recorded, collected, refunded or waived (use the void action to void).");
+    checkKeys(body, ["status", "amount", "reason", "by", "reference"]);
+    if (body.status === undefined && body.amount === undefined && body.reason === undefined && body.reference === undefined) throw bad("Nothing to update.");
+    const status = body.status === undefined ? undefined : (STATUS_ALIAS[body.status] || body.status);
+    if (status !== undefined && (!STATUSES.includes(status) || status === "voided")) throw bad("\"status\" must be pending, done or waived (use the void action to void).");
+    let reference;
+    if (body.reference !== undefined) {
+      if (body.reference !== null && (typeof body.reference !== "string" || body.reference.trim().length > 120)) throw bad("\"reference\" must be text of at most 120 characters.");
+      reference = body.reference === null ? null : body.reference.trim() || null;
+    }
     const amount = body.amount === undefined ? undefined : vAmount(body.amount);
     const reason = body.reason === undefined ? undefined : vReason(body.reason);
     const by = vBy(body.by);
@@ -120,9 +174,19 @@ export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) 
       const a = await lockAdj(q, idRaw);
       if (a.kind === "package_change") throw new HttpError(409, "A package change log cannot be settled or edited.", "adjustment_log_only");
       if (a.status === "voided") throw new HttpError(409, "A voided case cannot be changed.", "adjustment_voided");
+      const next = status ?? a.status;
+      /* Closing a refund of a registration that has a VAT document needs the signed VAT adjustment record (an attachment of kind vat_adjustment_record). */
+      if (next === "done" && a.status !== "done" && a.kind === "refund") {
+        const reg = await one(q, "SELECT vat_document_at FROM registrations WHERE code=$1", [a.order_code]);
+        if (reg?.vat_document_at && !(await one(q, "SELECT 1 FROM registration_attachments WHERE registration_code=$1 AND kind='vat_adjustment_record' AND deleted_at IS NULL", [a.order_code]))) {
+          throw new HttpError(409, "This registration has a VAT invoice. Attach the signed VAT adjustment record before the refund is marked done.", "vat_adjustment_record_required");
+        }
+      }
+      const becomesDone = next === "done" && a.status !== "done", leavesDone = next !== "done" && a.status === "done";
       /* Unset fields keep their value; suggested_amount is never touched. */
-      await q.query(`UPDATE registration_adjustments SET status=$2, amount=$3, reason=$4, updated_at=${ts(5)}, updated_by=$6 WHERE id=$1`,
-        [a.id, body.status ?? a.status, amount ?? a.amount, reason ?? a.reason, now(), by]);
+      await q.query(`UPDATE registration_adjustments SET status=$2, amount=$3, reason=$4, reference=$7, updated_at=${ts(5)}, updated_by=$6,
+          done_at = CASE WHEN $8 THEN ${ts(5)} WHEN $9 THEN NULL ELSE done_at END, done_by = CASE WHEN $8 THEN $6 WHEN $9 THEN NULL ELSE done_by END WHERE id=$1`,
+        [a.id, next, amount ?? a.amount, reason ?? a.reason, now(), by, reference === undefined ? a.reference : reference, becomesDone, leavesDone]);
       return a.id;
     });
     return toRow(await one(db, `SELECT ${COLS} FROM registration_adjustments WHERE id=$1`, [id]));
@@ -155,8 +219,8 @@ export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) 
   /* Overview across registrations for the OC. */
   async function listAll({ kind, status, notified } = {}) {
     const where = [], params = [];
-    if (kind) { if (!KINDS.includes(kind)) throw bad("Unknown kind filter."); params.push(kind); where.push(`a.kind=$${params.length}`); }
-    if (status) { if (!STATUSES.includes(status)) throw bad("Unknown status filter."); params.push(status); where.push(`a.status=$${params.length}`); }
+    if (kind) { if (!KINDS.includes(KIND_ALIAS[kind] || kind)) throw bad("Unknown kind filter."); params.push(KIND_ALIAS[kind] || kind); where.push(`a.kind=$${params.length}`); }
+    if (status) { const st = STATUS_ALIAS[status] || status; if (!STATUSES.includes(st)) throw bad("Unknown status filter."); params.push(st); where.push(`a.status=$${params.length}`); }
     if (notified) {
       if (!["true", "false"].includes(notified)) throw bad("\"notified\" must be true or false.");
       where.push(notified === "false" ? "a.notified_at IS NULL AND a.kind <> 'package_change'" : "a.notified_at IS NOT NULL");
@@ -183,5 +247,5 @@ export function createAdjustments({ db, tx, one, now, HttpError, expireStale }) 
     return new Map(rows.map((r) => [r.order_code, { total: r.total, active: r.active }]));
   }
 
-  return { listAdjustmentsForRegistration: listForRegistration, recordAdjustment: record, updateAdjustment: update, voidAdjustment, markAdjustmentNotified: markNotified, listAllAdjustments: listAll, adjustmentCounts: countsFor };
+  return { adjustmentLedger: { insertRow, cancellationSuggestion: (o) => suggestionsFor(o).cancellation }, listAdjustmentsForRegistration: listForRegistration, recordAdjustment: record, updateAdjustment: update, voidAdjustment, markAdjustmentNotified: markNotified, listAllAdjustments: listAll, adjustmentCounts: countsFor };
 }

@@ -470,13 +470,13 @@ export function createService({
       if (f.latePaid) latePaid += 1;
       if (o.status === "CANCELLED") cancelled += 1;
     }
-    const adj = (await db.query("SELECT kind, status, count(*)::int AS n, coalesce(sum(amount), 0)::text AS vnd FROM registration_adjustments GROUP BY kind, status")).rows;
+    const adj = (await db.query("SELECT kind, status, count(*)::int AS n, coalesce(sum(amount), 0)::text AS vnd, direction FROM registration_adjustments GROUP BY kind, status, direction")).rows;
     const byKind = {};
     let collectedVnd = 0, refundedVnd = 0;
     for (const r of adj) {
-      (byKind[r.kind] ||= {})[r.status] = r.n;
-      if (r.kind === "late_fine" && r.status === "collected") collectedVnd += Number(r.vnd);
-      if (r.status === "refunded") refundedVnd += Number(r.vnd);
+      const k = (byKind[r.kind] ||= {}); k[r.status] = (k[r.status] || 0) + r.n;
+      if (r.kind === "late_fine" && r.status === "done") collectedVnd += Number(r.vnd);
+      if (r.direction === "out" && r.status === "done") refundedVnd += Number(r.vnd);
     }
     return {
       orders: { total: rows.length, byStage, paid: { pay2s: paid.pay2s, manual: paid.manual, unknown: paid.unknown }, overdue, latePaid, cancelled },
@@ -484,7 +484,7 @@ export function createService({
     };
   }
 
-  const { dashboard } = createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots });
+  const { dashboard } = createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots, opsFields });
 
   async function slots() {
     await expireStale();
