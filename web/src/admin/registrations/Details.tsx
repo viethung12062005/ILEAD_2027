@@ -208,12 +208,24 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
       {data === null && <p className="adm-help">No answers stored for this registration.</p>}
       {data && !editing && (
         <dl className="adm-dl">
-          {shownKeys.map((k) => (
-            <Fragment key={k}>
-              <dt>{labelOf(k)}</dt>
-              <dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{String(data[k])}</dd>
-            </Fragment>
-          ))}
+          {shownKeys.map((k) => {
+            const val = String(data[k])
+            const isUrl = /^https?:\/\/\S+$/i.test(val.trim())
+            return (
+              <Fragment key={k}>
+                <dt>{labelOf(k)}</dt>
+                <dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                  {isUrl ? (
+                    <a href={val.trim()} target="_blank" rel="noopener noreferrer">
+                      {val.trim()}
+                    </a>
+                  ) : (
+                    val
+                  )}
+                </dd>
+              </Fragment>
+            )
+          })}
         </dl>
       )}
       {data && editing && choices && (
@@ -317,9 +329,11 @@ export function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onC
         {o.name} · {o.email}
         {o.nation ? ` · ${o.nation}` : ''}
       </p>
+      <div className="adm-facts-card">
+        <OrderFacts o={o} />
+        <OrderActions order={o} onChanged={onChanged} />
+      </div>
       {may('orders.manage') && <OrderUpload code={o.code} international={o.packageId === 'idg'} onDone={() => setFiles((n) => n + 1)} />}
-      <OrderFacts o={o} />
-      <OrderActions order={o} onChanged={onChanged} />
       <OrderDetails o={o} onEdited={onEdited} />
       <OrderFiles code={o.code} refresh={files} />
       <OrderAttachments code={o.code} isPaid={o.stage === 'paid'} onChanged={() => onEdited(`Documents updated for ${o.code}.`)} />

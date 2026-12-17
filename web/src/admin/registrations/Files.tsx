@@ -312,11 +312,14 @@ export function OrderAttachments({ code, isPaid, onChanged }: { code: string; is
           {mode === 'file' ? (
             <div className="adm-upload-row">
               <div className="adm-field adm-file-field">
-                <input id={`adm-att-file-${code}`} ref={input} type="file" accept="application/pdf,image/jpeg,image/png,image/webp" className="adm-vh" onChange={(e) => setPicked(e.target.files?.[0] ?? null)} />
-                <label htmlFor={`adm-att-file-${code}`} className="adm-btn adm-small">
-                  {picked ? 'Change file' : 'Choose file'}
-                </label>
-                <span className={picked ? 'adm-file-name' : 'adm-file-name adm-muted'}>{picked ? `${picked.name} · ${fileSize(picked.size)}` : 'PDF, JPG, PNG or WebP (max 10 MB)'}</span>
+                <span id={`adm-att-lab-${code}`}>File</span>
+                <div className="adm-file">
+                  <input id={`adm-att-file-${code}`} ref={input} type="file" accept="application/pdf,image/jpeg,image/png,image/webp" className="adm-vh" aria-labelledby={`adm-att-lab-${code}`} onChange={(e) => setPicked(e.target.files?.[0] ?? null)} />
+                  <label htmlFor={`adm-att-file-${code}`} className="adm-btn adm-small">
+                    {picked ? 'Change file' : 'Choose file'}
+                  </label>
+                  <span className={picked ? 'adm-file-name' : 'adm-file-name adm-muted'}>{picked ? `${picked.name} · ${fileSize(picked.size)}` : 'PDF, JPG, PNG or WebP (max 10 MB)'}</span>
+                </div>
               </div>
               <button type="button" className="adm-btn adm-primary" onClick={() => void uploadFile()} disabled={busy || !picked}>
                 {busy ? 'Uploading' : 'Attach file'}
