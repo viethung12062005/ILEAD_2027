@@ -1,7 +1,7 @@
 import { ApiError } from './api'
 
 /* Last steps of the Register page. Nothing here shows a QR code, a bank account or an upload for payment proof: the OC team reviews the form first
-   and e-mails a QR code for the exact order only if the form passes. This file holds the info-only payment step, the final confirmation
+   and e-mails payment information only if the form passes. This file holds the info-only payment step, the final confirmation
    and the ID photo submitting screen. */
 
 export type OrderInfo = { code: string; amount: number; status: string; stage: string; expiresAt?: number; packageId?: string | null; voucherCode?: string | null }
@@ -101,8 +101,8 @@ function NextSteps({ idg }: { idg: boolean }) {
   return (
     <ol className="next-steps">
       <li>The OC team reviews your registration form.</li>
-      <li className="next-email"><strong>If your form passes, we send you a confirmation e-mail with a ready-made QR code for your exact registration.</strong></li>
-      <li>You pay using only the QR code in that e-mail{idg ? ', within the days stated in that e-mail' : ', before the deadline for your fee round'}.</li>
+      <li className="next-email"><strong>{idg ? "If your form passes, we send you a confirmation e-mail with the bank account and transfer content for your registration." : "If your form passes, we send you a confirmation e-mail with a ready-made QR code for your exact registration."}</strong></li>
+      <li>{idg ? "You pay using the bank account and transfer content in that e-mail, within the days stated in that e-mail." : "You pay using only the QR code in that e-mail, before the deadline for your fee round."}</li>
       <li>Your place is confirmed after the OC team checks your payment.</li>
     </ol>
   )

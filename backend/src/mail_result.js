@@ -47,7 +47,7 @@ export const PAID_BODY = () => stageBody(
 export const REMINDER_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || Payment reminder for {code}";
 export const REMINDER_BODY = () => stageBody(
   "<p>This is a friendly reminder that we have not received the delegate fee for your registration <strong>{code}</strong> yet.</p>",
-  "<p>Please complete the payment of <strong>{amount}</strong> VND before the deadline, using the information below.</p>",
+  "<p>Please complete the payment of <strong>{amount}</strong> before the deadline, using the information below.</p>",
   "<p>{qr}</p>",
   "<p>If you have already paid, please submit your payment proof or ignore this e-mail while we check it.</p>");
 
@@ -65,8 +65,7 @@ export const RESULT_PASS_BODY = [
     "<p>To help you better prepare for ILEAD 2027, here is an overview of the delegate fee, what it covers, and what you can expect throughout your five-day experience with us.</p>",
     "<p><strong><em>Early Bird fee:</em></strong></p>",
     "<ul>",
-    "<li><strong>For North Region</strong>: <span>{fee_north}</span></li>",
-    "<li><strong>For Other Region</strong>: <span>{fee_south}</span></li>",
+    "{fee_lines}",
     "</ul>",
     "<p><strong>What's included in your Delegate Fee:</strong></p>",
     "<ul>",
@@ -98,8 +97,9 @@ export const RESULT_PASS_BODY = [
     "<p><strong>Bank Name</strong>: <span>{bank_name}</span></p>",
     "<p><strong>Account Number</strong>: <span>{account}</span></p>",
     "<p><strong>Account Name</strong>: <span>{holder}</span></p>",
+    "{bank_extra}",
     "<p><strong>Transfer content:</strong> <span>{memo}</span></p>",
-    "<p><strong>For example:</strong> <span>ILEAD 2027 Early Bird Pham Quynh Chi Hanoi oGV</span></p>",
+    "<p><strong>For example:</strong> <span>{transfer_example}</span></p>",
     "<p><br></p>",
     "<p><em>*<span>Delegates</span> <strong>MUST</strong> <span>write the transaction content in the exact format above</span>.</em></p>",
     "</td>",

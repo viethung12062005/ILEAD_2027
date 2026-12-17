@@ -14,12 +14,12 @@ DATABASE_URL=postgres://ilead:ilead@localhost:5433/ilead_test npm run dev   # ht
 
 Migrations live in `migrations/NNN_name.sql`. They are applied at startup, recorded in `schema_migrations`, and are safe to run twice or from two processes (`pg_advisory_lock`). Add a new numbered file for every schema change; never edit one that has shipped.
 
-## Manual payment flow (all delegates, domestic and IDG): review first, QR by e-mail after approval
+## Manual payment flow (all delegates, domestic and IDG): review first, payment details by e-mail after approval
 
 Product decision (2026-12-12): delegates do not pay on the website. The web shows no QR code, no bank account, no account name, no transfer content and no payment-proof upload, for Vietnam delegates and IDG alike. No public API response contains a bank account number or name. Registration needs no `BANK_*` setting and never answers `gateway_unconfigured`.
 
-1. The delegate submits the registration (`POST /api/orders`). The registration is created `IN_REVIEW` (`payment_method='bank'`, `provider='manual'`). The response is `{ order, pollToken, next }`: the code, `amount`, `currency`, and a neutral `next` message (the OC reviews the form, a QR e-mail follows only if it passes, do not transfer before). Merch is a separate order type (`merch_orders`) and returns no payment block.
-2. The OC approves with `POST /api/admin/orders/:code/approve` (`IN_REVIEW` to `AWAITING_PAYMENT`, no mail). For Vietnam and IDG registrations the OC then sends or resends the payment request with `POST /api/admin/orders/:code/payment-mail` and `{ "confirm": true }`. The mail includes the inline VietQR; each send records its time and actor. 400 `confirmation_required`; 409 `not_approved` (still `IN_REVIEW`) or `mail_not_applicable`.
+1. The delegate submits the registration (`POST /api/orders`). The registration is created `IN_REVIEW` (`payment_method='bank'`, `provider='manual'`). The response is `{ order, pollToken, next }`: the code, `amount`, `currency`, and a neutral `next` message (the OC reviews the form, a payment e-mail follows only if it passes, do not transfer before). Merch is a separate order type (`merch_orders`) and returns no payment block.
+2. The OC approves with `POST /api/admin/orders/:code/approve` (`IN_REVIEW` to `AWAITING_PAYMENT`, no mail). For Vietnam and IDG registrations the OC then sends or resends the payment request with `POST /api/admin/orders/:code/payment-mail` and `{ "confirm": true }`. The Vietnam mail includes the inline VietQR; the IDG mail includes bank transfer details without a QR. Each send records its time and actor. 400 `confirmation_required`; 409 `not_approved` (still `IN_REVIEW`) or `mail_not_applicable`.
 3. The delegate pays using only that e-mail. The OC confirms by hand once the money is seen: `POST /api/admin/orders/:code/confirm` (`AWAITING_PAYMENT` to `PAID`). Confirming sends NO mail. The paid mail is a separate, explicit OC action: `POST /api/admin/orders/:code/paid-mail` with `{ "confirm": true }` (`payments.manage`; 400 `confirmation_required`, 409 `not_paid`; records sent time, actor and count).
 
 ### Status model
@@ -226,7 +226,7 @@ The `user` in the `POST /api/admin/login` reply includes `roleLabel` and `permis
 | `MAIL_OUTBOX_FILE` | — | Optional: append every e-mail as a JSON line (dev/test) |
 | `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | — | The conference bank account. `BANK_ACCOUNT_NO` is required to e-mail a VietQR code (the payment e-mail is refused with 409 `bank_unconfigured` without it); `BANK_ACCOUNT_NAME` is optional and shown in the mail. Never in a public response. Development and test fall back to an obviously fake account |
 | `BANK_ID` | `BANK_CODE`, then `TCB` | Bank of the VietQR code: a bank code (`TCB`, `VCB`, `ACB`, `MB`, `BIDV`, `CTG`, `TPB`, `OCB`, `STB`, ...) or the 6-digit BIN itself. `BANK_CODE` is the older name and still read when `BANK_ID` is empty |
-| `IDG_BANK_BENEFICIARY`, `IDG_BANK_NAME`, `IDG_BANK_ACCOUNT_NO`, `IDG_BANK_REFERENCE` | — | Optional IDG transfer block. While the account number is empty, IDG delegates are told the details arrive by e-mail |
+| `IDG_BANK_BENEFICIARY`, `IDG_BANK_NAME`, `IDG_BANK_ACCOUNT_NO`, `IDG_BANK_SWIFT` | — | The account international delegates pay (VND), used by their result pass, payment request and reminder e-mails. `IDG_BANK_NAME` is a bank code such as `TCB`. While the account number is empty those e-mails are refused with 409 `idg_bank_off`; the domestic account is never used instead |
 | `MAIL_DISABLED` | `false` | `true`: send no e-mail, log only the subject; production then needs no mail provider |
 | `MAIL_FROM`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | — | Sending through the Gmail API of the shared OC mailbox (OAuth refresh token, scope `gmail.send`). Production with mail on needs `MAIL_FROM` and either these three or `RESEND_API_KEY`. The three come from Secret Manager, never from the repo |
 | `MAIL_TRANSPORT` | `resend` | `resend` (the default, Resend API) or `smtp` (Gmail SMTP, see below). With `smtp`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` must be set or the server refuses to start |
@@ -312,7 +312,7 @@ Tables `track_daily` (counts per day, hour, path, link, country, UTM words), `tr
 
 ## Payment mail templates (migration 021)
 
-The mail is a fixed branded frame in code plus an OC-editable subject and body (stored in `mail_templates`, every save kept in a history table). Placeholders: `{name}` `{code}` `{amount}` `{memo}` `{bank}` `{account}` `{holder}` `{qr}`. Set optional `BANK_ACCOUNT_NAME` to show the account holder. The `{qr}` card includes the transfer details even if a QR cannot be built. Existing saved templates are unchanged; reset or edit them in the admin Mail tab to use the new default card without duplicated details. Admin routes (all behind the admin session and `limitAdmin`):
+The mail is a fixed branded frame in code plus an OC-editable subject and body (stored in `mail_templates`, every save kept in a history table). Placeholders: `{name}` `{code}` `{amount}` `{memo}` `{bank}` `{account}` `{holder}` `{qr}`. The result pass default also uses `{fee_lines}`, `{bank_extra}` and `{transfer_example}`, which change for international delegates. Set optional `BANK_ACCOUNT_NAME` to show the account holder. The `{qr}` card includes the transfer details even if a QR cannot be built. Existing saved templates are unchanged; reset or edit them in the admin Mail tab to use the new default card without duplicated details. Admin routes (all behind the admin session and `limitAdmin`):
 
 | Method | Path | Notes |
 |---|---|---|
