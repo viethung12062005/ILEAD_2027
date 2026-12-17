@@ -1,3 +1,4 @@
+import "./secrets-env.js";
 import { createPublicRoutes } from "./routes-public.js";
 import { createAdminRoutes } from "./routes-admin.js";
 import http from "node:http";
