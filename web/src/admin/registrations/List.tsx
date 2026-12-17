@@ -4,9 +4,9 @@ import { dayOf, pkgName, vnd } from '../format'
 import { OrderWindow } from './Details'
 import { PageMode } from './PageMode'
 import { CsvDownload } from './Files'
-import { api, errText } from '../session'
+import { api, errText, may } from '../session'
 import { Opts, Order } from '../types'
-import { CopyButton, MailChip, StageChip, Status } from '../ui'
+import { CopyButton, MailChip, Modal, StageChip, Status } from '../ui'
 
 export function Orders() {
   const [stage, setStage] = useState<string>('in_review')
@@ -19,6 +19,10 @@ export function Orders() {
   const [pkg, setPkg] = useState('')
   const [newest, setNewest] = useState(true)
   const [open, setOpen] = useState<string | null>(null)
+  const [quickAct, setQuickAct] = useState<{ order: Order; act: 'approve' | 'reject' } | null>(null)
+  const [quickReason, setQuickReason] = useState('')
+  const [quickBusy, setQuickBusy] = useState(false)
+  const [quickErr, setQuickErr] = useState('')
   const snap = useRef<Order | null>(null)
   const [note, setNote] = useState('')
   const reqId = useRef(0)
@@ -202,6 +206,11 @@ export function Orders() {
                         snap.current = o
                         setOpen(open === o.code ? null : o.code)
                       }}
+                      onQuick={(act) => {
+                        setQuickAct({ order: o, act })
+                        setQuickReason('')
+                        setQuickErr('')
+                      }}
                     />
                   ))}
                 </tbody>
@@ -225,13 +234,68 @@ export function Orders() {
             }}
           />
         )}
+        {quickAct && (
+          <Modal
+            title={quickAct.act === 'approve' ? `Pass registration ${quickAct.order.code}` : `Fail registration ${quickAct.order.code}`}
+            onClose={() => !quickBusy && setQuickAct(null)}
+          >
+            <dl className="adm-dl">
+              <dt>Delegate</dt>
+              <dd>{quickAct.order.name}</dd>
+              <dt>E-mail</dt>
+              <dd>{quickAct.order.email}</dd>
+              <dt>Amount</dt>
+              <dd>{vnd(quickAct.order.amount)}</dd>
+            </dl>
+            {quickAct.act === 'reject' && (
+              <>
+                <label htmlFor="adm-q-reason">Reason (optional, internal only)</label>
+                <input id="adm-q-reason" value={quickReason} maxLength={500} autoComplete="off" onChange={(e) => setQuickReason(e.target.value)} />
+              </>
+            )}
+            <p className="adm-help">
+              {quickAct.act === 'approve'
+                ? 'Moves the registration to Awaiting payment. No e-mail is sent automatically.'
+                : 'Moves the registration to Rejected and frees its ID number and held slots. No e-mail is sent automatically.'}
+            </p>
+            {quickErr && <Status kind="error">{quickErr}</Status>}
+            <div className="adm-actions">
+              <button
+                type="button"
+                className="adm-btn adm-primary"
+                disabled={quickBusy}
+                onClick={async () => {
+                  setQuickBusy(true)
+                  setQuickErr('')
+                  try {
+                    const base = `/api/admin/registrations/${encodeURIComponent(quickAct.order.code)}`
+                    if (quickAct.act === 'approve') await api('POST', `${base}/approve`, {})
+                    else await api('POST', `${base}/reject`, quickReason.trim() ? { reason: quickReason.trim() } : {})
+                    setNote(`${quickAct.order.code}: ${quickAct.act === 'approve' ? 'passed (awaiting payment)' : 'marked fail (rejected)'}. No mail sent.`)
+                    setQuickAct(null)
+                    void load(stage, overdueOnly, vatFilter)
+                  } catch (x) {
+                    setQuickErr(errText(x))
+                  } finally {
+                    setQuickBusy(false)
+                  }
+                }}
+              >
+                {quickBusy ? 'Saving' : quickAct.act === 'approve' ? 'Confirm Pass' : 'Confirm Fail'}
+              </button>
+              <button type="button" className="adm-btn" disabled={quickBusy} onClick={() => setQuickAct(null)}>
+                Cancel
+              </button>
+            </div>
+          </Modal>
+        )}
         <CsvDownload />
       </div>
     </section>
   )
 }
 
-export function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; toggle: () => void }) {
+export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boolean; toggle: () => void; onQuick: (act: 'approve' | 'reject') => void }) {
   return (
     <>
       <tr className={isOpen ? 'adm-row-open' : undefined}>
@@ -264,6 +328,16 @@ export function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; tog
           </div>
         </td>
         <td className="adm-row-actions">
+          {o.stage === 'in_review' && may('orders.manage') && (
+            <>
+              <button type="button" className="adm-btn adm-small adm-primary" onClick={() => onQuick('approve')}>
+                Pass<span className="adm-vh"> {o.code}</span>
+              </button>{' '}
+              <button type="button" className="adm-btn adm-small" onClick={() => onQuick('reject')}>
+                Fail<span className="adm-vh"> {o.code}</span>
+              </button>{' '}
+            </>
+          )}
           <button type="button" className="adm-btn adm-small" aria-haspopup="dialog" onClick={toggle}>
             Open
             <span className="adm-vh"> details for {o.code}</span>

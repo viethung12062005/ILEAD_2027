@@ -122,10 +122,11 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     bank: esc(vars.bank),
     account: esc(vars.account),
     holder: esc(vars.holder),
-    due_date: esc(vars.due_date || "")
+    due_date: esc(vars.due_date || ""),
+    late_fine: esc(vars.late_fine || "")
   };
   const images = [];
-  let body = sanitizeHtml(body_html).replace(/\{(name|code|amount|memo|bank|account|holder|due_date)\}/g, (_m, k) => v[k]);
+  let body = sanitizeHtml(body_html).replace(/\{(name|code|amount|memo|bank|account|holder|due_date|late_fine)\}/g, (_m, k) => v[k]);
   const isFail = vars.result === "fail" || templateKey === "result_fail";
   body = body.replace(/\{result_badge\}/g, () =>
     isFail
@@ -137,7 +138,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     return `<table role="presentation" cellpadding="0" cellspacing="0" style="border:1px solid #b5c1ca;border-radius:8px;background:#f9fbfc;width:100%"><tr><td style="padding:12px"><table role="presentation" cellpadding="0" cellspacing="0">${row("Registration code", v.code)}${row("Amount to pay", v.amount)}${row("Transfer content", `<span style="font-family:monospace">${v.memo}</span>`)}${v.due_date ? row("Payment due", v.due_date) : ""}</table></td></tr></table>`;
   });
   body = body.replace(/\{critical_notice\}/g, () =>
-    `<table role="presentation" cellpadding="0" cellspacing="0" style="border-left:4px solid #f2b544;background:#fff8eb;width:100%"><tr><td style="padding:12px 14px;color:#081f33;font-size:14px"><strong>Important:</strong> Keep the transfer content <strong style="font-family:monospace">${v.memo}</strong> exactly as shown${v.due_date ? ` and complete payment by <strong>${v.due_date}</strong>` : ""}. You do not need to upload a receipt: the OC team reconciles directly with the bank statement.</td></tr></table>`
+    `<table role="presentation" cellpadding="0" cellspacing="0" style="border-left:4px solid #f2b544;background:#fff8eb;width:100%"><tr><td style="padding:12px 14px;color:#081f33;font-size:14px"><strong>Important:</strong> Keep the transfer content <strong style="font-family:monospace">${v.memo}</strong> exactly as shown${v.due_date ? ` and complete payment by <strong>${v.due_date}</strong>` : ""}.${v.late_fine ? ` Late payments incur a fine of <strong>${v.late_fine}</strong>.` : ""} You do not need to upload a receipt: the OC team reconciles directly with the bank statement.</td></tr></table>`
   );
   body = body.replace(/\{signature\}/g, () =>
     `Warm regards,<br><strong>ILEAD 2027 Organising Committee</strong><br>AIESEC in Vietnam`

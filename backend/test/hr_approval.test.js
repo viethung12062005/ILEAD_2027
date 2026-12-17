@@ -62,11 +62,11 @@ test("Vietnam, each role option: the checklist asks for the letter only from the
   }
 });
 
-test("IDG, each role option: the checklist asks for the letter only from the newbie; newbie_letter stays as it was", async () => {
+test("IDG, each role option: the checklist asks only for HR Approval from the newbie (merged with newbie_letter)", async () => {
   for (const role of IDG_FORM.roles) {
     const reg = await register(role, "idg");
     assert.equal(Boolean(await checklistItem(reg, "hr_approval")), role === "Newbie", role);
-    assert.equal(Boolean(await checklistItem(reg, "newbie_letter")), true, "newbie_letter is always listed (optional)");
+    assert.equal(Boolean(await checklistItem(reg, "newbie_letter")), false, "newbie_letter is merged into hr_approval");
   }
 });
 

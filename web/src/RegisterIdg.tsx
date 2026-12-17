@@ -168,8 +168,7 @@ export function RegisterIdg() {
 
   const f = cfg?.idgForm
   const pkg = cfg?.packages.find((p) => p.id === 'idg')
-  const isNewbie = !!f && v.role === f.newbieRole
-  /* The HR Approval letter rule comes from the server (src/hr-approval.js): newbies only. */
+  /* The HR Approval letter rule comes from the server (src/hr-approval.js): newbies only (replaces newbie_letter). */
   const val = (k: string) => v[k] ?? ''
   const needsHr = !!f?.hrApproval?.roles.includes(val('role'))
   const clearErr = (k: string) => setErrors((p) => { if (!p[k]) return p; const n = { ...p }; delete n[k]; return n })
@@ -211,7 +210,6 @@ export function RegisterIdg() {
       }
       for (const { kind, label } of FILE_KINDS) if (!picked[kind]) e[`file_${kind}`] = `${label} is required.`
       if (needsHr && !picked.hr_approval) e.file_hr_approval = 'The signed HR Approval letter is required for Newbies.'
-      if (isNewbie && !picked.newbie_letter) e.file_newbie_letter = 'The Newbie letter is required for Newbies.'
     }
     if (s === 2 && val('join_fully') === 'other' && !val('join_fully_reason').trim()) e.join_fully_reason = 'Tell us why you cannot join the whole conference.'
     if (s === 4 && val('arrive_date') && val('leave_date')) {
@@ -230,8 +228,8 @@ export function RegisterIdg() {
 
   /* ---- submit: create the order, then the files, then the Registration received screen ---- */
   const plan = (): PlanItem[] => {
-    const kinds = [...FILE_KINDS.map((x) => x.kind), ...(isNewbie ? ['newbie_letter'] : []), ...(needsHr ? ['hr_approval'] : [])]
-    return kinds.filter((k) => picked[k]).map((k, i) => ({ id: i + 1, kind: k, label: k === 'newbie_letter' ? 'Newbie letter' : k === 'hr_approval' ? 'HR Approval letter' : FILE_KINDS.find((x) => x.kind === k)?.label ?? k, name: picked[k].file.name, done: false }))
+    const kinds = [...FILE_KINDS.map((x) => x.kind), ...(needsHr ? ['hr_approval'] : [])]
+    return kinds.filter((k) => picked[k]).map((k, i) => ({ id: i + 1, kind: k, label: k === 'hr_approval' ? 'HR Approval letter' : FILE_KINDS.find((x) => x.kind === k)?.label ?? k, name: picked[k].file.name, done: false }))
   }
   const setUp = (items: PendingFile[]) => {
     uploadsRef.current = items
@@ -263,7 +261,7 @@ export function RegisterIdg() {
     registration.social_link = fixLink(val('social_link'), val('social_platform'))
     if (val('social_platform') === 'Other') registration.social_platform_other = val('social_platform_other').trim()
     if (val('join_fully') === 'other') registration.join_fully_reason = val('join_fully_reason').trim()
-    if (isNewbie && picked.newbie_letter) registration.newbie_letter = 'yes'
+    if (needsHr && picked.hr_approval) registration.newbie_letter = 'yes'
     try {
       const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/registrations', {
         kind: 'registration',
@@ -487,9 +485,8 @@ export function RegisterIdg() {
         {pick('function', f.functions)}
         {pick('role', f.roles)}
         {pick('commission', f.commissions, { full: true })}
-        {needsHr && file('hr_approval', 'HR Approval letter', 'The filled in and signed letter.')}
+        {needsHr && file('hr_approval', 'HR Approval letter', 'The filled in and signed HR Approval letter for Newbies (Word .docx or PDF).')}
         {needsHr && f.hrApproval?.templateUrl && <p className="full hint"><a href={f.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a></p>}
-        {isNewbie && file('newbie_letter', 'Newbie letter', 'A letter from your local committee president confirming you as a Newbie.')}
         {file('portrait', FILE_KINDS[2].label, FILE_KINDS[2].hint)}
         {pick('tshirt_size', f.tshirtSizes, { hint: 'Choose the size you normally wear.' })}
         <SizeChart />

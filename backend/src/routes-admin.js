@@ -156,6 +156,7 @@ export function createAdminRoutes(deps) {
         amount: formatVnd(2500000),
         memo: "ILEAD2027SAMPLE01",
         due_date: "2026-12-25",
+        late_fine: formatVnd(500000),
         bank: env.BANK_ID || env.BANK_CODE || "",
         account: env.BANK_ACCOUNT_NO || "",
         holder: env.BANK_ACCOUNT_NAME || ""

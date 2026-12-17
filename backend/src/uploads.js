@@ -206,7 +206,7 @@ export function createUploads({ db, storage, svc, now }) {
     const have = new Set((await db.query("SELECT DISTINCT kind FROM registration_files WHERE registration_code=$1", [registration.code])).rows.map((r) => r.kind));
     const item = (kind, label, optional = false) => ({ kind, label, optional, have: have.has(kind) });
     const people = idg
-      ? [{ no: 1, name: names[0], items: [item("id_front", "Identity card"), item("passport", "Passport"), item("portrait", "Portrait photo"), item("newbie_letter", "Newbie letter (only if you are a Newbie)", true), ...(hrApprovalRequired(d.role, "idg") ? [item("hr_approval", "HR Approval letter (signed)")] : [])] }]
+      ? [{ no: 1, name: names[0], items: [item("id_front", "Identity card"), item("passport", "Passport"), item("portrait", "Portrait photo"), ...(hrApprovalRequired(d.role, "idg") ? [{ kind: "hr_approval", label: "HR Approval letter (signed)", optional: false, have: have.has("hr_approval") || have.has("newbie_letter") }] : [])] }]
       : names.map((name, i) => {
         const s = i ? `_${i + 1}` : "";
         const role = i === 0 ? d.role : (Array.isArray(d.members) ? d.members[i - 1]?.role : undefined);

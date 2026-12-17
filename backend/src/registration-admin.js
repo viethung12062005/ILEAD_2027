@@ -503,7 +503,9 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         qr = qrData ? qrGif(qrData) : null;
         const dueIso = opsFields(o).dueAt;
         const dueDate = dueIso ? new Date(Date.parse(dueIso) + 7 * 3600e3).toISOString().slice(0, 10) : "";
-        vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate };
+        const pkg = o.package_id ? packageById(o.package_id) : null;
+        const fineVnd = pkg?.delegateType === "idg" ? SITE.idg?.lateFineVnd : SITE.adjustments?.lateFine?.vn?.baseVnd;
+        vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "" };
       } else {
         vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "" };
       }
