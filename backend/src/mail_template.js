@@ -1,10 +1,12 @@
-import { RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, resultFrame, styleResultBody } from "./mail_result.js";
+import { RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_BODY, REMINDER_SUBJECT, REMINDER_BODY, resultFrame, styleResultBody } from "./mail_result.js";
 
 /* E-mail templates the OC can edit: a fixed frame (branded here for the payment request, mail_result.js for the results)
    around a body the OC writes or pastes from Google Docs.
    Body HTML is cleaned to a short allow-list before it is stored and again before it is sent. Placeholders: see PLACEHOLDERS. */
 
-export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail"];
+export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail", "payment_reminder", "payment_confirmed"];
+/* Keys drawn in the OC's frame (header image, thick border, signature) instead of the plain branded one. */
+const OC_FRAME_KEYS = new Set(["result_pass", "result_fail", "payment_reminder", "payment_confirmed"]);
 export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone"];
 const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
@@ -22,7 +24,9 @@ export const DEFAULTS = {
     ].join("\n")
   },
   result_pass: { subject: RESULT_SUBJECT, body_html: RESULT_PASS_BODY },
-  result_fail: { subject: RESULT_SUBJECT, body_html: RESULT_FAIL_BODY }
+  result_fail: { subject: RESULT_SUBJECT, body_html: RESULT_FAIL_BODY },
+  payment_reminder: { subject: REMINDER_SUBJECT, body_html: REMINDER_BODY() },
+  payment_confirmed: { subject: PAID_SUBJECT, body_html: PAID_BODY() }
 };
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]);
@@ -34,7 +38,7 @@ const DROP_WITH_CONTENT = new Set(["script", "style", "iframe", "object", "embed
 /* The only classes that survive: the layout hooks of the result mails (see mail_result.js). */
 const CLASS_NAMES = new Set(["m-header", "m-banner", "m-sec", "m-mid", "m-btn", "m-cols", "m-col", "m-center", "m-big", "m-tight", "m-signature", "m-signame", "m-sig"]);
 /* Links filled in at send time. */
-const LINK_TOKENS = new Set(["{fee_policy_url}", "{contact_url}"]);
+const LINK_TOKENS = new Set(["{fee_policy_url}", "{contact_url}", "{account_url}"]);
 
 function attr(tag, name) {
   const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
@@ -136,12 +140,19 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     bank_name: esc(BANK_NAMES[vars.bank] || vars.bank),
     due_date_dmy: esc(String(vars.due_date || "").replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3/$2/$1"))
   };
-  const result = templateKey.startsWith("result_");
-  /* The result mails write amounts with dots, like the OC's originals. */
+  const result = OC_FRAME_KEYS.has(templateKey);
+  /* The check-in line goes away when the registration has no code. */
+  const checkin = esc(vars.checkin_code || "");
+  /* The OC-framed mails write amounts with dots, like the OC's originals. */
   if (result) v.late_fine = v.late_fine.replace(/,/g, ".");
   const images = [];
   let body = sanitizeHtml(body_html);
   if (!v.oc_phone) body = body.replace(/<p[^>]*>(?:<em>)?Mobile: \{oc_phone\}(?:<\/em>)?<\/p>/g, "");
+  if (!checkin) body = body.replace(/<p[^>]*>[^<]*(?:<(?!\/p>)[^<]*)*\{checkin_code\}[\s\S]*?<\/p>/g, "");
+  body = body.replaceAll("{checkin_code}", () => checkin);
+  const accountUrl = siteUrl ? esc(`${siteUrl.replace(/\/+$/, "")}/#orders`) : "";
+  body = body.replaceAll(' href="{account_url}"', () => (accountUrl ? ` href="${accountUrl}"` : ""));
+  body = body.replaceAll("{account_url}", () => accountUrl);
   body = body.replace(/\{(name|code|amount|memo|bank|account|holder|due_date|late_fine|fee_north|fee_south|oc_phone|bank_name|due_date_dmy)\}/g, (_m, k) => v[k]);
   const isFail = vars.result === "fail" || templateKey === "result_fail";
   const rawFeeUrl = String(vars.fee_policy_url || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : "")).trim();

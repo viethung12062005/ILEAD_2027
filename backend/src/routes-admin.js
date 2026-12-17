@@ -121,6 +121,11 @@ export function createAdminRoutes(deps) {
       if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the payment e-mail.", "confirmation_required");
       return { ok: true, ...(await svc.sendPaymentMail(m[1], actorName(admin))) };
     }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/payment-reminder$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the reminder e-mail.", "confirmation_required");
+      return { ok: true, ...(await svc.sendPaymentMail(m[1], actorName(admin), "payment_reminder")) };
+    }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/result-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
       if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the result e-mail.", "confirmation_required");

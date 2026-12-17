@@ -75,7 +75,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
   }
 
   /* Payment mail is a separate, confirmed admin action for approved registrations. */
-  async function sendPaymentMail(code, by) {
+  async function sendPaymentMail(code, by, templateKey = "payment_request") {
     await expireStale();
     const c = String(code || "").toUpperCase();
     return tx(async (q) => {
@@ -89,8 +89,9 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
     const qrData = vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
     const bank = cfg.bankId, account = cfg.accountNo;
-    const tpl = await mailTemplates.get("payment_request");
-    const mail = renderMail(tpl, { name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName }, { qr: qrData ? qrGif(qrData) : null, siteUrl });
+    const tpl = await mailTemplates.get(templateKey);
+    const stage = templateKey === "payment_request" ? {} : resultMailVars();
+    const mail = renderMail(tpl, { ...stage, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey });
     await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
     const sentAt = now();
     const updated = await one(q, `UPDATE registrations SET payment_mail_at=${ts(1)}, payment_mail_count=payment_mail_count+1 WHERE code=$2 RETURNING payment_mail_count`, [sentAt, o.code]);
@@ -107,12 +108,11 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       const o = await one(q, "SELECT code, status, name, email, checkin_token FROM registrations WHERE code=$1 FOR UPDATE", [c]);
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.status !== "PAID") throw new HttpError(409, "Only a paid registration can receive the payment confirmed e-mail.", "not_paid");
-      const qrLine = o.checkin_token ? `\nYour personal check-in code: ILEAD27:${o.code}:${o.checkin_token}` : "";
-      await mailer.send({
-        to: o.email,
-        subject: `Payment confirmed for ${o.code}`,
-        text: `Hi ${o.name},\n\nWe received your payment for ${o.code}. Your registration is confirmed.${qrLine}\nView your account: ${siteUrl}/#orders\n`
-      });
+      if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
+      const tpl = await mailTemplates.get("payment_confirmed");
+      const checkinCode = o.checkin_token ? `ILEAD27:${o.code}:${o.checkin_token}` : "";
+      const mail = renderMail(tpl, { ...resultMailVars(), name: o.name, code: o.code, checkin_code: checkinCode }, { siteUrl, templateKey: "payment_confirmed" });
+      await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
       const sentAt = now(), actor = String(by || "admin").slice(0, 80);
       const updated = await one(q, `UPDATE registrations SET paid_mail_at=${ts(1)}, paid_mail_by=$3, paid_mail_count=paid_mail_count+1 WHERE code=$2 RETURNING paid_mail_count`, [sentAt, o.code, actor]);
       await q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'paid_mail',$4)`, [o.code, sentAt, actor, JSON.stringify({ sent: true })]);

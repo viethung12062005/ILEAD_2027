@@ -34,6 +34,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
       else if (dlg === 'reject') await api('POST', `${base}/reject`, note.trim() ? { reason: note.trim() } : {})
       else if (dlg === 'unreject') await api('POST', `${base}/unreject`, {})
       else if (dlg === 'send-mail') sentTo = (await api<{ to: string }>('POST', `${base}/payment-mail`, { confirm: true })).to
+      else if (dlg === 'send-reminder') sentTo = (await api<{ to: string }>('POST', `${base}/payment-reminder`, { confirm: true })).to
       else if (dlg === 'result-mail') sentTo = (await api<{ to: string }>('POST', `${base}/result-mail`, { confirm: true })).to
       else if (dlg === 'paid-mail') sentTo = (await api<{ to: string }>('POST', `${base}/paid-mail`, { confirm: true })).to
       else if (dlg === 'unapprove') await api('POST', `${base}/unapprove`, {})
@@ -64,6 +65,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         reject: 'rejected (no mail sent)',
         unreject: 're-opened to review',
         'send-mail': `payment mail sent to ${sentTo}`,
+        'send-reminder': `payment reminder sent to ${sentTo}`,
         'result-mail': `result mail sent to ${sentTo}`,
         'paid-mail': `payment confirmed mail sent to ${sentTo}`,
         unapprove: 'sent back to review',
@@ -129,6 +131,11 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
           <button type="button" className={mailCount(order) > 0 ? 'adm-btn' : 'adm-btn adm-primary'} onClick={() => setDlg('send-mail')}>
             {mailCount(order) > 0 ? `Send payment mail again (sent ×${mailCount(order)})` : 'Send payment mail'}
           </button>
+          {mailCount(order) > 0 && (
+            <button type="button" className="adm-btn" onClick={() => setDlg('send-reminder')}>
+              Send reminder
+            </button>
+          )}
         </>
       )}
       {st === 'paid' && may('payments.manage') && (
@@ -150,7 +157,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
             <dd>{order.name}</dd>
             <dt>Amount</dt>
             <dd>{vnd(order.amount)}</dd>
-            {(dlg === 'send-mail' || dlg === 'paid-mail' || dlg === 'result-mail') && (
+            {(dlg === 'send-mail' || dlg === 'send-reminder' || dlg === 'paid-mail' || dlg === 'result-mail') && (
               <>
                 <dt>To</dt>
                 <dd>{order.email}</dd>
@@ -195,7 +202,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
           {err && <Status kind="error">{err}</Status>}
           <div className="adm-actions">
             <button type="button" className="adm-btn adm-primary" onClick={run} disabled={busy}>
-              {busy ? (dlg === 'send-mail' || dlg === 'paid-mail' || dlg === 'result-mail' ? 'Sending' : 'Saving') : dlg === 'send-mail' && mailCount(order) > 0 ? 'Send again' : ACT_TITLE[dlg]}
+              {busy ? (dlg === 'send-mail' || dlg === 'send-reminder' ||dlg === 'paid-mail' || dlg === 'result-mail' ? 'Sending' : 'Saving') : dlg === 'send-mail' && mailCount(order) > 0 ? 'Send again' : ACT_TITLE[dlg]}
             </button>
             <button type="button" className="adm-btn" onClick={close} disabled={busy}>
               Cancel
