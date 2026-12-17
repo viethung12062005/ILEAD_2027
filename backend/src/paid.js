@@ -13,12 +13,12 @@ export function endOfVietnamDay(deadline, site) {
 }
 
 /* When this registration has to be paid, as epoch ms, or null when unknown.
-   o: { kind, created_at, reviewed_at } (epoch ms or null). pkg: the registration's package (or null).
+   o: { created_at, reviewed_at } (epoch ms or null). pkg: the registration's package (or null).
    VN: the end of the fee deadline day of the registration's round (round resolved like the cancellation suggestion: the round that offers
        the package on the day the registration was placed). null when no round or no deadline matches.
    IDG: reviewed_at + payment.dueDaysAfterEmail days; null until the OC approved the registration. */
 export function dueAtFor(o, pkg, { site, idgDays }) {
-  if (!pkg || o.kind !== "registration") return null;
+  if (!pkg) return null;
   if (pkg.delegateType === "idg") {
     if (o.reviewed_at == null) return null;
     const days = Number.isFinite(idgDays) && idgDays >= 0 ? idgDays : 7;
@@ -33,7 +33,7 @@ export function dueAtFor(o, pkg, { site, idgDays }) {
 
 /* overdue: still unpaid, approved, and past its due moment at `nowMs`. latePaid: paid after the due moment. */
 export function paidState(o, dueAt, nowMs) {
-  const overdue = o.status === "PENDING" && o.reviewed_at != null && dueAt != null && nowMs > dueAt;
+  const overdue = o.status === "AWAITING_PAYMENT" && o.reviewed_at != null && dueAt != null && nowMs > dueAt;
   const latePaid = o.status === "PAID" && dueAt != null && o.paid_at != null && Number(o.paid_at) > dueAt;
   return { overdue, latePaid };
 }

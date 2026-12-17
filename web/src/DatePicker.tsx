@@ -51,7 +51,8 @@ export function DatePicker({ id, value, onChange, min, max, invalid, describedBy
   }, [value, today, lo, hi])
   const [view, setView] = useState({ y: start.y, m: start.m })
 
-  useEffect(() => { setTyped(show(value)) }, [value])
+  /* An empty value must not wipe a date that is still being typed (deleting one digit makes it empty for a moment). */
+  useEffect(() => { setTyped((t) => (value ? show(value) : fromTyped(t) ? '' : t)) }, [value])
   useEffect(() => { if (open) setView({ y: start.y, m: start.m }) }, [open, start.y, start.m])
   useEffect(() => {
     if (!open) return

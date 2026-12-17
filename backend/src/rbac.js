@@ -10,8 +10,8 @@ export const ROLE_LABEL = { owner: "Admin", promo: "OC Promo", dele: "OC Dele", 
 export const PERMISSIONS = {
   "dashboard.view": ["promo", "dele", "fl"],
   "orders.view": ["dele", "fl"],              // list, registration detail, file list, CSV export
-  "orders.manage": ["dele"],                  // approve, unapprove, edit, upload files, decide cancellation requests
-  "payments.manage": ["fl"],                  // confirm payment, resend payment mail, adjustments (fines, refunds), finance summary
+  "orders.manage": ["dele"],                  // approve, unapprove, reject, unreject, cancel, edit, upload files
+  "payments.manage": ["fl"],                  // confirm payment, payment mail, paid mail, adjustments (fines, refunds), finance summary
   "adjustments.view": ["dele", "fl"],
   "analytics.view": ["promo"],                // visit analytics and UTM links
   "analytics.manage": ["promo"],
@@ -42,13 +42,16 @@ const RULES = [
   ["GET", new RegExp(`^/api/admin/orders/${P}/edit$`), "orders.manage"],
   ["PATCH", new RegExp(`^/api/admin/orders/${P}$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/files/[a-z0-9_]+$`), "orders.manage"],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/(approve|unapprove)$`), "orders.manage"],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/cancel-request/decide$`), "orders.manage"],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|payment-mail)$`), "payments.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/(approve|unapprove|reject|unreject|cancel|result-mail)$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|payment-mail|paid-mail)$`), "payments.manage"],
 
   ["GET", /^\/api\/admin\/finance-summary$/, "payments.manage"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "adjustments.view"],
   ["GET", /^\/api\/admin\/adjustments$/, "adjustments.view"],
+  /* Finance documents (VAT invoice, VAT adjustment record, refund proof): everyone who sees registrations may open them, only finance adds or removes. */
+  ["GET", new RegExp(`^/api/admin/orders/${P}/attachments$`), "orders.view"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/attachments(/[a-z_]+)?$`), "payments.manage"],
+  ["DELETE", /^\/api\/admin\/attachments\/att_[0-9a-f]{32}$/, "payments.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "payments.manage"],
   ["PATCH", /^\/api\/admin\/adjustments\/[A-Za-z0-9_]+$/, "payments.manage"],
   ["POST", /^\/api\/admin\/adjustments\/[A-Za-z0-9_]+\/(void|notified)$/, "payments.manage"],
@@ -62,6 +65,8 @@ const RULES = [
   ["PUT", /^\/api\/admin\/mail-templates\/[a-z_]{1,40}$/, "mail.manage"],
   ["POST", /^\/api\/admin\/mail-templates\/[a-z_]{1,40}\/(reset|preview|test)$/, "mail.manage"],
 
+  ["GET", /^\/api\/admin\/registration-mode$/, "orders.view"],
+  ["PUT", /^\/api\/admin\/registration-mode$/, "orders.manage"],
   ["GET", /^\/api\/admin\/settings$/, "settings.manage"],
   ["PUT", /^\/api\/admin\/settings$/, "settings.manage"],
   ["GET", /^\/api\/admin\/users$/, "users.manage"],

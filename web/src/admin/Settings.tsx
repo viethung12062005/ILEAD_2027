@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { MAIL_KEY, MAIL_TOKENS } from './constants'
+import { MAIL_KEY, MAIL_TEMPLATES, MAIL_TOKENS } from './constants'
 import { fillHtml, shrinkImage } from './format'
 import { Me, api, errText } from './session'
 import { MailHist, MailTpl } from './types'
@@ -58,6 +58,7 @@ export function SettingsTab() {
 export function MailEditor({ me }: { me: Me }) {
   const box = useRef<HTMLDivElement>(null)
   const pick = useRef<HTMLInputElement>(null)
+  const [tplKey, setTplKey] = useState<string>(MAIL_KEY)
   const [tpl, setTpl] = useState<MailTpl | null>(null)
   const [subject, setSubject] = useState('')
   const [dirty, setDirty] = useState(false)
@@ -67,7 +68,7 @@ export function MailEditor({ me }: { me: Me }) {
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
   const [note, setNote] = useState('')
-  const base = `/api/admin/mail-templates/${MAIL_KEY}`
+  const base = `/api/admin/mail-templates/${tplKey}`
   const load = useCallback(async () => {
     try {
       const r = await api<{ template: MailTpl }>('GET', base)
@@ -145,9 +146,32 @@ export function MailEditor({ me }: { me: Me }) {
   }
   return (
     <div className="adm-card adm-mail">
-      <h3 className="adm-h3">Payment mail</h3>
+      <div className="adm-dlg-head">
+        <h3 className="adm-h3">E-mail templates</h3>
+        <div role="tablist" aria-label="Mail template" className="adm-tabs">
+          {MAIL_TEMPLATES.map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={tplKey === k}
+              className="adm-tab"
+              onClick={() => {
+                if (dirty && !window.confirm('Discard unsaved edits to switch template?')) return
+                setTplKey(k)
+                setHist(null)
+                setPreview(null)
+                setErr('')
+                setNote('')
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       <p className="adm-help">
-        Sent to a Vietnam delegate when their registration is approved. The header, footer and layout are fixed. You write the subject and the body here, and you can paste straight from Google Docs.
+        The header, footer and layout are fixed. You write the subject and the body here, and you can paste straight from Google Docs.
         {tpl?.isDefault ? ' Now showing the built-in text.' : tpl?.updatedBy ? ` Last saved by ${tpl.updatedBy}.` : ''}
       </p>
       <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>

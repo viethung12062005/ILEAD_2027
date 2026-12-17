@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, apiJson, apiUpload } from './api'
 import { loadRegionConfig } from './region'
-import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
+import { SizeChart } from './SizeChart'
+import { fixLink, showFirstError } from './formHelp'
+import { Combobox } from './Combobox'
+import { PhoneInput } from './PhoneInput'
+import { COUNTRY_OPTIONS, dialFor } from './countries'
+import { PaymentStep, PrepareNotice, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 
@@ -12,6 +17,7 @@ import { DatePicker } from './DatePicker'
 
 type IdgCfg = {
   genders: string[]; socialPlatforms: string[]; functions: string[]; roles: string[]; commissions: string[]; tshirtSizes: string[]; rooms: string[]
+  hrApproval?: { roles: string[]; templateUrl: string }
   newbieRole: string; arrivalCity: string; location: string; timezoneNote: string
   event: { name: string; dates: string; nights: string; venue: string }
   deadline: string; bookletUrl: string; feePolicyUrl: string; intro: string[]; signoff: string[]
@@ -25,10 +31,10 @@ type Config = {
   registrationOpen: boolean
 }
 type F = Record<string, string>
-type Quote = { state: 'idle' | 'loading' | 'ok' | 'error'; message: string; amount?: number; base?: number; discount?: number; earlyBird?: boolean; left?: number }
+type Quote = { state: 'idle' | 'loading' | 'ok' | 'error'; message: string; amount?: number; base?: number }
 type Picked = { file: File; type: string }
 
-const STEPS = ['Introduction', 'Personal Information', 'Moving', 'Registration', 'Organizing Preference', 'Closing', 'Payment']
+const STEPS = ['Introduction', 'Personal Information', 'Moving Plan', 'Registration', 'Organizing Preference', 'Closing', 'Payment']
 const TITLES = STEPS
 const PAY = 6
 const DONE = 7
@@ -38,7 +44,7 @@ const DRAFT_FIELDS = ['first_name', 'surname', 'date_of_birth', 'phone', 'medica
 
 const LABELS: Record<string, string> = {
   first_name: 'First name', surname: 'Surname', date_of_birth: 'Date of birth', gender: 'Gender', social_platform: 'Social platform', social_platform_other: 'Social platform name', social_link: 'Social account link',
-  phone: 'Phone number', email: 'Email', aiesec_country: 'AIESEC country', citizenship: 'Country of citizenship', lc_oe_ig: 'LC / OE / IG', function: 'Function', role: 'Role', commission: 'Commission',
+  phone: 'Phone number', email: 'Email', aiesec_country: 'AIESEC Home Entity', citizenship: 'Country of citizenship', lc_oe_ig: 'LC / OE / IG', function: 'Function', role: 'Role', commission: 'Commission',
   tshirt_size: 'T-shirt size', newbie_letter: 'Newbie letter', file_id_front: 'Identity card photo', file_passport: 'Passport photo', file_portrait: 'Portrait photo', file_newbie_letter: 'Newbie letter',
   join_fully: 'Joining the whole conference', join_fully_reason: 'Reason', transport_support: 'Transport support', why_attend: 'Why you attend', contribution: 'Contribution', agenda_expectation: 'Agenda expectations',
   needs_visa: 'Visa', needs_invitation_letter: 'Invitation letter', visa_apply_place: 'Where you apply for the visa', organizing_expectation: 'Organizing expectations', food_preference: 'Food preference',
@@ -47,7 +53,7 @@ const LABELS: Record<string, string> = {
 }
 const STEP_OF: Record<string, number> = {
   ack_english: 0, consent: 0,
-  first_name: 1, surname: 1, date_of_birth: 1, gender: 1, social_platform: 1, social_platform_other: 1, social_link: 1, phone: 1, email: 1, aiesec_country: 1, citizenship: 1, lc_oe_ig: 1, function: 1, role: 1, commission: 1, tshirt_size: 1, newbie_letter: 1, file_id_front: 1, file_passport: 1, file_portrait: 1, file_newbie_letter: 1, name: 1,
+  first_name: 1, surname: 1, date_of_birth: 1, gender: 1, social_platform: 1, social_platform_other: 1, social_link: 1, phone: 1, email: 1, aiesec_country: 1, citizenship: 1, lc_oe_ig: 1, function: 1, role: 1, commission: 1, tshirt_size: 1, newbie_letter: 1, file_id_front: 1, file_passport: 1, file_portrait: 1, file_newbie_letter: 1, file_hr_approval: 1, name: 1,
   join_fully: 2, join_fully_reason: 2, transport_support: 2,
   why_attend: 3, contribution: 3, agenda_expectation: 3,
   needs_visa: 4, needs_invitation_letter: 4, visa_apply_place: 4, organizing_expectation: 4, food_preference: 4, medical: 4, room_arrangement: 4, tribe_expectation: 4, accompany_preference: 4, emergency_contact: 4, arrive_date: 4, arrive_time: 4, leave_date: 4, leave_time: 4, night_expectation: 4, night_suggestion: 4,
@@ -71,6 +77,15 @@ const ERR_BY_CODE: Record<string, string> = {
 }
 
 const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
+const socialDomains: Record<string, string[]> = { Facebook: ['facebook.com', 'fb.com'], Instagram: ['instagram.com'], Whatsapp: ['whatsapp.com', 'wa.me'], LinkedIn: ['linkedin.com', 'lnkd.in'], TikTok: ['tiktok.com'], 'X/Twitter': ['x.com', 'twitter.com'] }
+function validSocialLink(platform: string, value: string) {
+  try {
+    const url = new URL(value.trim())
+    if (url.protocol !== 'https:') return false
+    const domains = socialDomains[platform]
+    return !domains || domains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))
+  } catch { return false }
+}
 const todayIso = () => new Date().toISOString().slice(0, 10)
 
 function loadDraft(): { v: F; step: number; ack: boolean; consent: boolean } {
@@ -81,8 +96,8 @@ function loadDraft(): { v: F; step: number; ack: boolean; consent: boolean } {
   try {
     const j = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}')
     for (const k of DRAFT_FIELDS) if (typeof j[k] === 'string') v[k] = j[k]
-    /* Resume where the person stopped, but never onto the Payment step: the order is always sent from Payment. */
-    if (Number.isInteger(j.step) && j.step > 0) step = Math.min(j.step, PAY - 1)
+    /* Files are never kept, so a restored draft resumes no further than Personal Information, where they are chosen again. */
+    if (Number.isInteger(j.step) && j.step > 0) step = 1
     ack = j.ack === true
     consent = j.consent === true
   } catch {
@@ -153,10 +168,14 @@ export function RegisterIdg() {
 
   const f = cfg?.idgForm
   const pkg = cfg?.packages.find((p) => p.id === 'idg')
-  const isNewbie = !!f && v.role === f.newbieRole
+  /* The HR Approval letter rule comes from the server (src/hr-approval.js): newbies only (replaces newbie_letter). */
   const val = (k: string) => v[k] ?? ''
+  const needsHr = !!f?.hrApproval?.roles.includes(val('role'))
   const clearErr = (k: string) => setErrors((p) => { if (!p[k]) return p; const n = { ...p }; delete n[k]; return n })
-  const set = (k: string, x: string) => { setV((p) => ({ ...p, [k]: x })); clearErr(k) }
+  const set = (k: string, x: string) => {
+    setV((p) => ({ ...p, [k]: x }))
+    clearErr(k)
+  }
   const maxLen = 2000
   const maxBytes = cfg?.uploads.idg.maxBytes ?? 10 * 1048576
   const mb = Math.round(maxBytes / 1048576)
@@ -166,8 +185,8 @@ export function RegisterIdg() {
     if (phase !== 'form' || (step !== 5 && step !== PAY) || !cfg) return
     const my = ++quoteSeq.current
     setQuote((q) => ({ ...q, state: 'loading', message: '' }))
-    apiJson<{ amount: number; basePerPerson: number; discountPerPerson: number; earlyBird?: boolean; earlyBirdRemaining?: number }>('POST', '/api/quote', { registration: { form: 'v2', package: 'idg' } })
-      .then((r) => { if (my === quoteSeq.current) setQuote({ state: 'ok', message: '', amount: r.amount, base: r.basePerPerson, discount: r.discountPerPerson, earlyBird: !!r.earlyBird, left: r.earlyBirdRemaining }) })
+    apiJson<{ amount: number; basePerPerson: number }>('POST', '/api/quote', { registration: { form: 'v2', package: 'idg' } })
+      .then((r) => { if (my === quoteSeq.current) setQuote({ state: 'ok', message: '', amount: r.amount, base: r.basePerPerson }) })
       .catch((e) => { if (my === quoteSeq.current) setQuote({ state: 'error', message: ERR_BY_CODE[e instanceof ApiError ? e.code : ''] || 'We could not get the price from the server. Try again in a moment.' }) })
   }, [phase, step, cfg])
 
@@ -181,14 +200,16 @@ export function RegisterIdg() {
     for (const k of REQUIRED[s] ?? []) if (!val(k).trim()) e[k] = `${LABELS[k]} is required.`
     if (s === 1) {
       if (val('email') && !isEmail(val('email').trim())) e.email = 'Enter a valid email address.'
-      if (val('phone') && !/^\+?[0-9 ().-]{7,20}$/.test(val('phone'))) e.phone = 'Enter a valid phone number, for example +84 777 573 024.'
+      if (val('phone') && !/^\+?[0-9 ().-]{7,20}$/.test(val('phone'))) e.phone = 'Enter a valid phone number, for example 777 573 024.'
+      else if (val('phone') && !val('phone').startsWith('+')) e.phone = 'Choose your country code.'
       if (val('social_platform') === 'Other' && !val('social_platform_other').trim()) e.social_platform_other = 'Tell us which platform you use.'
+      if (val('social_link') && !validSocialLink(val('social_platform'), fixLink(val('social_link'), val('social_platform')))) e.social_link = 'Enter an https:// link for your selected platform.'
       if (val('date_of_birth')) {
         const age = (Date.now() - new Date(val('date_of_birth')).getTime()) / 31557600000
         if (!(age >= 14 && age <= 100)) e.date_of_birth = 'Enter your real date of birth.'
       }
       for (const { kind, label } of FILE_KINDS) if (!picked[kind]) e[`file_${kind}`] = `${label} is required.`
-      if (isNewbie && !picked.newbie_letter) e.file_newbie_letter = 'The Newbie letter is required for Newbies.'
+      if (needsHr && !picked.hr_approval) e.file_hr_approval = 'The signed HR Approval letter is required for Newbies.'
     }
     if (s === 2 && val('join_fully') === 'other' && !val('join_fully_reason').trim()) e.join_fully_reason = 'Tell us why you cannot join the whole conference.'
     if (s === 4 && val('arrive_date') && val('leave_date')) {
@@ -201,14 +222,14 @@ export function RegisterIdg() {
   const fail = (e: F, goStep?: number) => {
     setErrors(e)
     if (goStep !== undefined) setStep(goStep)
-    window.setTimeout(() => summary.current?.focus(), 0)
+    window.setTimeout(() => showFirstError(summary.current), 0)
   }
   const go = (s: number) => { setErrors({}); setFormError(''); setStep(s); window.scrollTo(0, 0) }
 
   /* ---- submit: create the order, then the files, then the Registration received screen ---- */
   const plan = (): PlanItem[] => {
-    const kinds = [...FILE_KINDS.map((x) => x.kind), ...(isNewbie ? ['newbie_letter'] : [])]
-    return kinds.filter((k) => picked[k]).map((k, i) => ({ id: i + 1, kind: k, label: k === 'newbie_letter' ? 'Newbie letter' : FILE_KINDS.find((x) => x.kind === k)?.label ?? k, name: picked[k].file.name, done: false }))
+    const kinds = [...FILE_KINDS.map((x) => x.kind), ...(needsHr ? ['hr_approval'] : [])]
+    return kinds.filter((k) => picked[k]).map((k, i) => ({ id: i + 1, kind: k, label: k === 'hr_approval' ? 'HR Approval letter' : FILE_KINDS.find((x) => x.kind === k)?.label ?? k, name: picked[k].file.name, done: false }))
   }
   const setUp = (items: PendingFile[]) => {
     uploadsRef.current = items
@@ -237,9 +258,10 @@ export function RegisterIdg() {
       if (val(k).trim()) registration[k] = val(k).trim()
     }
     for (const k of ['night_suggestion', 'message']) if (val(k).trim()) registration[k] = val(k).trim()
+    registration.social_link = fixLink(val('social_link'), val('social_platform'))
     if (val('social_platform') === 'Other') registration.social_platform_other = val('social_platform_other').trim()
     if (val('join_fully') === 'other') registration.join_fully_reason = val('join_fully_reason').trim()
-    if (isNewbie && picked.newbie_letter) registration.newbie_letter = 'yes'
+    if (needsHr && picked.hr_approval) registration.newbie_letter = 'yes'
     try {
       const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/registrations', {
         kind: 'registration',
@@ -308,8 +330,9 @@ export function RegisterIdg() {
   }
   const pickAgain = async (id: number, file: File | undefined) => {
     if (!file) return
-    const type = await sniffType(file)
-    if (!type) return patchUpload(id, { state: 'error', error: 'This file does not look like a JPG, PNG or PDF. Choose another file.' })
+    const it = uploadsRef.current.find((x) => x.id === id)
+    const type = await sniffType(file, it?.kind === 'hr_approval')
+    if (!type) return patchUpload(id, { state: 'error', error: 'This file does not look like an accepted type. Choose another file.' })
     if (file.size > maxBytes) return patchUpload(id, { state: 'error', error: `This file is larger than ${mb} MB.` })
     void retryFile(id, { file, type })
   }
@@ -326,8 +349,9 @@ export function RegisterIdg() {
     const key = `file_${kind}`
     const bad = (m: string) => setErrors((p) => ({ ...p, [key]: m }))
     if (file.size > maxBytes) return bad(`${file.name} is larger than ${mb} MB.`)
-    const type = await sniffType(file)
-    if (!type) return bad(`${file.name} is not a JPG, PNG or PDF file.`)
+    const type = await sniffType(file, kind === 'hr_approval')
+    if (!type) return bad(kind === 'hr_approval' ? `${file.name} is not a Word (.docx) or PDF file.` : `${file.name} is not a JPG, PNG or PDF file.`)
+    if (kind === 'hr_approval' && type !== 'application/pdf' && !type.includes('wordprocessingml')) return bad('The HR Approval letter must be a Word (.docx) or PDF file.')
     setPicked((p) => ({ ...p, [kind]: { file, type } }))
     clearErr(key)
   }
@@ -345,16 +369,26 @@ export function RegisterIdg() {
   const ctl = (k: string) => ({ id: `f-${k}`, 'aria-invalid': errors[k] ? true : undefined, 'aria-describedby': errors[k] ? `e-${k}` : undefined })
   const errMsg = (k: string) => (errors[k] ? <span className="field-err" id={`e-${k}`}>{errors[k]}</span> : null)
   const Req = () => <span aria-hidden="true"> *</span>
-  const text = (k: string, o: { type?: string; auto?: string; hint?: ReactNode; optional?: boolean; full?: boolean; label?: string; min?: string; max?: string } = {}) => (
+  const text = (k: string, o: { type?: string; auto?: string; hint?: ReactNode; optional?: boolean; full?: boolean; label?: string; min?: string; max?: string; list?: string; placeholder?: string; onBlur?: () => void } = {}) => (
     <label className={o.full ? 'full' : undefined}>
       <span>{o.label ?? LABELS[k]}{o.optional ? ' (optional)' : <Req />}</span>
       {o.hint && <span className="hint">{o.hint}</span>}
       {o.type === 'date'
         ? <DatePicker id={`f-${k}`} label={o.label ?? LABELS[k]} value={val(k)} onChange={(v) => set(k, v)} min={o.min} max={o.max} invalid={!!errors[k]} describedBy={errors[k] ? `e-${k}` : undefined} />
-        : <input {...ctl(k)} type={o.type ?? 'text'} min={o.min} max={o.max} required={!o.optional} autoComplete={o.auto ?? 'off'} value={val(k)} onChange={(e) => set(k, e.target.value)} />}
+        : <input {...ctl(k)} type={o.type ?? 'text'} min={o.min} max={o.max} list={o.list} placeholder={o.placeholder} required={!o.optional} autoComplete={o.auto ?? 'off'} value={val(k)} onChange={(e) => set(k, e.target.value)} onBlur={o.onBlur} />}
       {errMsg(k)}
     </label>
   )
+  const field = (k: string, hint: string, control: ReactNode) => (
+    <div className="field">
+      <label htmlFor={`f-${k}`}><span>{LABELS[k]}<Req /></span></label>
+      <span className="hint">{hint}</span>
+      {control}
+      {errMsg(k)}
+    </div>
+  )
+  const country = (k: string, hint: string) => field(k, hint,
+    <Combobox id={`f-${k}`} label={LABELS[k]!} free required options={COUNTRY_OPTIONS} value={val(k)} onChange={(x) => set(k, x)} invalid={!!errors[k]} describedBy={errors[k] ? `e-${k}` : undefined} />)
   const pick = (k: string, options: string[], o: { label?: string; hint?: ReactNode; full?: boolean } = {}) => (
     <label className={o.full ? 'full' : undefined}>
       <span>{o.label ?? LABELS[k]}<Req /></span>
@@ -389,13 +423,14 @@ export function RegisterIdg() {
   )
   const file = (kind: string, label: string, hint: string, optional?: boolean) => {
     const key = `file_${kind}`
+    const word = kind === 'hr_approval'
     return (
       <label className="full" key={kind}>
         <span>{label}{optional ? ' (optional)' : <Req />}</span>
-        <span className="hint">{hint} JPG, PNG or PDF, up to {mb} MB.</span>
+        <span className="hint">{hint} {word ? 'Word (.docx) or PDF' : 'JPG, PNG or PDF'}, up to {mb} MB.</span>
         {/* The native control is invisible on top of this row: it is reset after each pick and would always say "No file chosen". */}
         <span className={`file-pick${picked[kind] ? ' has-file' : ''}`}>
-          <input id={`f-${key}`} type="file" accept=".jpg,.jpeg,.png,.pdf" onChange={(e) => { void choose(kind, e.target.files); e.target.value = '' }} aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} />
+          <input id={`f-${key}`} type="file" accept={word ? '.docx,.pdf' : '.jpg,.jpeg,.png,.pdf'} onChange={(e) => { void choose(kind, e.target.files); e.target.value = '' }} aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} />
           <span className="file-btn" aria-hidden="true">{picked[kind] ? 'Replace' : 'Choose file'}</span>
           <span className="file-name">{picked[kind] ? picked[kind].file.name : 'No file chosen yet'}</span>
         </span>
@@ -410,6 +445,7 @@ export function RegisterIdg() {
   if (step === 0 && f)
     body = (
       <div className="form">
+        <PrepareNotice idg templateUrl={f.hrApproval?.templateUrl ?? ''} />
         {f.intro.map((p, i) => <p className="full" key={i}>{p}</p>)}
         {f.signoff.length > 0 && <p className="full"><em>{f.signoff.join(' ')}</em></p>}
         <label className="full">
@@ -430,34 +466,39 @@ export function RegisterIdg() {
   if (step === 1 && f)
     body = (
       <div className="form">
+        {initial.step === 1 && <p className="full notice" role="status">Your saved answers were restored. Photos are not saved, so please choose them again.</p>}
         {text('first_name', { auto: 'given-name', hint: 'For example: Alex' })}
         {text('surname', { auto: 'family-name', hint: 'For example: Nguyen' })}
         {text('date_of_birth', { type: 'date', auto: 'bday', min: '1920-01-01', max: todayIso() })}
         {pick('gender', f.genders, { hint: 'Used for room allocation.' })}
         {pick('social_platform', f.socialPlatforms)}
         {val('social_platform') === 'Other' && text('social_platform_other')}
-        {text('social_link', { full: true, hint: 'Paste the link to your profile.' })}
+        {text('social_link', { full: true, hint: 'Paste the link to your profile, for example facebook.com/yourname.', onBlur: () => { if (val('social_link')) set('social_link', fixLink(val('social_link'), val('social_platform'))) } })}
         {file('id_front', FILE_KINDS[0].label, FILE_KINDS[0].hint)}
         {file('passport', FILE_KINDS[1].label, FILE_KINDS[1].hint)}
-        {text('phone', { type: 'tel', auto: 'tel', hint: 'Include your country code, for example +84 777 573 024.' })}
+        {field('phone', 'Choose your country code, then type your number.',
+          <PhoneInput id="f-phone" autoComplete="tel" value={val('phone')} defaultDial={dialFor(val('aiesec_country')) || dialFor(val('citizenship'))} onChange={(x) => set('phone', x)} invalid={!!errors.phone} describedBy={errors.phone ? 'e-phone' : undefined} />)}
         {text('email', { type: 'email', auto: 'email', hint: 'If you have an AIESEC email, use it. Newbies and alumni use a personal email.' })}
-        {text('aiesec_country', { hint: 'The country of your AIESEC entity.' })}
-        {text('citizenship', { hint: 'The country on your passport.' })}
-        {text('lc_oe_ig', { full: true, hint: 'Your local committee, outgoing entity or international group.' })}
+        {country('aiesec_country', 'The country of your AIESEC entity.')}
+        {country('citizenship', 'The country on your passport.')}
+        {text('lc_oe_ig', { full: true, hint: 'Your Local Committee, Official Expansion or Initiative Group' })}
         {pick('function', f.functions)}
         {pick('role', f.roles)}
         {pick('commission', f.commissions, { full: true })}
-        {isNewbie && file('newbie_letter', 'Newbie letter', 'A letter from your local committee president confirming you as a Newbie.')}
+        {needsHr && file('hr_approval', 'HR Approval letter', 'The filled in and signed HR Approval letter for Newbies (Word .docx or PDF).')}
+        {needsHr && f.hrApproval?.templateUrl && <p className="full hint"><a href={f.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a></p>}
         {file('portrait', FILE_KINDS[2].label, FILE_KINDS[2].hint)}
         {pick('tshirt_size', f.tshirtSizes, { hint: 'Choose the size you normally wear.' })}
+        <SizeChart />
       </div>
     )
   if (step === 2)
     body = (
       <div className="form">
-        <p className="full hint block">Tell us whether you can be with us for the whole conference, so we can plan the programme and the stay.</p>
-        {radios('join_fully', [{ value: 'yes', label: 'Yes, I can join the whole conference' }, { value: 'other', label: 'Other (tell us why)' }], { label: 'Can you join the whole conference?' })}
-        {val('join_fully') === 'other' && long('join_fully_reason', { label: 'Your reason' })}
+        <p className="full hint block">We're so excited to welcome you to Vietnam and have you be part of ILEAD 2027! As you prepare for your journey to Hanoi, we'd love to know a little more about your travel plans so we can make the necessary arrangements and ensure your stay is as comfortable and memorable as possible.</p>
+        <p className="full hint block">Whether you'll be joining us for the entire conference or arriving a little earlier or staying longer, please share your plans with us below. We can't wait to meet you!</p>
+        {radios('join_fully', [{ value: 'yes', label: "Yes, I'll be there for the entire conference!" }, { value: 'other', label: 'No, I can only join part of the conference. (Please specify why and your expected attendance dates.)' }], { label: 'Can you join us for the full duration of ILEAD 2027?' })}
+        {val('join_fully') === 'other' && text('join_fully_reason', { full: true, label: 'Your availability', placeholder: 'Tell us a little more about your availability here:' })}
         {text('transport_support', { full: true, hint: 'Tell us if you need transport support from the airport or station. Write N/A if you do not.' })}
       </div>
     )
@@ -514,7 +555,7 @@ export function RegisterIdg() {
   if (step === PAY && phase === 'form')
     body = (
       <div>
-        <PaymentStep idg quote={quote.amount != null ? { base: quote.base ?? quote.amount, discount: quote.earlyBird ? quote.discount ?? 0 : 0, label: quote.earlyBird && quote.base && quote.discount ? `Early Bird ${Math.round((quote.discount / quote.base) * 100)}% off` : undefined, amount: quote.amount, people: 1, usd: cfg?.payment?.feeUsd && quote.base ? { base: cfg.payment.feeUsd, discount: Math.round(cfg.payment.feeUsd * ((quote.earlyBird ? quote.discount ?? 0 : 0) / quote.base) * 100) / 100, amount: Math.round(cfg.payment.feeUsd * (quote.amount / quote.base) * 100) / 100 } : undefined } : null} packageName={pkg?.name ?? 'International delegate'} early={false} intl={cfg?.payment} />
+        <PaymentStep idg quote={quote.amount != null ? { base: quote.base ?? quote.amount, discount: 0, amount: quote.amount, people: 1, usd: cfg?.payment?.feeUsd && quote.base ? { base: cfg.payment.feeUsd, discount: 0, amount: Math.round(cfg.payment.feeUsd * (quote.amount / quote.base) * 100) / 100 } : undefined } : null} packageName={pkg?.name ?? 'International delegate'} early={false} intl={cfg?.payment} />
         {quote.state === 'error' && <p className="field-err" role="alert">{quote.message}</p>}
         {formError && <p className="field-err" role="alert">{formError}</p>}
       </div>

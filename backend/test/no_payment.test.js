@@ -11,6 +11,7 @@ import { openDbForTest, closeTestDbs } from "./helpers.js";
 const SHIPPED = /openPackages:\s*(\[[^\]]*\])/.exec(fs.readFileSync(new URL("../site-config.js", import.meta.url), "utf8"));
 const NOW = Date.parse("2026-12-12T10:00:00+07:00");
 SITE.roundsNowOverride = "2026-12-12T10:00:00+07:00";
+let rulesClock = NOW;
 const ACCOUNT_NO = "7777000011112222", ACCOUNT_NAME = "SECRET HOLDER NAME";
 const BANK_LITERALS = /7777000011112222|SECRET HOLDER NAME|qrUrl|qrCode|vietqr\.io|accountNo|accountName|beneficiary|addInfo/i;
 let app, base, n = 0;
@@ -20,7 +21,7 @@ before(async () => {
   SITE.openPackages = JSON.parse(SHIPPED[1].replace(/'/g, '"'));
   app = createApp({
     env: { NODE_ENV: "test", PAYMENT_PROVIDER: "mock", BANK_ACCOUNT_NO: ACCOUNT_NO, BANK_ACCOUNT_NAME: ACCOUNT_NAME, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000" },
-    db: await openDbForTest(), mailer: mail, now: () => NOW, roundsNow: () => NOW
+    db: await openDbForTest(), mailer: mail, now: () => NOW, roundsNow: () => rulesClock
   });
   await new Promise((r) => app.server.listen(0, r));
   base = `http://127.0.0.1:${app.server.address().port}`;
@@ -41,8 +42,44 @@ const idgReg = (extra = {}) => ({
   kind: "registration", customer: { name: `Intl ${++n}`, email: `npi${n}@example.org` }, registration: { package: "idg", nation: "Laos", ...extra }
 });
 
-test("the shipped open list is exactly Early Bird, OCIP and IDG (edit openPackages in backend/site-config.js to change it)", () => {
-  assert.deepEqual([...SITE.openPackages].sort(), ["early", "idg", "ocip"]);
+test("the shipped open list is exactly IDG (edit openPackages in backend/site-config.js to change it)", () => {
+  assert.deepEqual([...SITE.openPackages].sort(), ["idg"]);
+});
+
+test("Round 1 opens Full, Half, Group of 3 and Award Night by server time, 18 to 22 December 2026 Vietnam time", async () => {
+  const timed = ["full", "full-south", "group3", "group3-south", "half", "half-south", "night"];
+  const closed = { full: "round_closed", half: "round_closed", group3: "round_closed", night: "round_closed", early: "round_closed", ocip: "round_closed" };
+  const state = async (iso) => {
+    rulesClock = Date.parse(iso);
+    const open = (await call("GET", "/api/registration/config", null, { "x-region": "vn" })).json.openPackages;
+    const quoted = {};
+    for (const pkg of Object.keys(closed)) {
+      const q = await call("POST", "/api/quote", { registration: { package: pkg, form: "v2", half: "half1" } }, { "x-region": "vn" });
+      quoted[pkg] = q.status === 200 ? "open" : q.json.code;
+    }
+    const night = await call("POST", "/api/orders", vnReg("night"), { "x-region": "vn" });
+    const locked = await call("POST", "/api/orders", vnReg("early"), { "x-region": "vn" });
+    assert.equal(locked.json.code, "round_closed", iso);
+    assert.equal((await call("POST", "/api/orders", idgReg(), { "x-region": "intl" })).status, 200, `idg ${iso}`);
+    return { open: [...open].sort(), quoted, night: night.status };
+  };
+  try {
+    for (const iso of ["2026-12-17T23:59:59+07:00", "2026-12-23T00:00:00+07:00"]) assert.deepEqual(await state(iso), { open: [], quoted: closed, night: 409 }, iso);
+    for (const iso of ["2026-12-18T00:00:00+07:00", "2026-12-22T23:59:59+07:00"]) {
+      assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", half: "open", group3: "open", night: "open" }, night: 200 }, iso);
+    }
+  } finally { rulesClock = NOW; }
+});
+
+test("Vietnam registration is closed with the shipped list: orders and quotes answer round_closed", async () => {
+  for (const pkg of ["early", "early-south", "ocip", "ocip-south", "group3"]) {
+    const o = await call("POST", "/api/orders", vnReg(pkg), { "x-region": "vn" });
+    assert.equal(o.status, 409, pkg); assert.equal(o.json.code, "round_closed", pkg);
+    const q = await call("POST", "/api/quote", { registration: { package: pkg, form: "v2" } }, { "x-region": "vn" });
+    assert.equal(q.json.code, "round_closed", `quote ${pkg}`);
+  }
+  assert.deepEqual((await call("GET", "/api/registration/config", null, { "x-region": "vn" })).json.openPackages, []);
+  SITE.openPackages = ["early", "early-south", "ocip", "ocip-south", "idg"]; // the remaining tests cover those packages once they are open
 });
 
 test("no payment payload at registration creation for Vietnam and IDG, whatever payment method the body names", async () => {
@@ -51,7 +88,7 @@ test("no payment payload at registration creation for Vietnam and IDG, whatever 
       const r = await call("POST", "/api/orders", method ? { ...body, customer: { ...body.customer, email: `m${++n}@example.org` }, paymentMethod: method } : body, { "x-region": who });
       assert.equal(r.status, 200, r.text);
       assert.equal(r.json.payment, undefined);
-      assert.equal(r.json.order.status, "PENDING");
+      assert.equal(r.json.order.status, "IN_REVIEW");
       assert.equal(r.json.order.transferContent, null);
       assert.ok(r.json.order.code && r.json.order.amount > 0 && r.json.order.currency && r.json.pollToken);
       assert.match(r.json.next, /review/i);

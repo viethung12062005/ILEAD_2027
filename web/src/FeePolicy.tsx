@@ -11,8 +11,7 @@ type Pkg = { id: string; base: string; name: string; region: string; price: numb
 type Round = { id: string; name: string; from: string; to: string; label: string; open: boolean; packages: string[] }
 type Deadline = { id: string; name: string; label: string; roundIds?: string[] }
 type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineUsdApprox?: number; feeUsd?: number; feePolicyUrl?: string }
-type EarlyBird = { slots: number; remaining: number; amount: number; baseAmount: number; currency: string; active: boolean }
-type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment; idgEarlyBird?: EarlyBird | null }
+type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment }
 
 const REGION_LABEL: Record<string, string> = { north: 'North Region', south: 'Other regions (Ho Chi Minh, Da Nang, Can Tho)', all: 'All regions', intl: 'International Delegate Fee' }
 const money = (n: number, cur: string) => `${new Intl.NumberFormat('vi-VN').format(n)} ${cur}`
@@ -38,13 +37,18 @@ const NOT_INCLUDED = ['Other personal services at the venue', 'Other damages in 
 /** Packages that carry the full programme. The others (half, award night) describe themselves in their own note. */
 const FULL_BASES = ['full', 'early', 'ocip', 'group3', 'idg']
 
+/** The Vietnam delegate page stays on this round until the OC opens the later ones. */
+const PINNED_ROUND = 'round1'
+
 export function FeePolicy() {
   const r = useRegion()
   const cfg = (r.status === 'ready' ? r.config : {}) as Cfg
   const rounds = cfg.rounds ?? []
   const [picked, setPicked] = useState<string | null>(null)
-  const round = rounds.find((x) => x.id === picked) ?? rounds.find((x) => x.open) ?? rounds[0]
   const vn = r.status === 'ready' && r.region === 'vn'
+  /* On the Vietnam page Round 1 is shown selected and the other rounds cannot be opened. The international page is not pinned. */
+  const pinned = vn && rounds.some((x) => x.id === PINNED_ROUND) ? PINNED_ROUND : undefined
+  const round = rounds.find((x) => x.id === pinned) ?? rounds.find((x) => x.id === picked) ?? rounds.find((x) => x.open) ?? rounds[0]
 
   return (
     <>
@@ -59,7 +63,7 @@ export function FeePolicy() {
       <Scene tone="water">
         {r.status === 'loading' && <p className="fine">Loading the fees</p>}
         {r.status === 'error' && <p className="fine">The fees could not be loaded. Please try again in a moment.</p>}
-        {r.status === 'ready' && round && <Rounds cfg={cfg} rounds={rounds} round={round} vn={vn} onPick={setPicked} />}
+        {r.status === 'ready' && round && <Rounds cfg={cfg} rounds={rounds} round={round} vn={vn} pinned={pinned} onPick={setPicked} />}
         {r.status === 'ready' && !round && <p>The fees will be announced soon.</p>}
         {r.status === 'ready' && <Rules pay={cfg.payment ?? {}} vn={vn} />}
       </Scene>
@@ -75,7 +79,7 @@ function roundState(x: Round, serverTime?: string): 'open' | 'closed' | 'soon' {
   return 'soon'
 }
 
-function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[]; round: Round; vn: boolean; onPick: (id: string) => void }) {
+function Rounds({ cfg, rounds, round, vn, pinned, onPick }: { cfg: Cfg; rounds: Round[]; round: Round; vn: boolean; pinned?: string; onPick: (id: string) => void }) {
   const pkgs = cfg.packages ?? []
   const pay = cfg.payment ?? {}
   // One group per package family: the north and south prices of the same package sit side by side.
@@ -89,7 +93,7 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
   }
   const deadline = (pay.feeDeadlines ?? []).find((d) => (d.roundIds ?? [d.id]).includes(round.id))
   const single = rounds.length === 1
-  const usable = rounds.filter((x) => roundState(x, cfg.serverTime) !== 'soon')
+  const usable = rounds.filter((x) => roundState(x, cfg.serverTime) !== 'soon' && (!pinned || x.id === pinned))
   const onKey = (e: React.KeyboardEvent, id: string) => {
     const i = usable.findIndex((x) => x.id === id)
     const n = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -1
@@ -121,7 +125,7 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
       <div role="tablist" aria-label="Registration round" className="fee-tabs" hidden={single}>
         {rounds.map((x) => {
           const state = roundState(x, cfg.serverTime)
-          const locked = state === 'soon'
+          const locked = pinned && rounds.some((y) => y.id === pinned) ? x.id !== pinned : state === 'soon'
           return (
             <button key={x.id} id={`fee-tab-${x.id}`} role="tab" type="button" disabled={locked} aria-selected={x.id === round.id} aria-controls="fee-panel" tabIndex={x.id === round.id ? 0 : -1} data-state={state} onClick={() => onPick(x.id)} onKeyDown={(e) => onKey(e, x.id)}>
               <small>{x.name}</small>
@@ -138,23 +142,6 @@ function Rounds({ cfg, rounds, round, vn, onPick }: { cfg: Cfg; rounds: Round[];
           </p>
         )}
         {!vn && !single && pay.dueDaysAfterEmail ? <p className="fee-due">Pay within {pay.dueDaysAfterEmail} days after you receive the confirmation e-mail.</p> : null}
-
-        {!vn && cfg.idgEarlyBird && (
-          <section className="fee-group" aria-labelledby="fee-eb-h" aria-disabled={!cfg.idgEarlyBird.active} style={cfg.idgEarlyBird.active ? undefined : { opacity: 0.45, filter: 'grayscale(1)' }}>
-            <h3 id="fee-eb-h">Early Bird</h3>
-            <div className="fee-tiles">
-              <div className="fee-tile">
-                <small>Early Bird</small>
-                <strong>{cfg.idgEarlyBird.slots} slots</strong>
-              </div>
-              <div className="fee-tile">
-                <small>Early Bird fee</small>
-                <strong>{pay.feeUsd && cfg.idgEarlyBird.baseAmount ? `$${Math.round(pay.feeUsd * (cfg.idgEarlyBird.amount / cfg.idgEarlyBird.baseAmount) * 100) / 100} (${money(cfg.idgEarlyBird.amount, cfg.idgEarlyBird.currency)})` : money(cfg.idgEarlyBird.amount, cfg.idgEarlyBird.currency)}</strong>
-                <small>{Math.round((1 - cfg.idgEarlyBird.amount / cfg.idgEarlyBird.baseAmount) * 100)}% off the regular fee</small>
-              </div>
-            </div>
-          </section>
-        )}
 
         {groups.map((g) => (
           <section key={g.base} className="fee-group">

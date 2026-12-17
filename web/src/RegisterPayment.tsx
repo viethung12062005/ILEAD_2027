@@ -15,18 +15,21 @@ export const SESSION_KEY = 'ilead27.order'
 const vnd = (n: number) => `${n.toLocaleString('en-US')} VND`
 
 /* The server decides by the first bytes, so the declared type must match them. */
-export async function sniffType(file: File): Promise<string | null> {
+export const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+export async function sniffType(file: File, allowDocx = false): Promise<string | null> {
   const b = new Uint8Array(await file.slice(0, 12).arrayBuffer())
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'
   if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png'
   if (b.length > 5 && String.fromCharCode(b[0], b[1], b[2], b[3], b[4]) === '%PDF-') return 'application/pdf'
+  /* A Word document is a ZIP; the server checks its contents. */
+  if (allowDocx && b.length > 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) return DOCX_TYPE
   return null
 }
 
 const UPLOAD_ERR: Record<string, string> = {
   file_too_large: 'This file is too large.',
-  unsupported_media_type: 'Only JPG, PNG or PDF files are accepted.',
-  type_mismatch: 'This file does not look like a JPG, PNG or PDF. Choose another file.',
+  unsupported_media_type: 'This file type is not accepted. Use JPG, PNG or PDF (a Word .docx or PDF for the HR Approval letter).',
+  type_mismatch: 'This file does not look like the type it claims to be. Choose another file.',
   too_many_files: 'The maximum number of files for this registration has been reached. Contact the OC team if you need to send another.',
   empty_file: 'This file is empty.',
   rate_limited: 'Too many uploads. Wait a few minutes and try again.',
@@ -190,6 +193,25 @@ export function Received({ session, vn, intl, onForget }: { session: Session; vn
       <p>
         <button type="button" className="link-btn" onClick={onForget}>Start a new registration</button>
       </p>
+    </div>
+  )
+}
+
+/* Shown at the very start of both registration forms: what to have ready. The HR Approval letter line is for newbies only; nobody else is asked for the letter. */
+export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl: string }) {
+  return (
+    <div className="full notice prepare" role="note">
+      <p>Have these ready before you start</p>
+      <ul>
+        {idg
+          ? <><li>A photo or scan of your identity card.</li><li>A photo or scan of your passport photo page.</li></>
+          : <li>A photo or scan of your ID card, front and back.</li>}
+        <li>A clear portrait photo for your namecard.</li>
+        <li>
+          Newbies only: your signed HR Approval letter as a Word document (.docx) or PDF.
+          {templateUrl && <> <a href={templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a>. Fill it in and have it signed.</>}
+        </li>
+      </ul>
     </div>
   )
 }

@@ -186,23 +186,21 @@ test("IDG uses the regular fee when Early Bird is disabled", async () => {
   assert.equal(stored.idg_early_slot, null);
 });
 
-test("IDG uses the configured Early Bird fee and memo only while slots remain", async () => {
+test("IDG pays the regular fee and takes no slot even when Early Bird is configured", async () => {
   SITE.idg.earlyBird = EB;
   try {
     const pkg = SITE.packages.find((p) => p.id === "idg");
     for (let claimed = 0; claimed <= EB.slots; claimed++) {
       const { full_name: name, email } = person();
       const registration = { package: pkg.id, nation: "Laos" };
-      const early = claimed < EB.slots;
-      const priced = await quote(registration, pkg, { price: early ? EB.feeVnd : IDG_FEE, early });
-      const label = early ? EB.transferLabel : "Standard IDG";
-      const { order: savedRegistration, stored } = await place({ name, email }, registration, priced, `ILEAD 2027 ${label} ${name} Laos`);
-      assert.equal(priced.earlyBird, early);
-      assert.equal(priced.earlyBirdRemaining, EB.slots - claimed);
-      assert.equal(savedRegistration.earlyBird, early);
-      assert.equal(savedRegistration.items[0].earlyBird, early || undefined);
-      assert.equal(savedRegistration.items[0].basePrice, early ? IDG_FEE : undefined);
-      assert.equal(stored.idg_early_slot, early ? claimed + 1 : null);
+      const priced = await quote(registration, pkg, { price: IDG_FEE });
+      const { order: savedRegistration, stored } = await place({ name, email }, registration, priced, `ILEAD 2027 Standard IDG ${name} Laos`);
+      assert.equal(priced.earlyBird, undefined);
+      assert.equal(priced.earlyBirdRemaining, undefined);
+      assert.equal(savedRegistration.earlyBird, false);
+      assert.equal(savedRegistration.items[0].earlyBird, undefined);
+      assert.equal(savedRegistration.items[0].basePrice, undefined);
+      assert.equal(stored.idg_early_slot, null);
     }
   } finally {
     SITE.idg.earlyBird = null;

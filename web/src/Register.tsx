@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, apiJson, apiUpload } from './api'
 import { loadRegionConfig, useRegion } from './region'
-import { PaymentStep, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
+import { SizeChart } from './SizeChart'
+import { fixLink, showFirstError } from './formHelp'
+import { PhoneInput } from './PhoneInput'
+import { PaymentStep, Received, SESSION_KEY, Submitting, PrepareNotice, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 import { RegisterIdg } from './RegisterIdg'
@@ -14,14 +17,17 @@ import { expectedIdName, idNameOk } from './fileName'
 
 type Pkg = { id: string; base: string; name: string; region: string; price: number; currency: string; note: string; needsVoucher: boolean; halfChoice: boolean; groupSize: number; standalone: boolean; delegateType: string; tshirt: boolean }
 type Config = {
-  form: { functions: string[]; roles: string[]; expectedRoles: string[]; expectedTerm: string; genders: string[]; rooms: string[]; tshirtSizes: string[]; entities: string[]; southEntities: string[]; maxTextLength: number }
+  form: { functions: string[]; roles: string[]; expectedRoles: string[]; expectedTerm: string; genders: string[]; rooms: string[]; tshirtSizes: string[]; entities: string[]; southEntities: string[]; maxTextLength: number; hrApproval?: { roles: string[]; templateUrl: string } }
   packages: Pkg[]
   halves: { id: string; name: string; dates: string }[]
   openPackages: string[]
+  rulesTime: string
   payment?: VnPayment
   uploads: { idPhoto: { maxFiles: number; maxBytes: number }; portrait?: { maxBytes: number } }
   registrationOpen: boolean
-  rounds: { id: string; name: string; label: string; open: boolean; packages: string[] }[]
+  /* 'preview': the first page only, no Continue button (set by the OC in the admin). Absent or 'open': the full form. */
+  uiMode?: 'preview' | 'open'
+  rounds: { id: string; name: string; from: string; label: string; open: boolean; packages: string[] }[]
   bookletUrls?: { vn?: string; idg?: string }
 }
 type Quote = {
@@ -31,7 +37,7 @@ type Quote = {
 }
 type F = Record<string, string>
 type IdSide = 'front' | 'back'
-type IdFile = { person: number; side: IdSide | 'portrait'; file: File; type: string }
+type IdFile = { person: number; side: IdSide | 'portrait' | 'hr'; file: File; type: string }
 
 const STEPS = ['Introduction','Personal Information', 'Package', 'Registration', 'Organizing Preference', 'Payment']
 const PKG_STEP = 2
@@ -47,12 +53,13 @@ const PERSON_KEYS = ['gender', 'gender_other', 'social_link', 'entity', 'nation'
 
 const FIELD_STEP: Record<string, number> = {
   ack_english: 0, consent: 0,
-  full_name: 1, email: 1, phone: 1, date_of_birth: 1, gender: 1, gender_other: 1, id_number: 1, social_link: 1, entity: 1, nation: 1, function: 1, role: 1, expected_role: 1, tshirt_size: 1, id_photos: 1,
+  full_name: 1, email: 1, phone: 1, date_of_birth: 1, gender: 1, gender_other: 1, id_number: 1, social_link: 1, entity: 1, nation: 1, function: 1, role: 1, expected_role: 1, id_photos: 1,
   why_attend: 3, contribution: 3, agenda_expectation: 3, tribe_expectation: 3, organizing_expectation: 4,
   food_preference: 4, medical: 4, room_arrangement: 4, emergency_contact: 4, night_expectation: 4, night_suggestion: 4, message: 4,
-  package: 2, half: 2, members: 2,
+  package: 2, half: 2, members: 2, tshirt_size: PKG_STEP,
 }
 const LABELS: Record<string, string> = {
+  hr_approval: 'HR Approval letter',
   full_name: 'Full name', email: 'Email', phone: 'Phone number', date_of_birth: 'Date of birth', gender: 'Gender', gender_other: 'Gender, in your words', id_number: 'National ID number',
   social_link: 'Facebook link', entity: 'LC / OE', nation: 'Nation', function: 'Function', role: 'Current role', expected_role: 'Expected role', tshirt_size: 'T-shirt size',
   why_attend: 'Why you attend', contribution: 'Your contribution', agenda_expectation: 'Agenda expectations', tribe_expectation: 'Tribe expectations', organizing_expectation: 'Organizing expectations',
@@ -71,6 +78,7 @@ const ERR_BY_CODE: Record<string, string> = {
   duplicate_id_number: 'This ID number is already registered. If this is a mistake, contact the OC team.',
   closed: 'Registration is closed right now.',
   round_closed: 'This package is closed in this round. Choose another package.',
+  registration_preview: 'Registration has not opened yet.',
 }
 
 const vnd = (n: number) => `${n.toLocaleString('en-US')} VND`
@@ -81,7 +89,7 @@ const splitKey = (key: string): { person: number; field: string } => {
   const m = /^p(\d)\.(.+)$/.exec(key)
   return m ? { person: Number(m[1]), field: m[2] } : { person: 0, field: key }
 }
-const kindOf = (person: number, side: IdSide | 'portrait') => `${side === 'portrait' ? 'portrait' : `id_${side}`}${person === 0 ? '' : `_${person + 1}`}`
+const kindOf = (person: number, side: IdSide | 'portrait' | 'hr') => `${side === 'portrait' ? 'portrait' : side === 'hr' ? 'hr_approval' : `id_${side}`}${person === 0 ? '' : `_${person + 1}`}`
 const emptyPeople = (): F[] => [{}, {}, {}]
 
 function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent: boolean } {
@@ -241,9 +249,9 @@ function RegisterVn() {
   const south = !idg && regionOf(ppl[0].entity || '')
   const pkgId = idg ? 'idg' : group ? (south ? 'group3-south' : 'group3') : sh.base ? sh.base + (south ? '-south' : '') : ''
   const pkg = cfg?.packages.find((p) => p.id === pkgId) ?? (sh.base && !group && !idg ? cfg?.packages.find((p) => p.id === sh.base) : undefined)
-  /* Open or closed is one static list kept by the server (openPackages in site-config.js). The page only reads it. */
+  /* The server decides what is open right now (site-config.js). The page only reads openPackages. */
   const openIds = new Set(cfg?.openPackages ?? [])
-  const choices = (cfg?.packages ?? []).filter((p) => !idg && p.delegateType === 'vn' && (p.region === 'north' || p.region === 'all') && p.groupSize === 0)
+  const choices = (cfg?.packages ?? []).filter((p) => !idg && p.delegateType === 'vn' && (p.region === 'north' || p.region === 'all') && p.groupSize === 0 && ((p.base !== 'early' && p.base !== 'ocip') || (cfg?.openPackages ?? []).includes(p.id)))
   const groupBase = cfg?.packages.find((p) => p.id === 'group3')
   const groupOpen = !!groupBase && openIds.has('group3')
   const idgPkg = cfg?.packages.find((p) => p.id === 'idg')
@@ -279,6 +287,8 @@ function RegisterVn() {
   }, [step, phase])
 
   /* Per-step validation (the server validates everything again). */
+  /* The HR Approval letter rule comes from the server (src/hr-approval.js): newbies only. */
+  const needsHr = (i: number) => !!cfg?.form.hrApproval?.roles.includes(ppl[i]?.role ?? '')
   const check = (s: number): F => {
     const e: F = {}
     if (s === 0) {
@@ -296,14 +306,14 @@ function RegisterVn() {
           if (p.phone && !/^\+?[0-9 ().-]{7,20}$/.test(p.phone)) put('phone', 'Enter a valid phone number.')
           if (p.gender === 'Other' && !(p.gender_other || '').trim()) put('gender_other', 'Describe your gender in your own words.')
           if (idg ? !(p.nation || '').trim() : !p.entity) put(idg ? 'nation' : 'entity', idg ? 'Nation is required.' : 'Choose your LC / OE.')
-          if (pkg?.tshirt !== false && !idg && !p.tshirt_size) put('tshirt_size', 'T-shirt size is required.')
           if (!idFiles.some((x) => x.person === i && x.side === 'front')) put('id_photos', idg ? 'Add a photo or scan of your passport photo page.' : 'Add a photo or scan of the front of your ID card.')
           else if (!idFiles.some((x) => x.person === i && x.side === 'back')) put('id_photos', idg ? 'Add a second photo or scan of your passport (any other page).' : 'Add a photo or scan of the back of your ID card.')
           else if (!idg) {
-            const wrong = idFiles.find((x) => x.side !== 'portrait' && x.person === i && idNameOk(x.file.name, expectedIdName(p.full_name || '', p.entity || '', x.side)) === false) as (IdFile & { side: IdSide }) | undefined
+            const wrong = idFiles.find((x) => x.side !== 'portrait' && x.side !== 'hr' && x.person === i && idNameOk(x.file.name, expectedIdName(p.full_name || '', p.entity || '', x.side)) === false) as (IdFile & { side: IdSide }) | undefined
             if (wrong) put('id_photos', `Rename "${wrong.file.name}" to "${expectedIdName(p.full_name || '', p.entity || '', wrong.side)}" (keep the extension), then choose it again.`)
           }
           if (!idg && !idFiles.some((x) => x.person === i && x.side === 'portrait')) put('portrait', 'Add a portrait photo for your namecard.')
+          if (needsHr(i) && !idFiles.some((x) => x.person === i && x.side === 'hr')) put('hr_approval', 'Add your signed HR Approval letter (Word or PDF).')
         }
       }
       if (s === 1 && group) {
@@ -320,6 +330,7 @@ function RegisterVn() {
       else {
         if (!idg && !openIds.has(pkg.id)) e.package = 'This package is closed in this round.'
         if (pkg.halfChoice && !sh.half) e.half = 'Choose which half you attend.'
+        if (!idg && pkg.tshirt) for (let i = 0; i < people; i++) if (!ppl[i].tshirt_size) e[ek('tshirt_size', i)] = 'T-shirt size is required.'
         if (group) for (let i = 1; i < GROUP; i++) if (ppl[i].entity && regionOf(ppl[i].entity) !== south) e[ek('entity', i)] = 'Every member must be in the same region as member 1 for the group price.'
       }
     }
@@ -334,7 +345,7 @@ function RegisterVn() {
     setErrors(e)
     setCur(firstPersonWithErrors(e))
     if (goStep !== undefined) setStep(goStep)
-    window.setTimeout(() => summary.current?.focus(), 0)
+    window.setTimeout(() => showFirstError(summary.current), 0)
   }
   const go = (s: number) => {
     setErrors({})
@@ -350,9 +361,9 @@ function RegisterVn() {
     for (const k of PERSON_KEYS) {
       if (k === 'entity' && idg) continue
       if (k === 'nation' && !idg) continue
-      if (k === 'tshirt_size' && idg) continue
+      if (k === 'tshirt_size' && (idg || !pkg?.tshirt)) continue
       if (k === 'gender_other' && p.gender !== 'Other') continue
-      if ((p[k] || '').trim()) r[k] = p[k].trim()
+      if ((p[k] || '').trim()) r[k] = k === 'social_link' ? fixLink(p[k]) : p[k].trim()
     }
     if (forMember) {
       r.full_name = (p.full_name || '').trim()
@@ -363,7 +374,7 @@ function RegisterVn() {
   }
 
   const planOf = (files: IdFile[]): PlanItem[] =>
-    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${people > 1 ? `Member ${x.person + 1}, ` : ''}${x.side === 'portrait' ? 'Portrait photo' : x.side === 'front' ? (idg ? 'Passport photo page' : 'ID front') : idg ? 'Passport second page' : 'ID back'}`, name: x.file.name, done: false }))
+    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${people > 1 ? `Member ${x.person + 1}, ` : ''}${x.side === 'portrait' ? 'Portrait photo' : x.side === 'hr' ? 'HR Approval letter' : x.side === 'front' ? (idg ? 'Passport photo page' : 'ID front') : idg ? 'Passport second page' : 'ID back'}`, name: x.file.name, done: false }))
 
   const setUp = (items: PendingFile[]) => {
     uploadsRef.current = items
@@ -480,8 +491,9 @@ function RegisterVn() {
   }
   const pickAgain = async (id: number, file: File | undefined) => {
     if (!file) return
-    const type = await sniffType(file)
-    if (!type) return patchUpload(id, { state: 'error', error: 'This file does not look like a JPG, PNG or PDF. Choose another file.' })
+    const hr = uploadsRef.current.find((x) => x.id === id)?.kind.startsWith('hr_approval') ?? false
+    const type = await sniffType(file, hr)
+    if (!type) return patchUpload(id, { state: 'error', error: hr ? 'This file does not look like a Word (.docx) or PDF file. Choose another file.' : 'This file does not look like a JPG, PNG or PDF. Choose another file.' })
     if (cfg && file.size > cfg.uploads.idPhoto.maxBytes) return patchUpload(id, { state: 'error', error: `This file is larger than ${Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB.` })
     void retryFile(id, { file, type })
   }
@@ -502,24 +514,31 @@ function RegisterVn() {
     setQuote({ state: 'idle', message: '' })
     go(0)
   }
-  const addId = async (side: IdSide | 'portrait', list: FileList | null) => {
+  const addId = async (side: IdSide | 'portrait' | 'hr', list: FileList | null) => {
     if (!list || !list[0] || !cfg) return
     const file = list[0]
     const portrait = side === 'portrait'
     const limit = portrait ? cfg.uploads.portrait?.maxBytes ?? cfg.uploads.idPhoto.maxBytes : cfg.uploads.idPhoto.maxBytes
-    const key = ek(portrait ? 'portrait' : 'id_photos', cur)
+    const key = ek(portrait ? 'portrait' : side === 'hr' ? 'hr_approval' : 'id_photos', cur)
     const bad = (m: string) => setErrors((p) => ({ ...p, [key]: m }))
     if (file.size > limit) return bad(`${file.name} is larger than ${Math.round(limit / 1048576)} MB.`)
-    const type = await sniffType(file)
+    const type = await sniffType(file, side === 'hr')
+    if (side === 'hr' && type !== 'application/pdf' && !type?.includes('wordprocessingml')) return bad(`${file.name} is not a Word (.docx) or PDF file.`)
     if (!type || (portrait && type === 'application/pdf')) return bad(portrait ? `${file.name} is not a JPG or PNG file.` : `${file.name} is not a JPG, PNG or PDF file.`)
     const who = cur
     setIdFiles((p) => [...p.filter((x) => !(x.person === who && x.side === side)), { person: who, side, file, type }])
     clearErr(key)
   }
 
+  const round1 = cfg?.rounds.find((r) => r.id === 'round1')
+  const beforeRound1 = !!cfg && !!round1 && Date.parse(cfg.rulesTime) < Date.parse(`${round1.from}T00:00:00+07:00`)
+  /* Preview: the first page only, shown even before round 1 opens. Delegates cannot advance to any later step. */
+  const preview = cfg?.uiMode === 'preview' && !session
+  const opensOn = round1 ? new Date(`${round1.from}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '18 December 2026'
+
   const onContinue = (e: FormEvent) => {
     e.preventDefault()
-    if (phase === 'submitting') return
+    if (preview || phase === 'submitting') return
     if (step === PAY_STEP) return void submit()
     const err = check(step)
     if (Object.keys(err).length) return fail(err)
@@ -581,14 +600,21 @@ function RegisterVn() {
 
 
   /* ----- steps ----- */
+  const activeStep = preview ? 0 : step
   let body: ReactNode = null
-  if (step === 0)
+  if (activeStep === 0)
     body = (
       <div className="form">
+        <PrepareNotice idg={false} templateUrl={cfg?.form.hrApproval?.templateUrl ?? ''} />
+        {preview && (
+          <p className="full notice" role="status">
+            The next round opens on <strong>{opensOn}</strong>. Please prepare the required documents above and come back on {opensOn} to register.
+          </p>
+        )}
         <p className="full notice">Fill in this form in English. If you skip questions or write in another language, the OC may ask you to resubmit.</p>
         <p className="full">You do not pay on this website. The OC team reviews your form first. If it passes, we e-mail you a QR code for your exact registration, and you pay with that e-mail only.</p>
         {!idg && cfg?.bookletUrls?.vn && <p className="full">Read the <a href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">ILEAD 2027 delegate booklet</a> before you register.</p>}
-        {!idg && (
+        {!preview && !idg && (
           <fieldset className="full delegate">
             <legend>Who are you registering?</legend>
             <label className="check-row"><input type="radio" name="mode" checked={!group} onChange={() => { setSh((p) => ({ ...p, mode: '', base: p.base === 'group3' ? '' : p.base })); setCur(0) }} /> <span>Just me</span></label>
@@ -602,35 +628,42 @@ function RegisterVn() {
             {errMsg('package')}
           </fieldset>
         )}
-        <label className="full">
-          <span><input {...ctl('ack_english')} type="checkbox" className="check" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} /> I will fill in this form in English.<Req /></span>
-          {errMsg('ack_english')}
-        </label>
-        <label className="full">
-          <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> {group ? 'I agree, for myself and on behalf of the two other members, that our data is used for AIESEC internal purposes and that event photos may be used for ILEAD.' : 'I agree that my data is used for AIESEC internal purposes and that event photos may be used for ILEAD.'}<Req /></span>
-          {errMsg('consent')}
-        </label>
+        {!preview && (
+          <>
+            <label className="full">
+              <span><input {...ctl('ack_english')} type="checkbox" className="check" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} /> I will fill in this form in English.<Req /></span>
+              {errMsg('ack_english')}
+            </label>
+            <label className="full">
+              <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> {group ? 'I agree, for myself and on behalf of the two other members, that our data is used for AIESEC internal purposes and that event photos may be used for ILEAD.' : 'I agree that my data is used for AIESEC internal purposes and that event photos may be used for ILEAD.'}<Req /></span>
+              {errMsg('consent')}
+            </label>
+          </>
+        )}
       </div>
     )
-  if (step === 1 && cfg) {
-    const mine = (side: IdSide | 'portrait') => idFiles.find((x) => x.person === cur && x.side === side)
+  if (!preview && activeStep === 1 && cfg) {
+    const mine = (side: IdSide | 'portrait' | 'hr') => idFiles.find((x) => x.person === cur && x.side === side)
     const sideLabel = (side: IdSide) => (idg ? (side === 'front' ? 'Photo page' : 'Second page') : side === 'front' ? 'Front' : 'Back')
     body = (
       <div className="form">
         {members}
         {text({ k: 'full_name', label: 'Full name', auto: 'name', full: true })}
         {text({ k: 'email', label: 'Email', type: 'email', auto: 'email' })}
-        {text({ k: 'phone', label: 'Phone number', type: 'tel', auto: 'tel' })}
+        <div className="field">
+          <label htmlFor={`f-${ek('phone', cur)}`}><span>Phone number<Req /></span></label>
+          <PhoneInput key={cur} id={`f-${ek('phone', cur)}`} autoComplete={group && cur > 0 ? 'off' : 'tel'} value={value('phone')} defaultDial="+84" onChange={(x) => setValue('phone', x)} invalid={!!err('phone')} describedBy={err('phone') ? `e-${ek('phone', cur)}` : undefined} />
+          {errMsg('phone')}
+        </div>
         {text({ k: 'date_of_birth', label: 'Date of birth', type: 'date', auto: 'bday' })}
         {pick({ k: 'gender', label: 'Gender', options: cfg.form.genders })}
         {value('gender') === 'Other' && text({ k: 'gender_other', label: 'Gender, in your own words' })}
         {text({ k: 'id_number', label: idg ? 'Passport number' : 'National ID number', hint: 'Used only to check for duplicate registrations.' })}
-        {text({ k: 'social_link', label: 'Facebook link', type: 'url', hint: 'Start with https://' })}
+        {text({ k: 'social_link', label: 'Facebook link', type: 'url', hint: 'Paste the link to your profile.' })}
         {idg ? text({ k: 'nation', label: 'Nation' }) : pick({ k: 'entity', label: 'LC / OE', options: cfg.form.entities })}
         {pick({ k: 'function', label: 'Function', options: cfg.form.functions })}
         {pick({ k: 'role', label: 'Current role', options: cfg.form.roles })}
         {pick({ k: 'expected_role', label: `Expected role, ${cfg.form.expectedTerm}`, options: cfg.form.expectedRoles })}
-        {!idg && pick({ k: 'tshirt_size', label: 'T-shirt size', options: cfg.form.tshirtSizes })}
         <div className="full">
           <p className="label-like">{idg ? 'Passport photos' : 'ID card photos'}<Req /></p>
           <p className="hint">{idg ? 'The photo page and one more page' : 'Front and back'}, JPG, PNG or PDF, up to {Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB each. They are uploaded after you submit and are visible only to the OC.</p>
@@ -670,10 +703,28 @@ function RegisterVn() {
             {errMsg('portrait')}
           </div>
         )}
+        {needsHr(cur) && (
+          <div className="full">
+            <p className="label-like">HR Approval letter<Req /></p>
+            <p className="hint">
+              {cfg.form.hrApproval?.templateUrl && <><a href={cfg.form.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a>, fill it in and have it signed. </>}
+              Word (.docx) or PDF, up to {Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB. It is uploaded after you submit and is visible only to the OC.
+            </p>
+            <label key={`${cur}-hr`}>
+              <span>HR Approval letter{group ? `, member ${cur + 1}` : ''}</span>
+              <span className={`file-pick${mine('hr') ? ' has-file' : ''}`}>
+                <input id={`f-${ek('hr_approval', cur)}`} type="file" accept=".docx,.pdf" onChange={(e) => { void addId('hr', e.target.files); e.target.value = '' }} aria-describedby={err('hr_approval') ? `e-${ek('hr_approval', cur)}` : undefined} aria-invalid={err('hr_approval') ? true : undefined} />
+                <span className="file-btn" aria-hidden="true">{mine('hr') ? 'Replace' : 'Choose file'}</span>
+                <span className="file-name">{mine('hr') ? mine('hr')?.file.name : 'No file chosen yet'}</span>
+              </span>
+            </label>
+            {errMsg('hr_approval')}
+          </div>
+        )}
       </div>
     )
   }
-  if (step === 3)
+  if (!preview && activeStep === 3)
     body = (
       <div className="form">
         {members}
@@ -683,7 +734,7 @@ function RegisterVn() {
         {long({ k: 'tribe_expectation', label: 'What are your expectations for tribe activities at ILEAD 2027?', hint: 'A tribe is a group of delegates from different entities formed into a team, with cross-entity and networking goals. There are tribe activities and challenges you can do together during the conference.' })}
       </div>
     )
-  if (step === 4 && cfg)
+  if (!preview && activeStep === 4 && cfg)
     body = (
       <div className="form">
         {members}
@@ -697,7 +748,7 @@ function RegisterVn() {
         {long({ k: 'message', label: 'Message to the OC', optional: true })}
       </div>
     )
-  if (step === PKG_STEP && cfg)
+  if (!preview && activeStep === PKG_STEP && cfg)
     body = (
       <div className="form">
         {idg ? (
@@ -743,9 +794,29 @@ function RegisterVn() {
             {errors.half && <span className="field-err" id="e-half">{errors.half}</span>}
           </label>
         )}
+        {!idg && pkg?.tshirt && (
+          <>
+            {Array.from({ length: people }, (_, i) => {
+              const key = ek('tshirt_size', i)
+              return (
+                <label key={key} className={group ? 'full' : undefined}>
+                  <span>T-shirt size{group ? `, member ${i + 1}${ppl[i].full_name?.trim() ? ` (${ppl[i].full_name.trim()})` : ''}` : ''}<Req /></span>
+                  <select id={`f-${key}`} required aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `e-${key}` : undefined} value={ppl[i].tshirt_size || ''}
+                    onChange={(e) => { const size = e.target.value; setPpl((p) => p.map((x, j) => (j === i ? { ...x, tshirt_size: size } : x))); clearErr(key) }}>
+                    <option value="" disabled>Choose</option>
+                    {cfg.form.tshirtSizes.map((o) => <option key={o}>{o}</option>)}
+                  </select>
+                  <span className="hint">Choose the size you normally wear.</span>
+                  {errors[key] && <span className="field-err" id={`e-${key}`}>{errors[key]}</span>}
+                </label>
+              )
+            })}
+            <SizeChart />
+          </>
+        )}
       </div>
     )
-  if (step === PAY_STEP && cfg && phase === 'form')
+  if (!preview && activeStep === PAY_STEP && cfg && phase === 'form')
     body = (
       <div>
         <PaymentStep idg={false} quote={quote.data ? { base: quote.data.basePerPerson, discount: quote.data.discountPerPerson, amount: quote.data.amount, people: quote.data.people } : null} packageName={pkg?.name ?? ''} early={pkg?.base === 'early' || pkg?.base === 'ocip'} vn={cfg.payment} />
@@ -757,22 +828,35 @@ function RegisterVn() {
     body = <Submitting code={session?.code ?? null} creating={creating} files={uploads} error="" onRetry={(id) => void retryFile(id)} onPick={(id, f) => void pickAgain(id, f)} />
   if (step === DONE_STEP && session && phase === 'form') body = <Received session={session} vn={cfg?.payment} onForget={forget} />
 
-  const showNav = step < DONE_STEP && phase === 'form'
+  const showNav = activeStep < DONE_STEP && phase === 'form'
+  /* No Vietnam package is open right now: no form. A saved session of a submitted order still gets its uploads and confirmation. */
+  if (cfg && cfg.openPackages.length === 0 && !session && !preview)
+    return (
+      <Scene tone="lake" art={<RegisterArt />}>
+        <div className="register">
+          <h1>Register</h1>
+          <p className="notice" role="status">{beforeRound1 ? `Registration is closed for now. Round 1 is open from ${round1!.label} (Vietnam time).` : 'Registration is closed.'}</p>
+        </div>
+      </Scene>
+    )
+
   return (
     <Scene tone="lake" art={<RegisterArt />}>
       <div className="register">
         <h1>Register</h1>
-        <ol className="steps">
-          {STEPS.map((name, i) => (
-            <li key={name} data-n={i + 1} className={i <= step ? 'on' : ''} aria-current={i === Math.min(step, PAY_STEP) ? 'step' : undefined}>
-              {i + 1}. {name}
-            </li>
-          ))}
-        </ol>
+        {!preview && (
+          <ol className="steps">
+            {STEPS.map((name, i) => (
+              <li key={name} data-n={i + 1} className={i <= step ? 'on' : ''} aria-current={i === Math.min(step, PAY_STEP) ? 'step' : undefined}>
+                {i + 1}. {name}
+              </li>
+            ))}
+          </ol>
+        )}
         {cfgErr && !session && <p className="field-err" role="alert">We could not load the registration options. Reload the page or try again later.</p>}
         {!cfg && !cfgErr && !session && <p role="status">Loading</p>}
-        {cfg && !cfg.registrationOpen && !session && <p className="notice" role="status">Registration is closed right now.</p>}
-        {(cfg && cfg.registrationOpen) || session ? (
+        {cfg && !cfg.registrationOpen && !session && !preview && <p className="notice" role="status">Registration is closed right now.</p>}
+        {(cfg && (cfg.registrationOpen || preview)) || session ? (
           <form className="card" onSubmit={onContinue} noValidate>
             <h2 tabIndex={-1} ref={heading} className="step-title">{phase === 'submitting' ? 'Submitting' : step === DONE_STEP ? 'Registration received' : STEPS[step]}</h2>
             {errList.length > 0 && phase === 'form' && (
@@ -795,7 +879,12 @@ function RegisterVn() {
             )}
             {body}
             <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
-            {showNav && (
+            {showNav && preview && (
+              <p className="notice" role="status">
+                The next round opens on {opensOn}.
+              </p>
+            )}
+            {showNav && !preview && (
               <div className="form-nav">
                 <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>
                 <span />

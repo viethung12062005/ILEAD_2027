@@ -122,7 +122,7 @@ test("duplicates inside the group: same e-mail or same ID number between members
   assert.ok(sameAsLead.json.fields["members.1.email"]);
 });
 
-test("duplicates across registrations: a registered member, another group and a duplicate group are refused; cancelling frees everyone", async () => {
+test("duplicates across registrations: a registered member, another group and a duplicate group are refused; rejecting frees everyone", async () => {
   const members = [person(), person()], lead = person();
   const first = await call("POST", "/api/orders", groupBody({}, { lead, members }));
   assert.equal(first.status, 200, JSON.stringify(first.json));
@@ -145,8 +145,8 @@ test("duplicates across registrations: a registered member, another group and a 
   assert.equal(clashId.status, 409);
   assert.equal(clashId.json.code, "duplicate_id_number");
   assert.ok(clashId.json.fields["members.2.id_number"]);
-  // after the first group is cancelled all three can register again
-  assert.equal((await call("POST", `/api/orders/${first.json.order.code}/cancel`, null, { "X-Order-Token": first.json.pollToken })).status, 200);
+  // after the first group is rejected all three can register again
+  assert.equal((await call("POST", `/api/admin/orders/${first.json.order.code}/reject`, {}, AUTH)).status, 200);
   assert.equal((await call("POST", "/api/orders", groupBody({}, { lead, members }))).status, 200);
 });
 
@@ -188,8 +188,8 @@ test("admin CSV lists the members of a group as extra rows without an amount of 
   const head = csv[0].split(",");
   const rows = csv.filter((l) => l.startsWith(r.json.order.code));
   assert.equal(rows.length, 3);
-  assert.equal(head[head.length - 5], "member_no"); // the payment columns (paidMethod, dueAt, overdue, latePaid) follow it
-  assert.deepEqual(head.slice(-4), ["paidMethod", "dueAt", "overdue", "latePaid"]);
+  assert.equal(head[head.length - 7], "member_no"); // the payment columns (paidMethod, dueAt, overdue, latePaid) and the VAT columns follow it
+  assert.deepEqual(head.slice(-6), ["paidMethod", "dueAt", "overdue", "latePaid", "vat_requested", "vat_attached"]);
   assert.ok(rows[0].includes("Csv Lead") && rows[1].includes("Csv Two") && rows[2].includes("Csv Three"));
   assert.ok(rows[0].includes(String(PER * 3)));
   assert.ok(!rows[1].includes(String(PER * 3)));

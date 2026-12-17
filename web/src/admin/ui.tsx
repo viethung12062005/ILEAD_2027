@@ -75,7 +75,16 @@ export function MailChip({ o }: { o: Order }) {
 }
 
 export function StageChip({ o }: { o: Order }) {
-  const kind = o.stage === 'paid' ? 'adm-chip adm-chip-ok' : o.stage === 'expired' ? 'adm-chip adm-chip-off' : o.overdue ? 'adm-chip adm-chip-bad' : o.stage === 'in_review' || o.stage === 'proof_submitted' ? 'adm-chip adm-chip-warn' : 'adm-chip'
+  const kind =
+    o.stage === 'paid'
+      ? 'adm-chip adm-chip-ok'
+      : o.stage === 'expired' || o.stage === 'cancelled'
+        ? 'adm-chip adm-chip-off'
+        : o.stage === 'rejected' || o.overdue
+          ? 'adm-chip adm-chip-bad'
+          : o.stage === 'in_review'
+            ? 'adm-chip adm-chip-warn'
+            : 'adm-chip'
   return <span className={kind}>{STAGE_LABEL[o.stage] ?? o.stage.replace(/_/g, ' ')}</span>
 }
 

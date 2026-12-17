@@ -5,7 +5,7 @@ import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
-/* OC review step (in_review -> awaiting_payment -> proof_submitted -> paid), the delegate-facing review state and the device registration list. */
+/* OC review step (in_review -> awaiting_payment -> paid), the delegate-facing review state and the device registration list. */
 const NOW = Date.parse("2026-12-12T10:00:00+07:00");
 SITE.roundsNowOverride = "2026-12-12T10:00:00+07:00";
 const ADMIN = "review-admin-token-for-tests";
@@ -49,9 +49,6 @@ const merch = async () => {
   return r.json.order.code;
 };
 const status = async (o) => (await call("GET", `/api/orders/${o.code}/status`, null, { "X-Order-Token": o.token })).json.order;
-const proof = (o) => app.db.query(
-  "INSERT INTO registration_files (id, registration_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/png',1,now())", [`f-${o.code}`, o.code, `k-${o.code}`]
-);
 
 test("approve: happy path stores reviewed_at and reviewed_by; the repeat is 409 already_reviewed", async () => {
   const o = await vn();
@@ -86,25 +83,22 @@ test("approve on a paid registration is 409 already_paid", async () => {
   assert.equal(r.status, 409); assert.equal(r.json.code, "already_paid");
 });
 
-test("unapprove clears the review; 409 when not approved, after a proof, or once paid", async () => {
+test("unapprove clears the review; 409 when not approved or once paid", async () => {
   const o = await vn();
-  assert.equal((await call("POST", `/api/admin/orders/${o.code}/unapprove`, {}, adminH)).json.code, "not_reviewed");
+  assert.equal((await call("POST", `/api/admin/orders/${o.code}/unapprove`, {}, adminH)).json.code, "wrong_state");
   await call("POST", `/api/admin/orders/${o.code}/approve`, { by: "OC" }, adminH);
   const u = await call("POST", `/api/admin/orders/${o.code}/unapprove`, {}, adminH);
   assert.equal(u.status, 200, u.text);
   assert.equal(u.json.order.stage, "in_review"); assert.equal(u.json.order.review.state, "in_review"); assert.equal(u.json.order.review.reviewedAt, null);
   const row = (await app.db.query("SELECT reviewed_by, reviewed_at FROM registrations WHERE code=$1", [o.code])).rows[0];
   assert.equal(row.reviewed_by, null); assert.equal(row.reviewed_at, null);
-  await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH);
-  await proof(o);
-  const withProof = await call("POST", `/api/admin/orders/${o.code}/unapprove`, {}, adminH);
-  assert.equal(withProof.status, 409); assert.equal(withProof.json.code, "has_proof");
-  await call("POST", `/api/admin/orders/${o.code}/confirm`, { override: true }, adminH);
-  assert.equal((await call("POST", `/api/admin/orders/${o.code}/unapprove`, {}, adminH)).json.code, "not_pending");
+  assert.equal((await call("POST", `/api/admin/orders/${o.code}/approve`, {}, adminH)).status, 200);
+  assert.equal((await call("POST", `/api/admin/orders/${o.code}/confirm`, {}, adminH)).status, 200);
+  assert.equal((await call("POST", `/api/admin/orders/${o.code}/unapprove`, {}, adminH)).json.code, "wrong_state");
   assert.equal((await call("POST", "/api/admin/orders/NOSUCH1/unapprove", {}, adminH)).status, 404);
 });
 
-test("stages: in_review -> awaiting_payment -> proof_submitted -> paid, with the admin filters and review.state", async () => {
+test("stages: in_review -> awaiting_payment -> paid, with the admin filters and review.state", async () => {
   const o = await vn();
   const byStage = async (s) => (await call("GET", `/api/admin/orders?stage=${s}`, null, adminH)).json.orders.map((x) => x.code);
   let st = await status(o);
@@ -116,12 +110,9 @@ test("stages: in_review -> awaiting_payment -> proof_submitted -> paid, with the
   assert.ok((await byStage("awaiting_payment")).includes(o.code)); assert.ok(!(await byStage("in_review")).includes(o.code));
   const row = (await call("GET", "/api/admin/orders?stage=awaiting_payment", null, adminH)).json.orders.find((x) => x.code === o.code);
   assert.equal(row.reviewedBy, null); assert.equal(row.reviewedAt, new Date(NOW).toISOString());
-  await proof(o);
+  await call("POST", `/api/admin/orders/${o.code}/confirm`, {}, adminH);
   st = await status(o);
-  assert.equal(st.stage, "proof_submitted"); assert.equal(st.review.state, "approved");
-  assert.ok((await byStage("proof_submitted")).includes(o.code));
-  await call("POST", `/api/admin/orders/${o.code}/confirm`, { override: true }, adminH);
-  st = await status(o);
+  assert.equal(st.status, "PAID");
   assert.equal(st.stage, "paid"); assert.equal(st.review.state, "paid");
 });
 
@@ -133,7 +124,7 @@ test("GET /api/orders/:code?email= carries review too, and an unreviewed registr
   await call("POST", `/api/admin/orders/${o.code}/approve`, { by: "OC" }, adminH);
   const b = (await call("GET", `/api/orders/${o.code}?email=${o.email}`)).json.order;
   assert.equal(b.review.state, "approved"); assert.equal(b.reviewedBy, undefined);
-  assert.ok(typeof a.createdAt !== "undefined" && a.amount > 0 && a.status === "PENDING", "existing fields are still there");
+  assert.ok(typeof a.createdAt !== "undefined" && a.amount > 0 && a.status === "IN_REVIEW", "existing fields are still there");
 });
 
 const lookup = (registrations, region = "vn") => call("POST", "/api/orders/lookup", { orders: registrations }, { "x-region": region });
@@ -147,7 +138,7 @@ test("device lookup: valid pairs come back with the delegate's own answers only"
   assert.equal(r.json.ok, true); assert.equal(r.json.orders.length, 1);
   assert.deepEqual(r.json.orders[0], {
     code: o.code, state: "awaiting_payment", createdAt: new Date(NOW).toISOString(), reviewedAt: new Date(NOW).toISOString(),
-    cancel: { state: "none", requestedAt: null, decidedAt: null }, packageName: SITE.packages.find((p) => p.id === "early").name, people: 1, names: [o.name], email: o.email
+    packageName: SITE.packages.find((p) => p.id === "early").name, people: 1, names: [o.name], email: o.email
   });
   // a lower-case code is accepted
   assert.equal((await lookup([{ code: o.code.toLowerCase(), token: o.token }])).json.orders.length, 1);
@@ -201,7 +192,7 @@ test("device lookup: leaks no ID photo, phone, amount, bank, voucher or admin fi
   const o = await vn({});
   await call("POST", `/api/admin/orders/${o.code}/approve`, { by: "Secret Reviewer Name" }, adminH);
   const r = await lookup([{ code: o.code, token: o.token }]);
-  assert.deepEqual(Object.keys(r.json.orders[0]).sort(), ["cancel", "code", "createdAt", "email", "names", "packageName", "people", "reviewedAt", "state"]);
+  assert.deepEqual(Object.keys(r.json.orders[0]).sort(), ["code", "createdAt", "email", "names", "packageName", "people", "reviewedAt", "state"]);
   assert.doesNotMatch(r.text, /0900000000|Secret Reviewer Name|phone|amount|voucher|bank|account|transfer|checkin|poll|file|reviewedBy|confirmedBy|note/i);
 });
 

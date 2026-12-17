@@ -127,7 +127,7 @@ test("already_early_bird, not_early_bird and a non-boolean value are refused", a
   await reset();
 });
 
-test("a paid registration that gets Early Bird records a package_refund for the difference, settled by hand", async () => {
+test("a paid registration that gets Early Bird records a refund for the difference, settled by hand", async () => {
   const code = await placeFull();
   assert.equal((await admin("POST", `/api/admin/orders/${code}/confirm`, { by: "t", override: true })).status, 200);
   const r = await eb(code, true);
@@ -135,22 +135,22 @@ test("a paid registration that gets Early Bird records a package_refund for the 
   assert.ok(r.json.warnings.includes("refund_needed"));
   assert.ok(r.json.adjustmentId);
   const adj = await adjustments(code);
-  assert.equal(adj.length, 1); assert.equal(adj[0].kind, "package_refund"); assert.equal(Number(adj[0].amount), FEE - EB.feeVnd);
+  assert.equal(adj.length, 1); assert.equal(adj[0].kind, "refund"); assert.equal(Number(adj[0].amount), FEE - EB.feeVnd);
   const o = await registrationRow(code);
   assert.equal(o.status, "PAID"); assert.equal(Number(o.amount), EB.feeVnd);
-  const list = await admin("GET", "/api/admin/adjustments?kind=package_refund");
+  const list = await admin("GET", "/api/admin/adjustments?kind=refund");
   assert.ok(list.json.adjustments.some((a) => a.orderCode === code));
   const log = JSON.parse((await app.db.query("SELECT changes FROM registration_edits WHERE registration_code=$1 AND kind='package'", [code])).rows[0].changes);
   assert.equal(log.adjustment, r.json.adjustmentId);
 });
 
-test("removing Early Bird from a paid registration records a package_topup and frees the slot", async () => {
+test("removing Early Bird from a paid registration records a package_diff and frees the slot", async () => {
   const code = (await app.db.query("SELECT code FROM registrations WHERE idg_early_slot IS NOT NULL AND status='PAID'")).rows[0].code;
   const held = await slotsHeld(); assert.equal(held.length, 1);
   const r = await eb(code, false);
   assert.equal(r.status, 200, r.text);
   assert.ok(r.json.warnings.includes("topup_needed"));
-  const adj = (await adjustments(code)).filter((a) => a.kind === "package_topup");
+  const adj = (await adjustments(code)).filter((a) => a.kind === "package_diff");
   assert.equal(adj.length, 1); assert.equal(Number(adj[0].amount), FEE - EB.feeVnd);
   const o = await registrationRow(code);
   assert.equal(Number(o.amount), FEE); assert.equal(o.idg_early_slot, null);
@@ -169,12 +169,12 @@ test("removing from a pending registration frees the slot for the next registrat
   assert.match((await registrationRow(a)).transfer_content, /^ILEAD 2027 Standard IDG /);
   assert.equal((await adjustments(a)).length, 2);
   assert.deepEqual(await slotsHeld(), []);
-  // the freed slot goes to a brand new registration
+  // a brand new public registration does not take the freed slot
   const fresh = await call("POST", "/api/orders", {
     kind: "registration", paymentMethod: "bank", customer: { name: "Next One", email: "next-eb@example.org" }, registration: { package: "idg", nation: "Laos" }
   }, { "x-region": "intl" });
-  assert.equal(fresh.json.order.amount, EB.feeVnd);
-  assert.deepEqual(await slotsHeld(), [1]);
+  assert.equal(fresh.json.order.amount, FEE);
+  assert.deepEqual(await slotsHeld(), []);
   await reset();
 });
 
@@ -196,7 +196,7 @@ test("expired and cancelled registrations are refused", async () => {
   const r1 = await eb(exp, true);
   assert.equal(r1.status, 409); assert.equal(r1.json.code, "not_editable");
   const can = await placeFull();
-  await app.db.query("UPDATE registrations SET cancelled_at=now() WHERE code=$1", [can]);
+  await app.db.query("UPDATE registrations SET status='CANCELLED', cancelled_at=now() WHERE code=$1", [can]);
   const r2 = await eb(can, true);
   assert.equal(r2.status, 409); assert.equal(r2.json.code, "not_editable");
   assert.deepEqual(await slotsHeld(), []);
@@ -225,14 +225,14 @@ test("two admins racing for the last slot: exactly one wins, the other gets earl
   assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
   assert.equal(rs.find((r) => r.status === 409).json.code, "early_bird_full");
   assert.deepEqual(await slotsHeld(), [1, 2, 3]);
-  // a new registration racing an edit for one free slot also cannot exceed the limit
+  // a new public registration racing an edit takes no slot: the edit gets it
   await app.db.query("UPDATE registrations SET idg_early_slot=NULL WHERE idg_early_slot=3");
   const late = await placeFull();
   const [pa, pb] = await Promise.all([eb(late, true), call("POST", "/api/orders", {
     kind: "registration", paymentMethod: "bank", customer: { name: "Racer", email: "racer-eb@example.org" }, registration: { package: "idg", nation: "Laos" }
   }, { "x-region": "intl" })]);
   assert.equal(pb.status, 200, pb.text);
-  assert.ok((await slotsHeld()).length <= 3);
-  assert.equal([pa.status === 200, pb.json.order.amount === EB.feeVnd].filter(Boolean).length, 1);
+  assert.equal(pa.status, 200, pa.text); assert.equal(pb.json.order.amount, FEE);
+  assert.deepEqual(await slotsHeld(), [1, 2, 3]);
   await reset();
 });

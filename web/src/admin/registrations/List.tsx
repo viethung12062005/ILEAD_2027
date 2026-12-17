@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COUNT_KEY, PKG_NAMES, STAGES, STAGE_LABEL } from '../constants'
 import { dayOf, pkgName, vnd } from '../format'
 import { OrderWindow } from './Details'
+import { PageMode } from './PageMode'
 import { CsvDownload } from './Files'
-import { api, errText } from '../session'
+import { api, errText, may } from '../session'
 import { Opts, Order } from '../types'
-import { CopyButton, MailChip, StageChip, Status } from '../ui'
+import { CopyButton, MailChip, Modal, StageChip, Status } from '../ui'
 
 export function Orders() {
   const [stage, setStage] = useState<string>('in_review')
+  const [overdueOnly, setOverdueOnly] = useState(false)
+  const [vatFilter, setVatFilter] = useState('')
   const [rows, setRows] = useState<Order[] | null>(null)
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [err, setErr] = useState('')
@@ -16,6 +19,10 @@ export function Orders() {
   const [pkg, setPkg] = useState('')
   const [newest, setNewest] = useState(true)
   const [open, setOpen] = useState<string | null>(null)
+  const [quickAct, setQuickAct] = useState<{ order: Order; act: 'approve' | 'reject' } | null>(null)
+  const [quickReason, setQuickReason] = useState('')
+  const [quickBusy, setQuickBusy] = useState(false)
+  const [quickErr, setQuickErr] = useState('')
   const snap = useRef<Order | null>(null)
   const [note, setNote] = useState('')
   const reqId = useRef(0)
@@ -29,13 +36,16 @@ export function Orders() {
     }
   }, [])
   const load = useCallback(
-    async (s: string) => {
+    async (s: string, ov: boolean, vat: string) => {
       const id = ++reqId.current
       setRows(null)
       setErr('')
       void loadCounts()
+      const params = new URLSearchParams({ stage: s })
+      if (s === 'awaiting_payment' && ov) params.set('overdue', '1')
+      if (s === 'paid' && vat) params.set('vat', vat)
       try {
-        const r = await api<{ orders: Order[] }>('GET', `/api/admin/registrations?stage=${encodeURIComponent(s)}`)
+        const r = await api<{ orders: Order[] }>('GET', `/api/admin/registrations?${params.toString()}`)
         if (id === reqId.current) setRows(r.orders)
       } catch (x) {
         if (id === reqId.current) setErr(errText(x))
@@ -44,8 +54,8 @@ export function Orders() {
     [loadCounts]
   )
   useEffect(() => {
-    void load(stage)
-  }, [stage, load])
+    void load(stage, overdueOnly, vatFilter)
+  }, [stage, overdueOnly, vatFilter, load])
 
   /* Every package of the catalogue, so the filter does not depend on which orders happen to be loaded. */
   const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
@@ -89,6 +99,7 @@ export function Orders() {
       <h2 id="adm-orders-h" className="adm-h2">
         Registrations
       </h2>
+      <PageMode />
       <div role="tablist" aria-label="Registration stage" className="adm-tabs">
         {STAGES.map(([id, label], i) => {
           const n = counts[COUNT_KEY[id]]
@@ -140,7 +151,26 @@ export function Orders() {
             <option value="new">Newest first</option>
             <option value="old">Oldest first</option>
           </select>
-          <button type="button" className="adm-btn" onClick={() => load(stage)}>
+          {stage === 'awaiting_payment' && (
+            <label className="adm-check">
+              <input type="checkbox" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} />
+              Overdue only{counts.overdue ? ` (${counts.overdue})` : ''}
+            </label>
+          )}
+          {stage === 'paid' && (
+            <>
+              <label htmlFor="adm-vat" className="adm-vh">
+                VAT invoice filter
+              </label>
+              <select id="adm-vat" value={vatFilter} onChange={(e) => setVatFilter(e.target.value)}>
+                <option value="">All VAT</option>
+                <option value="requested_missing">VAT requested, not attached</option>
+                <option value="attached">VAT attached</option>
+                <option value="none">No VAT</option>
+              </select>
+            </>
+          )}
+          <button type="button" className="adm-btn" onClick={() => load(stage, overdueOnly, vatFilter)}>
             Reload
           </button>
         </div>
@@ -176,6 +206,11 @@ export function Orders() {
                         snap.current = o
                         setOpen(open === o.code ? null : o.code)
                       }}
+                      onQuick={(act) => {
+                        setQuickAct({ order: o, act })
+                        setQuickReason('')
+                        setQuickErr('')
+                      }}
                     />
                   ))}
                 </tbody>
@@ -191,13 +226,68 @@ export function Orders() {
             onChanged={(m) => {
               setNote(m)
               setOpen(null)
-              void load(stage)
+              void load(stage, overdueOnly, vatFilter)
             }}
             onEdited={(m) => {
               setNote(m)
-              void load(stage)
+              void load(stage, overdueOnly, vatFilter)
             }}
           />
+        )}
+        {quickAct && (
+          <Modal
+            title={quickAct.act === 'approve' ? `Pass registration ${quickAct.order.code}` : `Fail registration ${quickAct.order.code}`}
+            onClose={() => !quickBusy && setQuickAct(null)}
+          >
+            <dl className="adm-dl">
+              <dt>Delegate</dt>
+              <dd>{quickAct.order.name}</dd>
+              <dt>E-mail</dt>
+              <dd>{quickAct.order.email}</dd>
+              <dt>Amount</dt>
+              <dd>{vnd(quickAct.order.amount)}</dd>
+            </dl>
+            {quickAct.act === 'reject' && (
+              <>
+                <label htmlFor="adm-q-reason">Reason (optional, internal only)</label>
+                <input id="adm-q-reason" value={quickReason} maxLength={500} autoComplete="off" onChange={(e) => setQuickReason(e.target.value)} />
+              </>
+            )}
+            <p className="adm-help">
+              {quickAct.act === 'approve'
+                ? 'Moves the registration to Awaiting payment. No e-mail is sent automatically.'
+                : 'Moves the registration to Rejected and frees its ID number and held slots. No e-mail is sent automatically.'}
+            </p>
+            {quickErr && <Status kind="error">{quickErr}</Status>}
+            <div className="adm-actions">
+              <button
+                type="button"
+                className="adm-btn adm-primary"
+                disabled={quickBusy}
+                onClick={async () => {
+                  setQuickBusy(true)
+                  setQuickErr('')
+                  try {
+                    const base = `/api/admin/registrations/${encodeURIComponent(quickAct.order.code)}`
+                    if (quickAct.act === 'approve') await api('POST', `${base}/approve`, {})
+                    else await api('POST', `${base}/reject`, quickReason.trim() ? { reason: quickReason.trim() } : {})
+                    setNote(`${quickAct.order.code}: ${quickAct.act === 'approve' ? 'passed (awaiting payment)' : 'marked fail (rejected)'}. No mail sent.`)
+                    setQuickAct(null)
+                    void load(stage, overdueOnly, vatFilter)
+                  } catch (x) {
+                    setQuickErr(errText(x))
+                  } finally {
+                    setQuickBusy(false)
+                  }
+                }}
+              >
+                {quickBusy ? 'Saving' : quickAct.act === 'approve' ? 'Confirm Pass' : 'Confirm Fail'}
+              </button>
+              <button type="button" className="adm-btn" disabled={quickBusy} onClick={() => setQuickAct(null)}>
+                Cancel
+              </button>
+            </div>
+          </Modal>
         )}
         <CsvDownload />
       </div>
@@ -205,7 +295,7 @@ export function Orders() {
   )
 }
 
-export function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; toggle: () => void }) {
+export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boolean; toggle: () => void; onQuick: (act: 'approve' | 'reject') => void }) {
   return (
     <>
       <tr className={isOpen ? 'adm-row-open' : undefined}>
@@ -226,14 +316,28 @@ export function OrderRow({ o, isOpen, toggle }: { o: Order; isOpen: boolean; tog
         <td>
           <div className="adm-flags">
             <StageChip o={o} />
-            {o.proofSubmitted && o.stage !== 'proof_submitted' && o.stage !== 'paid' && <span className="adm-chip adm-chip-warn">Proof</span>}
             {o.stage === 'awaiting_payment' && <MailChip o={o} />}
-            {o.overdue && o.stage !== 'overdue' && <span className="adm-chip adm-chip-bad">Overdue</span>}
-            {o.cancelRequestStatus === 'pending' && <span className="adm-chip adm-chip-bad">Cancel request</span>}
-            {o.cancelledAt ? <span className="adm-chip adm-chip-off">Cancelled</span> : null}
+            {o.overdue && o.stage === 'awaiting_payment' && <span className="adm-chip adm-chip-bad">Overdue</span>}
+            {o.vatAttached ? (
+              <span className="adm-chip adm-chip-ok">VAT attached</span>
+            ) : o.vatRequested && o.stage === 'paid' ? (
+              <span className="adm-chip adm-chip-warn">VAT missing</span>
+            ) : o.vatRequested ? (
+              <span className="adm-chip">VAT requested</span>
+            ) : null}
           </div>
         </td>
         <td className="adm-row-actions">
+          {o.stage === 'in_review' && may('orders.manage') && (
+            <>
+              <button type="button" className="adm-btn adm-small adm-primary" onClick={() => onQuick('approve')}>
+                Pass<span className="adm-vh"> {o.code}</span>
+              </button>{' '}
+              <button type="button" className="adm-btn adm-small" onClick={() => onQuick('reject')}>
+                Fail<span className="adm-vh"> {o.code}</span>
+              </button>{' '}
+            </>
+          )}
           <button type="button" className="adm-btn adm-small" aria-haspopup="dialog" onClick={toggle}>
             Open
             <span className="adm-vh"> details for {o.code}</span>

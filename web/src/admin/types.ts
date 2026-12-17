@@ -4,7 +4,6 @@ import { Role } from './session'
 export type Order = {
   code: string
   stage: string
-  proofSubmitted: boolean
   transferContent: string
   amount: number
   packageId: string
@@ -13,23 +12,42 @@ export type Order = {
   createdAt: string | number
   paidAt: string | number | null
   cancelledAt?: number | null
-  adjustments?: { total: number; active: number; cancellations: number }
+  rejectedAt?: number | null
+  adjustments?: { total: number; active: number }
   nation?: string
   overdue?: boolean
+  latePaid?: boolean
   dueAt?: string | null
   reviewedAt?: string | null
   reviewedBy?: string | null
   confirmedBy?: string | null
   paidMethod?: string | null
   paidReference?: string | null
-  cancelRequestStatus?: 'pending' | 'approved' | 'declined' | null
-  cancelRequestedAt?: string | null
-  cancelRequestReason?: string | null
+  vatRequested?: boolean
+  vatAttached?: boolean
+  vatDocumentAt?: string | null
   paymentMail?: { sent: boolean; count: number; lastAt: string | number | null; lastBy: string | null }
   paymentMailCount?: number
+  paymentMailAt?: string | null
 }
 
-export type OrderFile = { id: string | number; kind: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string; originalName?: string | null; nameOk?: boolean | null; expectedName?: string | null }
+export type OrderFile = { id: string | number; kind: string; label?: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string; originalName?: string | null; nameOk?: boolean | null; expectedName?: string | null }
+
+export type Attachment = {
+  id: string
+  orderCode: string
+  adjustmentId: string | null
+  kind: 'vat_document' | 'vat_adjustment_record' | 'refund_proof' | 'other_document'
+  name: string | null
+  isLink: boolean
+  url: string | null
+  downloadUrl?: string
+  expiresInSeconds?: number
+  contentType: string | null
+  size: number | null
+  createdAt: number
+  createdBy: string | null
+}
 
 export type Voucher = {
   code: string
@@ -63,27 +81,36 @@ export type EditChoices = {
   editableFields: string[]
   memberFields: string[]
   earlyBird?: { eligible: boolean; active: boolean; remaining: number; amount: number; baseAmount: number }
+  discounts?: {
+    current: DiscountTierId
+    baseAmount: number
+    paid: boolean
+    tiers: { id: DiscountTierId; name: string; amount: number; slots: number | null; remaining: number | null; available: boolean }[]
+  }
 }
 
-export type Act = 'approve' | 'send-mail' | 'unapprove' | 'confirm' | 'cancel-approved' | 'cancel-declined'
+export type DiscountTierId = 'standard' | 'disc25' | 'disc15'
+
+export type Act = 'approve' | 'reject' | 'unreject' | 'send-mail' | 'result-mail' | 'unapprove' | 'confirm' | 'paid-mail' | 'cancel'
 
 /* ---------- e-mail template editor ---------- */
 export type MailTpl = { key: string; subject: string; body_html: string; updatedAt: string | null; updatedBy: string | null; isDefault?: boolean }
 
 export type MailHist = { id: number; subject: string; body_html: string; savedAt: string; savedBy: string | null }
 
-/* ---------- adjustments: late fines and cancellations, recorded by hand (nothing is charged, refunded or e-mailed by the system) ---------- */
+/* ---------- adjustments: money ledger rows recorded and settled by hand ---------- */
 export type Adj = {
   id: string
   orderCode: string
-  kind: 'late_fine' | 'cancellation' | 'other' | 'package_refund' | 'package_topup' | 'package_change'
+  kind: 'late_fine' | 'cancellation_fee' | 'refund' | 'package_diff' | 'other' | 'package_change'
+  direction?: 'in' | 'out'
   amount: number
   suggestedAmount: number | null
   reason: string
-  status: 'recorded' | 'collected' | 'refunded' | 'waived' | 'voided'
-  releaseSlot: boolean
-  slotReleased: boolean
-  slotReleaseNote: string | null
+  status: 'pending' | 'done' | 'waived' | 'voided'
+  reference?: string | null
+  doneAt?: number | null
+  doneBy?: string | null
   createdAt: number
   createdBy: string | null
   updatedAt: number
@@ -137,15 +164,30 @@ export type Summary = {
 
 export type UtmLink = { id: number; name: string; url: string; baseUrl: string; source: string; medium: string; campaign: string; content: string; driveUrl: string; imageUrl: string; note: string; archived: boolean; views: number; clicks: number; orders: number }
 
+export type FinanceMoney = {
+  collectedVnd: number
+  expectedVnd: number
+  refundOwedVnd: number
+  refundedVnd: number
+  extrasCollectedVnd: number
+  extrasOwedVnd: number
+  lateFinesCollectedVnd: number
+  lateFinesOwedVnd: number
+  cancellationFeesCollectedVnd: number
+  cancellationFeesOwedVnd: number
+  netVnd: number
+  paidVnd?: number
+}
+
 export type DashData = {
-  totals: { registrations: number; approved: number; paid: number; cancelled: number; cancelRequestsPending: number }
+  totals: { registrations: number; approved: number; paid: number; cancelled: number; overdue: number }
   funnel: { key: string; label: string; n: number }[]
   byStage: Record<string, number>
   byAudience: Record<'vn' | 'intl', { total: number; paid: number }>
   byPackage: { id: string; name: string; audience: string; total: number; paid: number }[]
   series: { day: string; registered: number; paid: number }[]
   slots: Record<string, number>
-  money?: { paidVnd: number }
+  money?: FinanceMoney
 }
 
 export type View = 'dashboard' | 'mail' | 'orders' | 'analytics' | 'adjustments' | 'settings' | 'team'

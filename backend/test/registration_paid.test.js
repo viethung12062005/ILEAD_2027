@@ -102,7 +102,7 @@ test("confirm validation: unknown field, long reference, long note, bad override
     const r = await confirm(o, body);
     assert.equal(r.status, 400, JSON.stringify(body));
   }
-  assert.equal((await rowOf(o.code)).status, "PENDING");
+  assert.equal((await rowOf(o.code)).status, "AWAITING_PAYMENT");
   assert.equal((await confirm(o, { reference: "x".repeat(120), note: "y".repeat(500) })).status, 200);
 });
 
@@ -110,7 +110,7 @@ test("confirm on a registration that was never approved is 409 not_approved; ove
   const o = await vn();
   const r = await confirm(o, { by: "OC" });
   assert.equal(r.status, 409); assert.equal(r.json.code, "not_approved");
-  assert.equal((await rowOf(o.code)).status, "PENDING");
+  assert.equal((await rowOf(o.code)).status, "IN_REVIEW");
   const forced = await confirm(o, { override: true, note: "Paid in cash at the booth." });
   assert.equal(forced.status, 200, forced.text);
   assert.equal(forced.json.order.paidMethod, "manual");
@@ -185,12 +185,11 @@ test("pure helpers: no matching round or deadline gives null, a fake clock decid
   const t = Date.parse("2030-01-01T10:00:00+07:00");
   const pkg = { delegateType: "vn", rounds: ["r1"] }, other = { delegateType: "vn", rounds: ["zzz"] };
   const due = Date.parse("2030-01-10T23:59:59.999+07:00");
-  const o = { kind: "registration", created_at: t, reviewed_at: t, status: "PENDING", paid_at: null };
+  const o = { kind: "registration", created_at: t, reviewed_at: t, status: "AWAITING_PAYMENT", paid_at: null };
   assert.equal(dueAtFor(o, pkg, { site, idgDays: 7 }), due);
   assert.equal(dueAtFor(o, other, { site, idgDays: 7 }), null, "package not offered by a round");
   assert.equal(dueAtFor({ ...o, created_at: t - 30 * DAY }, pkg, { site, idgDays: 7 }), null, "created outside every round window");
   assert.equal(dueAtFor(o, pkg, { site: { ...site, feeDeadlines: { rounds: [] } }, idgDays: 7 }), null, "round without a fee deadline");
-  assert.equal(dueAtFor({ ...o, kind: "merch" }, pkg, { site, idgDays: 7 }), null);
   assert.equal(dueAtFor(o, null, { site, idgDays: 7 }), null);
   assert.equal(endOfVietnamDay("2030-01-10T23:59:00+07:00", site), due);
   assert.equal(endOfVietnamDay("2030-01-10", site), due);
@@ -219,13 +218,13 @@ test("CSV: paidMethod, dueAt, overdue, latePaid are appended after the existing 
     // eslint-disable-next-line no-irregular-whitespace -- Intentional BOM in CSV test data.
     const csv = (await call("GET", `/api/admin/orders/export.csv${q}`, null, adminH)).text.replace(/^﻿/, "").split("\r\n");
     const head = csv[0].split(",");
-    assert.deepEqual(head.slice(-4), ["paidMethod", "dueAt", "overdue", "latePaid"]);
+    assert.deepEqual(head.slice(-6), ["paidMethod", "dueAt", "overdue", "latePaid", "vat_requested", "vat_attached"]);
     assert.equal(head[0], "order_code"); assert.ok(head.includes("member_no"));
     const rowO = csv.find((l) => l.startsWith(o.code)).split(","), rowP = csv.find((l) => l.startsWith(p.code)).split(",");
     const rowL = csv.find((l2) => l2.startsWith(l.code)).split(",");
-    assert.deepEqual(rowO.slice(-4), ["manual", new Date(DUE_VN).toISOString(), "false", "false"]);
-    assert.deepEqual(rowL.slice(-4), ["manual", new Date(DUE_VN).toISOString(), "false", "true"]);
-    assert.deepEqual(rowP.slice(-4), ["", new Date(DUE_VN).toISOString(), "true", "false"]);
+    assert.deepEqual(rowO.slice(-6), ["manual", new Date(DUE_VN).toISOString(), "false", "false", "false", "false"]);
+    assert.deepEqual(rowL.slice(-6), ["manual", new Date(DUE_VN).toISOString(), "false", "true", "false", "false"]);
+    assert.deepEqual(rowP.slice(-6), ["", new Date(DUE_VN).toISOString(), "true", "false", "false", "false"]);
   }
   const only = (await call("GET", "/api/admin/orders/export.csv?stage=overdue", null, adminH)).text;
   assert.ok(only.includes(p.code) && !only.includes(o.code));
@@ -263,7 +262,7 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     const empty = await call2("GET", "/api/admin/finance-summary", null, adminH);
     assert.equal(empty.status, 200, empty.text);
     assert.equal(empty.headers.get("cache-control"), "no-store");
-    assert.deepEqual(empty.json.orders, { total: 0, byStage: {}, paid: { pay2s: 0, manual: 0, unknown: 0 }, overdue: 0, latePaid: 0, cancelled: 0, cancelRequests: { pending: 0, approved: 0, declined: 0 } });
+    assert.deepEqual(empty.json.orders, { total: 0, byStage: {}, paid: { pay2s: 0, manual: 0, unknown: 0 }, overdue: 0, latePaid: 0, cancelled: 0 });
 
     const m1 = await vnOn(f.base), m2 = await idgOn(f.base), p1 = await vnOn(f.base), od = await vnOn(f.base), inRev = await vnOn(f.base), cx = await vnOn(f.base);
     for (const o of [m1, m2, od, cx]) await approve(o, f.base);
@@ -275,10 +274,11 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     const fine1 = await adj(m1.code, { kind: "late_fine", amount: 11111, reason: "late" });
     const fine2 = await adj(m2.code, { kind: "late_fine", amount: 2222, reason: "late" });
     const fine3 = await adj(od.code, { kind: "late_fine", amount: 333, reason: "late" });
-    const canc = await adj(cx.code, { kind: "cancellation", amount: 4444, reason: "cancelled", releaseSlot: false });
+    const canc = await adj(cx.code, { kind: "refund", amount: 4444, reason: "refund note" });
     for (const r of [fine1, fine2, fine3, canc]) assert.equal(r.status, 201, r.text);
-    for (const r of [fine1, fine2]) assert.equal((await call2("PATCH", `/api/admin/adjustments/${r.json.adjustment.id}`, { status: "collected" }, adminH)).status, 200);
-    assert.equal((await call2("PATCH", `/api/admin/adjustments/${canc.json.adjustment.id}`, { status: "refunded" }, adminH)).status, 200);
+    for (const r of [fine1, fine2]) assert.equal((await call2("PATCH", `/api/admin/adjustments/${r.json.adjustment.id}`, { status: "done" }, adminH)).status, 200);
+    assert.equal((await call2("PATCH", `/api/admin/adjustments/${canc.json.adjustment.id}`, { status: "done" }, adminH)).status, 200);
+    assert.equal((await call2("POST", `/api/admin/orders/${cx.code}/cancel`, { reason: "withdrew" }, adminH)).status, 200);
 
     const r = await call2("GET", "/api/admin/finance-summary", null, adminH);
     assert.equal(r.status, 200, r.text);
@@ -287,13 +287,17 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     assert.deepEqual(r.json.orders.paid, { pay2s: 0, manual: 2, unknown: 1 });
     assert.equal(r.json.orders.byStage.paid, 3);
     assert.equal(r.json.orders.byStage.in_review, 1);
-    assert.equal(r.json.orders.byStage.awaiting_payment, 2);
-    assert.equal(r.json.orders.overdue, 2, "od and cx are approved, unpaid and past the deadline");
+    assert.equal(r.json.orders.byStage.awaiting_payment, 1);
+    assert.equal(r.json.orders.byStage.cancelled, 1);
+    assert.equal(r.json.orders.overdue, 1, "od is approved, unpaid and past the deadline");
     assert.equal(r.json.orders.latePaid, 0, "paid before the deadline");
     assert.equal(r.json.orders.cancelled, 1);
-    assert.deepEqual(r.json.adjustments.byKind, { late_fine: { collected: 2, recorded: 1 }, cancellation: { refunded: 1 } });
+    assert.deepEqual(r.json.adjustments.byKind, { late_fine: { done: 2, pending: 1 }, refund: { done: 1 } });
     assert.equal(r.json.adjustments.lateFinesCollectedVnd, 11111 + 2222);
     assert.equal(r.json.adjustments.refundedVnd, 4444);
+    assert.equal(r.json.money.refundedVnd, 4444);
+    assert.equal(r.json.money.lateFinesCollectedVnd, 11111 + 2222);
+    assert.equal(r.json.money.lateFinesOwedVnd, 333);
     for (const o of [m1, m2, p1, od, inRev, cx]) assert.ok(!r.text.includes(o.code) && !r.text.includes(o.email));
     assert.doesNotMatch(r.text, /@|Paid Test|Intl Paid/);
   } finally {

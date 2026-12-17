@@ -99,7 +99,7 @@ test("pending registration: a package change is logged without an action", async
   const filtered = await call("GET", "/api/admin/adjustments?kind=package_change", null, adminH);
   assert.ok(filtered.json.adjustments.some((item) => item.id === a.id));
   const registrations = await call("GET", "/api/admin/orders?stage=awaiting_payment", null, adminH);
-  assert.deepEqual(registrations.json.orders.find((item) => item.code === code).adjustments, { total: 1, active: 0, cancellations: 0 });
+  assert.deepEqual(registrations.json.orders.find((item) => item.code === code).adjustments, { total: 1, active: 0 });
   const edit = await row("SELECT kind, changes FROM registration_edits WHERE registration_code=$1 AND kind='package'", [code]);
   assert.equal(JSON.parse(edit.changes).package.to, "full");
 });
@@ -110,22 +110,21 @@ test("paid registration: the package can still change; the difference lands in t
   const up = await patch(code, { package: "full" });
   assert.equal(up.status, 200, up.text);
   assert.ok(up.json.warnings.includes("topup_needed"));
-  const topup = await row("SELECT kind, amount, status FROM registration_adjustments WHERE registration_code=$1 AND kind='package_topup'", [code]);
-  assert.equal(Number(topup.amount), price("full") - price("early")); assert.equal(topup.status, "recorded");
+  const topup = await row("SELECT kind, amount, status FROM registration_adjustments WHERE registration_code=$1 AND kind='package_diff'", [code]);
+  assert.equal(Number(topup.amount), price("full") - price("early")); assert.equal(topup.status, "pending");
   const down = await patch(code, { package: "half", half: SITE.halves[0].id });
   assert.equal(down.status, 200, down.text);
   assert.ok(down.json.warnings.includes("refund_needed"));
-  const refund = await row("SELECT kind, amount FROM registration_adjustments WHERE registration_code=$1 AND kind='package_refund'", [code]);
+  const refund = await row("SELECT kind, amount FROM registration_adjustments WHERE registration_code=$1 AND kind='refund'", [code]);
   assert.equal(Number(refund.amount), price("full") - price("half"));
   const o = await row("SELECT status, package_id, half_choice FROM registrations WHERE code=$1", [code]);
   assert.deepEqual([o.status, o.package_id, o.half_choice], ["PAID", "half", SITE.halves[0].id]);
-  const list = await call("GET", "/api/admin/adjustments?kind=package_refund", null, adminH);
+  const list = await call("GET", "/api/admin/adjustments?kind=refund", null, adminH);
   assert.ok(list.json.adjustments.some((a) => a.orderCode === code));
 });
 
-test("pending registration with proof: package changes in either direction create neutral logs", async () => {
+test("pending registration: package changes in either direction create neutral logs", async () => {
   const code = await place("early");
-  await app.db.query("INSERT INTO registration_files (id, registration_code, kind, object_key, content_type, size_bytes, created_at) VALUES ($1,$2,'payment_proof',$3,'image/jpeg',1,now())", [`proof-${code}`, code, `proof-${code}`]);
   for (const pkg of ["full", "early"]) {
     const r = await patch(code, { package: pkg });
     assert.equal(r.status, 200, r.text);

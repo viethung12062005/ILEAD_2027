@@ -18,16 +18,23 @@ export const assertAudience = (pkg, audience) => {
 };
 export const fmtMoney = (minor, pkg) => pkgCurrency(pkg) === "USD" ? `USD ${toMajor(minor, pkg).toFixed(2)}` : `${minor} VND`;
 
-/* Computed stage (registrations.status keeps its vocabulary): in_review (PENDING, the OC has not approved the form yet), awaiting_payment
-   (approved, no proof), proof_submitted, paid (confirmed), expired, review. */
-export const stageOf = (o) => {
-  if (o.status === "PENDING" && o.payment_method === "bank") return o.has_proof ? "proof_submitted" : (o.reviewed_at != null ? "awaiting_payment" : "in_review");
-  return String(o.status).toLowerCase();
-};
+/* The stage is the status in lower case: in_review, rejected, awaiting_payment, paid, cancelled, expired. "overdue" is a filter, not a status. */
+export const stageOf = (o) => String(o.status).toLowerCase();
 export const registrationPkg = (o) => (o.package_id ? packageById(o.package_id) : null);
 
 export const dueMsOf = (o) => dueAtFor(o, registrationPkg(o), { site: SITE, idgDays: Number(SITE.idg?.bankHoldDays) || 7 });
 
+/* The delegate asked for a VAT invoice: the form answer is present and not an explicit "no". (The form field is free text up to 2000 characters.) */
+export const vatRequested = (data) => {
+  const v = String(data?.vat_invoice ?? "").trim();
+  return v !== "" && !/^(no|n|false|0|none|khong|không)$/i.test(v);
+};
+
+/* The discount tier a registration is priced at, read from its price lines: "standard", "disc25" or "disc15" (a legacy Early Bird line is disc25). */
+export const tierOfItems = (itemsJson) => {
+  const l = JSON.parse(itemsJson).find((x) => x.earlyBird === true || x.discountTier);
+  return l ? (l.discountTier || "disc25") : "standard";
+};
 export const isoOrNull = (v) => (v == null ? null : new Date(Number(v)).toISOString());
 
 /* CSV for the organisers. Cells that a spreadsheet could read as a formula start with a quote. ID number, date of birth, emergency
