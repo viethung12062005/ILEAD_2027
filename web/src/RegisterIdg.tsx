@@ -488,7 +488,7 @@ export function RegisterIdg() {
         {pick('role', f.roles)}
         {pick('commission', f.commissions, { full: true })}
         {needsHr && file('hr_approval', 'HR Approval letter', 'The filled in and signed HR Approval letter for Newbies (Word .docx or PDF).')}
-        {needsHr && f.hrApproval?.templateUrl && <p className="full hint"><a href={f.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a></p>}
+        {needsHr && f.hrApproval?.templateUrl && <p className="full"><a className="intro-link intro-link-lg" href={f.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a></p>}
         {file('portrait', FILE_KINDS[2].label, FILE_KINDS[2].hint)}
         {pick('tshirt_size', f.tshirtSizes, { hint: 'Choose the size you normally wear.' })}
         <SizeChart />

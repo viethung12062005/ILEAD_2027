@@ -736,7 +736,7 @@ function RegisterVn() {
           <div className="full">
             <p className="label-like">HR Approval letter<Req /></p>
             <p className="hint">
-              {cfg.form.hrApproval?.templateUrl && <><a href={cfg.form.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a>, fill it in and have it signed. </>}
+              {cfg.form.hrApproval?.templateUrl && <><a className="intro-link intro-link-lg" href={cfg.form.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a>, fill it in and have it signed. </>}
               Word (.docx) or PDF, up to {Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB. It is uploaded after you submit and is visible only to the OC.
             </p>
             <label key={`${cur}-hr`}>

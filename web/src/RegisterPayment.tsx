@@ -217,7 +217,7 @@ export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl:
         <li><strong>Portrait photo:</strong> a clear portrait photo for your delegate namecard (JPG or PNG).</li>
         <li>
           <strong>HR Approval letter (Newbies only):</strong> required for Newbies (less than 3 months).{' '}
-          <a className="intro-link" href={hrUrl} target="_blank" rel="noreferrer noopener">
+          <a className="intro-link intro-link-lg" href={hrUrl} target="_blank" rel="noreferrer noopener">
             Open the HR Approval letter template
           </a>
           , fill it in, have it signed, and save it as a Word document (.docx) or PDF.
