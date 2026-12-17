@@ -47,7 +47,10 @@ test(`${N} parallel IDG registrations: all pay the full fee and take no Early Bi
     const rs = await Promise.all(Array.from({ length: N }, (_, i) =>
       post({ kind: "registration", customer: { name: "V", email: `vc${i}@example.org` }, registration: { package: "idg", nation: "Vietnam", voucher_code: "IDGTIER1" } })));
     assert.ok(rs.every((r) => r.status === 200), JSON.stringify(rs.filter((r) => r.status !== 200)));
-    assert.ok(rs.every((r) => r.json.order.amount === SITE.idg.feeVnd));
+    const early = rs.filter((r) => r.json.order.amount === EARLY_BIRD_FIXTURE.feeVnd);
+    assert.equal(early.length, 0);
+    assert.equal(rs.filter((r) => r.json.order.amount === SITE.idg.feeVnd).length, N);
+    assert.equal((await app.db.query("SELECT count(*)::int AS c FROM registrations WHERE idg_early_slot IS NOT NULL")).rows[0].c, 0);
     assert.deepEqual((await app.db.query("SELECT idg_early_slot AS s FROM registrations WHERE idg_early_slot IS NOT NULL")).rows, []);
     assert.ok(rs.every((r) => r.json.order.voucherCode === undefined), "a stale voucher_code is ignored");
   } finally { SITE.idg.earlyBird = null; }
