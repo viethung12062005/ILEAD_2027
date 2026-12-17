@@ -274,7 +274,7 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     const fine1 = await adj(m1.code, { kind: "late_fine", amount: 11111, reason: "late" });
     const fine2 = await adj(m2.code, { kind: "late_fine", amount: 2222, reason: "late" });
     const fine3 = await adj(od.code, { kind: "late_fine", amount: 333, reason: "late" });
-    const canc = await adj(cx.code, { kind: "other", direction: "out", amount: 4444, reason: "refund note" });
+    const canc = await adj(cx.code, { kind: "refund", amount: 4444, reason: "refund note" });
     for (const r of [fine1, fine2, fine3, canc]) assert.equal(r.status, 201, r.text);
     for (const r of [fine1, fine2]) assert.equal((await call2("PATCH", `/api/admin/adjustments/${r.json.adjustment.id}`, { status: "done" }, adminH)).status, 200);
     assert.equal((await call2("PATCH", `/api/admin/adjustments/${canc.json.adjustment.id}`, { status: "done" }, adminH)).status, 200);
@@ -292,9 +292,12 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     assert.equal(r.json.orders.overdue, 1, "od is approved, unpaid and past the deadline");
     assert.equal(r.json.orders.latePaid, 0, "paid before the deadline");
     assert.equal(r.json.orders.cancelled, 1);
-    assert.deepEqual(r.json.adjustments.byKind, { late_fine: { done: 2, pending: 1 }, other: { done: 1 } });
+    assert.deepEqual(r.json.adjustments.byKind, { late_fine: { done: 2, pending: 1 }, refund: { done: 1 } });
     assert.equal(r.json.adjustments.lateFinesCollectedVnd, 11111 + 2222);
     assert.equal(r.json.adjustments.refundedVnd, 4444);
+    assert.equal(r.json.money.refundedVnd, 4444);
+    assert.equal(r.json.money.lateFinesCollectedVnd, 11111 + 2222);
+    assert.equal(r.json.money.lateFinesOwedVnd, 333);
     for (const o of [m1, m2, p1, od, inRev, cx]) assert.ok(!r.text.includes(o.code) && !r.text.includes(o.email));
     assert.doesNotMatch(r.text, /@|Paid Test|Intl Paid/);
   } finally {
