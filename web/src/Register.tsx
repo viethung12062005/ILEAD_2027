@@ -604,16 +604,33 @@ function RegisterVn() {
   let body: ReactNode = null
   if (activeStep === 0)
     body = (
-      <div className="form">
-        <PrepareNotice idg={false} templateUrl={cfg?.form.hrApproval?.templateUrl ?? ''} />
+      <div className="form intro-step">
         {preview && (
-          <p className="full notice" role="status">
-            The next round opens on <strong>{opensOn}</strong>. Please prepare the required documents above and come back on {opensOn} to register.
-          </p>
+          <div className="full intro-banner" role="status">
+            <span className="intro-pill">Round 1 · Preview</span>
+            <p className="intro-banner-title">The next round opens on {opensOn}</p>
+            <p className="intro-banner-sub">Registration is not open yet. Review the checklist below and prepare your documents so you are ready when Round 1 opens.</p>
+          </div>
         )}
-        <p className="full notice">Fill in this form in English. If you skip questions or write in another language, the OC may ask you to resubmit.</p>
-        <p className="full">You do not pay on this website. The OC team reviews your form first. If it passes, we e-mail you a QR code for your exact registration, and you pay with that e-mail only.</p>
-        {!idg && cfg?.bookletUrls?.vn && <p className="full">Read the <a href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">ILEAD 2027 delegate booklet</a> before you register.</p>}
+        <PrepareNotice idg={false} templateUrl={cfg?.form.hrApproval?.templateUrl ?? ''} />
+        <div className="full intro-rules">
+          <div className="intro-rule">
+            <strong>English only</strong>
+            <p>Fill in this form in English. If you skip questions or write in another language, the OC may ask you to resubmit.</p>
+          </div>
+          <div className="intro-rule">
+            <strong>Review first, pay later</strong>
+            <p>You do not pay on this website. The OC team reviews your form first; if it passes, we e-mail you a personal QR code for your registration.</p>
+          </div>
+        </div>
+        {!idg && cfg?.bookletUrls?.vn && (
+          <div className="full intro-booklet">
+            <span>New to ILEAD 2027? Read the delegate guide before you apply.</span>
+            <a className="prepare-btn" href={cfg.bookletUrls.vn} target="_blank" rel="noreferrer noopener">
+              Open delegate booklet <span aria-hidden="true">↗</span>
+            </a>
+          </div>
+        )}
         {!preview && !idg && (
           <fieldset className="full delegate">
             <legend>Who are you registering?</legend>
@@ -879,11 +896,6 @@ function RegisterVn() {
             )}
             {body}
             <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
-            {showNav && preview && (
-              <p className="notice" role="status">
-                The next round opens on {opensOn}.
-              </p>
-            )}
             {showNav && !preview && (
               <div className="form-nav">
                 <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>

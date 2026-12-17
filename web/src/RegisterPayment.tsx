@@ -197,21 +197,59 @@ export function Received({ session, vn, intl, onForget }: { session: Session; vn
   )
 }
 
+const DEFAULT_HR_TEMPLATE_URL = 'https://docs.google.com/document/d/1CLxkgNwstoKXk0jVV868TLyE6r8VthkSF2wo133XbOI/edit?tab=t.0'
+
 /* Shown at the very start of both registration forms: what to have ready. The HR Approval letter line is for newbies only; nobody else is asked for the letter. */
 export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl: string }) {
+  const hrUrl = templateUrl || DEFAULT_HR_TEMPLATE_URL
+  const items: { title: string; detail: string; tag?: string; link?: { href: string; label: string } }[] = idg
+    ? [
+        { title: 'Identity card', detail: 'A clear photo or scan of your national identity card (JPG, PNG or PDF).' },
+        { title: 'Passport photo page', detail: 'A clear photo or scan of your passport information page (JPG, PNG or PDF).' },
+        { title: 'Portrait photo', detail: 'A clear portrait photo for your delegate namecard (JPG or PNG).' },
+        {
+          title: 'HR Approval letter',
+          tag: 'Newbies only',
+          detail: 'Fill in the template, have it signed, and save it as a Word document (.docx) or PDF.',
+          link: { href: hrUrl, label: 'Open HR Approval template' },
+        },
+      ]
+    : [
+        { title: 'ID card (front & back)', detail: 'Clear photos or scans of both sides of your ID card (JPG, PNG or PDF).' },
+        { title: 'Portrait photo', detail: 'A clear portrait photo for your delegate namecard (JPG or PNG).' },
+        {
+          title: 'HR Approval letter',
+          tag: 'Newbies only',
+          detail: 'Required for Newbies (less than 3 months). Fill in the template, have it signed, and save it as a Word document (.docx) or PDF.',
+          link: { href: hrUrl, label: 'Open HR Approval template' },
+        },
+      ]
+
   return (
-    <div className="full notice prepare" role="note">
-      <p>Have these ready before you start</p>
-      <ul>
-        {idg
-          ? <><li>A photo or scan of your identity card.</li><li>A photo or scan of your passport photo page.</li></>
-          : <li>A photo or scan of your ID card, front and back.</li>}
-        <li>A clear portrait photo for your namecard.</li>
-        <li>
-          Newbies only: your signed HR Approval letter as a Word document (.docx) or PDF.
-          {templateUrl && <> <a href={templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a>. Fill it in and have it signed.</>}
-        </li>
-      </ul>
-    </div>
+    <section className="full prepare" aria-label="Documents to prepare">
+      <div className="prepare-head">
+        <h3>Have these ready before you start</h3>
+        <p className="hint">Preparing these files in advance makes registration take less than 5 minutes.</p>
+      </div>
+      <ol className="prepare-list">
+        {items.map((it, idx) => (
+          <li key={it.title} className="prepare-item">
+            <span className="prepare-num" aria-hidden="true">{idx + 1}</span>
+            <div className="prepare-body">
+              <div className="prepare-title">
+                <strong>{it.title}</strong>
+                {it.tag && <span className="prepare-tag">{it.tag}</span>}
+              </div>
+              <p className="prepare-detail">{it.detail}</p>
+              {it.link && (
+                <a className="prepare-btn" href={it.link.href} target="_blank" rel="noreferrer noopener">
+                  {it.link.label} <span aria-hidden="true">↗</span>
+                </a>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }

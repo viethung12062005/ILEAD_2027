@@ -1796,6 +1796,174 @@ main:has(#hosting) + .footer::before {
 .register .card .hint { color: #4b5668; font-weight: 500; }
 .register .card .btn-primary, .register .card .btn-outline { font-weight: 700; }
 
+/* ---------- Register Introduction & Preview UI ---------- */
+.intro-step { gap: 20px; }
+.intro-banner {
+  background: linear-gradient(135deg, #123f65 0%, #0a2a47 100%);
+  color: #ffffff;
+  border-radius: 16px;
+  padding: 20px 24px;
+  border: 1px solid rgba(242, 181, 68, 0.35);
+  box-shadow: 0 10px 24px rgba(10, 31, 92, 0.12);
+}
+.intro-pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 200, 69, 0.2);
+  color: #ffc845;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+.intro-banner-title {
+  margin: 0 0 6px;
+  font-size: clamp(19px, 2.4vw, 23px);
+  font-weight: 700;
+  line-height: 1.25;
+  color: #ffffff;
+}
+.intro-banner-sub {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.prepare {
+  background: #f6f9fc;
+  border: 1px solid #d5e1ec;
+  border-radius: 16px;
+  padding: 20px 22px;
+}
+.prepare-head { margin-bottom: 14px; }
+.prepare-head h3 {
+  margin: 0 0 4px;
+  font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif !important;
+  font-size: 17px !important;
+  font-weight: 700 !important;
+  color: var(--color-ocean);
+}
+.prepare-head .hint { margin: 0; font-size: 13px; }
+.prepare-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.prepare-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  background: #ffffff;
+  border: 1px solid #e1eaf2;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.prepare-num {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: #037ef3;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+}
+.prepare-body { flex: 1 1 auto; min-width: 0; }
+.prepare-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 15px;
+}
+.prepare-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff3d6;
+  color: #8a5600;
+  border: 1px solid #f2b544;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.prepare-detail {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #3a4a5e;
+}
+.prepare-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  background: #037ef3;
+  color: #ffffff !important;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none !important;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.prepare-btn:hover { background: #0267c9; transform: translateY(-1px); }
+.prepare-btn:focus-visible { outline: 2px solid #037ef3; outline-offset: 2px; }
+
+.intro-rules {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.intro-rule {
+  background: #ffffff;
+  border: 1px solid #dde6f0;
+  border-left: 4px solid #f2b544;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.intro-rule strong {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 4px;
+  color: var(--color-ocean);
+}
+.intro-rule p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #3a4a5e;
+}
+.intro-booklet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #f6f9fc;
+  border: 1px solid #d5e1ec;
+  border-radius: 12px;
+  padding: 14px 16px;
+  font-size: 14px;
+  color: var(--color-ocean);
+}
+.intro-booklet .prepare-btn { margin-top: 0; }
+@media (max-width: 640px) {
+  .intro-rules { grid-template-columns: 1fr; }
+  .intro-banner, .prepare { padding: 16px; }
+}
+
 /* Registration: a rarely used silk ribbon drifts along the right edge, behind the card */
 .register { position: relative; z-index: 2; }
 .reg-ribbon { z-index: 1; opacity: 0.95; }
