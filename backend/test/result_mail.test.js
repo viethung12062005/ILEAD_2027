@@ -91,7 +91,9 @@ test("result mails: no auto-mail on reject, confirm:true required, pass carries 
     assert.equal(sent.length, 1);
     const pm = sent[0];
     assert.equal(pm.to, passOrder.email);
-    assert.match(pm.html, /Application passed/);
+    assert.match(pm.html, /YOU HAVE PASSED THE APPLICATION ROUND/);
+    assert.match(pm.html, /CALL-TO-ACTIONS/);
+    assert.match(pm.html, /CRITICAL NOTICE/);
     assert.match(pm.html, /2,900,000 VND/);
     assert.match(pm.html, /cid:qr/);
     assert.match(pm.html, /ILEAD 2027 Organising Committee/);
@@ -104,8 +106,8 @@ test("result mails: no auto-mail on reject, confirm:true required, pass carries 
     assert.equal(sent.length, 2);
     const fm = sent[1];
     assert.equal(fm.to, failOrder.email);
-    assert.match(fm.html, /Application update/);
-    assert.match(fm.html, /future round/i);
+    assert.match(fm.html, /YOU HAVE NOT PASSED THE APPLICATION ROUND/);
+    assert.match(fm.html, /next registration rounds/i);
     assert.doesNotMatch(fm.html, /Internal secret reason/);
     assert.equal(fm.images.length, 0);
 
@@ -122,7 +124,7 @@ test("result mails: no auto-mail on reject, confirm:true required, pass carries 
       body_html: "<p>{result_badge}</p><p>{fee_card}</p><p>{critical_notice}</p><p>{signature}</p>"
     }, deleH);
     assert.equal(prevRes.status, 200, prevRes.text);
-    assert.match(prevRes.json.html, /Application passed/);
+    assert.match(prevRes.json.html, /YOU HAVE PASSED THE APPLICATION ROUND/);
     assert.match(prevRes.json.html, /2026-12-25/);
     assert.match(prevRes.json.html, /ILEAD 2027 Organising Committee/);
 

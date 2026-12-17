@@ -111,9 +111,10 @@ export const MAIL_TOKENS: [string, string][] = [
   ['{memo}', 'Transfer content'],
   ['{due_date}', 'Payment due date'],
   ['{qr}', 'Payment QR code image'],
-  ['{result_badge}', 'Pass/Fail badge'],
+  ['{result_badge}', 'Pass/Fail banner'],
   ['{fee_card}', 'Fee summary card'],
-  ['{critical_notice}', 'Critical transfer notice'],
+  ['{cta_banner}', 'Call-to-actions pill'],
+  ['{critical_notice}', 'Critical notice block'],
   ['{signature}', 'OC signature'],
 ]
 
