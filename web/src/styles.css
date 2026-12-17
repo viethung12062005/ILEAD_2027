@@ -2084,3 +2084,28 @@ ol.symbols .sym-copy p:last-child { font-family: 'Plus Jakarta Sans', 'Montserra
 .vn-isles { z-index: 3; }
 /* The page title above already names the section; keep these headings for screen readers only */
 #adm-orders-h, #adm-s-h, #adm-v-h, #adm-adjtab-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+
+/* T-shirt size chart (SizeChart.tsx): full grid, narrow Size column, equal measurement columns, scrolls sideways on phones. */
+.form .field { display: grid; align-content: start; gap: 6px; font-weight: 700; font-size: 14px; min-width: 0; }
+.form .field > .hint { margin-top: -2px; }
+.combo { position: relative; min-width: 0; }
+.phone-row { position: relative; display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; }
+.phone-row .combo { position: static; }
+.phone-row .combo > input { padding-inline: 10px; text-align: center; }
+.combo-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; max-height: 264px; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none; background: #fff; color: var(--color-ocean); border: 1.5px solid rgb(18 63 101 / 0.3); border-radius: 12px; box-shadow: 0 12px 28px rgb(8 31 51 / 0.18); font-weight: 500; font-size: 15px; }
+.combo-list li { min-height: 40px; display: flex; align-items: center; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+.combo-list li[aria-selected="true"] { background: color-mix(in srgb, var(--color-teal) 16%, #fff); }
+.combo-list li.last-pinned { border-bottom: 1px solid rgb(18 63 101 / 0.2); border-radius: 8px 8px 0 0; }
+.combo-list li.none { cursor: default; opacity: 0.75; }
+.size-chart { min-width: 0; }
+.size-chart summary { cursor: pointer; font-weight: 700; font-size: 14px; min-height: 44px; display: flex; align-items: center; gap: 6px; }
+.size-chart summary::before { content: '\25B8'; }
+.size-chart[open] summary::before { content: '\25BE'; }
+.size-chart-scroll { overflow-x: auto; max-width: 100%; }
+.size-chart table { width: 100%; min-width: 640px; table-layout: fixed; border-collapse: collapse; background: #fff; color: var(--color-ocean); font-size: 14px; }
+.size-chart caption { text-align: left; font-weight: 700; padding: 4px 0 8px; }
+.size-chart .size-col { width: 10%; }
+.size-chart :is(th, td) { border: 1px solid rgb(18 63 101 / 0.3); padding: 10px 8px; text-align: center; vertical-align: middle; line-height: 1.3; }
+.size-chart thead th { background: color-mix(in srgb, var(--color-teal) 16%, #fff); font-weight: 700; }
+.size-chart tbody th { font-weight: 700; }
+.size-chart tbody td { font-weight: 500; }
