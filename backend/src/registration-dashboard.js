@@ -1,6 +1,8 @@
 import { stageOf, registrationPkg, pkgAudience } from "./registration-helpers.js";
 
-export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots, opsFields }) {
+const TIER_NAMES = { disc25: "Discount 25%", disc15: "Discount 15%" };
+
+export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots, opsFields, discountTiers, discountLeft, TIER_ORDER = [] }) {
     /* One SQL, one definition of VND totals shared by financeSummary and dashboard (only exposed to roles with payments.manage).
        A CANCELLED registration that was paid keeps paid_at; its amount stays in collectedVnd and its refund is tracked in refundOwedVnd
        until the refund row is done (when refundedVnd increases and netVnd decreases accordingly). */
@@ -63,6 +65,14 @@ export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slo
           if (o.paid_at != null) (series[dayKey(o.paid_at)] ||= { day: dayKey(o.paid_at), registered: 0, paid: 0 }).paid += 1;
         }
       }
+      const tiers = discountTiers ? discountTiers() : {};
+      const idgDiscounts = [];
+      for (const id of TIER_ORDER) {
+        const cfg = tiers[id];
+        if (!cfg) continue;
+        const remaining = await discountLeft(db, id);
+        idgDiscounts.push({ id, name: TIER_NAMES[id] || id, total: cfg.slots, used: Math.max(0, cfg.slots - remaining), remaining });
+      }
       const from = dayKey(now() - days * 86400e3);
       const out = {
         totals: { registrations: rows.length, approved, paid, cancelled, overdue },
@@ -73,7 +83,8 @@ export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slo
         ],
         byStage, byAudience, byPackage: Object.values(byPackage).sort((a, b) => b.total - a.total),
         series: Object.values(series).filter((s) => s.day >= from).sort((a, b) => (a.day < b.day ? -1 : 1)),
-        slots: await slots()
+        slots: await slots(),
+        idgDiscounts
       };
       if (money) {
         const totals = await financeTotals();

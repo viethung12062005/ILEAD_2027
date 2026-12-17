@@ -187,6 +187,7 @@ export type DashData = {
   byPackage: { id: string; name: string; audience: string; total: number; paid: number }[]
   series: { day: string; registered: number; paid: number }[]
   slots: Record<string, number>
+  idgDiscounts?: { id: string; name: string; total: number; used: number; remaining: number }[]
   money?: FinanceMoney
 }
 
