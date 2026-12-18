@@ -37,8 +37,8 @@
             "earlybird",
             "round1"
           ],
-          "deadline": "2026-12-25T23:59:00+07:00",
-          "label": "before 23:59 on 25 December 2026"
+          "deadline": "2026-12-24T23:59:00+07:00",
+          "label": "before 23:59 on 24 December 2026"
         },
         {
           "id": "round2",
@@ -55,7 +55,7 @@
     "paymentDeadlines": [
       [
         "Early Bird and Round 1",
-        "Delegate pays by 23:59 on 25 December 2026"
+        "Delegate pays by 23:59 on 24 December 2026"
       ],
       [
         "Round 2",
@@ -67,7 +67,7 @@
       "merchVnd": 10000
     },
     "cancellation": {
-      "cutoff": "2027-01-15T22:00:00+07:00"
+      "cutoff": "2027-01-20T22:00:00+07:00"
     },
     "policy": {
       "late": [
@@ -75,21 +75,21 @@
         "Example only: attending without a paid fee is not allowed."
       ],
       "cancellation": [
-        "Sample cancellation rule for delegates in Vietnam. The last day to cancel is 15 January 2027 at 22:00."
+        "Sample cancellation rule for delegates in Vietnam. The last day to cancel is 20 January 2027 at 22:00."
       ],
       "substitution": [
-        "Sample rule: a paid registration can be transferred to another delegate until 15 January 2027."
+        "Sample rule: a paid registration can be transferred to another delegate until 20 January 2027."
       ],
       "transfer": "Sample transfer policy for delegates in Vietnam."
     },
     "faq": [
       [
         "Can I swap with someone?",
-        "Sample answer for delegates in Vietnam: substitution until 15 January 2027."
+        "Sample answer for delegates in Vietnam: substitution until 20 January 2027."
       ],
       [
         "Can I cancel?",
-        "Sample answer for delegates in Vietnam: the last day to cancel is 15 January 2027 at 22:00."
+        "Sample answer for delegates in Vietnam: the last day to cancel is 20 January 2027 at 22:00."
       ]
     ]
   },
@@ -99,13 +99,13 @@
     "registration": "12 to 31 December 2026",
     "deadline": "30 December 2026",
     "cancelFreeUntil": "within 2 days after registration",
-    "noCancelAfter": "5 January 2027",
+    "noCancelAfter": "3 January 2027",
     "lateFineVnd": 530000,
     "lateFineUsdApprox": 0,
     "bankHoldDays": 9,
     "accountBank": "",
     "cancellation": {
-      "cutoff": "2027-01-05T23:59:59+07:00"
+      "cutoff": "2027-01-03T23:59:59+07:00"
     },
     "policy": {
       "late": [
@@ -113,14 +113,14 @@
         "Example only: attending without a paid fee is not allowed."
       ],
       "cancellation": [
-        "Sample cancellation rule for international delegates. The last day to cancel is 5 January 2027."
+        "Sample cancellation rule for international delegates. The last day to cancel is 3 January 2027."
       ],
       "transfer": "Sample transfer policy for international delegates: payment is due within 9 days of the e-mail."
     },
     "faq": [
       [
         "Can I cancel?",
-        "Sample answer for international delegates: the last day to cancel is 5 January 2027."
+        "Sample answer for international delegates: the last day to cancel is 3 January 2027."
       ]
     ],
     "discounts": {

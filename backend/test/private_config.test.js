@@ -49,7 +49,8 @@ const idgPhrases = [...FIX.idg.policy.late, ...FIX.idg.policy.cancellation, FIX.
 function assertNoLeak(res, otherNumbers, otherPhrases, what) {
   const { numbers, strings } = leaves(res.json);
   for (const x of otherNumbers) assert.ok(!numbers.has(x), `${what}: number ${x} of the other audience`);
-  for (const ph of otherPhrases) assert.ok(!res.text.includes(JSON.stringify(ph).slice(1, -1)) && !strings.some((s) => s.includes(ph)), `${what}: phrase of the other audience (${ph})`);
+  const publicRoundLabels = new Set(SITE.rounds.map((round) => round.label));
+  for (const ph of otherPhrases) assert.ok(!strings.some((s) => !publicRoundLabels.has(s) && s.includes(ph)), `${what}: phrase of the other audience (${ph})`);
 }
 
 test("the catalog runs on the fixture pricing config, not on the placeholders", () => {

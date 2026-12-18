@@ -9,7 +9,7 @@ Compiled 2026-12-07 from the materials the user listed. Facts only; decisions ar
 - Keywords from IGNITE (Rise, 360, Flame the Change) are NOT to be reused.
 
 ## 2. Fees (source: ILEAD 2027 Delegation Fee Policies doc)
-Rounds: Early Bird 12/12/2026; Round 1 and Group 3 16-20/12/2026; Round 2 23-27/12/2026; Extra Round 09-10/01/2027. Delegate pays OCP OCIP by 23h59 22/12 (EB, R1) or 29/12 (R2).
+Rounds: Early Bird 12/12/2026; Round 1 and Group 3 16-20/12/2026; Round 2 25-29/12/2026; Extra Round 01-05/01/2027. Delegate pays OCP OCIP by 23h59 22/12 (EB, R1) or 29/12 (R2).
 - Package prices (full, half, OCIP, per region): private pricing config, see `backend/README.md`.
 - Half delegate: 2 days 2 nights, no T-shirt, one-way transport. Price in the private pricing config.
 - Full includes: T-shirt and welcome kit, meals and stay 5d4n, Hanoi-venue transport. Not included: personal services, damages.

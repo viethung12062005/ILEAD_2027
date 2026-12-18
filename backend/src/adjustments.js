@@ -65,7 +65,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, expire
     const c = SITE.adjustments?.cancellation;
     const cutoff = Date.parse(c?.cutoff?.[dt] || "");
     const keep = Number(c?.keepPercent);
-    const paid = o.status === "PAID" ? o.amount : 0;
+    const paid = o.status === "PAID" ? o.amount : Number(o.paid_amount || 0); // paid_amount: Combo 3 members confirmed so far
     const base = { tier: null, feePercent: null, feeAmount: null, refundAmount: null, paidAmount: paid, amount: o.amount, freeUntil: null, cutoff: Number.isFinite(cutoff) ? new Date(cutoff).toISOString() : null, round: null, delegateType: dt, note: "" };
     if (!Number.isFinite(cutoff) || !Number.isFinite(keep)) return { ...base, note: "The cancellation policy is not configured." };
     const created = o.created_at;
@@ -101,7 +101,8 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, expire
   }
 
   async function registrationOr404(q, code, lock = false) {
-    const o = await one(q, `SELECT code, status, amount, package_id, ${ms("created_at")} AS created_at, items_json, ${ms("cancelled_at")} AS cancelled_at
+    const o = await one(q, `SELECT code, status, amount, package_id, ${ms("created_at")} AS created_at, items_json, ${ms("cancelled_at")} AS cancelled_at,
+        (SELECT sum(p.amount) FROM registration_member_payments p WHERE p.registration_code = registrations.code AND p.confirmed_at IS NOT NULL) AS paid_amount
       FROM registrations WHERE code=$1${lock ? " FOR UPDATE" : ""}`, [code]);
     if (!o) throw new HttpError(404, "Registration not found.", "not_found");
     return o;

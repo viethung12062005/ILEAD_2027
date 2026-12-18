@@ -16,6 +16,10 @@ export function createAdminRoutes(deps) {
       const stage = url.searchParams.get("stage") || url.searchParams.get("status") || (overdue ? "overdue" : vat ? "paid" : "in_review");
       return { ok: true, orders: await svc.listAdminRegistrations(stage, { overdue, vat }) };
     }],
+    ["GET", /^\/api\/admin\/orders\/([A-Za-z0-9]+)$/, { limiter: limitAdmin }, async ({ req, m }) => {
+      await requireAdmin(req);
+      return { ok: true, order: await svc.getAdminRegistration(m[1]) };
+    }],
     ["GET", /^\/api\/admin\/order-options$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
       return { ok: true, ...svc.registrationOptions() };
@@ -90,9 +94,21 @@ export function createAdminRoutes(deps) {
       await requireAdmin(req);
       return { ok: true, ...(await svc.updateSettings(body)) };
     }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/members\/([123])\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, ...await svc.confirmMember(m[1], Number(m[2]), withBy(body, admin)) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/members\/([123])\/result-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the result e-mail.", "confirmation_required");
+      return { ok: true, ...(await svc.sendResultMail(m[1], actorName(admin), Number(m[2]))) };
+    }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
-      return { ok: true, order: await svc.confirmManual(m[1], withBy(body, admin)) };
+      const order = await svc.confirmManual(m[1], withBy(body, admin));
+      let mail;
+      try { mail = await svc.sendPaidMail(m[1], actorName(admin)); } catch (e) { mail = { sent: false, error: e instanceof HttpError ? e.message : "The e-mail could not be sent." }; }
+      return { ok: true, order, mail };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/approve$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
@@ -162,7 +178,7 @@ export function createAdminRoutes(deps) {
         code: "ILDSAMPLE01",
         amount: formatVnd(2500000),
         memo: "ILEAD2027SAMPLE01",
-        due_date: "2026-12-25",
+        due_date: "2026-12-24",
         late_fine: formatVnd(500000),
         fee_policy_url: SITE.feePolicyUrlVn || (env.SITE_URL ? `${env.SITE_URL.replace(/\/+$/, "")}/fees` : ""),
         bank: env.BANK_ID || env.BANK_CODE || "",

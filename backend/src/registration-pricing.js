@@ -29,10 +29,10 @@ export function createPricing({ db, one, ruleNow, now }) {
     const code = String(cleanReg.group_code || "").toUpperCase().replace(/\s+/g, "");
     if (members.length) {
       const distinct = new Set(members.map((m) => normalizeContent(m)));
-      if (members.length !== 3 || distinct.size !== 3) throw new HttpError(400, "A Group of 3 needs exactly 3 different member names.", "group_invalid");
+      if (members.length !== 3 || distinct.size !== 3) throw new HttpError(400, "A Combo 3 needs exactly 3 different member names.", "group_invalid");
       return;
     }
-    if (!code) throw new HttpError(400, "A Group of 3 needs a group code or the names of the 3 members.", "group_required");
+    if (!code) throw new HttpError(400, "A Combo 3 needs a group code or the names of the 3 members.", "group_required");
     if (!/^[A-Z0-9]{4,20}$/.test(code)) throw new HttpError(400, "The group code must be 4 to 20 letters or digits.", "group_invalid");
     cleanReg.group_code = code;
     await assertGroupHasRoom(db, code); // early, cheap refusal; the binding check is repeated inside the registration transaction
@@ -42,7 +42,7 @@ export function createPricing({ db, one, ruleNow, now }) {
       `SELECT COUNT(*)::int AS n FROM registration_forms r JOIN registrations o ON o.code=r.registration_code
        WHERE ${liveSql("o")} AND o.package_id LIKE 'group3%' AND (r.data_json::jsonb)->>'group_code' = $1`,
       [code])).n;
-    if (used >= 3) throw new HttpError(409, "This group already has 3 members.", "group_full");
+    if (used >= 3) throw new HttpError(409, "This Combo 3 already has 3 members.", "group_full");
   }
 
   /* group = true: a Group of 3 registration (form v2). One registration for three people: the amount is three times the per-person price

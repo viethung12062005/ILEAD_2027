@@ -964,7 +964,7 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
 .form input[aria-invalid="true"], .form select[aria-invalid="true"], .form textarea[aria-invalid="true"] { border-color: #a02c0e; }
 .form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 10px; }
 .form legend { font-weight: 700; font-size: 14px; margin-bottom: 8px; padding: 0; }
-.form .check-row { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; font-weight: 500; }
+.form .check-row { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding-block: 10px; font-weight: 500; }
 .form .check-row input { width: 20px; min-height: 0; height: 20px; margin-top: 2px; flex: none; }
 .form textarea { min-height: 110px; resize: vertical; }
 .label-like { font-weight: 700; font-size: 14px; }
@@ -1033,9 +1033,6 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
 .idg .idg-steps li { white-space: nowrap; }
 @media (max-width: 560px) { .when-row { grid-template-columns: 1fr; } }
 
-.name-ok, .name-bad { display: block; margin-top: 4px; font-size: 0.85rem; line-height: 1.35; }
-.name-ok { color: #007a45; }
-.name-bad { color: #c2391f; font-weight: 600; }
 
 /* Pave the Way hero */
 .hero .hero-copy h1 { width: min(640px, 88vw, 60svh); aspect-ratio: auto; overflow: visible; margin: 0; display: flex; flex-direction: column; align-items: center; }
@@ -2169,3 +2166,5 @@ ol.symbols .sym-copy p:last-child { font-family: 'Plus Jakarta Sans', 'Montserra
 .size-chart thead th { background: color-mix(in srgb, var(--color-teal) 16%, #fff); font-weight: 700; }
 .size-chart tbody th { font-weight: 700; }
 .size-chart tbody td { font-weight: 500; }
+
+@media (min-width: 861px) { .register .steps.idg-steps li { white-space: normal; overflow-wrap: normal; line-height: 1.25; } }

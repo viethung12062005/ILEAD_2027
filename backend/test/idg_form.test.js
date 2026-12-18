@@ -118,7 +118,14 @@ test("IDG file kinds: passport, portrait, newbie_letter, id_front; no id_back; a
   assert.equal((await upload(code, tok, "id_back")).json.code, "kind_not_allowed");
   assert.equal((await upload(code, tok, "id_front_2")).json.code, "kind_not_allowed");
   const names = (await call("GET", `/api/admin/orders/${code}/files`, null, AUTH)).json.files.map((f) => f.downloadName);
-  for (const x of ["Identity card", "Passport", "Portrait", "Newbie letter"]) assert.ok(names.includes(`Anna Meyer - Berlin - ${x}.jpg`), x);
+  for (const x of ["Identity card", "Passport 1", "Portrait", "HR Approval"]) assert.ok(names.includes(`Anna Meyer - Berlin - ${x}.jpg`), x);
+  // the stored (upload-time) names follow the same rule, whatever the uploaded file was called
+  assert.equal((await upload(code, tok, "passport")).status, 200);
+  assert.equal((await upload(code, tok, "passport")).status, 200);
+  assert.equal((await upload(code, tok, "passport")).json.code, "too_many_files");
+  const again = (await call("GET", `/api/admin/orders/${code}/files`, null, AUTH)).json.files;
+  assert.deepEqual(again.filter((f) => f.kind === "passport").map((f) => f.originalName).sort(), ["Anna Meyer - Berlin - Passport 1.jpg", "Anna Meyer - Berlin - Passport 2.jpg", "Anna Meyer - Berlin - Passport 3.jpg"]);
+  assert.ok(again.find((f) => f.kind === "portrait").originalName === "Anna Meyer - Berlin - Portrait.jpg");
 });
 
 test("Vietnam registrations cannot use the passport or newbie-letter kinds; the portrait is allowed", async () => {
@@ -141,4 +148,53 @@ test("CSV: IDG columns, visa answers and itinerary only with full=1", async () =
   // eslint-disable-next-line no-irregular-whitespace -- Intentional BOM in CSV test data.
   const widths = new Set(full.replace(/^﻿/, "").trim().split("\r\n").map((l) => l.split(",").length));
   assert.ok(widths.size >= 1);
+});
+
+const APPLICATION = {
+  discount_apply: "Yes", discount_reason: "Budget.", discount_support: "Covers travel.", discount_learning: "Listening.",
+  discount_contribution: "A recruitment project.", discount_regular_fee: "Not sure yet"
+};
+const answersOf = async (code) => (await call("GET", `/api/admin/orders/${code}/registration`, null, AUTH)).json.registration;
+
+test("discount application: stored when applying, shown in the list and the CSV, not editable", async () => {
+  const r = await place(APPLICATION);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const code = r.json.order.code;
+  const d = await answersOf(code);
+  for (const [k, v] of Object.entries(APPLICATION)) assert.equal(d[k], v, k);
+  const list = (await call("GET", "/api/admin/registrations?stage=in_review", null, AUTH)).json.orders;
+  assert.equal(list.find((o) => o.code === code).discountApplied, true);
+  const csv = (await call("GET", "/api/admin/orders/export.csv", null, AUTH)).text;
+  assert.match(csv.split("\r\n")[0], /discount_apply.*discount_regular_fee/);
+  assert.ok(csv.includes("A recruitment project."));
+  const edit = await call("PATCH", `/api/admin/registrations/${code}`, { fields: { discount_apply: "No" } }, AUTH);
+  assert.equal(edit.status, 400, JSON.stringify(edit.json));
+});
+
+test("discount application: details are required with Yes, dropped with No, and optional for older pages", async () => {
+  const missing = await place({ discount_apply: "Yes" });
+  assert.equal(missing.status, 400);
+  for (const k of Object.keys(APPLICATION).slice(1)) assert.ok(missing.json.fields[k], k);
+  assert.ok((await place({ discount_apply: "Maybe" })).json.fields.discount_apply);
+
+  const no = await place({ ...APPLICATION, discount_apply: "No" });
+  assert.equal(no.status, 200, JSON.stringify(no.json));
+  const d = await answersOf(no.json.order.code);
+  assert.equal(d.discount_apply, "No");
+  for (const k of Object.keys(APPLICATION).slice(1)) assert.equal(d[k], undefined, k);
+
+  const old = await place();
+  assert.equal(old.status, 200);
+  assert.equal((await answersOf(old.json.order.code)).discount_apply, undefined);
+});
+
+test("several social media platforms are stored together and written to the CSV", async () => {
+  const r = await place({ social_platform: "Instagram, Facebook, Other", social_platform_other: "Line" }, { email: "multi-idg@example.org" });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal((await answersOf(r.json.order.code)).social_platform, "Instagram, Facebook, Other");
+  const csv = (await call("GET", "/api/admin/orders/export.csv", null, AUTH)).text;
+  assert.ok(csv.includes('"Instagram, Facebook, Other: Line"'), "the CSV cell lists every platform");
+  const bad = await place({ social_platform: "Instagram, MySpace" });
+  assert.ok(bad.json.fields.social_platform);
+  assert.ok((await place({ social_link: "" })).json.fields.social_link);
 });

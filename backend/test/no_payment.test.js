@@ -44,10 +44,12 @@ const idgReg = (extra = {}) => ({
 
 test("the shipped open list is exactly IDG (edit openPackages in backend/site-config.js to change it)", () => {
   assert.deepEqual([...SITE.openPackages].sort(), ["idg"]);
+  assert.ok(SITE.packageDefs.find((d) => d.id === "ocip").rounds.includes("round1"));
+  assert.deepEqual([...SITE.openInRound.packages], ["full", "group3", "ocip"]);
 });
 
-test("Round 1 opens Full, Half, Group of 3 and Award Night by server time, 18 to 22 December 2026 Vietnam time", async () => {
-  const timed = ["full", "full-south", "group3", "group3-south", "half", "half-south", "night"];
+test("Round 1 opens Full Delegate, Combo 3 and OCIP by server time, 18 to 22 December 2026 Vietnam time", async () => {
+  const timed = ["full", "full-south", "group3", "group3-south", "ocip", "ocip-south"];
   const closed = { full: "round_closed", half: "round_closed", group3: "round_closed", night: "round_closed", early: "round_closed", ocip: "round_closed" };
   const state = async (iso) => {
     rulesClock = Date.parse(iso);
@@ -66,7 +68,7 @@ test("Round 1 opens Full, Half, Group of 3 and Award Night by server time, 18 to
   try {
     for (const iso of ["2026-12-17T23:59:59+07:00", "2026-12-23T00:00:00+07:00"]) assert.deepEqual(await state(iso), { open: [], quoted: closed, night: 409 }, iso);
     for (const iso of ["2026-12-18T00:00:00+07:00", "2026-12-22T23:59:59+07:00"]) {
-      assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", half: "open", group3: "open", night: "open" }, night: 200 }, iso);
+      assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", group3: "open", ocip: "open" }, night: 409 }, iso);
     }
   } finally { rulesClock = NOW; }
 });
@@ -155,7 +157,7 @@ test("Full, Half, Group of 3 and Award Night are closed by the open list: POST /
 test("the payment info in the config is per audience: Vietnam deadlines and fine, IDG days after the e-mail and fine", async () => {
   const vn = (await call("GET", "/api/registration/config", null, { "x-region": "vn" })).json;
   assert.equal(vn.payment.lateFineVnd, 400000);
-  assert.deepEqual(vn.payment.feeDeadlines.map((d) => d.label), ["before 23:59 on 25 December 2026", "before 23:59 on 30 December 2026"]);
+  assert.deepEqual(vn.payment.feeDeadlines.map((d) => d.label), ["before 23:59 on 24 December 2026", "before 23:59 on 30 December 2026"]);
   assert.doesNotMatch(JSON.stringify(vn), /450000|7000000|dueDaysAfterEmail/);
   const intl = (await call("GET", "/api/registration/config", null, { "x-region": "intl" })).json;
   assert.equal(intl.payment.dueDaysAfterEmail, 9); assert.equal(intl.payment.lateFineVnd, 450000); assert.equal(intl.payment.lateFineUsdApprox, 18);

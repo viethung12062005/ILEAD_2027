@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { MAIL_KEY, MAIL_TEMPLATES, MAIL_TOKENS } from './constants'
-import { fillHtml, shrinkImage } from './format'
+import { fillHtml, shrinkImage, when } from './format'
 import { Me, api, errText } from './session'
 import { MailHist, MailTpl } from './types'
 import { Field, Modal, Status } from './ui'
@@ -225,7 +225,7 @@ export function MailEditor({ me }: { me: Me }) {
             <ul>
               {hist.map((h) => (
                 <li key={h.id}>
-                  <span>{new Date(h.savedAt).toLocaleString('en-GB')}{h.savedBy ? `, ${h.savedBy}` : ''}: {h.subject}</span>
+                  <span>{when(h.savedAt)}{h.savedBy ? `, ${h.savedBy}` : ''}: {h.subject}</span>
                   <button type="button" className="adm-btn adm-small" onClick={() => restore(h)}>Load</button>
                 </li>
               ))}

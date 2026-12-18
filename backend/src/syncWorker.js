@@ -8,19 +8,21 @@
 /* Two tabs, one per delegate type, one row per person: the registration columns that apply to that form first, then the free-text answers of the form. */
 import { packageById } from "./catalog.js";
 import { headerLabel } from "./sheetHeaders.js";
+import { buildTracking, syncTracking, trackingTabNames } from "./trackingSync.js";
 
 export const TABS = { vn: "Vietnam Registration", idg: "IDG Registration" };
 
 const IDG_ONLY_COLS = ["social_platform", "aiesec_country", "citizenship", "lc_oe_ig", "commission", "join_fully", "join_fully_reason", "arrival_city",
-  "needs_visa", "needs_invitation_letter", "visa_apply_place", "arrive_at", "leave_at"];
+  "needs_visa", "needs_invitation_letter", "visa_apply_place", "arrive_at", "leave_at",
+  "discount_apply", "discount_reason", "discount_support", "discount_learning", "discount_contribution", "discount_regular_fee"];
 /* Columns the organisers do not want in the Sheet. They are still read from the export (the registration code joins the answers, the member number
    marks a group member row); they are only left out of what is written. */
 const HIDDEN_COLS = ["order_code", "stage", "paid_at", "group_code", "member_no", "paidMethod"];
-const VN_ONLY_COLS = ["entity", "nation", "id_number", "expected_role", "half", "group_code", "member_no"];
+const VN_ONLY_COLS = ["entity", "nation", "id_number", "id_issue_date", "vat_invoice", "vat_information", "expected_role", "half", "group_code", "member_no"];
 
 const ANSWER_KEYS = {
   vn: ["why_attend", "contribution", "agenda_expectation", "tribe_expectation", "night_expectation", "organizing_expectation",
-    "night_suggestion", "message", "vat_invoice", "vat_information"],
+    "night_suggestion", "message"],
   idg: ["transport_support", "why_attend", "contribution", "agenda_expectation", "tribe_expectation", "accompany_preference", "organizing_expectation",
     "night_expectation", "night_suggestion", "message"]
 };
@@ -34,7 +36,7 @@ export const safeCell = (v) => {
 
 const BACKOFF_MS = [30_000, 120_000, 600_000, 3_600_000];
 
-export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = Date.now, log = console }) {
+export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = Date.now, log = console, siteUrl = "" }) {
   let timer = null;
   let running = false;
   let failures = 0;
@@ -62,18 +64,19 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
     const [head, ...rows] = await svc.exportRows({ stage: "all", full: true });
     const answers = await answersByCode();
     const col = (name) => head.indexOf(name);
-    const out = {};
+    const out = { reg: {}, table: [head, ...rows], answers };
     for (const [type, drop] of [["vn", IDG_ONLY_COLS], ["idg", VN_ONLY_COLS]]) {
       const keep = head.map((h, i) => (drop.includes(h) || HIDDEN_COLS.includes(h) ? -1 : i)).filter((i) => i >= 0);
       const mine = rows.filter((r) => (packageById(r[col("package")])?.delegateType === "idg") === (type === "idg"));
-      out[type] = [
-        [...keep.map((i) => head[i]), ...ANSWER_KEYS[type]].map((k) => headerLabel(type, k)),
-        ...mine.map((r) => {
-          const member = Number(r[col("member_no")]) >= 2;
-          const d = member ? {} : answers.get(r[0]) || {};
-          return [...keep.map((i) => r[i]), ...ANSWER_KEYS[type].map((k) => d[k])];
-        })
-      ];
+      const cells = mine.map((r) => {
+        const member = Number(r[col("member_no")]) >= 2;
+        const d = member ? {} : answers.get(r[0]) || {};
+        return [...keep.map((i) => r[i]), ...ANSWER_KEYS[type].map((k) => d[k])];
+      });
+      const headRow = [...keep.map((i) => head[i]), ...ANSWER_KEYS[type]].map((k) => headerLabel(type, k));
+      out[type] = [headRow, ...cells];
+      /* The same rows with their registration code and member position, for the per-round tabs (cells are made safe there). */
+      out.reg[type] = { head: headRow, rows: cells.map((r) => r.map(safeCell)), meta: mine.map((r) => ({ code: r[0], position: Math.max(1, Number(r[col("member_no")]) || 1) })) };
     }
     return out;
   }
@@ -96,9 +99,11 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
         const tabs = await registrationTabs();
         const vn = tabs.vn.map((r) => r.map(safeCell));
         const idg = tabs.idg.map((r) => r.map(safeCell));
-        await client.ensureTabs([TABS.vn, TABS.idg]);
+        const existing = await client.ensureTabs([TABS.vn, TABS.idg, ...trackingTabNames()]);
         await client.replaceTab(TABS.vn, vn);
         await client.replaceTab(TABS.idg, idg);
+        /* The tracking tabs (README "Delegate Tracking Tool"). They are written after the two registration tabs, so those never wait for them. */
+        await syncTracking({ client, existing, build: (goals) => buildTracking({ db, reg: tabs.reg, table: tabs.table, answers: tabs.answers, now: now(), siteUrl, goals, log }) });
         if (last != null) await db.query("DELETE FROM sync_dirty WHERE id <= $1", [last]);
         await db.query(
           "UPDATE sync_status SET last_ok_at = now(), last_error = NULL, failures = 0, orders_rows = $1, answers_rows = $1 WHERE id = 1",

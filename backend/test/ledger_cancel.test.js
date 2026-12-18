@@ -70,13 +70,13 @@ test("cancellation tier: free to the end of 23 Dec 2026 (UTC+7), a suggestion th
   let c = await suggestion(dom.code);
   assert.equal(c.tier, "free", JSON.stringify(c)); assert.equal(c.feePercent, 0); assert.equal(c.refundAmount, dom.amount); assert.equal(c.paidAmount, dom.amount);
   assert.equal(c.freeUntil, new Date("2026-12-23T23:59:59+07:00").toISOString());
-  assert.equal(c.cutoff, new Date("2027-01-15T22:00:00+07:00").toISOString());
+  assert.equal(c.cutoff, new Date("2027-01-20T22:00:00+07:00").toISOString());
   at("2026-12-23T23:59:58+07:00"); assert.equal((await suggestion(dom.code)).tier, "free");
   at("2026-12-24T00:00:00+07:00"); // the boundary: 23 Dec 23:59 is free, 24 Dec 00:00 is not
   c = await suggestion(dom.code);
   assert.equal(c.tier, "half"); assert.equal(c.feePercent, 40); assert.equal(c.refundAmount, Math.round(dom.amount * 0.6)); assert.equal(c.feeAmount, dom.amount - c.refundAmount);
-  at("2027-01-15T21:59:00+07:00"); assert.equal((await suggestion(dom.code)).tier, "half");
-  at("2027-01-15T22:00:01+07:00");
+  at("2027-01-20T21:59:00+07:00"); assert.equal((await suggestion(dom.code)).tier, "half");
+  at("2027-01-20T22:00:01+07:00");
   c = await suggestion(dom.code);
   assert.equal(c.tier, "full_fee"); assert.equal(c.feePercent, 100); assert.equal(c.refundAmount, 0);
   assert.deepEqual(await ledger(dom.code), [], "reading the suggestion writes nothing");
@@ -282,11 +282,11 @@ test("no cancel or refund step sends a mail by itself", async () => {
 test("overdue: a computed flag, never an expiry; the list filter overdue=1, the payload field and the counts agree", async () => {
   const vn = await place(), vn2 = await place(), early = await place(), notApproved = await place(), idg = await place("idg");
   for (const o of [vn, vn2, early, idg]) await approve(o);
-  // VN fee deadline of Round 1 is 25 Dec 2026 23:59 (UTC+7)
-  at("2026-12-25T23:00:00+07:00");
+  // VN fee deadline of Round 1 is 24 Dec 2026 23:59 (UTC+7)
+  at("2026-12-24T23:00:00+07:00");
   let r = await admin("GET", "/api/admin/orders?overdue=1");
   assert.equal(r.status, 200); assert.deepEqual(r.json.orders, []);
-  at("2026-12-26T01:00:00+07:00");
+  at("2026-12-25T01:00:00+07:00");
   r = await admin("GET", "/api/admin/orders?overdue=1");
   const codes = r.json.orders.map((o) => o.code);
   assert.ok(codes.includes(vn.code) && codes.includes(vn2.code) && codes.includes(early.code));

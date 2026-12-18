@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { OrderAdjustments } from '../Adjustments'
-import { ANSWER_LABELS, CORE_FIELDS, HIDE_FIELDS, LONG_FIELDS, WARN_TEXT } from '../constants'
-import { labelOf, money, pkgName, vnd, when } from '../format'
+import { ANSWER_LABELS, CORE_FIELDS, DISCOUNT_LABELS, HIDE_FIELDS, LONG_FIELDS, WARN_TEXT } from '../constants'
+import { answerText, labelOf, money, pkgName, vnd, when } from '../format'
 import { OrderActions } from './Actions'
+import { MemberPayments } from './Members'
 import { OrderAttachments, OrderFiles, OrderUpload } from './Files'
 import { api, errText, may } from '../session'
 import { DiscountTierId, EditChoices, Order } from '../types'
@@ -18,14 +19,21 @@ export function OrderFacts({ o }: { o: Order }) {
       <dt>Package</dt>
       <dd>{pkgName(o.packageId)}</dd>
       <dt>Amount</dt>
-      <dd>{vnd(o.amount)}</dd>
-      <dt>Transfer content</dt>
       <dd>
-        <span className="adm-tc">{o.transferContent}</span> <CopyButton text={o.transferContent} label={`transfer content for ${o.code}`} />
+        {vnd(o.amount)}
+        {o.members ? ` for ${o.members.length} members, ${vnd(o.paidAmount ?? 0)} paid` : ''}
       </dd>
+      {!o.members && (
+        <>
+          <dt>Transfer content</dt>
+          <dd>
+            <span className="adm-tc">{o.transferContent}</span> <CopyButton text={o.transferContent} label={`transfer content for ${o.code}`} />
+          </dd>
+        </>
+      )}
       {o.reviewedAt && (
         <>
-          <dt>Approved</dt>
+          <dt>Passed</dt>
           <dd>
             {when(o.reviewedAt)}
             {o.reviewedBy ? ` by ${o.reviewedBy}` : ''}
@@ -40,7 +48,7 @@ export function OrderFacts({ o }: { o: Order }) {
       )}
       {o.reviewedAt && o.stage !== 'paid' && (
         <>
-          <dt>Payment mail</dt>
+          <dt>Pass mail</dt>
           <dd>
             <MailChip o={o} />
             {o.paymentMail?.lastAt ? <span className="adm-sub"> Last sent {when(o.paymentMail.lastAt)}{o.paymentMail.lastBy ? ` by ${o.paymentMail.lastBy}` : ''}</span> : null}
@@ -52,7 +60,7 @@ export function OrderFacts({ o }: { o: Order }) {
           <dt>Paid</dt>
           <dd>
             {when(o.paidAt)}
-            {o.paidMethod ? ` (${o.paidMethod})` : ''}
+            {o.paidMethod && o.paidMethod !== 'manual' ? ` (${o.paidMethod})` : ''}
             {o.confirmedBy ? ` confirmed by ${o.confirmedBy}` : ''}
             {o.paidReference ? `, ref ${o.paidReference}` : ''}
           </dd>
@@ -60,7 +68,7 @@ export function OrderFacts({ o }: { o: Order }) {
       )}
       {o.rejectedAt ? (
         <>
-          <dt>Rejected</dt>
+          <dt>Failed</dt>
           <dd>{when(o.rejectedAt)}</dd>
         </>
       ) : null}
@@ -77,7 +85,7 @@ export function OrderFacts({ o }: { o: Order }) {
             {o.vatAttached
               ? `Attached${o.vatDocumentAt ? ` (${when(o.vatDocumentAt)})` : ''}`
               : o.stage === 'paid'
-                ? 'VAT: requested, not attached'
+                ? 'Requested, not attached'
                 : 'Requested'}
           </dd>
         </>
@@ -189,7 +197,7 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
     }
   }
 
-  const shownKeys = data ? [...CORE_FIELDS.filter((k) => data[k]), ...ANSWER_LABELS.map(([k]) => k).filter((k) => data[k] && !CORE_FIELDS.includes(k)), ...Object.keys(data).filter((k) => data[k] && !CORE_FIELDS.includes(k) && !ANSWER_LABELS.some(([x]) => x === k) && !HIDE_FIELDS.has(k))] : []
+  const shownKeys = data ? [...CORE_FIELDS.filter((k) => data[k]), ...ANSWER_LABELS.map(([k]) => k).filter((k) => data[k] && !CORE_FIELDS.includes(k)), ...Object.keys(data).filter((k) => data[k] && !CORE_FIELDS.includes(k) && !ANSWER_LABELS.some(([x]) => x === k) && !HIDE_FIELDS.has(k) && !DISCOUNT_LABELS.some(([x]) => x === k))] : []
 
   return (
     <div className="adm-files">
@@ -209,7 +217,7 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
       {data && !editing && (
         <dl className="adm-dl">
           {shownKeys.map((k) => {
-            const val = String(data[k])
+            const val = answerText(k, data[k])
             const isUrl = /^https?:\/\/\S+$/i.test(val.trim())
             return (
               <Fragment key={k}>
@@ -228,6 +236,22 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
           })}
         </dl>
       )}
+      {!editing && Array.isArray(data?.members) && data.members.map((member: Record<string, unknown>, index: number) => (
+        <section key={index}><h3 className="adm-h3">Member {index + 2}</h3><dl className="adm-dl">{Object.entries(member).filter(([key, value]) => value != null && value !== '' && !HIDE_FIELDS.has(key)).map(([key, value]) => <Fragment key={key}><dt>{labelOf(key)}</dt><dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{answerText(key, value)}</dd></Fragment>)}</dl></section>
+      ))}
+      {data?.discount_apply && !editing && (
+        <>
+          <h3 className="adm-h3">Discount application</h3>
+          <dl className="adm-dl">
+            {DISCOUNT_LABELS.filter(([k]) => data[k]).map(([k, label]) => (
+              <Fragment key={k}>
+                <dt>{label}</dt>
+                <dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{data[k]}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </>
+      )}
       {data && editing && choices && (
         <form
           className="adm-edit"
@@ -237,7 +261,7 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
           }}
         >
           {choices.packageLocked ? (
-            <p className="adm-help">The package of a group registration cannot be changed here.</p>
+            <p className="adm-help">The package of a Combo 3 registration cannot be changed here.</p>
           ) : choices.packages.length > 0 && (
             <fieldset className="adm-fieldset">
               <legend>Package</legend>
@@ -331,6 +355,7 @@ export function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onC
       </p>
       <div className="adm-facts-card">
         <OrderFacts o={o} />
+        <MemberPayments order={o} onChanged={onChanged} />
         <OrderActions order={o} onChanged={onChanged} />
       </div>
       {may('orders.manage') && <OrderUpload code={o.code} international={o.packageId === 'idg'} onDone={() => setFiles((n) => n + 1)} />}

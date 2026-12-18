@@ -14,7 +14,7 @@ type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFine
 type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment }
 
 const REGION_LABEL: Record<string, string> = { north: 'North Region', south: 'Other regions (Ho Chi Minh, Da Nang, Can Tho)', all: 'All regions', intl: 'International Delegate Fee' }
-const money = (n: number, cur: string) => `${new Intl.NumberFormat('vi-VN').format(n)} ${cur}`
+const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US').format(n)} ${cur}`
 
 const INCLUDED_VN = [
   'A T-shirt of ILEAD 2027 and the Delegate Welcome Kit',

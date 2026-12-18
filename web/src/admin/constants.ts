@@ -4,7 +4,7 @@ export const STAGES = [
   ['in_review', 'In review'],
   ['awaiting_payment', 'Awaiting payment'],
   ['paid', 'Paid'],
-  ['rejected', 'Rejected'],
+  ['rejected', 'Failed'],
   ['cancelled', 'Cancelled'],
   ['expired', 'Expired'],
 ] as const
@@ -31,9 +31,15 @@ export const PRESETS: [Preset, string][] = [
   ['custom', 'Custom'],
 ]
 
+/* The IDG discount application, shown as its own block. */
+export const DISCOUNT_LABELS: [string, string][] = [
+  ['discount_apply', 'Applied for the 15% discount'], ['discount_reason', 'What makes you interested'], ['discount_support', 'How it would support participation'],
+  ['discount_learning', 'Biggest learning in the past 6 months'], ['discount_contribution', 'Contribution or project'], ['discount_regular_fee', 'Able to join at the regular fee'],
+]
+
 /* Registration answers, read-only. Loaded only when the admin opens the section; never logged. */
 export const ANSWER_LABELS: [string, string][] = [
-  ['date_of_birth', 'Date of birth'], ['gender', 'Gender'], ['gender_other', 'Gender (own words)'], ['id_number', 'National ID number'], ['social_link', 'Facebook link'],
+  ['date_of_birth', 'Date of birth'], ['gender', 'Gender'], ['gender_other', 'Gender (own words)'], ['id_number', 'National ID number'], ['id_issue_date', 'Date of issue of your National ID No.'], ['vat_invoice', 'VAT invoice requested'], ['vat_information', 'VAT invoice details'], ['social_link', 'Facebook link'],
   ['function', 'Function'], ['role', 'Role'], ['expected_role', 'Expected role'], ['why_attend', 'Why attend'], ['contribution', 'Contribution'],
   ['agenda_expectation', 'Agenda expectations'], ['tribe_expectation', 'Tribe expectations'], ['food_preference', 'Food preference'], ['medical', 'Medical conditions'],
   ['room_arrangement', 'Room arrangement'], ['emergency_contact', 'Emergency contact'], ['night_expectation', 'Night expectations'], ['night_suggestion', 'Night suggestion'],
@@ -45,13 +51,24 @@ export const CORE_FIELDS = ['full_name', 'email', 'phone', 'entity', 'nation', '
 
 export const LONG_FIELDS = new Set(['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'medical', 'emergency_contact', 'night_expectation', 'night_suggestion', 'join_fully_reason', 'newbie_letter', 'vat_information', 'message'])
 
-export const HIDE_FIELDS = new Set(['consent', 'form', 'ack_english', 'package', 'voucher_code', 'half', 'group_code'])
+export const HIDE_FIELDS = new Set(['consent', 'members', 'arrive_at', 'leave_at', 'form', 'ack_english', 'package', 'voucher_code', 'half', 'group_code'])
 
 export const FIELD_LABEL: Record<string, string> = {
   ...Object.fromEntries(ANSWER_LABELS),
   full_name: 'Full name', email: 'E-mail', phone: 'Phone', entity: 'Entity', nation: 'Nation', tshirt_size: 'T-shirt size', arrival: 'Arrival', departure: 'Departure',
-  first_name: 'First name', surname: 'Surname', citizenship: 'Citizenship', aiesec_country: 'AIESEC country',
+  lc_oe_ig: 'Local entity', first_name: 'First name', surname: 'Surname', citizenship: 'Citizenship', aiesec_country: 'AIESEC country',
   arrive_date: 'Arrival date', arrive_time: 'Arrival time', leave_date: 'Departure date', leave_time: 'Departure time',
+  social_link: 'Social media link', social_platform: 'Social media used', social_platform_other: 'Other social media', commission: 'Commission',
+  join_fully: 'Joining the whole conference', join_fully_reason: 'Availability', transport_support: 'Transport support', organizing_expectation: 'Organizing expectations',
+  needs_visa: 'Needs a visa', needs_invitation_letter: 'Needs an invitation letter', visa_apply_place: 'Where they apply for the visa',
+  accompany_preference: 'Who they travel with', newbie_letter: 'Newbie letter uploaded', passport: 'Passport number', half: 'Half',
+}
+
+/* Stored codes that must never reach the screen as they are. */
+export const VALUE_LABEL: Record<string, Record<string, string>> = {
+  join_fully: { yes: 'Yes, the entire conference', other: 'No, only part of it' },
+  newbie_letter: { yes: 'Yes', no: 'No' },
+  half: { half1: 'First half', half2: 'Second half' },
 }
 
 export const WARN_TEXT: Record<string, string> = {
@@ -66,12 +83,12 @@ export const WARN_TEXT: Record<string, string> = {
 export const PKG_NAMES: Record<string, string> = {}
 
 export const ACT_TITLE: Record<Act, string> = {
-  approve: 'Approve registration',
-  reject: 'Reject registration',
+  approve: 'Pass registration',
+  reject: 'Fail registration',
   unreject: 'Re-open to review',
   'send-mail': 'Send payment mail',
   'send-reminder': 'Send payment reminder',
-  'result-mail': 'Send result mail',
+  'result-mail': 'Send pass or fail mail',
   unapprove: 'Send back to review',
   confirm: 'Confirm payment',
   'paid-mail': 'Send payment confirmed mail',
@@ -79,15 +96,15 @@ export const ACT_TITLE: Record<Act, string> = {
 }
 
 export const ACT_HELP: Record<Act, string> = {
-  approve: 'The registration moves to awaiting payment and the payment deadline starts now. No e-mail is sent: use Send payment mail when you are ready.',
-  reject: 'Moves the registration to Rejected and frees the ID number and any held slot. No e-mail is sent automatically.',
-  unreject: 'Moves the rejected registration back to In review if its ID number is not held by another live registration.',
+  approve: 'The registration moves to awaiting payment and the payment deadline starts now. No e-mail is sent: use Send pass mail when you are ready.',
+  reject: 'Moves the registration to Failed and frees the ID number and any held slot. No e-mail is sent automatically.',
+  unreject: 'Moves the failed registration back to In review if its ID number is not held by another live registration.',
   'send-mail': 'Sends the delegate the payment request with the bank details and a QR code for exactly this amount and transfer content. Nothing is sent until you press the button below.',
   'send-reminder': 'Sends the payment reminder with the bank details and QR code. Nothing is sent until you press the button below.',
-  'result-mail': 'Sends the pass mail (with QR code, amount, transfer content and due date) for an approved registration, or the fail mail (no rejection reason) for a rejected registration. Nothing is sent until you confirm.',
-  unapprove: 'Moves the registration back to review. The delegate can no longer pay until you approve it again.',
-  confirm: 'Marks the registration paid and records your name, reference and note. No e-mail is sent automatically: use Send payment confirmed mail if needed.',
-  'paid-mail': 'Sends the delegate a payment confirmation e-mail. Nothing is sent until you press the button below.',
+  'result-mail': 'Sends the pass mail (with payment details and due date) for a passed registration, or the fail mail (without a reason) for a failed one. Nothing is sent until you confirm.',
+  unapprove: 'Moves the registration back to review. The delegate can no longer pay until you pass it again.',
+  confirm: 'Marks the registration paid and records your name, reference and note. The delegate will be e-mailed a payment confirmation.',
+  'paid-mail': 'Sends the delegate a payment confirmation e-mail (Combo 3: paid members still waiting for it). Nothing is sent until you press the button below.',
   cancel: 'Moves the registration to Cancelled and frees its ID number and held slots. For a paid registration, a pending refund entry is added to Adjustments. No e-mail is sent.',
 }
 
@@ -98,15 +115,19 @@ export const ATTACHMENT_KIND_LABEL: Record<string, string> = {
   other_document: 'Other document',
 }
 
-export const MAIL_KEY = 'payment_request'
+/* Payment request and payment reminder are hidden for now (the backend keeps them): set to true to bring back their tabs and send buttons. */
+export const SHOW_PAYMENT_MAILS = false
 
-export const MAIL_TEMPLATES: [string, string][] = [
+export const MAIL_KEY = 'result_pass'
+
+const ALL_MAIL_TEMPLATES: [string, string][] = [
   ['payment_request', 'Payment request'],
-  ['result_pass', 'Result: Pass (with QR)'],
+  ['result_pass', 'Result: Pass'],
   ['result_fail', 'Result: Fail'],
   ['payment_reminder', 'Payment reminder'],
   ['payment_confirmed', 'Payment confirmed'],
 ]
+export const MAIL_TEMPLATES = ALL_MAIL_TEMPLATES.filter(([k]) => SHOW_PAYMENT_MAILS || (k !== 'payment_request' && k !== 'payment_reminder'))
 
 export const MAIL_TOKENS: [string, string][] = [
   ['{name}', 'Delegate name'],
@@ -123,7 +144,6 @@ export const MAIL_TOKENS: [string, string][] = [
   ['{bank_name}', 'Bank name'],
   ['{qr_image}', 'Payment QR picture only'],
   ['{oc_phone}', 'OC phone number'],
-  ['{checkin_code}', 'Check-in code (payment confirmed)'],
   ['{account_url}', 'Delegate account link'],
   ['{cta_banner}', 'Call-to-actions pill'],
   ['{fee_policy_here}', 'Fee policy HERE link'],

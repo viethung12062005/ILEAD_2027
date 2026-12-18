@@ -5,7 +5,7 @@ import { ApiError } from './api'
    and the ID photo submitting screen. */
 
 export type OrderInfo = { code: string; amount: number; status: string; stage: string; expiresAt?: number; packageId?: string | null; voucherCode?: string | null }
-export type Session = { code: string; pollToken: string; plan?: PlanItem[]; idg?: boolean; people?: number; amount?: number; packageName?: string; early?: boolean }
+export type Session = { code: string; pollToken: string; plan?: PlanItem[]; idg?: boolean; people?: number; amount?: number; packageName?: string; early?: boolean; ocip?: boolean }
 /* One planned ID photo upload. The plan (without the File objects) is kept in sessionStorage with the order token, so a refreshed page knows what is
    still missing and asks for exactly those files again. kind is the API kind: id_front, id_back, id_front_2 ... id_back_3. */
 export type PlanItem = { id: number; kind: string; label: string; name: string; done: boolean }
@@ -113,13 +113,13 @@ function PolicyLink({ url }: { url?: string }) {
   return <p><a className="policy-link" href={url} target="_blank" rel="noopener noreferrer">Read the Fee Policy for your delegate type</a></p>
 }
 
-function Terms({ idg, vn, intl }: { idg: boolean; vn?: VnPayment; intl?: IntlPayment }) {
+function Terms({ idg, ocip, vn, intl }: { idg: boolean; ocip?: boolean; vn?: VnPayment; intl?: IntlPayment }) {
   /* Same layout for both audiences: the deadline of the round that is open now, then the late fine, then the Fee Policy link. A server that does not mark rounds yet shows them all. */
   const deadlines = (idg ? intl?.feeDeadlines : vn?.feeDeadlines) ?? []
   const shown = deadlines.filter((d) => (deadlines.some((x) => x.open !== undefined) ? d.open : true))
   return (
     <div className="pay-terms">
-      {shown.map((d) => <p key={d.id}>{d.name} fee: pay {d.label}.</p>)}
+      {shown.map((d) => <p key={d.id}>{ocip ? 'Delegate' : d.name} fee: pay {d.label}.</p>)}
       {idg && <p>Pay within {intl?.dueDaysAfterEmail ?? 7} days after you receive the confirmation e-mail. The exact date is written in that e-mail.</p>}
       {idg
         ? intl && intl.lateFineVnd > 0 && <p>Paying late carries a fine of {vnd(intl.lateFineVnd)}{intl.lateFineUsdApprox ? ` (about $${intl.lateFineUsdApprox})` : ''} per delegate.</p>
@@ -133,17 +133,17 @@ function Terms({ idg, vn, intl }: { idg: boolean; vn?: VnPayment; intl?: IntlPay
 export type QuoteLines = { base: number; discount: number; label?: string; amount: number; people: number; usd?: { base: number; discount: number; amount: number } }
 const usdText = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`
 
-/* Info-only payment step. The amount is the server quote for the chosen type. Early Bird and OCIP are requests: the OC confirms who gets that price. */
-export function PaymentStep({ idg, quote, packageName, early, vn, intl }: {
+/* Info-only payment step. The amount is the server quote for the chosen type. The Early Bird and OCIP prices are requests: the OC confirms who gets them. */
+export function PaymentStep({ idg, quote, packageName, eligibility, vn, intl }: {
   idg: boolean
   quote: QuoteLines | null
   packageName: string
-  early: boolean
+  eligibility?: 'Early Bird' | 'OCIP'
   vn?: VnPayment
   intl?: IntlPayment
 }) {
   /* One price and no discount: the line is the price, a Total row would only repeat it. */
-  const showTotal = !!quote && (quote.discount > 0 || quote.people > 1)
+  const showTotal = !!quote && quote.discount > 0
   return (
     <div className="pay pay-step">
       <section className="pay-card" aria-labelledby="pay-amount-h">
@@ -152,17 +152,18 @@ export function PaymentStep({ idg, quote, packageName, early, vn, intl }: {
           <dl className="pay-rows">
             <div className={showTotal ? undefined : 'pay-single'}><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}{quote.usd ? ` (${usdText(quote.usd.base)})` : ''}</dd></div>
             {quote.discount > 0 && <div><dt>{quote.label ?? 'Discount'}</dt><dd>-{vnd(quote.discount)}{quote.usd ? ` (-${usdText(quote.usd.discount)})` : ''}</dd></div>}
-            {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? `Total, all ${quote.people} members` : 'Total'}</dt><dd>{vnd(quote.amount)}{quote.usd ? ` (${usdText(quote.usd.amount)})` : ''}</dd></div>}
+            {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? 'Total for all members' : 'Total'}</dt><dd>{vnd(quote.amount)}{quote.usd ? ` (${usdText(quote.usd.amount)})` : ''}</dd></div>}
           </dl>
         ) : (
           <p className="hint">Getting the price from the server</p>
         )}
         <p className="hint">Final amount and deadline are confirmed in the e-mail after the review.</p>
-        {early && <p className="hint">The OC team confirms your eligibility for Early Bird or OCIP while it reviews your form.</p>}
+        {eligibility && <p className="hint">The OC team confirms your eligibility for {eligibility} while it reviews your form.</p>}
       </section>
       <h3>What happens next</h3>
       <NextSteps idg={idg} />
-      <Terms idg={idg} vn={vn} intl={intl} />
+      {(quote?.people ?? 1) > 1 && <p>Each member receives their own e-mail and pays their own share.</p>}
+      <Terms idg={idg} ocip={eligibility === 'OCIP'} vn={vn} intl={intl} />
       <p className="notice pay-warning" role="note">
         Do not transfer money yet. Payment details are sent by e-mail only after your form passes review.
       </p>
@@ -176,20 +177,21 @@ export function Received({ session, vn, intl, onForget }: { session: Session; vn
   return (
     <div className="pay">
       <p role="status">
-        Registration code <strong>{session.code}</strong>. Keep it: you need it if you contact the OC team. We also sent a confirmation of receipt to your e-mail.
+        Registration code <strong>{session.code}</strong>. Keep it: you need it if you contact the OC team.
       </p>
       {session.amount != null && (
         <p className="pay-amount">
-          Amount for your chosen type{session.packageName ? `, ${session.packageName}` : ''}: <strong>{vnd(session.amount)}</strong>
+          {session.packageName || 'Registration'}{(session.people ?? 1) > 1 ? ' total for all members' : ''}: <strong>{vnd(session.amount)}</strong>
         </p>
       )}
       <p>
-        {session.early ? 'The OC team confirms your eligibility for Early Bird or OCIP while it reviews your form. ' : ''}
+        {session.ocip || session.early ? `The OC team confirms your eligibility for ${session.ocip ? 'OCIP' : 'Early Bird'} while it reviews your form. ` : ''}
         The confirmation e-mail states the final amount and the payment deadline.
       </p>
       <NextSteps idg={idg} />
+      {(session.people ?? 1) > 1 && <p>Each member receives their own e-mail and pays their own share.</p>}
       <p className="notice" role="note">Do not transfer any money before you receive that e-mail.</p>
-      <Terms idg={idg} vn={vn} intl={intl} />
+      <Terms idg={idg} ocip={session.ocip} vn={vn} intl={intl} />
       <p>
         <button type="button" className="link-btn" onClick={onForget}>Start a new registration</button>
       </p>
@@ -216,7 +218,7 @@ export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl:
         )}
         <li><strong>Portrait photo:</strong> a clear portrait photo for your delegate namecard (JPG or PNG).</li>
         <li>
-          <strong>HR Approval letter (Newbies only):</strong> required for Newbies (less than 3 months).{' '}
+          <strong>HR Approval letter (only required for Newbies with less than 3 months in AIESEC):</strong>{' '}
           <a className="intro-link intro-link-lg" href={hrUrl} target="_blank" rel="noreferrer noopener">
             Open the HR Approval letter template
           </a>

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { ms } from "./db.js";
+import { membersOf, memberView } from "./group-payments.js";
 import { HttpError, bad, normEmail, sha } from "./registration-validation.js";
 import { pkgCurrency, toMajor, pkgAudience, stageOf, registrationPkg, isoOrNull } from "./registration-helpers.js";
 
@@ -33,7 +34,11 @@ export function createLookup({ db, one, expireStale, SELECT_REGISTRATION, public
     await expireStale();
     const o = await one(db, `${SELECT_REGISTRATION} WHERE code=$1`, [String(code || "").toUpperCase()]);
     // same answer for "missing" and "wrong e-mail": no way to probe which codes exist
-    if (!o || o.email !== normEmail(email)) throw new HttpError(404, "Registration not found.", "not_found");
+    const members = o ? await membersOf(db, o.code) : [];
+    /* Combo 3: each member opens it with their own e-mail and sees only their own share and paid state. */
+    const member = members.find((m) => m.email === normEmail(email));
+    if (member) return memberView(publicRegistration(o, { includeCheckIn: false }), member);
+    if (!o || members.length || o.email !== normEmail(email)) throw new HttpError(404, "Registration not found.", "not_found");
     // Unauthenticated lookup intentionally omits checkIn QR payload (delivered via /api/me & confirmation e-mail).
     return publicRegistration(o, { includeCheckIn: false });
   }
@@ -82,17 +87,18 @@ export function createLookup({ db, one, expireStale, SELECT_REGISTRATION, public
 
   async function pollRegistrationStatus(code, pollToken) {
     const o = await registrationByPollToken(code, pollToken);
+    const amount = (await membersOf(db, o.code))[0]?.amount ?? o.amount; // Combo 3: the registering member's share
     // Minimal non-PII status payload for checkout live polling.
     return {
       code: o.code,
       status: o.status,
       stage: stageOf(o),
       review: reviewOf(o),
-      amount: toMajor(o.amount, registrationPkg(o)),
-      amountMinor: o.amount,
+      amount: toMajor(amount, registrationPkg(o)),
+      amountMinor: amount,
       orderCurrency: pkgCurrency(registrationPkg(o)),
       currency: o.provider_currency || "vnd",
-      chargeAmount: o.provider_amount ?? o.amount,
+      chargeAmount: amount === o.amount ? o.provider_amount ?? o.amount : amount,
       note: o.note,
       paidAt: o.paid_at,
       expiresAt: o.expires_at

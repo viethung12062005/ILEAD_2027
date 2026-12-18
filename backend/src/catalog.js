@@ -39,9 +39,9 @@ vm.runInNewContext('if (__private) window.PRIVATE = JSON.parse(__private); __pri
 vm.runInNewContext(fs.readFileSync(file, "utf8"), ctx, { timeout: 1000 });
 export const SITE = ctx.window.SITE;
 
-/* Values of the result mails that come from the private config. Amounts use dots, as the OC writes them. */
+/* Values of the result mails that come from the private config. Amounts are written like everywhere else: "1,000,000 VND". */
 export const resultMailVars = () => {
-  const vnd = (n) => (Number(n) > 0 ? `${Number(n).toLocaleString("de-DE")} VND` : "");
+  const vnd = (n) => (Number(n) > 0 ? `${Number(n).toLocaleString("en-US")} VND` : "");
   const early = (SITE.packageDefs || []).find((d) => d.id === "early")?.prices || {};
   return { fee_north: vnd(early.north), fee_south: vnd(early.south), contact_url: SITE.contactUrlVn || "", oc_phone: SITE.ocPhone || "" };
 };

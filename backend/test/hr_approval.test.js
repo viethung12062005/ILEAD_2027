@@ -78,7 +78,7 @@ test("a Vietnam newbie uploads the letter as .docx or PDF; stored under a random
   assert.equal((await upload(code, token, "hr_approval", PDF, "application/pdf")).status, 200);
   const list = await json("GET", `/api/admin/orders/${code}/files`, null, adminH);
   assert.equal(list.json.files.length, 2);
-  assert.match(list.json.files[0].downloadName, /HR Approval letter\.docx$/);
+  assert.match(list.json.files[0].downloadName, / - HR Approval\.docx$/);
   assert.equal(list.json.files[0].label, "HR Approval letter");
   assert.match(list.json.files[0].url, /^memory:\/\/uploads\/uploads\/[0-9a-f]{48}\.docx\?/);
   assert.equal((await checklistItem({ code, token }, "hr_approval")).have, true);
@@ -90,7 +90,7 @@ test("an IDG newbie uploads the letter too, and the admin list names it", async 
   assert.equal((await checklistItem(reg, "hr_approval")).have, true);
   const list = await json("GET", `/api/admin/orders/${reg.code}/files`, null, adminH);
   assert.equal(list.json.files[0].label, "HR Approval letter");
-  assert.match(list.json.files[0].downloadName, /HR Approval letter\.docx$/);
+  assert.match(list.json.files[0].downloadName, / - HR Approval\.docx$/);
 });
 
 test("non-newbies cannot add the letter, on either form", async () => {

@@ -3,7 +3,7 @@ import { ts } from "./db.js";
 import { liveSql } from "./registration-live.js";
 import { HttpError } from "./service.js";
 import { packageById } from "./catalog.js";
-import { checkFileName } from "./filename.js";
+import { canonicalIdName } from "./filename.js";
 import { HR_KINDS, hrApprovalRequired, hrKindOf } from "./hr-approval.js";
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024; // the older ID photo kind
@@ -47,6 +47,7 @@ export const LIMITS = {
 };
 for (const n of [2, 3]) for (const side of ["front", "back"]) LIMITS[`id_${side}_${n}`] = LIMITS.id_front;
 for (const k of [...IDG_ONLY_KINDS, "portrait", "portrait_2", "portrait_3", ...HR_KINDS]) LIMITS[k] = { maxBytes: 10 * 1024 * 1024, maxFiles: 3 };
+LIMITS.passport = { maxBytes: 10 * 1024 * 1024, maxFiles: 3 }; /* Passport 1 through Passport 3 */
 
 /* Labels of every upload kind, in the order the admin "Add a file" select shows them. The single list the admin page reads (nothing is repeated in the website). */
 const KIND_LABEL = { payment_proof: "Payment proof", id_photo: "ID photo (older form)", id_front: "ID card, front", id_back: "ID card, back", passport: "Passport", portrait: "Portrait", newbie_letter: "Newbie letter", hr_approval: "HR Approval letter" };
@@ -104,7 +105,6 @@ export function createUploads({ db, storage, svc, now }) {
       const person = kind === "hr_approval" ? data : (data.members || [])[Number(kind.slice(-1)) - 2];
       if (!hrApprovalRequired(person?.role, idg ? "idg" : "vn")) throw new HttpError(400, "An HR Approval letter is only needed for newbies.", "kind_not_allowed");
     }
-    const { nameOk, expectedName } = checkFileName(kind, originalName, { name: registration.name, delegateType: idg ? "idg" : "vn" }, data);
     if (!buf.length) throw new HttpError(400, "The file is empty.", "empty_file");
     const lim = LIMITS[kind];
     if (buf.length > lim.maxBytes) throw new HttpError(413, `File too large (${lim.maxBytes / 1048576} MB maximum).`, "file_too_large");
@@ -115,6 +115,9 @@ export function createUploads({ db, storage, svc, now }) {
     }
     const n = (await db.query("SELECT count(*)::int AS n FROM registration_files WHERE registration_code=$1 AND kind=$2", [registration.code, kind])).rows[0].n;
     if (n >= lim.maxFiles) throw new HttpError(409, "Too many files for this registration.", "too_many_files");
+    /* Every upload, public or admin, gets a server-made name; registrants never rename anything. */
+    originalName = canonicalIdName(kind, originalName, registration, data, found.ext, n + 1) ?? originalName;
+    const nameOk = null, expectedName = null;
     const id = crypto.randomBytes(12).toString("hex");
     const key = `uploads/${crypto.randomBytes(24).toString("hex")}.${found.ext}`; // random: no user-supplied name ever reaches the key
     await store.put(key, buf, found.type);
@@ -150,6 +153,7 @@ export function createUploads({ db, storage, svc, now }) {
     return Promise.all(rows.map(async (r) => {
       /* Download name by the rule "[full name] - [LC/OE] - Front/Back" (a counter when a side has several files). Built from stored data, never from the upload. */
       let downloadName = null;
+      const stored = canonicalIdName(r.kind, r.original_name, { name: reg?.name }, data, { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf", [DOCX]: "docx" }[r.content_type] || "bin", (seen[`n:${r.kind}`] = (seen[`n:${r.kind}`] || 0) + 1));
       const km = /^id_(front|back)(?:_([23]))?$/.exec(r.kind);
       if (idgRegistration && IDG_LABEL[r.kind]) {
         const i = (seen[r.kind] = (seen[r.kind] || 0) + 1);
@@ -177,9 +181,11 @@ export function createUploads({ db, storage, svc, now }) {
         const ext = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" }[r.content_type] || "bin";
         downloadName = `${[who, side].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim()}${i > 1 ? ` (${i})` : ""}.${ext}`;
       }
+      /* The server-made name of the file (same rule as at upload; rebuilt from the stored data, so older files get it too). */
+      if (stored && !(idgRegistration && r.kind === "id_front")) { const i = seen[`n:${r.kind}`]; downloadName = i > 1 && r.kind !== "passport" ? stored.replace(/(\.[a-z0-9]+)$/i, ` (${i})$1`) : stored; }
       return {
         id: r.id, kind: r.kind, label: kindLabel(r.kind, idgRegistration), contentType: r.content_type, size: r.size_bytes, downloadName,
-        originalName: r.original_name, nameOk: r.name_ok, expectedName: checkFileName(r.kind, r.original_name, { name: reg?.name, delegateType: idgRegistration ? "idg" : "vn" }, data).expectedName,
+        originalName: r.original_name, nameOk: r.name_ok, expectedName: null,
         ...(store ? { url: await store.signedGetUrl(r.object_key, SIGNED_URL_TTL, downloadName, { inline: true, contentType: r.content_type }), expiresInSeconds: SIGNED_URL_TTL } : {})
       };
     }));

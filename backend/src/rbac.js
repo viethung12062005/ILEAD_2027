@@ -36,6 +36,7 @@ const RULES = [
   ["POST", new RegExp(`^/api/admin/merch-orders/${P}/confirm$`), "payments.manage"],
   ["GET", /^\/api\/admin\/orders$/, "orders.view"],
   ["GET", /^\/api\/admin\/orders\/export\.csv$/, "orders.view"],
+  ["GET", new RegExp(`^/api/admin/orders/${P}$`), "orders.view"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/registration$`), "orders.view"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/files$`), "orders.view"],
   ["GET", /^\/api\/admin\/order-options$/, "orders.manage"],
@@ -43,7 +44,9 @@ const RULES = [
   ["PATCH", new RegExp(`^/api/admin/orders/${P}$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/files/[a-z0-9_]+$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/(approve|unapprove|reject|unreject|cancel|result-mail)$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/members/[123]/result-mail$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|payment-mail|payment-reminder|paid-mail)$`), "payments.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/members/[123]/confirm$`), "payments.manage"],
 
   ["GET", /^\/api\/admin\/finance-summary$/, "payments.manage"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "adjustments.view"],

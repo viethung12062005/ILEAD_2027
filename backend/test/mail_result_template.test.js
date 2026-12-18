@@ -4,7 +4,7 @@ import { DEFAULTS, sanitizeHtml, renderMail } from "../src/mail_template.js";
 import { resultMailVars } from "../src/catalog.js";
 
 const vars = {
-  name: "Nguyen Van A", code: "ILDSAMPLE01", amount: "2,500,000 VND", memo: "ILEAD 2027 Early Bird A Hanoi Member", bank: "TCB", account: "000111", holder: "SAMPLE HOLDER",
+  package_name: "Individual", name: "Nguyen Van A", code: "ILDSAMPLE01", amount: "2,500,000 VND", memo: "ILEAD 2027 Early Bird A Hanoi Member", bank: "TCB", account: "000111", holder: "SAMPLE HOLDER",
   due_date: "2026-12-22", late_fine: "500,000 VND", fee_policy_url: "https://example.com/policy", contact_url: "https://example.com/contacts",
   fee_north: "1.000.000 VND", fee_south: "900.000 VND", oc_phone: "+84 000 000 000"
 };
@@ -25,7 +25,7 @@ for (const key of ["result_pass", "result_fail"]) {
 
   test(`${key}: renders without leftover placeholders, with inline images and links`, () => {
     const mail = renderMail(DEFAULTS[key], vars, { qr, templateKey: key });
-    assert.equal(mail.subject, "[AIESEC in Vietnam] ILEAD 2027 || EARLY BIRD APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT");
+    assert.equal(mail.subject, "[AIESEC in Vietnam] ILEAD 2027 || Individual APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT");
     assert.doesNotMatch(mail.html.replace(/<style>[\s\S]*?<\/style>/, ""), /\{[a-z_]+\}/);
     assert.doesNotMatch(mail.html, /data:image/);
     assert.match(mail.html, /border:12px solid #104a7a/);
@@ -37,7 +37,7 @@ for (const key of ["result_pass", "result_fail"]) {
 
 test("result_pass carries the delegate's own values", () => {
   const mail = renderMail(DEFAULTS.result_pass, vars, { qr, templateKey: "result_pass" });
-  for (const value of ["CONGRATULATIONS", "1.000.000 VND", "900.000 VND", "22/12/2026", "500.000 VND/delegate", "Techcombank", "000111", "SAMPLE HOLDER", vars.memo, "cid:qr", "https://example.com/policy"]) assert.ok(mail.html.includes(value), value);
+  for (const value of ["CONGRATULATIONS", "2,500,000 VND", "22/12/2026", "500,000 VND/delegate", "Techcombank", "000111", "SAMPLE HOLDER", vars.memo, "cid:qr", "https://example.com/policy"]) assert.ok(mail.html.includes(value), value);
 });
 
 test("missing config leaves no broken link and no empty phone line", () => {
@@ -69,5 +69,32 @@ test("classes, styles and links outside the allow-list are dropped", () => {
 
 test("the Early Bird fees of the pass mail come from the private config", () => {
   const { fee_north, fee_south } = resultMailVars();
-  assert.deepEqual([fee_north, fee_south], ["2.900.000 VND", "2.850.000 VND"]);
+  assert.deepEqual([fee_north, fee_south], ["2,900,000 VND", "2,850,000 VND"]);
+});
+
+test("payment confirmed carries no check-in code, also from a saved template that still has the token", () => {
+  const saved = { subject: "Paid {code}", body_html: "<p>Received {code}.</p><p>Your personal check-in code: <strong>{checkin_code}</strong></p><p>Bye</p>" };
+  for (const tpl of [DEFAULTS.payment_confirmed, saved]) {
+    const mail = renderMail(tpl, { ...vars, checkin_code: "ILEAD27:X:abc" }, { templateKey: "payment_confirmed" });
+    assert.doesNotMatch(mail.text, /check-in|ILEAD27:|\{checkin_code\}/i);
+    assert.ok(mail.text.includes(vars.code));
+  }
+});
+
+
+test("international result uses its own memo and omits domestic late-fee instructions and proof requests", () => {
+  const mail = renderMail(DEFAULTS.result_pass, { ...vars, idg: { fee: vars.amount } }, { templateKey: "result_pass" });
+  assert.ok(mail.text.includes(vars.memo));
+  assert.doesNotMatch(mail.text, /submit the required payment proof|MC.s bank account/i);
+  assert.match(mail.text, /500,000 VND/);
+});
+
+test("result mails of Individual and IDG name their own package, never Early Bird", () => {
+  for (const package_name of ["Individual Package (Full Delegate)", "International delegate"]) {
+    for (const templateKey of ["result_pass", "result_fail"]) {
+      const mail = renderMail(DEFAULTS[templateKey], { ...vars, package_name, memo: "ILEAD 2027 A" }, { templateKey });
+      assert.ok(mail.subject.includes(package_name.toUpperCase()) || mail.subject.includes(package_name), mail.subject);
+      assert.doesNotMatch(`${mail.subject}\n${mail.text}`, /early bird/i, `${templateKey} ${package_name}`);
+    }
+  }
 });
