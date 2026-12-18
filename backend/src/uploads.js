@@ -219,7 +219,7 @@ export function createUploads({ db, storage, svc, now }) {
         const s = i ? `_${i + 1}` : "";
         const role = i === 0 ? d.role : (Array.isArray(d.members) ? d.members[i - 1]?.role : undefined);
         const items = [item(`id_front${s}`, "ID card, front"), item(`id_back${s}`, "ID card, back"), item(`portrait${s}`, "Portrait photo")];
-        if (hrApprovalRequired(role, idg ? "idg" : "vn")) items.push(item(hrKindOf(i + 1), "HR Approval letter (signed)"));
+        if (hrApprovalRequired(role, idg ? "idg" : "vn")) items.push(item(hrKindOf(i + 1), "HR Approval letter (signed)", !idg));
         return { no: i + 1, name, items };
       });
     return { ok: true, code: registration.code, idg, people, complete: people.every((p) => p.items.every((it) => it.optional || it.have)) };

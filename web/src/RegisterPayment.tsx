@@ -5,7 +5,7 @@ import { ApiError } from './api'
    and the ID photo submitting screen. */
 
 export type OrderInfo = { code: string; amount: number; status: string; stage: string; expiresAt?: number; packageId?: string | null; voucherCode?: string | null }
-export type Session = { code: string; pollToken: string; plan?: PlanItem[]; idg?: boolean; people?: number; amount?: number; packageName?: string; early?: boolean; ocip?: boolean }
+export type Session = { code: string; pollToken: string; plan?: PlanItem[]; idg?: boolean; newbie?: boolean; people?: number; amount?: number; packageName?: string; early?: boolean; ocip?: boolean }
 /* One planned ID photo upload. The plan (without the File objects) is kept in sessionStorage with the order token, so a refreshed page knows what is
    still missing and asks for exactly those files again. kind is the API kind: id_front, id_back, id_front_2 ... id_back_3. */
 export type PlanItem = { id: number; kind: string; label: string; name: string; done: boolean }
@@ -97,11 +97,40 @@ export function Submitting({ code, creating, files, error, onRetry, onPick }: {
 export type VnPayment = { feeDeadlines: { id: string; name: string; label: string; open?: boolean }[]; lateFineVnd: number; feePolicyUrl?: string }
 export type IntlPayment = { feeDeadlines?: { id: string; name: string; label: string; open?: boolean }[]; dueDaysAfterEmail: number; lateFineVnd: number; lateFineUsdApprox: number; feeVnd: number; feeUsd?: number; feePolicyUrl?: string }
 
-function NextSteps({ idg }: { idg: boolean }) {
+const DEFAULT_HR_TEMPLATE_URL = 'https://docs.google.com/document/d/1CLxkgNwstoKXk0jVV868TLyE6r8VthkSF2wo133XbOI/edit?tab=t.0'
+
+function HrTemplateLink({ url, children }: { url?: string; children: string }) {
+  return <a className="intro-link" href={url || DEFAULT_HR_TEMPLATE_URL} target="_blank" rel="noreferrer noopener">{children}</a>
+}
+
+/* Vietnam only. The HR Approval letter is never uploaded on that form: newbies send it after the pass e-mail, as a reply to it. */
+export function HrLetterReminder({ templateUrl }: { templateUrl?: string }) {
+  return (
+    <div className="full">
+      <p className="label-like">HR Approval Letter</p>
+      <p>If you are a newbie, please inform your VP to provide you with an HR Approval Letter using the template below</p>
+      <p className="hint">(You are considered a newbie if you have been in AIESEC for less than 3 months.)</p>
+      <p><HrTemplateLink url={templateUrl}>Open the HR Approval Letter template</HrTemplateLink></p>
+      <p>Submit the letter after you receive the e-mail saying your registration form passed, by replying to that e-mail.</p>
+    </div>
+  )
+}
+
+function NextSteps({ idg, newbie, people = 1, templateUrl }: { idg: boolean; newbie?: boolean; people?: number; templateUrl?: string }) {
   return (
     <ol className="next-steps">
       <li>The OC team reviews your registration form.</li>
-      <li className="next-email"><strong>{idg ? "If your form passes, we send you a confirmation e-mail with the bank account and transfer content for your registration." : "If your form passes, we send you a confirmation e-mail with a ready-made QR code for your exact registration."}</strong></li>
+      <li className="next-email">
+        {/* One wrapper: the list item is a flex row, so the newbie note would otherwise sit beside the sentence. */}
+        <div>
+          <strong>{idg ? "If your form passes, we send you a confirmation e-mail with the bank account and transfer content for your registration." : "If your form passes, we send you a confirmation e-mail with a ready-made QR code for your exact registration."}</strong>
+          {!idg && newbie && (
+            <p>
+              {people > 1 ? 'Each newbie member: after receiving' : 'After you receive'} that e-mail, prepare the HR Approval Letter using <HrTemplateLink url={templateUrl}>this template</HrTemplateLink> and submit it back to the OC team by replying to the e-mail.
+            </p>
+          )}
+        </div>
+      </li>
       <li>{idg ? "You pay using the bank account and transfer content in that e-mail, within the days stated in that e-mail." : "You pay using only the QR code in that e-mail, before the deadline for your fee round."}</li>
       <li>Your place is confirmed after the OC team checks your payment.</li>
     </ol>
@@ -134,8 +163,11 @@ export type QuoteLines = { base: number; discount: number; label?: string; amoun
 const usdText = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`
 
 /* Info-only payment step. The amount is the server quote for the chosen type. The Early Bird and OCIP prices are requests: the OC confirms who gets them. */
-export function PaymentStep({ idg, quote, packageName, eligibility, vn, intl }: {
+export function PaymentStep({ idg, quote, packageName, eligibility, vn, intl, newbie, people, templateUrl }: {
   idg: boolean
+  newbie?: boolean
+  people?: number
+  templateUrl?: string
   quote: QuoteLines | null
   packageName: string
   eligibility?: 'Early Bird' | 'OCIP'
@@ -161,7 +193,7 @@ export function PaymentStep({ idg, quote, packageName, eligibility, vn, intl }: 
         {eligibility && <p className="hint">The OC team confirms your eligibility for {eligibility} while it reviews your form.</p>}
       </section>
       <h3>What happens next</h3>
-      <NextSteps idg={idg} />
+      <NextSteps idg={idg} newbie={newbie} people={people} templateUrl={templateUrl} />
       {(quote?.people ?? 1) > 1 && <p>Each member receives their own e-mail and pays their own share.</p>}
       <Terms idg={idg} ocip={eligibility === 'OCIP'} vn={vn} intl={intl} />
       <p className="notice pay-warning" role="note">
@@ -172,7 +204,7 @@ export function PaymentStep({ idg, quote, packageName, eligibility, vn, intl }: 
 }
 
 /* Final confirmation after the order and the ID photos are in. No upload, no polling, no countdown. */
-export function Received({ session, vn, intl, onForget }: { session: Session; vn?: VnPayment; intl?: IntlPayment; onForget: () => void }) {
+export function Received({ session, vn, intl, templateUrl, onForget }: { session: Session; vn?: VnPayment; intl?: IntlPayment; templateUrl?: string; onForget: () => void }) {
   const idg = !!session.idg
   return (
     <div className="pay">
@@ -188,7 +220,7 @@ export function Received({ session, vn, intl, onForget }: { session: Session; vn
         {session.ocip || session.early ? `The OC team confirms your eligibility for ${session.ocip ? 'OCIP' : 'Early Bird'} while it reviews your form. ` : ''}
         The confirmation e-mail states the final amount and the payment deadline.
       </p>
-      <NextSteps idg={idg} />
+      <NextSteps idg={idg} newbie={session.newbie} people={session.people} templateUrl={templateUrl} />
       {(session.people ?? 1) > 1 && <p>Each member receives their own e-mail and pays their own share.</p>}
       <p className="notice" role="note">Do not transfer any money before you receive that e-mail.</p>
       <Terms idg={idg} ocip={session.ocip} vn={vn} intl={intl} />
@@ -199,11 +231,9 @@ export function Received({ session, vn, intl, onForget }: { session: Session; vn
   )
 }
 
-const DEFAULT_HR_TEMPLATE_URL = 'https://docs.google.com/document/d/1CLxkgNwstoKXk0jVV868TLyE6r8VthkSF2wo133XbOI/edit?tab=t.0'
-
-/* Shown at the very start of both registration forms: what to have ready. The HR Approval letter line is for newbies only; nobody else is asked for the letter. */
+/* Shown at the very start of both registration forms: what to have ready. Newbies only are asked for the HR Approval letter:
+   international delegates upload it with the form, Vietnam delegates send it after the pass e-mail. */
 export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl: string }) {
-  const hrUrl = templateUrl || DEFAULT_HR_TEMPLATE_URL
   return (
     <div className="full intro-section" role="note">
       <p className="intro-subhead">Have these ready before you start</p>
@@ -217,14 +247,17 @@ export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl:
           <li><strong>ID card (front and back):</strong> clear photos or scans of both sides of your ID card (JPG, PNG or PDF).</li>
         )}
         <li><strong>Portrait photo:</strong> a clear portrait photo for your delegate namecard (JPG or PNG).</li>
-        <li>
-          <strong>HR Approval letter (only required for Newbies with less than 3 months in AIESEC):</strong>{' '}
-          <a className="intro-link intro-link-lg" href={hrUrl} target="_blank" rel="noreferrer noopener">
-            Open the HR Approval letter template
-          </a>
-          , fill it in, have it signed, and export it as a {idg ? 'PDF' : 'PDF (or Word .docx)'}.
-        </li>
+        {idg && (
+          <li>
+            <strong>HR Approval letter (only required for Newbies with less than 3 months in AIESEC):</strong>{' '}
+            <a className="intro-link intro-link-lg" href={templateUrl || DEFAULT_HR_TEMPLATE_URL} target="_blank" rel="noreferrer noopener">
+              Open the HR Approval letter template
+            </a>
+            , fill it in, have it signed, and export it as a PDF.
+          </li>
+        )}
       </ul>
+      {!idg && <HrLetterReminder templateUrl={templateUrl} />}
     </div>
   )
 }

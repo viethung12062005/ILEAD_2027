@@ -54,11 +54,11 @@ test("the rule: only the newbie option needs the letter, on each form", () => {
   assert.equal(hrApprovalRequired("Newbie", "vn"), false);
 });
 
-test("Vietnam, each role option: the checklist asks for the letter only from the newbie", async () => {
+test("Vietnam, each role option: the checklist lists the letter, as optional, only for the newbie", async () => {
   for (const role of FORM.roles) {
     const item = await checklistItem(await register(role), "hr_approval");
     assert.equal(Boolean(item), role === VN_NEWBIE, role);
-    if (item) { assert.equal(item.optional, false); assert.equal(item.have, false); }
+    if (item) { assert.equal(item.optional, true); assert.equal(item.have, false); }
   }
 });
 

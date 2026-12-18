@@ -4,6 +4,7 @@ import { ts, ms, REGISTRATION_COLS } from "./db.js";
 import { buildTransferContent } from "./transfer.js";
 import { qrGif, vietQrPayload, vietqrConfig, idgBankConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
+import { needsHrLetter } from "./hr-approval.js";
 import { membersByCode, membersOf, paidSum } from "./group-payments.js";
 import { DISCOUNT_FIELDS, GROUP_SIZE, HttpError, MEMBER_FIELDS, REG_FIELDS, bad, normId } from "./registration-validation.js";
 import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName, vatRequested, tierOfItems } from "./registration-helpers.js";
@@ -100,6 +101,12 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     return { cfg, extra: { idg: { fee: `${Number(SITE.idg?.feeVnd).toLocaleString("en-US")} VND${usd}` }, swift: cfg.swift } };
   }
 
+  /* Whether this mail must ask for the HR Approval letter: the addressed Combo 3 member (o.position), else anyone in the registration. */
+  async function hrLetter(o) {
+    const row = (await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [o.code])).rows[0];
+    return needsHrLetter(JSON.parse(row?.data_json || "{}"), packageById(o.package_id)?.delegateType, o.position);
+  }
+
   /* The mails of one payer: the registration, or one Combo 3 member (their name, share and transfer content in place of the group's). */
   async function paymentMail(o, templateKey) {
     /* The QR is built here from our own bank account, the amount and the transfer content. No network call, no gateway. */
@@ -109,7 +116,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const bank = cfg.bankId, account = cfg.accountNo;
     const tpl = await mailTemplates.get(templateKey);
     const stage = templateKey === "payment_request" ? {} : resultMailVars();
-    const mail = renderMail(tpl, { ...stage, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey });
+    const mail = renderMail(tpl, { ...stage, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, hr_letter: await hrLetter(o), ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey });
     return { mail, memo };
   }
   async function paidMail(o) {
@@ -138,7 +145,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     if (!to.length) throw new HttpError(409, "No member is waiting for this e-mail: it was already sent.", "already_sent");
     return { sent: true, to: to.join(", "), recipients: to.length, sentAt: new Date(now()).toISOString() };
   }
-  const own = (o, m) => ({ ...o, member: true, name: m.name, amount: m.amount, transfer_content: m.transferContent });
+  const own = (o, m) => ({ ...o, member: true, position: m.position, name: m.name, amount: m.amount, transfer_content: m.transferContent });
   const setMember = (q, code, position, sql, at) => q.query(`UPDATE registration_member_payments SET ${sql} WHERE registration_code=$1 AND position=$2`, at === undefined ? [code, position] : [code, position, at]);
 
   /* Payment mail is a separate, confirmed admin action for approved registrations. A Combo 3 mails each unpaid member their own share: the payment
@@ -627,7 +634,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     } else {
       vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl, ...(isIdg ? { idg: {} } : {}) };
     }
-    const mail = renderMail(tpl, { ...resultMailVars(), ...vars, package_name: packageById(o.package_id)?.name || "Registration", ...(pass && o.member ? { member_fee: formatVnd(o.amount) } : {}) }, { qr, siteUrl, templateKey });
+    const mail = renderMail(tpl, { ...resultMailVars(), ...vars, package_name: packageById(o.package_id)?.name || "Registration", hr_letter: pass && await hrLetter(o), ...(pass && o.member ? { member_fee: formatVnd(o.amount) } : {}) }, { qr, siteUrl, templateKey });
     return { templateKey, mail };
   }
   /* `only` (a Combo 3 position) sends or resends that one member's pass mail: unpaid members of an approved group, with a short pause between sends. */
