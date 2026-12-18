@@ -69,6 +69,8 @@ export function styleRequests(tab, info, chartIds = new Set()) {
   for (const c0 of s.vnd || []) { const c = body(c0); out.push(fmt(id, c.from, c.to, c.col, c.col + 1, { numberFormat: { type: "NUMBER", pattern: "#,##0" }, horizontalAlignment: "RIGHT" })); }
   for (const c0 of s.pct || []) { const c = body(c0); out.push(fmt(id, c.from, c.to, c.col, c.col + 1, { numberFormat: { type: "NUMBER", pattern: "0.0%" }, horizontalAlignment: "RIGHT" })); }
 
+  for (const c of s.clip || []) out.push(fmt(id, body0, Math.max(rows, 2), c, c + 1, { wrapStrategy: "CLIP" }));
+
   const widths = s.widths || {};
   const dflt = widths.default || 140;
   out.push({ updateDimensionProperties: { range: { sheetId: id, dimension: "COLUMNS", startIndex: 0, endIndex: width }, properties: { pixelSize: dflt }, fields: "pixelSize" } });

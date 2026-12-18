@@ -90,7 +90,8 @@ export async function loadModel({ db, table, answers, now, rounds = SITE.rounds 
         amount: share, paid, paidAt: pm ? pm.confirmed_at : o.paid_at, confirmedBy: pm ? pm.confirmed_by : o.confirmed_by,
         content: pm ? pm.transfer_content : (o.transfer_content || o.code),
         vat: p === 1 ? vatRequested(d) : vatRequested({ vat_invoice: m.vat_invoice ?? d.vat_invoice }),
-        tshirt: m.tshirt_size || "", food: m.food_preference ?? "", medical: m.medical ?? "", function: m.function || "", role: m.role || ""
+        tshirt: m.tshirt_size || "", food: m.food_preference ?? "", medical: m.medical ?? "", function: m.function || "", role: m.role || "",
+        dob: m.date_of_birth || "", social: m.social_link || m.facebook || "", emergency: m.emergency_contact || ""
       };
       person.official = person.passed && person.paid;
       persons.push(person);
