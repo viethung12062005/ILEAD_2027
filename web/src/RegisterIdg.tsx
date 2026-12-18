@@ -46,7 +46,7 @@ const DRAFT_FIELDS = ['first_name', 'surname', 'date_of_birth', 'phone', 'medica
 const LABELS: Record<string, string> = {
   first_name: 'First name', surname: 'Surname', date_of_birth: 'Date of birth', gender: 'Gender', social_platform: 'Most used social media', social_platform_other: 'Social platform name', social_link: 'Social account link',
   phone: 'Phone number', email: 'Email', aiesec_country: 'AIESEC Home Entity', citizenship: 'Country of citizenship', lc_oe_ig: 'LC / OE / IG', function: 'Function', role: 'Role', commission: 'Commission',
-  tshirt_size: 'T-shirt size', newbie_letter: 'Newbie letter', file_id_front: 'Identity card photo', file_passport: 'Passport 1', file_passport2: 'Passport 2', file_passport3: 'Passport 3', file_hr_approval: 'HR Approval letter', file_portrait: 'Portrait photo', file_newbie_letter: 'Newbie letter',
+  tshirt_size: 'T-shirt size', newbie_letter: 'HR Approval letter', file_id_front: 'Identity card photo', file_passport: 'Passport 1', file_passport2: 'Passport 2', file_passport3: 'Passport 3', file_hr_approval: 'HR Approval letter', file_portrait: 'Portrait photo', file_newbie_letter: 'HR Approval letter',
   join_fully: 'Joining the whole conference', join_fully_reason: 'Reason', transport_support: 'Transport support', why_attend: 'Why you attend', contribution: 'Contribution', agenda_expectation: 'Agenda expectations',
   needs_visa: 'Visa', needs_invitation_letter: 'Invitation letter', visa_apply_place: 'Where you apply for the visa', organizing_expectation: 'Organizing expectations', food_preference: 'Food preference',
   medical: 'Medical conditions', room_arrangement: 'Room arrangement', tribe_expectation: 'Tribe activities', accompany_preference: 'Who you travel with', emergency_contact: 'Emergency contact',
@@ -394,13 +394,13 @@ export function RegisterIdg() {
   const field = (k: string, hint: string, control: ReactNode) => (
     <div className="field">
       <label htmlFor={`f-${k}`}><span>{LABELS[k]}<Req /></span></label>
-      <span className="hint">{hint}</span>
       {control}
+      <span className="hint" id={`h-${k}`}>{hint}</span>
       {errMsg(k)}
     </div>
   )
   const country = (k: string, hint: string) => field(k, hint,
-    <Combobox id={`f-${k}`} label={LABELS[k]!} free required options={COUNTRY_OPTIONS} value={val(k)} onChange={(x) => set(k, x)} invalid={!!errors[k]} describedBy={errors[k] ? `e-${k}` : undefined} />)
+    <Combobox id={`f-${k}`} label={LABELS[k]!} free required options={COUNTRY_OPTIONS} value={val(k)} onChange={(x) => set(k, x)} invalid={!!errors[k]} describedBy={errors[k] ? `h-${k} e-${k}` : `h-${k}`} />)
   const pick = (k: string, options: string[], o: { label?: string; hint?: ReactNode; full?: boolean } = {}) => (
     <label className={o.full ? 'full' : undefined}>
       <span>{o.label ?? LABELS[k]}<Req /></span>
@@ -497,7 +497,7 @@ export function RegisterIdg() {
         {file('passport2', 'Passport 2', 'Additional passport page.', true)}
         {file('passport3', 'Passport 3', 'Additional passport page.', true)}
         {field('phone', 'Choose your country code, then type your number.',
-          <PhoneInput id="f-phone" autoComplete="tel" value={val('phone')} defaultDial={dialFor(val('aiesec_country')) || dialFor(val('citizenship'))} onChange={(x) => set('phone', x)} invalid={!!errors.phone} describedBy={errors.phone ? 'e-phone' : undefined} />)}
+          <PhoneInput id="f-phone" autoComplete="tel" value={val('phone')} defaultDial={dialFor(val('aiesec_country')) || dialFor(val('citizenship'))} onChange={(x) => set('phone', x)} invalid={!!errors.phone} describedBy={errors.phone ? 'h-phone e-phone' : 'h-phone'} />)}
         {text('email', { type: 'email', auto: 'email', hint: 'If you have an AIESEC email, use it. Newbies and alumni use a personal email.' })}
         {country('aiesec_country', 'The country of your AIESEC entity.')}
         {country('citizenship', 'The country on your passport.')}

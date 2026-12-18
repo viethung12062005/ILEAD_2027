@@ -32,7 +32,7 @@ export const KINDS = {
 };
 /* Group of 3: the ID card photos of members 2 and 3 (member 1 uses id_front / id_back). */
 for (const n of [2, 3]) for (const side of ["front", "back"]) KINDS[`id_${side}_${n}`] = KINDS.id_front;
-/* International delegates (IDG form): passport, namecard portrait and the Newbie confirmation letter. The identity card photo is id_front (one file). */
+/* International delegates (IDG form): passport, namecard portrait and newbie_letter (the old name of the HR Approval letter). The identity card photo is id_front (one file). */
 for (const k of ["passport", "portrait", "newbie_letter"]) KINDS[k] = KINDS.id_front;
 /* Vietnam delegates also upload a portrait for the namecard (one per person: portrait, portrait_2, portrait_3), as JPG or PNG only. */
 for (const k of ["portrait_2", "portrait_3"]) KINDS[k] = KINDS.id_front;
@@ -50,7 +50,7 @@ for (const k of [...IDG_ONLY_KINDS, "portrait", "portrait_2", "portrait_3", ...H
 LIMITS.passport = { maxBytes: 10 * 1024 * 1024, maxFiles: 3 }; /* Passport 1 through Passport 3 */
 
 /* Labels of every upload kind, in the order the admin "Add a file" select shows them. The single list the admin page reads (nothing is repeated in the website). */
-const KIND_LABEL = { payment_proof: "Payment proof", id_photo: "ID photo (older form)", id_front: "ID card, front", id_back: "ID card, back", passport: "Passport", portrait: "Portrait", newbie_letter: "Newbie letter", hr_approval: "HR Approval letter" };
+const KIND_LABEL = { payment_proof: "Payment proof", id_photo: "ID photo (older form)", id_front: "ID card, front", id_back: "ID card, back", passport: "Passport", portrait: "Portrait", newbie_letter: "HR Approval letter", hr_approval: "HR Approval letter" };
 const IDG_KIND_LABEL = { id_front: "Identity card" };
 const IDG_KINDS = ["payment_proof", "id_front", "passport", "portrait", "newbie_letter", "hr_approval"];
 export function kindLabel(kind, idg = false) {
@@ -59,10 +59,12 @@ export function kindLabel(kind, idg = false) {
   const label = (idg && IDG_KIND_LABEL[base]) || KIND_LABEL[base] || kind.replace(/_/g, " ");
   return m ? `${label} (member ${m[2]})` : label;
 }
-/* Kinds a registration can hold: IDG has no members and no ID card back; Vietnam has no passport or Newbie letter; member kinds only for a group. */
+/* Kinds a registration can hold: IDG has no members and no ID card back; Vietnam has no passport or newbie_letter; member kinds only for a group.
+   newbie_letter is not offered: it is the old name of hr_approval. */
 export function uploadKindsFor(idg, memberCount = 0) {
   const out = [];
   for (const k of Object.keys(KINDS)) {
+    if (k === "newbie_letter") continue;
     const m = /^(.+?)_([23])$/.exec(k);
     const base = m ? m[1] : k;
     if (idg ? (m || !IDG_KINDS.includes(base)) : IDG_ONLY_KINDS.includes(base)) continue;
@@ -88,7 +90,7 @@ export function createUploads({ db, storage, svc, now }) {
       ? (await db.query(`SELECT code, name, package_id FROM registrations WHERE code=$1 AND ${liveSql()}`, [String(code || "").toUpperCase()])).rows[0]
         || (() => { throw new HttpError(404, "Registration not found.", "not_found"); })()
       : await svc.registrationByUploadToken(code, pollToken);
-    /* Delegate type decides the kinds: IDG has passport, portrait and newbie_letter and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
+    /* Delegate type decides the kinds: IDG has passport, portrait, newbie_letter (older pages) and one identity card photo (id_front); Vietnam has front/back (and the member kinds). */
     const idg = packageById(registration.package_id)?.delegateType === "idg";
     if (IDG_ONLY_KINDS.includes(kind) ? !idg : idg && /^(id_(back|front_|back_)|portrait_)/.test(kind)) throw new HttpError(400, "This file kind is not used for your delegate type.", "kind_not_allowed");
     if (idg && /^hr_approval_/.test(kind)) throw new HttpError(400, "This file kind is not used for your delegate type.", "kind_not_allowed");
@@ -147,7 +149,7 @@ export function createUploads({ db, storage, svc, now }) {
     const data = reg?.data_json ? JSON.parse(reg.data_json) : {};
     const leadWho = [data.full_name || reg?.name, data.lc_oe_ig || data.entity || data.nation].filter(Boolean).join(" - ");
     const idgRegistration = packageById(reg?.package_id)?.delegateType === "idg";
-    const IDG_LABEL = { id_front: "Identity card", passport: "Passport", portrait: "Portrait", newbie_letter: "Newbie letter" };
+    const IDG_LABEL = { id_front: "Identity card", passport: "Passport", portrait: "Portrait", newbie_letter: "HR Approval letter" };
     const members = Array.isArray(data.members) ? data.members : [];
     const seen = {};
     return Promise.all(rows.map(async (r) => {

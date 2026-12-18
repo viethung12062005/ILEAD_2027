@@ -155,7 +155,7 @@ test("admin Add a file: every kind a registration can hold is offered, accepted 
     const names = kinds.map((k) => k.kind);
     assert.ok(names.includes("hr_approval") && !names.includes("payment_proof") && names.includes("id_front") && names.includes("portrait"), pkg);
     assert.equal(names.includes("passport"), pkg === "idg");
-    assert.equal(names.includes("newbie_letter"), pkg === "idg");
+    assert.equal(names.includes("newbie_letter"), false, "the old name of hr_approval is not offered twice");
     assert.equal(names.includes("id_back"), pkg === "full");
     for (const k of kinds) assert.ok(k.label && k.label !== k.kind, `${k.kind} has a label`);
     for (const { kind } of kinds) {
