@@ -625,8 +625,11 @@ details p {
   cursor: pointer;
 }
 /* File pickers: a real file input stretched invisibly over a row that shows the true state. */
+/* A long file name is cut with an ellipsis; it must not widen its column. */
+.form label:has(> .file-pick) { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .form .file-pick {
   position: relative;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -968,7 +971,7 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
 .form .check-row input { width: 20px; min-height: 0; height: 20px; margin-top: 2px; flex: none; }
 .form textarea { min-height: 110px; resize: vertical; }
 .label-like { font-weight: 700; font-size: 14px; }
-.upload-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 8px; }
+.upload-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 8px; }
 .files { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .files li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 44px; word-break: break-word; }
 .voucher-row { display: flex; gap: 10px; align-items: stretch; }
@@ -980,7 +983,6 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
 .summary dd { max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
 .summary .total { border-bottom: 0; font-size: 1.1rem; }
 .review .link-btn { margin-left: 8px; min-height: 44px; min-width: 44px; }
-.hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .pay h2 { margin-bottom: 12px; }
 .badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -1008,7 +1010,7 @@ main:not(:has(.hero)) > .scene:first-child, main:not(:has(.hero)) > :first-child
   .steps li:not([aria-current]) { font-size: 0; }
   .steps li:not([aria-current])::before { content: attr(data-n); font-size: 12px; }
   .form { grid-template-columns: 1fr; }
-  .upload-grid { grid-template-columns: 1fr; }
+  .upload-grid { grid-template-columns: minmax(0, 1fr); }
   .bank .kv, .bank .kv-plain { grid-template-columns: 1fr auto; }
   .bank .kv dt { grid-column: 1 / -1; }
 }

@@ -11,7 +11,7 @@ const api = async (method, path, body, headers = {}) => { const r = await fetch(
 const merch = (items, email = "a@example.org", extra = {}) => ({ kind: "merch", customer: { name: "An", email }, items, ...extra });
 
 test("price comes from the server, not from the browser", async () => {
-  const r = await api("POST", "/api/merch/orders", { ...merch([{ id: "tshirt", size: "M", qty: 2 }]), client_total: 1 });
+  const r = await api("POST", "/api/merch/orders", { ...merch([{ id: "tshirt", size: "M", qty: 2 }]), client_total: 1, website: "http://autofill.example" });
   assert.equal(r.status, 200);
   assert.equal(r.json.order.amount, 300000);
   assert.match(r.json.order.code, /^ILM[2-9A-HJ-NP-Z]{8}$/);
