@@ -245,6 +245,7 @@ test("one tab per round holds that round's registrations with the questions of t
   assert.equal(idg.length, 1);
   assert.ok(Object.keys(idg[0]).includes("Country of citizenship") && Object.keys(idg[0]).includes("File: Passport"));
   assert.ok(!Object.keys(idg[0]).includes("National ID number"));
+  assert.ok(Object.keys(idg[0]).includes("File: HR Approval letter") && !Object.keys(idg[0]).includes("File: Newbie letter"), "one column for the letter");
   /* The "Other" platform carries the typed name, as in the CSV export. */
   for (const name of ["IDG Orders", "IDG Registration"]) assert.equal(table(name)[0][headerLabel("idg", "social_platform")], "Instagram, Other: Line", name);
   /* A stored file shows as a stable admin link, never a signed URL. */

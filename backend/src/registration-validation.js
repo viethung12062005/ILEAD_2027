@@ -86,8 +86,8 @@ export function formErrors(d, pkg, customer) {
 }
 
 /* International delegates (IDG): the form mirrors the IDG Google Form (design/REGISTRATION.md, "IDG form"). Option lists come from
-   SITE.registrationForm.idg. The photos are uploaded after the registration exists, so the only file rule checked here is the Newbie letter:
-   the delegate declares it (field newbie_letter = "yes") and the admin file list shows what really arrived. */
+   SITE.registrationForm.idg. The photos are uploaded after the registration exists, so the only file rule checked here is the HR Approval letter of a
+   Newbie: the delegate declares it (field newbie_letter = "yes", the name kept for older pages) and the admin file list shows what really arrived. */
 export const IDG_FORM = FORM.idg || {};
 const isNewbie = (role) => String(role || "") === (IDG_FORM.newbieRole || "Newbie");
 function idgErrors(d, customer) {
@@ -106,7 +106,7 @@ function idgErrors(d, customer) {
   oneOf("function", IDG_FORM.functions || []);
   oneOf("role", IDG_FORM.roles || []);
   oneOf("commission", IDG_FORM.commissions || []);
-  if (isNewbie(d.role) && d.newbie_letter !== "yes") f.newbie_letter = "Upload the confirmation letter from your VP or your probation result (required for a Newbie).";
+  if (isNewbie(d.role) && d.newbie_letter !== "yes") f.newbie_letter = "Upload your signed HR Approval letter (required for a Newbie).";
   oneOf("tshirt_size", IDG_FORM.tshirtSizes || FORM.tshirtSizes || []);
   oneOf("join_fully", ["yes", "other"]);
   if (d.join_fully === "other") req("join_fully_reason");

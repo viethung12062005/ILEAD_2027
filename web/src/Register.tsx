@@ -117,8 +117,9 @@ function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent:
     if (!PACKAGE_CHOICES.some((c) => c.base === sh.base)) sh.base = ''
     sh.mode = sh.base === 'group3' ? 'group' : ''
     for (let i = 0; i < GROUP; i++) for (const k of DRAFT_FIELDS) if (typeof d.people?.[i]?.[k] === 'string') people[i][k] = d.people[i][k]
-    /* Resume where the person stopped, but never onto the Payment step: the order is always sent from Payment. */
-    if (Number.isInteger(d.step) && d.step > 0) step = Math.min(d.step, PAY_STEP - 1)
+    /* Resume where the person stopped, but never onto the Payment step: the order is always sent from Payment.
+       Without a package, resume on the Introduction step, the only place where it is chosen. */
+    if (sh.base && Number.isInteger(d.step) && d.step > 0) step = Math.min(d.step, PAY_STEP - 1)
     ack = d.ack === true
     consent = d.consent === true
   } catch {
@@ -272,6 +273,10 @@ function RegisterVn() {
   useEffect(() => {
     if (cfg && savedBase && !idg && !baseOpen(savedBase)) setSh((p) => ({ ...p, base: '', mode: '' }))
   }, [cfg, savedBase])
+  /* The package is chosen on the Introduction step only, so a form that has none goes back there. A submitted order keeps its step. */
+  useEffect(() => {
+    if (!session && phase === 'form' && !idg && !savedBase && step > 0) setStep(0)
+  }, [session, phase, idg, savedBase, step])
   const idgPkg = cfg?.packages.find((p) => p.id === 'idg')
   /* Server price (POST /api/quote): the same pricing code as order creation. Asked on the Package and Payment steps. */
   const leadEntity = ppl[0].entity

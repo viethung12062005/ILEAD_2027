@@ -25,7 +25,7 @@ export const roundTabName = (round) => (round.id === "idg" ? "IDG Orders" : roun
 
 const FILE_COLUMNS = {
   vn: [["id_front", "ID card, front"], ["id_back", "ID card, back"], ["portrait", "Portrait"], ["hr_approval", "HR Approval letter"]],
-  idg: [["id_front", "Identity card"], ["passport", "Passport"], ["portrait", "Portrait"], ["newbie_letter", "Newbie letter"], ["hr_approval", "HR Approval letter"]]
+  idg: [["id_front", "Identity card"], ["passport", "Passport"], ["portrait", "Portrait"], ["hr_approval", "HR Approval letter", "newbie_letter"]]
 };
 
 /* One tab per round: the registrations of that round, the columns of the registration tab of the same delegate type (the questions of our form, in
@@ -34,13 +34,16 @@ const FILE_COLUMNS = {
 export function roundTab({ round, type, reg, model, siteUrl }) {
   const byCode = new Map(model.registrations.map((r) => [r.code, r]));
   const files = FILE_COLUMNS[type];
-  const rows = [[...reg.head, ...files.map(([, label]) => `File: ${label}`)]];
+  /* The IDG tab had one more file column before; a trailing empty one keeps the written width, so the old cells are cleared. */
+  const spare = type === "idg" ? [""] : [];
+  const rows = [[...reg.head, ...files.map(([, label]) => `File: ${label}`), ...spare]];
   reg.rows.forEach((r, i) => {
     const { code, position } = reg.meta[i];
     const o = byCode.get(code);
     if (!o || o.round !== round.id) return;
     const link = `${String(siteUrl || "").replace(/\/+$/, "")}/api/admin/orders/${code}/files`;
-    rows.push([...r, ...files.map(([base]) => (o.fileKinds.has(position > 1 ? `${base}_${position}` : base) ? plain(link) : ""))]);
+    const has = (base) => o.fileKinds.has(position > 1 ? `${base}_${position}` : base);
+    rows.push([...r, ...files.map(([base, , old]) => (has(base) || (old && has(old)) ? plain(link) : "")), ...spare]);
   });
   return { name: roundTabName(round), rows, style: sized({ frozenCols: 0, widths: { default: 160 }, wide: true }) };
 }

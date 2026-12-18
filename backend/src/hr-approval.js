@@ -1,7 +1,7 @@
 /* HR Approval letter rule, one place for the backend and (through GET /api/registration/config) the website.
    Only the newbie profile uploads the signed letter, in both forms. Keyed on the option values of the role question:
    Vietnam form (registrationForm.roles) and IDG form (registrationForm.idg.roles, the same value as idg newbieRole).
-   Every other role is never asked for it. This is separate from the IDG "newbie_letter" upload (confirmation letter from the VP or probation result). */
+   Every other role is never asked for it. It replaced the IDG "newbie_letter" upload, a kind still accepted and shown as HR Approval for files of older pages. */
 export const HR_APPROVAL_ROLES = { vn: ["Newbie (less than 3 months)"], idg: ["Newbie"] };
 export const HR_APPROVAL_TEMPLATE_URL = "https://docs.google.com/document/d/1CLxkgNwstoKXk0jVV868TLyE6r8VthkSF2wo133XbOI/edit?tab=t.0";
 /* delegateType: "idg" for the IDG form, anything else is the Vietnam form. */

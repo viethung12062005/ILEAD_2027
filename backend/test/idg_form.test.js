@@ -89,8 +89,8 @@ test("every required IDG field is reported by name", async () => {
   assert.equal((await place({ night_suggestion: "" })).status, 200); // optional
 });
 
-test("conditional rules: Newbie letter, join fully other, other platform, leave after arrive, Male/Female only", async () => {
-  assert.ok((await place({ role: "Newbie" })).json.fields.newbie_letter);
+test("conditional rules: Newbie HR Approval letter, join fully other, other platform, leave after arrive, Male/Female only", async () => {
+  assert.match((await place({ role: "Newbie" })).json.fields.newbie_letter, /HR Approval letter/);
   assert.equal((await place({ role: "Newbie", newbie_letter: "yes" })).status, 200);
   assert.ok((await place({ join_fully: "other", join_fully_reason: " " })).json.fields.join_fully_reason);
   assert.equal((await place({ join_fully: "other", join_fully_reason: "Arriving late" })).status, 200);
@@ -116,6 +116,10 @@ test("IDG file kinds: passport, portrait, newbie_letter, id_front; no id_back; a
   const { code } = r.json.order, tok = r.json.pollToken;
   for (const k of ["id_front", "passport", "portrait", "newbie_letter"]) assert.equal((await upload(code, tok, k)).status, 200, k);
   assert.equal((await upload(code, tok, "id_back")).json.code, "kind_not_allowed");
+  // newbie_letter is the old name of the HR Approval letter: same label, and no second choice for the admin
+  const listed = (await call("GET", `/api/admin/orders/${code}/files`, null, AUTH)).json;
+  assert.equal(listed.files.find((f) => f.kind === "newbie_letter").label, "HR Approval letter");
+  assert.deepEqual(listed.uploadKinds.filter((k) => k.label === "HR Approval letter").map((k) => k.kind), ["hr_approval"]);
   assert.equal((await upload(code, tok, "id_front_2")).json.code, "kind_not_allowed");
   const names = (await call("GET", `/api/admin/orders/${code}/files`, null, AUTH)).json.files.map((f) => f.downloadName);
   for (const x of ["Identity card", "Passport 1", "Portrait", "HR Approval"]) assert.ok(names.includes(`Anna Meyer - Berlin - ${x}.jpg`), x);

@@ -61,7 +61,7 @@ export const FIELD_LABEL: Record<string, string> = {
   social_link: 'Social media link', social_platform: 'Social media used', social_platform_other: 'Other social media', commission: 'Commission',
   join_fully: 'Joining the whole conference', join_fully_reason: 'Availability', transport_support: 'Transport support', organizing_expectation: 'Organizing expectations',
   needs_visa: 'Needs a visa', needs_invitation_letter: 'Needs an invitation letter', visa_apply_place: 'Where they apply for the visa',
-  accompany_preference: 'Who they travel with', newbie_letter: 'Newbie letter uploaded', passport: 'Passport number', half: 'Half',
+  accompany_preference: 'Who they travel with', newbie_letter: 'HR Approval letter uploaded', passport: 'Passport number', half: 'Half',
 }
 
 /* Stored codes that must never reach the screen as they are. */
