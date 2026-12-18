@@ -79,16 +79,26 @@ const GRADING_ANSWERS = {
     "discount_apply", "discount_reason", "discount_support", "discount_learning", "discount_contribution", "discount_regular_fee"]
 };
 
+/* The people of a registration in one cell: the plain value for one person, numbered lines "1. ", "2. ", "3. " for a group, so the lines of
+   the cells in a row belong to the same member. A line break inside an answer becomes a space; a missing answer keeps its line. */
+const oneLine = (v) => String(v ?? "").replace(/\s*[\r\n]+\s*/g, " ").trim();
+const perMember = (ps, get) => (ps.length > 1 ? ps.map((p, i) => `${i + 1}. ${oneLine(get(p)) || "-"}`).join("\n") : get(ps[0] || {}));
+
 /* Grading is done in the admin app; the sheet only shows it. One row per registration (a Combo 3 is one review). */
 export function formGrading(model, idg) {
   const type = idg ? "idg" : "vn";
   const keys = GRADING_ANSWERS[type];
-  const head = ["No", "Round", "Status", "Reason", "Decided by", "Decided at (Vietnam time)", "Registration code", "Name", idg ? "Nation" : "LC / OE", "Package", ...keys.map((k) => headerLabel(type, k))];
+  const head = ["No", "Round", "Status", "Reason", "Decided by", "Decided at (Vietnam time)", "Registration code", "Name", idg ? "Nation" : "LC / OE", "Package",
+    "Email", "Phone", "Date of birth", idg ? "Social link" : "Facebook link", "Emergency contact", "T-shirt size", ...keys.map((k) => headerLabel(type, k))];
   const rows = model.registrations.filter((r) => r.idg === idg).map((r, i) => {
-    const lead = model.persons.find((p) => p.code === r.code && p.position === 1);
-    return row([i + 1, model.roundName(r.round), r.grade, r.reason, r.by, vnTime(r.at), r.code, lead?.name, lead ? lcOf(lead) : "", pkgName(r.pkg), ...keys.map((k) => r.data[k])]);
+    const people = model.persons.filter((p) => p.code === r.code);
+    const each = (get) => perMember(people, get);
+    return row([i + 1, model.roundName(r.round), r.grade, r.reason, r.by, vnTime(r.at), r.code, each((p) => p.name), people[0] ? lcOf(people[0]) : "", pkgName(r.pkg),
+      each((p) => p.email), each((p) => p.phone), each((p) => p.dob), each((p) => p.social), each((p) => p.emergency), each((p) => p.tshirt), ...keys.map((k) => r.data[k])]);
   });
-  return { name: idg ? "Form Grading IDG" : "Form Grading", rows: [head, ...rows], style: sized({ frozenCols: 8, widths: { 0: 50, 1: 100, 2: 90, 3: 240, 6: 130, 7: 200 }, attention: [{ col: 2, texts: ["Fail", "Cancelled", "Expired"] }] }) };
+  return { name: idg ? "Form Grading IDG" : "Form Grading", rows: [head, ...rows], style: sized({ frozenCols: 8, widths: { 0: 50, 1: 100, 2: 90, 3: 240, 6: 130, 7: 220, 10: 260, 11: 140, 12: 120, 13: 320, 14: 340, 15: 100 },
+    /* The per-member cells are clipped, not wrapped: a long link would otherwise push the lines of a Combo 3 out of step. */
+    clip: [7, 10, 11, 12, 13, 14, 15], attention: [{ col: 2, texts: ["Fail", "Cancelled", "Expired"] }] }) };
 }
 
 export function specialMeals(model) {
