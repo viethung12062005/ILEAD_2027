@@ -6,7 +6,7 @@ import { createMemoryStorage } from "../src/storage.js";
 import { SITE } from "../src/catalog.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
-/* Registration form v2: required fields, option lists, duplicates, consent timestamp, honeypot, ID card photos, owner/admin reads, CSV export. */
+/* Registration form v2: required fields, option lists, duplicates, consent timestamp, ID card photos, owner/admin reads, CSV export. */
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
 const ADMIN = "admin-token-for-tests";
@@ -130,10 +130,8 @@ test("duplicate check is atomic under parallel submissions", async () => {
   assert.equal(res.filter((x) => x.json.code === "duplicate_id_number").length, 3);
 });
 
-test("honeypot: a filled hidden field is refused", async () => {
-  const r = await place({}, {}, { website: "http://spam.example" });
-  assert.equal(r.status, 400);
-  assert.equal((await place({}, {}, { website: "" })).status, 200);
+test("a website field sent by an old cached page is ignored", async () => {
+  assert.equal((await place({}, {}, { website: "http://autofill.example" })).status, 200);
 });
 
 test("the old minimal payload (no form marker) still works", async () => {

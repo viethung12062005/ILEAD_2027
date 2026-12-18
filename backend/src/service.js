@@ -186,7 +186,6 @@ export function createService({
     /* Preview mode (admin switch) refuses the Vietnam form on the server too, not only in the website. IDG and admin-made registrations are not affected. */
     if (audience !== "intl" && await getUiMode() === "preview") throw new HttpError(409, "Registration has not opened yet.", "registration_preview");
     /* Honeypot: a hidden field that people never fill in. Bots that do get the same plain refusal as any bad request. */
-    if (typeof body?.website === "string" && body.website.trim()) throw bad("Invalid request.");
 
     await expireStale();
     const cleanReg = sanitizeRegistration(body.registration);

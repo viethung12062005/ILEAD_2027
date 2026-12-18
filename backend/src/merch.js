@@ -45,7 +45,6 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
   async function create(body) {
     const method = String(body?.paymentMethod || "vietqr").toLowerCase();
     if (!["vietqr", "bank"].includes(method)) throw bad("Invalid payment method.");
-    if (typeof body?.website === "string" && body.website.trim()) throw bad("Invalid request.");
     const customer = body?.customer || {}, email = normEmail(customer.email), name = String(customer.name || "").trim().slice(0, 120);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad("A valid e-mail is required.");
     if (!name) throw bad("Name is required.");

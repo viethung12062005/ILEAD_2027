@@ -139,7 +139,6 @@ export function RegisterIdg() {
   const [v, setV] = useState<F>(initial.v)
   const [ack, setAck] = useState(initial.ack)
   const [consent, setConsent] = useState(initial.consent)
-  const [honeypot, setHoneypot] = useState('')
   const [picked, setPicked] = useState<Record<string, Picked>>({})
   const [errors, setErrors] = useState<F>({})
   const [formError, setFormError] = useState('')
@@ -279,7 +278,6 @@ export function RegisterIdg() {
         kind: 'registration',
         customer: { name: `${val('first_name').trim()} ${val('surname').trim()}`, email: val('email').trim(), phone: val('phone').trim() },
         registration,
-        website: honeypot,
       })
       const items = plan()
       const s: Session = { code: r.order.code, pollToken: r.pollToken, plan: items, idg: true, people: 1, amount: r.order.amount, packageName: pkg?.name }
@@ -309,8 +307,8 @@ export function RegisterIdg() {
     if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map((k) => STEP_OF[k] ?? 6)))
     const msg = ERR_BY_CODE[e.code] || e.message
     if (e.status === 409 || e.status === 400) {
-      const key = e.code === 'duplicate_email' ? 'email' : 'package'
-      return fail({ [key]: msg }, STEP_OF[key] ?? 6)
+      const key = e.code === 'duplicate_email' ? 'email' : e.code === 'round_closed' ? 'package' : ''
+      if (key) return fail({ [key]: msg }, STEP_OF[key] ?? 6)
     }
     setFormError(msg)
   }
@@ -626,7 +624,6 @@ export function RegisterIdg() {
               </div>
             )}
             {body}
-            <input type="text" name="ilead_hp_field" data-lpignore="true" data-1p-ignore="true" data-form-type="other" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
             {showNav && (
               <div className="form-nav">
                 <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>

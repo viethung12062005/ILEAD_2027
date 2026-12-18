@@ -202,7 +202,6 @@ function RegisterVn() {
   const [cur, setCur] = useState(0)
   const [ack, setAck] = useState(initial.ack)
   const [consent, setConsent] = useState(initial.consent)
-  const [honeypot, setHoneypot] = useState('')
   const [idFiles, setIdFiles] = useState<IdFile[]>([])
   const [errors, setErrors] = useState<F>({})
   const [formError, setFormError] = useState('')
@@ -437,7 +436,6 @@ function RegisterVn() {
         kind: 'registration',
         customer: { name: (lead.full_name || '').trim(), email: (lead.email || '').trim(), phone: (lead.phone || '').trim() },
         registration,
-        website: honeypot,
       })
       const files = idFiles
       const plan = planOf(files)
@@ -476,8 +474,8 @@ function RegisterVn() {
     if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map(stepOfKey)))
     const msg = ERR_BY_CODE[e.code] || e.message
     if (e.status === 409 || e.status === 400) {
-      const key = e.code === 'duplicate_email' ? 'email' : e.code === 'duplicate_id_number' ? 'id_number' : e.code === 'group_invalid' ? 'members' : 'package'
-      return fail({ [key]: msg }, FIELD_STEP[key] ?? PKG_STEP)
+      const key = e.code === 'duplicate_email' ? 'email' : e.code === 'duplicate_id_number' ? 'id_number' : e.code === 'group_invalid' ? 'members' : e.code === 'round_closed' ? 'package' : ''
+      if (key) return fail({ [key]: msg }, FIELD_STEP[key] ?? PKG_STEP)
     }
     setFormError(msg)
   }
@@ -923,7 +921,6 @@ function RegisterVn() {
               </div>
             )}
             {body}
-            <input type="text" name="ilead_hp_field" data-lpignore="true" data-1p-ignore="true" data-form-type="other" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
             {showNav && !preview && (
               <div className="form-nav">
                 <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>
