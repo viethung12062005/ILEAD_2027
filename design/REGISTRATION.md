@@ -35,7 +35,7 @@ Source: user's screenshots of the IGNITE 2026 Early Bird Google Form (2026-12-07
 - Round logic: which round is open, deadline countdown, closed state, late-fee warning.
 - Payment: bank info and transfer-content generator ("ILEAD 2027 <package> [Full Name] [LC] [Function]" or "[Nation]" for IDG), proof upload, status (pending, paid, late), confirmation email (serves as proof of submission).
 - Admin side: review and approve registrations, export, email templates.
-- Duplicate detection (same email or ID number), spam protection, language note (form in English), privacy consent stored with timestamp.
+- No duplicate detection across registrations (the same email or ID number may register again, for example after failing an earlier round); spam protection, language note (form in English), privacy consent stored with timestamp.
 
 ## Confirmed 2026-12-07 (later)
 - (Superseded, see 'Payment and package decisions' below.) Early Bird and OCIP are requests with no code and no quota; the OC confirms who gets the price during review.
@@ -66,7 +66,7 @@ Arrival and departure are entered in Vietnam time, GMT+7, and stored as entered:
 
 Stored fields (inside `registration_forms.data_json`, no new columns): `first_name`, `surname`, `full_name` (= first + surname, set by the server), `date_of_birth`, `gender`, `social_platform`, `social_platform_other`, `social_link`, `phone`, `email`, `aiesec_country`, `nation` (= aiesec_country, used in the transfer content), `citizenship`, `lc_oe_ig`, `function`, `role`, `commission`, `newbie_letter` ("yes" when a letter is uploaded), `tshirt_size`, `join_fully` (yes | other), `join_fully_reason`, `transport_support`, `why_attend`, `contribution`, `agenda_expectation`, `needs_visa`, `needs_invitation_letter`, `visa_apply_place`, `organizing_expectation`, `food_preference`, `medical`, `room_arrangement`, `tribe_expectation`, `accompany_preference`, `emergency_contact`, `arrive_date`, `arrive_time`, `arrive_at`, `leave_date`, `leave_time`, `leave_at`, `arrival_city` (config snapshot at registration time), `night_expectation`, `night_suggestion`, `message`, `consent`, `consent_at`, `ack_english`.
 
-IDG has no ID or passport number: `id_number` is not asked or stored, and the duplicate check for IDG uses the e-mail only. Option lists are in `SITE.registrationForm.idg`. The booklet and fee policy links are TODO placeholders (example.com) until the owner sets `IDG_BOOKLET_URL` and `IDG_FEE_POLICY_URL`.
+IDG has no ID or passport number: `id_number` is not asked or stored. Option lists are in `SITE.registrationForm.idg`. The booklet and fee policy links are TODO placeholders (example.com) until the owner sets `IDG_BOOKLET_URL` and `IDG_FEE_POLICY_URL`.
 
 Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file), `passport`, `portrait`, `newbie_letter`. IDG does not use `id_back` or the member kinds; Vietnam registrations cannot use `passport` or `newbie_letter` (they do use `portrait`, JPG or PNG only) (400 `kind_not_allowed`). Admin download names: `[full name] - [LC/OE/IG] - Identity card | Passport | Portrait | Newbie letter`.
 
@@ -82,9 +82,9 @@ Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file
 
 ## Registration lifecycle (status model, phase 1)
 - Statuses: `IN_REVIEW`, `REJECTED`, `AWAITING_PAYMENT`, `PAID`, `CANCELLED`, `EXPIRED`. One helper, `transition()`, is the only writer of status and logs each change in `registration_status_log`.
-- Transitions: approve (`IN_REVIEW` to `AWAITING_PAYMENT`), unapprove (back), reject (`IN_REVIEW` to `REJECTED`, frees the ID number and IDG early slot), unreject (`REJECTED` to `IN_REVIEW`, 409 `duplicate_id_number` if the ID was registered again), confirm (`AWAITING_PAYMENT` to `PAID`), cancel (new OC action with a required reason, from `IN_REVIEW`, `AWAITING_PAYMENT` or `PAID`, no money handling).
+- Transitions: approve (`IN_REVIEW` to `AWAITING_PAYMENT`), unapprove (back), reject (`IN_REVIEW` to `REJECTED`, frees the IDG early slot), unreject (`REJECTED` to `IN_REVIEW`), confirm (`AWAITING_PAYMENT` to `PAID`), cancel (new OC action with a required reason, from `IN_REVIEW`, `AWAITING_PAYMENT` or `PAID`, no money handling).
 - No automatic mail on reject, cancel, expire or paid. Confirming does not send the paid mail; the OC sends it with `POST /api/admin/orders/:code/paid-mail` and `{ confirm: true }`, recorded with time and actor.
 - Expiry: `IN_REVIEW` at `expires_at` (`reviewHoldDays`, 60); `AWAITING_PAYMENT` only after the due date plus 7 days grace (overdue is a flag and filter); `REJECTED` never expires.
 - The delegate can no longer cancel or send a cancel request; the `cancellation` adjustment kind and payment-proof uploads are removed.
-- "Live" registrations (`IN_REVIEW`, `AWAITING_PAYMENT`, `PAID`) hold the ID number and group capacity; one helper (`backend/src/registration-live.js`) defines this. Merch is a separate order type in `merch_orders`; the `kind` column is gone. Award Night is just a package.
+- "Live" registrations (`IN_REVIEW`, `AWAITING_PAYMENT`, `PAID`) hold group capacity; one helper (`backend/src/registration-live.js`) defines this. Merch is a separate order type in `merch_orders`; the `kind` column is gone. Award Night is just a package.
 - Permissions: reject, unreject, approve, unapprove and cancel need `orders.manage`; confirm, payment-mail and paid-mail need `payments.manage`.

@@ -55,15 +55,15 @@ test("format errors come back with the messages order creation uses", async () =
   for (const [k, v] of Object.entries(sent.json.fields)) assert.equal(r.json.fields[k], v, k);
 });
 
-test("an ID number already held by a lead or a group member is reported, without stored data", async () => {
+test("an ID number already held by a lead or a group member is accepted", async () => {
   const group = { ...person("001099000010"), ...later, package: "group3", members: [member(2, "001099000011"), member(3, "001099000012")] };
   const made = await order(body(group, { email: "first@example.org", name: "Stored Name" }));
   assert.equal(made.status, 200, JSON.stringify(made.json));
 
   for (const id of ["0010 99000010", "001099000011"]) {
     const r = await check(body(person(id)));
-    assert.deepEqual(r.json, { ok: true, fields: { id_number: "A registration with this ID number already exists." } });
-    assert.equal((await order(body({ ...person(id), ...later }))).status, 409);
+    assert.deepEqual(r.json, { ok: true, fields: {} });
+    assert.equal((await order(body({ ...person(id), ...later }))).status, 200);
   }
 });
 

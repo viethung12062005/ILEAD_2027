@@ -167,24 +167,13 @@ export function createService({
       : null
   });
 
-  /* Is this ID number (normId form) held by a live registration: as its lead, or as member 2 or 3 of a group? */
-  const heldByLead = async (q, idKey) => Boolean(await one(q, `SELECT 1 FROM registration_forms r JOIN registrations o ON o.code=r.registration_code WHERE ${liveSql("o")}
-      AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [idKey]));
-  const heldByMember = async (q, idKey) => Boolean(await one(q, `SELECT 1 FROM registration_members om JOIN registrations o ON o.code=om.registration_code WHERE ${liveSql("o")} AND om.id_key=$1 LIMIT 1`, [idKey]));
-  const DUPLICATE_ID_MSG = "A registration with this ID number already exists.";
-
-  /* The registering person's e-mail and ID number against the members (2 and 3) of other live group registrations. */
-  async function assertNotAnotherGroupsMember(q, idKey) {
-    if (idKey && await heldByMember(q, idKey)) throw new HttpError(409, DUPLICATE_ID_MSG, "duplicate_id_number");
-  }
-
   /* The fields of the Personal Information step. The group-only ones are on that step for a Combo 3, on a later step otherwise. */
   const PERSONAL_FIELDS = new Set(["full_name", "email", "phone", "date_of_birth", "gender", "gender_other", "id_number", "id_issue_date", "social_link", "entity",
     "nation", "function", "role", "expected_role", "package", "first_name", "surname", "social_platform", "social_platform_other", "aiesec_country", "citizenship", "lc_oe_ig", "commission"]);
   const GROUP_PERSONAL_FIELDS = new Set(["food_preference", "medical", "room_arrangement", "emergency_contact"]);
 
-  /* Pre-check for the Personal Information step, so a delegate learns there what order creation would refuse. It writes nothing for the
-     caller and answers only { field: message } with fixed messages, never stored data. Order creation still runs every check itself. */
+  /* Pre-check for the Personal Information step, so a delegate learns there what order creation would refuse. It writes nothing and
+     answers only { field: message } with fixed messages, never stored data. Order creation still runs every check itself. */
   async function checkPersonal(body, audience) {
     const reg = sanitizeRegistration(body?.registration);
     const pkg = packageById(reg.package);
@@ -192,7 +181,6 @@ export function createService({
     assertAudience(pkg, audience);
     if (!SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
     if (audience !== "intl" && await getUiMode() === "preview") throw new HttpError(409, "Registration has not opened yet.", "registration_preview");
-    await expireStale();
     const email = normEmail(body?.customer?.email);
     const group = pkg.groupSize === GROUP_SIZE;
     const idg = pkg.delegateType === "idg";
@@ -203,13 +191,6 @@ export function createService({
     for (const [key, msg] of Object.entries(all)) {
       const field = key.replace(/^members\.\d\./, "");
       if (PERSONAL_FIELDS.has(field) || (group && GROUP_PERSONAL_FIELDS.has(field)) || (idg && field === "tshirt_size")) fields[key] = msg;
-    }
-    if (!idg) {
-      const people = [["id_number", reg.id_number], ...(reg.members || []).slice(0, GROUP_SIZE - 1).map((m, i) => [`members.${i + 1}.id_number`, m.id_number])];
-      for (const [key, value] of people) {
-        const idKey = normId(value);
-        if (!fields[key] && idKey && (await heldByLead(db, idKey) || await heldByMember(db, idKey))) fields[key] = DUPLICATE_ID_MSG;
-      }
     }
     return { fields };
   }
@@ -276,33 +257,9 @@ export function createService({
 
     const pollToken = crypto.randomBytes(32).toString("hex");
     const savedRegistration = await tx(async (q) => {
-      /* The old SQLite writer lock made these read-then-write checks safe. Here they are serialised per e-mail (pending-registration
-         limits) and, for policy transfer content, across all registrations. Always taken in this registration, so no deadlock.
-         The slot claims themselves do not rely on these locks: each is one conditional UPDATE. */
-      if (fullForm) {
-        /* Duplicate registrations (same e-mail or same national ID number, ignoring case, spaces, dots and dashes) among live registrations.
-           Locks are taken in sorted registration; the messages never repeat the data. */
-        const idKey = normId(cleanReg.id_number);
-        const lockKeys = [`ilead:reg-email:${email}`];
-        if (idKey) lockKeys.push(`ilead:reg-id:${idKey}`); // IDG has no ID number: only the e-mail is checked
-        if (groupRegistration) for (const m of cleanReg.members) lockKeys.push(`ilead:reg-email:${m.email}`, `ilead:reg-id:${normId(m.id_number)}`);
-        for (const k of [...new Set(lockKeys)].sort()) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [k]);
-        /* One e-mail may register more than one person (an OC or a friend registers for others), so the e-mail is not checked. */
-        if (idKey && await heldByLead(q, idKey)) throw new HttpError(409, DUPLICATE_ID_MSG, "duplicate_id_number");
-      }
-      if (groupRegistration) {
-        /* Same checks for members 2 and 3, against lead registrations and other groups' members. Locks sorted, taken before any read. */
-        for (const [i, m] of cleanReg.members.entries()) {
-          const idKey = normId(m.id_number);
-          if (await heldByLead(q, idKey) || await heldByMember(q, idKey)) {
-            throw new HttpError(409, `Member ${i + 1}: a registration with this ID number already exists.`, "duplicate_id_number", { [`members.${i + 1}.id_number`]: DUPLICATE_ID_MSG });
-          }
-        }
-        /* The lead's ID against earlier groups' members too. */
-        await assertNotAnotherGroupsMember(q, normId(cleanReg.id_number));
-      } else if (fullForm) {
-        await assertNotAnotherGroupsMember(q, normId(cleanReg.id_number));
-      }
+      /* The old SQLite writer lock made these read-then-write checks safe. Here policy transfer content is serialised across all
+         registrations, and the member cap per group code. The slot claims do not rely on these locks: each is one conditional UPDATE.
+         An e-mail or ID number may repeat across registrations (one person registers others, or registers again after failing a round). */
       if (transfer) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:transfer-content"]);
       if (pkg?.groupSize && cleanReg.group_code) {
         // The member cap must hold under concurrency: one lock per group code, then count on this transaction's connection.

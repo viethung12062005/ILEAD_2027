@@ -87,7 +87,6 @@ const EMPTY_SHARED: F = { delegate: 'vn' }
 
 const ERR_BY_CODE: Record<string, string> = {
   duplicate_email: 'This email is already registered. Use another email or contact the OC team.',
-  duplicate_id_number: 'This ID number is already registered. If this is a mistake, contact the OC team.',
   closed: 'Registration is closed right now.',
   round_closed: 'This package is closed in this round. Choose another package.',
   registration_preview: 'Registration has not opened yet.',
@@ -485,7 +484,7 @@ function RegisterVn() {
     if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map(stepOfKey)))
     const msg = ERR_BY_CODE[e.code] || e.message
     if (e.status === 409 || e.status === 400) {
-      const key = e.code === 'duplicate_email' ? 'email' : e.code === 'duplicate_id_number' ? 'id_number' : e.code === 'group_invalid' ? 'members' : e.code === 'round_closed' ? 'package' : ''
+      const key = e.code === 'duplicate_email' ? 'email' : e.code === 'group_invalid' ? 'members' : e.code === 'round_closed' ? 'package' : ''
       if (key) return fail({ [key]: msg }, FIELD_STEP[key] ?? PKG_STEP)
     }
     setFormError(msg)
@@ -573,7 +572,7 @@ function RegisterVn() {
   const preview = cfg?.uiMode === 'preview' && !session
   const opensOn = round1 ? new Date(`${round1.from}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '18 December 2026'
 
-  /* Personal Information also asks the server, so wrong or already registered details are shown here and not at Register. */
+  /* Personal Information also asks the server, so wrong details are shown here and not at Register. */
   const continuePersonal = async () => {
     const local = check(1)
     setChecking(true)
@@ -738,7 +737,7 @@ function RegisterVn() {
         {text({ k: 'date_of_birth', label: 'Date of birth', type: 'date', auto: 'bday' })}
         {pick({ k: 'gender', label: 'Gender', options: cfg.form.genders })}
         {value('gender') === 'Other' && text({ k: 'gender_other', label: 'Gender, in your own words' })}
-        {text({ k: 'id_number', label: idg ? 'Passport number' : 'National ID number', hint: 'Used only to check for duplicate registrations.' })}
+        {text({ k: 'id_number', label: idg ? 'Passport number' : 'National ID number' })}
         {!idg && text({ k: 'id_issue_date', label: 'Date of issue of your National ID No.', type: 'date' })}
         {text({ k: 'social_link', label: 'Facebook link', type: 'url', hint: 'Paste the link to your profile.' })}
         {idg ? text({ k: 'nation', label: 'Nation' }) : pick({ k: 'entity', label: 'LC / OE', options: cfg.form.entities })}

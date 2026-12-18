@@ -89,7 +89,6 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
           already_paid: 'This registration is already paid.',
           not_pending: 'This registration is not waiting for payment any more.',
           bank_unconfigured: 'The bank account is not set up, so no payment mail was sent.',
-          duplicate_id: 'Another live registration already uses this ID number.',
           vat_adjustment_missing: 'Attach a signed VAT adjustment record before cancelling or refunding a registration with a VAT invoice.',
         }
         setErr(m[x.code] ?? x.message)

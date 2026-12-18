@@ -67,11 +67,10 @@ test("an unknown or blocked field, an empty change and a missing login are refus
   assert.equal((await call("PATCH", `/api/admin/orders/${code}`, { fields: { phone: "1" } })).status, 401);
 });
 
-test("a duplicate ID number among live registrations is refused", async () => {
+test("an ID number that another live registration holds is accepted", async () => {
   const a = await place(), b = await place();
   assert.equal((await patch(a, { fields: { id_number: "001 234 567 890" } })).status, 200);
-  const r = await patch(b, { fields: { id_number: "001234567890" } });
-  assert.equal(r.status, 409); assert.equal(r.json.code, "duplicate_id_number");
+  assert.equal((await patch(b, { fields: { id_number: "001234567890" } })).status, 200);
 });
 
 test("pending registration: a package change is logged without an action", async () => {
