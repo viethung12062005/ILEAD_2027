@@ -5,7 +5,7 @@ import { loadRegionConfig, useRegion } from './region'
 import { SizeChart } from './SizeChart'
 import { fixLink, showFirstError } from './formHelp'
 import { PhoneInput } from './PhoneInput'
-import { PaymentStep, Received, SESSION_KEY, Submitting, PrepareNotice, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
+import { PaymentStep, Received, SESSION_KEY, Submitting, PrepareNotice, HrLetterReminder, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 import { RegisterIdg } from './RegisterIdg'
@@ -37,7 +37,7 @@ type Quote = {
 }
 type F = Record<string, string>
 type IdSide = 'front' | 'back'
-type IdFile = { person: number; side: IdSide | 'portrait' | 'hr'; file: File; type: string }
+type IdFile = { person: number; side: IdSide | 'portrait'; file: File; type: string }
 
 const STEPS = ['Introduction','Personal Information', 'Package', 'Registration', 'Organizing Preference', 'Payment']
 const PKG_STEP = 2
@@ -62,13 +62,12 @@ const PERSON_KEYS = ['gender', 'gender_other', 'social_link', 'entity', 'nation'
 
 const FIELD_STEP: Record<string, number> = {
   ack_english: 0, consent: 0,
-  full_name: 1, email: 1, phone: 1, date_of_birth: 1, gender: 1, gender_other: 1, id_number: 1, id_issue_date: 1, social_link: 1, entity: 1, nation: 1, function: 1, role: 1, expected_role: 1, id_photos: 1, portrait: 1, hr_approval: 1,
+  full_name: 1, email: 1, phone: 1, date_of_birth: 1, gender: 1, gender_other: 1, id_number: 1, id_issue_date: 1, social_link: 1, entity: 1, nation: 1, function: 1, role: 1, expected_role: 1, id_photos: 1, portrait: 1,
   why_attend: 3, contribution: 3, agenda_expectation: 3, tribe_expectation: 3, organizing_expectation: 4,
   food_preference: 4, medical: 4, room_arrangement: 4, emergency_contact: 4, night_expectation: 4, night_suggestion: 4, message: 4,
   package: 0, half: 2, vat_invoice: 2, vat_information: 2, members: 2, tshirt_size: PKG_STEP,
 }
 const LABELS: Record<string, string> = {
-  hr_approval: 'HR Approval letter',
   full_name: 'Full name', email: 'Email', phone: 'Phone number', date_of_birth: 'Date of birth', gender: 'Gender', gender_other: 'Gender, in your own words', id_number: 'National ID number', id_issue_date: 'Date of issue of your National ID No.', vat_invoice: 'VAT invoice', vat_information: 'Invoice details',
   social_link: 'Facebook link', entity: 'LC / OE', nation: 'Nation', function: 'Function', role: 'Current role', expected_role: 'Expected role', tshirt_size: 'T-shirt size',
   why_attend: 'Why you attend', contribution: 'Your contribution', agenda_expectation: 'Agenda expectations', tribe_expectation: 'Tribe expectations', organizing_expectation: 'Organizing expectations',
@@ -100,7 +99,7 @@ const splitKey = (key: string): { person: number; field: string } => {
   const m = /^p(\d)\.(.+)$/.exec(key)
   return m ? { person: Number(m[1]), field: m[2] } : { person: 0, field: key }
 }
-const kindOf = (person: number, side: IdSide | 'portrait' | 'hr') => `${side === 'portrait' ? 'portrait' : side === 'hr' ? 'hr_approval' : `id_${side}`}${person === 0 ? '' : `_${person + 1}`}`
+const kindOf = (person: number, side: IdSide | 'portrait') => `${side === 'portrait' ? 'portrait' : `id_${side}`}${person === 0 ? '' : `_${person + 1}`}`
 const emptyPeople = (): F[] => [{}, {}, {}]
 
 function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent: boolean } {
@@ -131,8 +130,8 @@ function loadSession(): Session | null {
   try {
     const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null')
     if (!s || typeof s.code !== 'string' || typeof s.pollToken !== 'string') return null
-    const plan: PlanItem[] | undefined = Array.isArray(s.plan) ? s.plan.filter((x: PlanItem) => x && typeof x.kind === 'string') : undefined
-    return { code: s.code, pollToken: s.pollToken, plan, idg: !!s.idg, people: typeof s.people === 'number' ? s.people : 1, amount: typeof s.amount === 'number' ? s.amount : undefined, packageName: typeof s.packageName === 'string' ? s.packageName : undefined, early: !!s.early, ocip: !!s.ocip }
+    const plan: PlanItem[] | undefined = Array.isArray(s.plan) ? s.plan.filter((x: PlanItem) => x && typeof x.kind === 'string' && !x.kind.startsWith('hr_approval')) : undefined
+    return { code: s.code, pollToken: s.pollToken, plan, idg: !!s.idg, newbie: !!s.newbie, people: typeof s.people === 'number' ? s.people : 1, amount: typeof s.amount === 'number' ? s.amount : undefined, packageName: typeof s.packageName === 'string' ? s.packageName : undefined, early: !!s.early, ocip: !!s.ocip }
   } catch {
     return null
   }
@@ -310,8 +309,8 @@ function RegisterVn() {
   }, [step, phase])
 
   /* Per-step validation (the server validates everything again). */
-  /* The HR Approval letter rule comes from the server (src/hr-approval.js): newbies only. */
-  const needsHr = (i: number) => !!cfg?.form.hrApproval?.roles.includes(ppl[i]?.role ?? '')
+  /* Who is a newbie comes from the server rule (src/hr-approval.js). */
+  const isNewbie = (i: number) => !!cfg?.form.hrApproval?.roles.includes(ppl[i]?.role ?? '')
   const check = (s: number): F => {
     const e: F = {}
     if (s === 0) {
@@ -337,7 +336,6 @@ function RegisterVn() {
           else if (!idFiles.some((x) => x.person === i && x.side === 'back')) put('id_photos', idg ? 'Add a second photo or scan of your passport (any other page).' : 'Add a photo or scan of the back of your ID card.')
 
           if (!idg && !idFiles.some((x) => x.person === i && x.side === 'portrait')) put('portrait', 'Add a portrait photo for your namecard.')
-          if (needsHr(i) && !idFiles.some((x) => x.person === i && x.side === 'hr')) put('hr_approval', 'Add your signed HR Approval letter (Word or PDF).')
         }
       }
       if (s === 1 && group) {
@@ -404,7 +402,7 @@ function RegisterVn() {
   }
 
   const planOf = (files: IdFile[]): PlanItem[] =>
-    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${x.side === 'portrait' ? 'Portrait photo' : x.side === 'hr' ? 'HR Approval letter' : x.side === 'front' ? (idg ? 'Passport photo page' : 'ID card, front') : idg ? 'Passport second page' : 'ID card, back'}${people > 1 ? `, member ${x.person + 1}` : ''}`, name: x.file.name, done: false }))
+    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${x.side === 'portrait' ? 'Portrait photo' : x.side === 'front' ? (idg ? 'Passport photo page' : 'ID card, front') : idg ? 'Passport second page' : 'ID card, back'}${people > 1 ? `, member ${x.person + 1}` : ''}`, name: x.file.name, done: false }))
 
   const setUp = (items: PendingFile[]) => {
     uploadsRef.current = items
@@ -456,7 +454,7 @@ function RegisterVn() {
       })
       const files = idFiles
       const plan = planOf(files)
-      const s: Session = { code: r.order.code, pollToken: r.pollToken, plan, idg, people, amount: r.order.amount, packageName: pkg.name, early: pkg.base === 'early', ocip: pkg.base === 'ocip' }
+      const s: Session = { code: r.order.code, pollToken: r.pollToken, plan, idg, people, amount: r.order.amount, packageName: pkg.name, newbie: ppl.slice(0, people).some((_, i) => isNewbie(i)), early: pkg.base === 'early', ocip: pkg.base === 'ocip' }
       sessionRef.current = s
       saveSession(s)
       localStorage.removeItem(DRAFT_KEY)
@@ -527,9 +525,8 @@ function RegisterVn() {
   }
   const pickAgain = async (id: number, file: File | undefined) => {
     if (!file) return
-    const hr = uploadsRef.current.find((x) => x.id === id)?.kind.startsWith('hr_approval') ?? false
-    const type = await sniffType(file, hr)
-    if (!type) return patchUpload(id, { state: 'error', error: hr ? 'This file does not look like a Word (.docx) or PDF file. Choose another file.' : 'This file does not look like a JPG, PNG or PDF. Choose another file.' })
+    const type = await sniffType(file)
+    if (!type) return patchUpload(id, { state: 'error', error: 'This file does not look like a JPG, PNG or PDF. Choose another file.' })
     if (cfg && file.size > cfg.uploads.idPhoto.maxBytes) return patchUpload(id, { state: 'error', error: `This file is larger than ${Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB.` })
     void retryFile(id, { file, type })
   }
@@ -550,16 +547,15 @@ function RegisterVn() {
     setQuote({ state: 'idle', message: '' })
     go(0)
   }
-  const addId = async (side: IdSide | 'portrait' | 'hr', list: FileList | null) => {
+  const addId = async (side: IdSide | 'portrait', list: FileList | null) => {
     if (!list || !list[0] || !cfg) return
     const file = list[0]
     const portrait = side === 'portrait'
     const limit = portrait ? cfg.uploads.portrait?.maxBytes ?? cfg.uploads.idPhoto.maxBytes : cfg.uploads.idPhoto.maxBytes
-    const key = ek(portrait ? 'portrait' : side === 'hr' ? 'hr_approval' : 'id_photos', cur)
+    const key = ek(portrait ? 'portrait' : 'id_photos', cur)
     const bad = (m: string) => setErrors((p) => ({ ...p, [key]: m }))
     if (file.size > limit) return bad(`${file.name} is larger than ${Math.round(limit / 1048576)} MB.`)
-    const type = await sniffType(file, side === 'hr')
-    if (side === 'hr' && type !== 'application/pdf' && !type?.includes('wordprocessingml')) return bad(`${file.name} is not a Word (.docx) or PDF file.`)
+    const type = await sniffType(file)
     if (!type || (portrait && type === 'application/pdf')) return bad(portrait ? `${file.name} is not a JPG or PNG file.` : `${file.name} is not a JPG, PNG or PDF file.`)
     const who = cur
     setIdFiles((p) => [...p.filter((x) => !(x.person === who && x.side === side)), { person: who, side, file, type }])
@@ -722,7 +718,7 @@ function RegisterVn() {
       </div>
     )
   if (!preview && activeStep === 1 && cfg) {
-    const mine = (side: IdSide | 'portrait' | 'hr') => idFiles.find((x) => x.person === cur && x.side === side)
+    const mine = (side: IdSide | 'portrait') => idFiles.find((x) => x.person === cur && x.side === side)
     const sideLabel = (side: IdSide) => (idg ? (side === 'front' ? 'Photo page' : 'Second page') : side === 'front' ? 'ID card, front' : 'ID card, back')
     body = (
       <div className="form">
@@ -784,24 +780,7 @@ function RegisterVn() {
             {errMsg('portrait')}
           </div>
         )}
-        {needsHr(cur) && (
-          <div className="full">
-            <p className="label-like">HR Approval letter<Req /></p>
-            <p className="hint">
-              {cfg.form.hrApproval?.templateUrl && <><a className="intro-link intro-link-lg" href={cfg.form.hrApproval.templateUrl} target="_blank" rel="noreferrer noopener">Download the HR Approval letter template</a>, fill it in and have it signed. </>}
-              Word (.docx) or PDF, up to {Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB. It is uploaded after you submit and is visible only to the OC.
-            </p>
-            <label key={`${cur}-hr`}>
-              <span>HR Approval letter{group ? `, member ${cur + 1}` : ''}</span>
-              <span className={`file-pick${mine('hr') ? ' has-file' : ''}`}>
-                <input id={`f-${ek('hr_approval', cur)}`} type="file" accept=".docx,.pdf" onChange={(e) => { void addId('hr', e.target.files); e.target.value = '' }} aria-describedby={err('hr_approval') ? `e-${ek('hr_approval', cur)}` : undefined} aria-invalid={err('hr_approval') ? true : undefined} />
-                <span className="file-btn" aria-hidden="true">{mine('hr') ? 'Replace' : 'Choose file'}</span>
-                <span className="file-name">{mine('hr') ? mine('hr')?.file.name : 'No file chosen yet'}</span>
-              </span>
-            </label>
-            {errMsg('hr_approval')}
-          </div>
-        )}
+        {isNewbie(cur) && <HrLetterReminder templateUrl={cfg.form.hrApproval?.templateUrl} />}
       </div>
     )
   }
@@ -884,14 +863,14 @@ function RegisterVn() {
   if (!preview && activeStep === PAY_STEP && cfg && phase === 'form')
     body = (
       <div>
-        <PaymentStep idg={false} quote={quote.data ? { base: quote.data.basePerPerson, discount: quote.data.discountPerPerson, amount: quote.data.amount, people: quote.data.people } : null} packageName={pkg?.name ?? ''} eligibility={pkg?.base === 'ocip' ? 'OCIP' : pkg?.base === 'early' ? 'Early Bird' : undefined} vn={cfg.payment} />
+        <PaymentStep idg={false} quote={quote.data ? { base: quote.data.basePerPerson, discount: quote.data.discountPerPerson, amount: quote.data.amount, people: quote.data.people } : null} packageName={pkg?.name ?? ''} eligibility={pkg?.base === 'ocip' ? 'OCIP' : pkg?.base === 'early' ? 'Early Bird' : undefined} vn={cfg.payment} newbie={ppl.slice(0, people).some((_, i) => isNewbie(i))} people={people} templateUrl={cfg.form.hrApproval?.templateUrl} />
         {quote.state === 'error' && <p className="field-err" role="alert">{quote.message}</p>}
         {formError && <p className="field-err" role="alert">{formError}</p>}
       </div>
     )
   if (phase === 'submitting')
     body = <Submitting code={session?.code ?? null} creating={creating} files={uploads} error="" onRetry={(id) => void retryFile(id)} onPick={(id, f) => void pickAgain(id, f)} />
-  if (step === DONE_STEP && session && phase === 'form') body = <Received session={session} vn={cfg?.payment} onForget={forget} />
+  if (step === DONE_STEP && session && phase === 'form') body = <Received session={session} vn={cfg?.payment} templateUrl={cfg?.form.hrApproval?.templateUrl} onForget={forget} />
 
   const showNav = activeStep < DONE_STEP && phase === 'form'
   /* No Vietnam package is open right now: no form. A saved session of a submitted order still gets its uploads and confirmation. */

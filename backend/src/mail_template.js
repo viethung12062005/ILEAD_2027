@@ -1,3 +1,4 @@
+import { HR_APPROVAL_TEMPLATE_URL } from "./hr-approval.js";
 import { RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_BODY, REMINDER_SUBJECT, REMINDER_BODY, resultFrame, styleResultBody } from "./mail_result.js";
 
 /* E-mail templates the OC can edit: a fixed frame (branded here for the payment request, mail_result.js for the results)
@@ -121,6 +122,21 @@ export function formatVnd(n) {
   return `${Number(n).toLocaleString("en-US")} VND`;
 }
 
+/* A newbie (vars.hr_letter) is asked for the HR Approval letter in the mail that says the form passed. It is added at send time, so it
+   also reaches templates the OC has already saved. It goes before the closing part (the rule or the signature) when the body has one. */
+const HR_LETTER_KEYS = new Set(["payment_request", "result_pass"]);
+function addHrLetter(body) {
+  const text = [
+    "<p><strong>HR Approval Letter</strong></p>",
+    "<p>As a newbie (less than 3 months in AIESEC), please inform your VP to provide you with an HR Approval Letter using the template below, then reply to this e-mail with the letter attached.</p>",
+    `<p><a href="${esc(HR_APPROVAL_TEMPLATE_URL)}" target="_blank" rel="noopener noreferrer">HR Approval Letter template</a></p>`
+  ].join("\n");
+  const found = [body.indexOf("<hr>"), body.search(/<table class="m-signature"/)].find((i) => i !== -1);
+  const at = found ?? body.length;
+  const block = body.includes('class="m-sec"') ? `<table class="m-sec"><tbody><tr><td>${text}</td></tr></tbody></table>` : text;
+  return `${body.slice(0, at)}${block}\n${body.slice(at)}`;
+}
+
 /* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the frame.
    Returns { subject, html, text, images:[{cid,type,data}] }. qrGifBuffer may be null: {qr} then becomes the plain transfer note. */
 export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = "", templateKey = "" } = {}) {
@@ -181,6 +197,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   const policyHere = feePolicyUrl
     ? `<a href="${esc(feePolicyUrl)}" target="_blank" rel="noopener noreferrer" style="color:#123f65;font-weight:bold;text-decoration:underline">HERE</a>`
     : "<strong>HERE</strong>";
+  if (vars.hr_letter && HR_LETTER_KEYS.has(templateKey)) body = addHrLetter(body);
   /* Layout and styling of the body first: the blocks inserted below bring their own inline styles. */
   if (result) body = styleResultBody(body);
   body = body.replace(/\{result_badge\}/g, () =>

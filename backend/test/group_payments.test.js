@@ -85,6 +85,26 @@ test("result and payment mails go to each member with their own name, share and 
   for (const m of sent) assert.doesNotMatch(mailText(m), TOTAL);
 });
 
+test("only the newbie member of a Combo 3 is asked for the HR Approval letter", async () => {
+  const people = [person("Lead Payer"), { ...person("New Payer"), role: "Newbie (less than 3 months)" }, person("Third Payer")];
+  const { full_name, email, phone, ...lead } = people[0];
+  const made = await call("POST", "/api/orders", { kind: "registration", customer: { name: full_name, email, phone },
+    registration: { form: "v2", package: "group3", consent: true, ack_english: true, ...lead, members: people.slice(1) } }, {});
+  assert.equal(made.status, 200, made.text);
+  const g = { code: made.json.order.code };
+  await admin(g, "approve", {});
+  sent.length = 0;
+  assert.equal((await admin(g, "result-mail")).status, 200);
+  assert.deepEqual(sent.map((m) => /HR Approval Letter/.test(mailText(m))), [false, true, false]);
+  const [, newbie] = sent;
+  assert.match(newbie.html, /href="https:\/\/docs\.google\.com\/document\/d\/1CLxkgNw/);
+  assert.match(newbie.text, /reply to this e-mail with the letter attached/);
+  assert.ok(newbie.html.indexOf("HR Approval Letter") < newbie.html.indexOf("Once again, congratulations"), "before the closing part");
+  sent.length = 0;
+  assert.equal((await admin(g, "payment-reminder")).status, 200);
+  for (const m of sent) assert.doesNotMatch(mailText(m), /HR Approval Letter/);
+});
+
 test("payment details can be sent to one unpaid member, not twice within a minute", async () => {
   const g = await group();
   const send = (position) => admin(g, `members/${position}/result-mail`);
