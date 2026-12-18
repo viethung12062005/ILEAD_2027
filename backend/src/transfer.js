@@ -23,12 +23,12 @@ export function packageLabel(pkg, earlyTag) {
   let label;
   if (pkg.id === "idg" && earlyTag) label = String(earlyTag); // IDG Early Bird: the OC policy tag (PRIVATE.idg.earlyBird.transferLabel, DISC25)
   else label = T.labels[pkg.base];
-  return label ? fill(label, { region }) : null;
+  return label ? fill(label, { region }).replace(/Group 3/gi, "Combo 3") : null;
 }
 
 /* Returns { content, keys } or null when the policy has no format for the package (the registration code is then the only key).
    kind: "vn" | "late" | "refund". */
-export function buildTransferContent({ pkg, earlyTag, name, lc, fn, nation }, kind = "vn") {
+export function buildTransferContent({ pkg, earlyTag, name, lc, fn, nation, vatInvoice }, kind = "vn") {
   const T = SITE.transfer;
   const label = packageLabel(pkg, earlyTag);
   if (!label) return null;
@@ -38,11 +38,12 @@ export function buildTransferContent({ pkg, earlyTag, name, lc, fn, nation }, ki
   else if (kind === "refund") tpl = idg ? T.refundIdg : T.refundVn;
   else tpl = idg ? T.idg : T.vn;
   const vars = { prefix: T.prefix, name, lc, function: fn, nation };
-  const content = fill(tpl, { ...vars, label });
+  const suffix = vatInvoice === true || vatInvoice === "Yes" ? " VAT" : "";
+  const content = fill(tpl, { ...vars, label }) + suffix;
   const keys = [normalizeContent(content)];
   for (const alt of (T.labelAliases?.[pkg.base] || [])) {
     if (pkg.id === "idg" && earlyTag) continue; // aliases are for the standard label only
-    keys.push(normalizeContent(fill(tpl, { ...vars, label: alt })));
+    keys.push(normalizeContent(fill(tpl, { ...vars, label: alt }) + suffix));
   }
   return { content, keys: [...new Set(keys)] };
 }
@@ -52,5 +53,7 @@ export function buildTransferContent({ pkg, earlyTag, name, lc, fn, nation }, ki
 export function contentMatches(memoNorm, key) {
   if (!memoNorm || !key) return false;
   if (memoNorm.includes(key)) return true;
-  return memoNorm.length >= 24 && key.startsWith(memoNorm);
+  if (memoNorm.length >= 24 && key.startsWith(memoNorm)) return true;
+  // A truncated QR memo retains the VAT suffix after the initial content.
+  return memoNorm.endsWith("VAT") && key.endsWith("VAT") && memoNorm.length >= 27 && key.startsWith(memoNorm.slice(0, -3));
 }

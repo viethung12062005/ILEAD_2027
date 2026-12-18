@@ -11,7 +11,7 @@ import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 
 /* International delegate (IDG) registration. It mirrors the IDG Google Form page by page:
-   Welcome, Notice, I Personal information, II Moving sensing, III Registration, IV Organizing preference, V Closing, then Payment (information only) and Registration received.
+   Welcome, Notice, I Personal information, II Moving sensing, III Registration, IV Organizing preference, Discount application (optional), V Closing, then Payment (information only) and Registration received.
    The page never shows a QR, a bank account or a payment proof upload: the OC reviews the form and e-mails a QR code for the exact order.
    Options, dates, location and links come from GET /api/registration/config (idgForm). The price is the server's (POST /api/quote). */
 
@@ -34,30 +34,35 @@ type F = Record<string, string>
 type Quote = { state: 'idle' | 'loading' | 'ok' | 'error'; message: string; amount?: number; base?: number }
 type Picked = { file: File; type: string }
 
-const STEPS = ['Introduction', 'Personal Information', 'Moving Plan', 'Registration', 'Organizing Preference', 'Closing', 'Payment']
-const TITLES = STEPS
-const PAY = 6
-const DONE = 7
-const DRAFT_KEY = 'ilead27.idg.draft2'
+const STEPS = ['Introduction', 'Personal Information', 'Moving Plan', 'Registration', 'Organizing Preference', 'Discount (optional)', 'Closing', 'Payment']
+/* The progress bar uses the short name so that eight steps fit on one line. */
+const TITLES = STEPS.map((s, i) => (i === 5 ? 'Discount application (optional)' : s))
+const PAY = 7
+const DONE = 8
+const DRAFT_KEY = 'ilead27.idg.draft3'
 /* Every typed answer is kept on this device while typing, date of birth, phone and medical notes included, together with the step and the two ticks. Files are never kept. */
-const DRAFT_FIELDS = ['first_name', 'surname', 'date_of_birth', 'phone', 'medical', 'emergency_contact', 'gender', 'social_platform', 'social_platform_other', 'social_link', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size', 'join_fully', 'join_fully_reason', 'transport_support', 'why_attend', 'contribution', 'agenda_expectation', 'needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'night_expectation', 'night_suggestion', 'message', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time']
+const DRAFT_FIELDS = ['first_name', 'surname', 'date_of_birth', 'phone', 'medical', 'emergency_contact', 'gender', 'social_platform', 'social_platform_other', 'social_link', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size', 'join_fully', 'join_fully_reason', 'transport_support', 'why_attend', 'contribution', 'agenda_expectation', 'needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'night_expectation', 'night_suggestion', 'message', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time', 'discount_apply', 'discount_reason', 'discount_support', 'discount_learning', 'discount_contribution', 'discount_regular_fee']
 
 const LABELS: Record<string, string> = {
-  first_name: 'First name', surname: 'Surname', date_of_birth: 'Date of birth', gender: 'Gender', social_platform: 'Social platform', social_platform_other: 'Social platform name', social_link: 'Social account link',
+  first_name: 'First name', surname: 'Surname', date_of_birth: 'Date of birth', gender: 'Gender', social_platform: 'Most used social media', social_platform_other: 'Social platform name', social_link: 'Social account link',
   phone: 'Phone number', email: 'Email', aiesec_country: 'AIESEC Home Entity', citizenship: 'Country of citizenship', lc_oe_ig: 'LC / OE / IG', function: 'Function', role: 'Role', commission: 'Commission',
-  tshirt_size: 'T-shirt size', newbie_letter: 'Newbie letter', file_id_front: 'Identity card photo', file_passport: 'Passport photo', file_portrait: 'Portrait photo', file_newbie_letter: 'Newbie letter',
+  tshirt_size: 'T-shirt size', newbie_letter: 'Newbie letter', file_id_front: 'Identity card photo', file_passport: 'Passport 1', file_passport2: 'Passport 2', file_passport3: 'Passport 3', file_hr_approval: 'HR Approval letter', file_portrait: 'Portrait photo', file_newbie_letter: 'Newbie letter',
   join_fully: 'Joining the whole conference', join_fully_reason: 'Reason', transport_support: 'Transport support', why_attend: 'Why you attend', contribution: 'Contribution', agenda_expectation: 'Agenda expectations',
   needs_visa: 'Visa', needs_invitation_letter: 'Invitation letter', visa_apply_place: 'Where you apply for the visa', organizing_expectation: 'Organizing expectations', food_preference: 'Food preference',
   medical: 'Medical conditions', room_arrangement: 'Room arrangement', tribe_expectation: 'Tribe activities', accompany_preference: 'Who you travel with', emergency_contact: 'Emergency contact',
   arrive_date: 'Arrival date', arrive_time: 'Arrival time', leave_date: 'Departure date', leave_time: 'Departure time', night_expectation: 'Night activities', consent: 'Consent', ack_english: 'English acknowledgement', package: 'Package',
+  discount_apply: 'Discount application', discount_reason: 'Why you are interested', discount_support: 'How the discount would support you', discount_learning: 'Your biggest learning', discount_contribution: 'Your contribution or project', discount_regular_fee: 'Joining at the regular fee',
 }
+/* Asked only of those who apply for the 15% discount; all required then. */
+const DISCOUNT_DETAILS = ['discount_reason', 'discount_support', 'discount_learning', 'discount_contribution', 'discount_regular_fee']
 const STEP_OF: Record<string, number> = {
   ack_english: 0, consent: 0,
   first_name: 1, surname: 1, date_of_birth: 1, gender: 1, social_platform: 1, social_platform_other: 1, social_link: 1, phone: 1, email: 1, aiesec_country: 1, citizenship: 1, lc_oe_ig: 1, function: 1, role: 1, commission: 1, tshirt_size: 1, newbie_letter: 1, file_id_front: 1, file_passport: 1, file_portrait: 1, file_newbie_letter: 1, file_hr_approval: 1, name: 1,
   join_fully: 2, join_fully_reason: 2, transport_support: 2,
   why_attend: 3, contribution: 3, agenda_expectation: 3,
   needs_visa: 4, needs_invitation_letter: 4, visa_apply_place: 4, organizing_expectation: 4, food_preference: 4, medical: 4, room_arrangement: 4, tribe_expectation: 4, accompany_preference: 4, emergency_contact: 4, arrive_date: 4, arrive_time: 4, leave_date: 4, leave_time: 4, night_expectation: 4, night_suggestion: 4,
-  message: 5, package: 5,
+  discount_apply: 5, discount_reason: 5, discount_support: 5, discount_learning: 5, discount_contribution: 5, discount_regular_fee: 5,
+  message: 6, package: 6,
 }
 const REQUIRED: Record<number, string[]> = {
   1: ['first_name', 'surname', 'date_of_birth', 'gender', 'social_platform', 'social_link', 'phone', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size'],
@@ -67,7 +72,7 @@ const REQUIRED: Record<number, string[]> = {
 }
 const FILE_KINDS: { kind: string; label: string; hint: string }[] = [
   { kind: 'id_front', label: 'Identity card photo', hint: 'A clear photo or scan of your ID card.' },
-  { kind: 'passport', label: 'Passport photo', hint: 'The page with your photo and details.' },
+  { kind: 'passport', label: 'Passport 1', hint: 'The page with your photo and details.' },
   { kind: 'portrait', label: 'Portrait photo', hint: 'A clear portrait for your name card.' },
 ]
 const ERR_BY_CODE: Record<string, string> = {
@@ -76,14 +81,17 @@ const ERR_BY_CODE: Record<string, string> = {
   round_closed: 'Registration is not open at the moment.',
 }
 
+const REQUIRED_MSG = 'This field is required.'
 const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
 const socialDomains: Record<string, string[]> = { Facebook: ['facebook.com', 'fb.com'], Instagram: ['instagram.com'], Whatsapp: ['whatsapp.com', 'wa.me'], LinkedIn: ['linkedin.com', 'lnkd.in'], TikTok: ['tiktok.com'], 'X/Twitter': ['x.com', 'twitter.com'] }
 function validSocialLink(platform: string, value: string) {
   try {
     const url = new URL(value.trim())
     if (url.protocol !== 'https:') return false
-    const domains = socialDomains[platform]
-    return !domains || domains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))
+    return platform.split(',').map((x) => x.trim()).some((selected) => {
+      const domains = socialDomains[selected]
+      return !domains || domains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))
+    })
   } catch { return false }
 }
 const todayIso = () => new Date().toISOString().slice(0, 10)
@@ -182,7 +190,7 @@ export function RegisterIdg() {
 
   /* ---- price ---- */
   useEffect(() => {
-    if (phase !== 'form' || (step !== 5 && step !== PAY) || !cfg) return
+    if (phase !== 'form' || (step !== 6 && step !== PAY) || !cfg) return
     const my = ++quoteSeq.current
     setQuote((q) => ({ ...q, state: 'loading', message: '' }))
     apiJson<{ amount: number; basePerPerson: number }>('POST', '/api/quote', { registration: { form: 'v2', package: 'idg' } })
@@ -197,18 +205,19 @@ export function RegisterIdg() {
       if (!ack) e.ack_english = 'Please confirm that you will fill in the form in English.'
       if (!consent) e.consent = 'You need to accept the consent notice to register.'
     }
-    for (const k of REQUIRED[s] ?? []) if (!val(k).trim()) e[k] = `${LABELS[k]} is required.`
+    for (const k of REQUIRED[s] ?? []) if (!val(k).trim()) e[k] = REQUIRED_MSG
     if (s === 1) {
       if (val('email') && !isEmail(val('email').trim())) e.email = 'Enter a valid email address.'
       if (val('phone') && !/^\+?[0-9 ().-]{7,20}$/.test(val('phone'))) e.phone = 'Enter a valid phone number, for example 777 573 024.'
       else if (val('phone') && !val('phone').startsWith('+')) e.phone = 'Choose your country code.'
-      if (val('social_platform') === 'Other' && !val('social_platform_other').trim()) e.social_platform_other = 'Tell us which platform you use.'
-      if (val('social_link') && !validSocialLink(val('social_platform'), fixLink(val('social_link'), val('social_platform')))) e.social_link = 'Enter an https:// link for your selected platform.'
+      if (val('social_platform').split(', ').includes('Other') && !val('social_platform_other').trim()) e.social_platform_other = 'Tell us which platform you use.'
+      if (val('social_link') && !validSocialLink(val('social_platform'), fixLink(val('social_link'), val('social_platform').split(', ').includes('Whatsapp') ? 'Whatsapp' : val('social_platform')))) e.social_link = 'Enter an https:// link for your selected platform.'
       if (val('date_of_birth')) {
         const age = (Date.now() - new Date(val('date_of_birth')).getTime()) / 31557600000
         if (!(age >= 14 && age <= 100)) e.date_of_birth = 'Enter your real date of birth.'
       }
-      for (const { kind, label } of FILE_KINDS) if (!picked[kind]) e[`file_${kind}`] = `${label} is required.`
+      if (picked.passport3 && !picked.passport2) e.file_passport2 = 'Add Passport 2 before Passport 3.'
+      for (const { kind } of FILE_KINDS) if (!picked[kind]) e[`file_${kind}`] = REQUIRED_MSG
       if (needsHr && !picked.hr_approval) e.file_hr_approval = 'The signed HR Approval letter is required for Newbies.'
     }
     if (s === 2 && val('join_fully') === 'other' && !val('join_fully_reason').trim()) e.join_fully_reason = 'Tell us why you cannot join the whole conference.'
@@ -217,6 +226,7 @@ export function RegisterIdg() {
       const l = `${val('leave_date')}T${val('leave_time') || '00:00'}`
       if (l <= a) e.leave_date = 'Your departure must be after your arrival.'
     }
+    if (s === 5 && val('discount_apply') === 'Yes') for (const k of DISCOUNT_DETAILS) if (!val(k).trim()) e[k] = REQUIRED_MSG
     return e
   }
   const fail = (e: F, goStep?: number) => {
@@ -228,8 +238,8 @@ export function RegisterIdg() {
 
   /* ---- submit: create the order, then the files, then the Registration received screen ---- */
   const plan = (): PlanItem[] => {
-    const kinds = [...FILE_KINDS.map((x) => x.kind), ...(needsHr ? ['hr_approval'] : [])]
-    return kinds.filter((k) => picked[k]).map((k, i) => ({ id: i + 1, kind: k, label: k === 'hr_approval' ? 'HR Approval letter' : FILE_KINDS.find((x) => x.kind === k)?.label ?? k, name: picked[k].file.name, done: false }))
+    const kinds = [...FILE_KINDS.map((x) => x.kind), 'passport2', 'passport3', ...(needsHr ? ['hr_approval'] : [])]
+    return kinds.filter((k) => picked[k]).map((k, i) => ({ id: i + 1, kind: k.startsWith('passport') ? 'passport' : k, label: k.startsWith('passport') ? `Passport ${k === 'passport' ? '1' : k.slice(-1)}` : k === 'hr_approval' ? 'HR Approval letter' : FILE_KINDS.find((x) => x.kind === k)?.label ?? k, name: picked[k].file.name, done: false }))
   }
   const setUp = (items: PendingFile[]) => {
     uploadsRef.current = items
@@ -244,7 +254,7 @@ export function RegisterIdg() {
 
   const submit = async () => {
     if (submitting.current || !cfg || !f) return
-    for (const s of [1, 2, 3, 4, 5, 6]) {
+    for (const s of [1, 2, 3, 4, 5, 6, 7]) {
       const e = check(s)
       if (Object.keys(e).length) return fail(e, s)
     }
@@ -254,12 +264,14 @@ export function RegisterIdg() {
     setPhase('submitting')
     const registration: Record<string, unknown> = { form: 'v2', package: 'idg', consent: true, ack_english: true }
     for (const k of Object.keys(LABELS)) {
-      if (k.startsWith('file_') || ['consent', 'ack_english', 'package', 'email', 'phone', 'newbie_letter', 'social_platform_other', 'join_fully_reason'].includes(k)) continue
+      if (k.startsWith('file_') || ['consent', 'ack_english', 'package', 'email', 'phone', 'newbie_letter', 'social_platform_other', 'join_fully_reason', 'discount_apply', ...DISCOUNT_DETAILS].includes(k)) continue
       if (val(k).trim()) registration[k] = val(k).trim()
     }
     for (const k of ['night_suggestion', 'message']) if (val(k).trim()) registration[k] = val(k).trim()
-    registration.social_link = fixLink(val('social_link'), val('social_platform'))
-    if (val('social_platform') === 'Other') registration.social_platform_other = val('social_platform_other').trim()
+    registration.discount_apply = val('discount_apply') === 'Yes' ? 'Yes' : 'No'
+    if (registration.discount_apply === 'Yes') for (const k of DISCOUNT_DETAILS) registration[k] = val(k).trim()
+    registration.social_link = fixLink(val('social_link'), val('social_platform').split(', ').includes('Whatsapp') ? 'Whatsapp' : val('social_platform'))
+    if (val('social_platform').split(', ').includes('Other')) registration.social_platform_other = val('social_platform_other').trim()
     if (val('join_fully') === 'other') registration.join_fully_reason = val('join_fully_reason').trim()
     if (needsHr && picked.hr_approval) registration.newbie_letter = 'yes'
     try {
@@ -275,7 +287,7 @@ export function RegisterIdg() {
       saveSession(s)
       localStorage.removeItem(DRAFT_KEY)
       setSession(s)
-      const queued = items.map((p): PendingFile => ({ ...p, file: picked[p.kind].file, type: picked[p.kind].type, state: 'waiting', progress: 0 }))
+      const queued = items.map((p): PendingFile => ({ ...p, file: picked[p.kind === 'passport' ? (p.label === 'Passport 1' ? 'passport' : `passport${p.label.slice(-1)}`) : p.kind].file, type: picked[p.kind === 'passport' ? (p.label === 'Passport 1' ? 'passport' : `passport${p.label.slice(-1)}`) : p.kind].type, state: 'waiting', progress: 0 }))
       setUp(queued)
       setPicked({})
       setCreating(false)
@@ -294,11 +306,11 @@ export function RegisterIdg() {
     if (e.status === 0) return setFormError(e.message)
     const m: F = {}
     if (e.fields) for (const [k, x] of Object.entries(e.fields)) m[k === 'name' ? 'first_name' : k] = e.status === 409 && ERR_BY_CODE[e.code] ? ERR_BY_CODE[e.code] : String(x)
-    if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map((k) => STEP_OF[k] ?? 5)))
+    if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map((k) => STEP_OF[k] ?? 6)))
     const msg = ERR_BY_CODE[e.code] || e.message
     if (e.status === 409 || e.status === 400) {
       const key = e.code === 'duplicate_email' ? 'email' : 'package'
-      return fail({ [key]: msg }, STEP_OF[key] ?? 5)
+      return fail({ [key]: msg }, STEP_OF[key] ?? 6)
     }
     setFormError(msg)
   }
@@ -400,13 +412,13 @@ export function RegisterIdg() {
       {errMsg(k)}
     </label>
   )
-  const radios = (k: string, options: { value: string; label: string }[], o: { label?: string; hint?: ReactNode } = {}) => (
+  const radios = (k: string, options: { value: string; label: string }[], o: { label?: string; hint?: ReactNode; fallback?: string } = {}) => (
     <fieldset className="full" aria-describedby={errors[k] ? `e-${k}` : undefined}>
-      <legend>{o.label ?? LABELS[k]}<Req /></legend>
+      <legend>{o.label ?? LABELS[k]}{o.fallback ? null : <Req />}</legend>
       {o.hint && <span className="hint block">{o.hint}</span>}
       {options.map((x, i) => (
         <label key={x.value} className="check-row">
-          <input id={i === 0 ? `f-${k}` : undefined} type="radio" name={k} checked={val(k) === x.value} onChange={() => set(k, x.value)} aria-invalid={errors[k] ? true : undefined} /> <span>{x.label}</span>
+          <input id={i === 0 ? `f-${k}` : undefined} type="radio" name={k} checked={(val(k) || o.fallback) === x.value} onChange={() => set(k, x.value)} aria-invalid={errors[k] ? true : undefined} /> <span>{x.label}</span>
         </label>
       ))}
       {errMsg(k)}
@@ -473,11 +485,17 @@ export function RegisterIdg() {
         {text('surname', { auto: 'family-name', hint: 'For example: Nguyen' })}
         {text('date_of_birth', { type: 'date', auto: 'bday', min: '1920-01-01', max: todayIso() })}
         {pick('gender', f.genders, { hint: 'Used for room allocation.' })}
-        {pick('social_platform', f.socialPlatforms)}
-        {val('social_platform') === 'Other' && text('social_platform_other')}
-        {text('social_link', { full: true, hint: 'Paste the link to your profile, for example facebook.com/yourname.', onBlur: () => { if (val('social_link')) set('social_link', fixLink(val('social_link'), val('social_platform'))) } })}
+        <fieldset className="full" aria-describedby={errors.social_platform ? 'e-social_platform' : undefined}>
+          <legend>Most used social media<Req /></legend>
+          {f.socialPlatforms.map((platform) => <label className="check-row" key={platform}><input type="checkbox" checked={val('social_platform').split(', ').includes(platform)} onChange={(e) => { const selected = val('social_platform').split(', ').filter(Boolean).filter((x) => x !== platform); if (e.target.checked) selected.push(platform); set('social_platform', selected.join(', ')) }} /> {platform}</label>)}
+          {errMsg('social_platform')}
+        </fieldset>
+        {val('social_platform').split(', ').includes('Other') && text('social_platform_other')}
+        {text('social_link', { full: true, hint: 'Paste the link to your profile, for example facebook.com/yourname.', onBlur: () => { if (val('social_link')) set('social_link', fixLink(val('social_link'), val('social_platform').split(', ').includes('Whatsapp') ? 'Whatsapp' : val('social_platform'))) } })}
         {file('id_front', FILE_KINDS[0].label, FILE_KINDS[0].hint)}
-        {file('passport', FILE_KINDS[1].label, FILE_KINDS[1].hint)}
+        {file('passport', 'Passport 1', FILE_KINDS[1].hint)}
+        {file('passport2', 'Passport 2', 'Additional passport page.', true)}
+        {file('passport3', 'Passport 3', 'Additional passport page.', true)}
         {field('phone', 'Choose your country code, then type your number.',
           <PhoneInput id="f-phone" autoComplete="tel" value={val('phone')} defaultDial={dialFor(val('aiesec_country')) || dialFor(val('citizenship'))} onChange={(x) => set('phone', x)} invalid={!!errors.phone} describedBy={errors.phone ? 'e-phone' : undefined} />)}
         {text('email', { type: 'email', auto: 'email', hint: 'If you have an AIESEC email, use it. Newbies and alumni use a personal email.' })}
@@ -507,7 +525,6 @@ export function RegisterIdg() {
   if (step === 3 && f)
     body = (
       <div className="form">
-        <h3 className="full form-section">Registration</h3>
         {long('why_attend', { label: `Why do you want to attend ${f.event.name}?` })}
         {long('contribution', { label: `How do you think ${f.event.name} can contribute to your success in the next 6 months and/or your future plan?` })}
         {long('agenda_expectation', { label: `What are your current expectations towards ${f.event.name} agenda?`, hint: 'In terms of sessions you want to hear, mood, flow, activities during sessions,...' })}
@@ -519,9 +536,8 @@ export function RegisterIdg() {
         {radios('needs_visa', yesNo, { label: 'Do you need a visa to enter Vietnam?' })}
         {radios('needs_invitation_letter', yesNo, { label: 'Do you need an invitation letter from the organizing team?' })}
         {text('visa_apply_place', { full: true, label: 'Where do you plan to apply for your visa?', hint: 'A city or an embassy. Write N/A if you do not need a visa.' })}
-        <h3 className="full form-section">Organizing Preference</h3>
         {long('organizing_expectation', { label: `What are your current expectations towards ${f.event.name} organizing?`, hint: `In terms of venue, transportation, delegation process, agenda, organizing, content, welcome mood, especially your expectation about OC service when you join ${f.event.name} with us!` })}
-        {text('food_preference', { full: true, label: 'Food preference', hint: 'If you are allergic to certain foods, what kind of food you prefer to eat, how much for each meal, or any kinds of food you particularly do not like (too spicy, vegetarian,..), let us know!' })}
+        {text('food_preference', { full: true, label: 'Food preference', hint: 'If you are allergic to certain foods, what kind of food you prefer to eat, how much for each meal, or any kinds of food you particularly do not like (too spicy, vegetarian, etc.), let us know!' })}
         {text('medical', { full: true, label: 'Medical conditions', hint: 'Please let us know if you have any health problems that we should take notice of! If you don\'t have any medical problems, please type "N/A". Shared only with the organizing team.' })}
         {radios('room_arrangement', f.rooms.map((x) => ({ value: x, label: x })), { label: `Do you have any preference for room arrangement at ${f.event.name}?` })}
         {long('tribe_expectation', { label: `What are your expectations for tribe activities at ${f.event.name}?`, hint: 'A tribe is a group of delegates from different entities formed into a team, with cross-entity and networking goals. There are tribe activities and challenges you can do together during the conference.' })}
@@ -550,6 +566,22 @@ export function RegisterIdg() {
   if (step === 5)
     body = (
       <div className="form">
+        <p className="full">ILEAD 2027 offers a 15% delegate fee discount. Applying is completely optional. You can skip this step and continue with your registration.</p>
+        {radios('discount_apply', [{ value: 'Yes', label: '15% fee discount' }, { value: 'No', label: 'No discount' }], { label: 'Would you like to apply for the 15% delegate fee discount?', fallback: 'No' })}
+        {val('discount_apply') === 'Yes' && (
+          <>
+            {long('discount_reason', { label: 'What makes you interested in applying for this discount?' })}
+            {long('discount_support', { label: 'How would this discount support your participation in ILEAD 2027?' })}
+            {long('discount_learning', { label: 'What has been your biggest learning from your AIESEC journey in the past 6 months?' })}
+            {long('discount_contribution', { label: 'Share one contribution or project you are proud of.' })}
+            {radios('discount_regular_fee', [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }], { label: 'If the discount is not awarded, would you still be able to join at the regular fee?', hint: 'This only helps us plan ahead.' })}
+          </>
+        )}
+      </div>
+    )
+  if (step === 6)
+    body = (
+      <div className="form">
         <p className="full">Almost there. One last, friendly question.</p>
         {long('message', { label: 'Do you have anything to say to the organizing team?', hint: 'You can ask us questions, raise concerns or give suggestions for a better experience, or tell us how you feel right now.', optional: true })}
       </div>
@@ -557,7 +589,7 @@ export function RegisterIdg() {
   if (step === PAY && phase === 'form')
     body = (
       <div>
-        <PaymentStep idg quote={quote.amount != null ? { base: quote.base ?? quote.amount, discount: 0, amount: quote.amount, people: 1, usd: cfg?.payment?.feeUsd && quote.base ? { base: cfg.payment.feeUsd, discount: 0, amount: Math.round(cfg.payment.feeUsd * (quote.amount / quote.base) * 100) / 100 } : undefined } : null} packageName={pkg?.name ?? 'International delegate'} early={false} intl={cfg?.payment} />
+        <PaymentStep idg quote={quote.amount != null ? { base: quote.base ?? quote.amount, discount: 0, amount: quote.amount, people: 1, usd: cfg?.payment?.feeUsd && quote.base ? { base: cfg.payment.feeUsd, discount: 0, amount: Math.round(cfg.payment.feeUsd * (quote.amount / quote.base) * 100) / 100 } : undefined } : null} packageName={pkg?.name ?? 'International delegate'} intl={cfg?.payment} />
         {quote.state === 'error' && <p className="field-err" role="alert">{quote.message}</p>}
         {formError && <p className="field-err" role="alert">{formError}</p>}
       </div>
@@ -582,19 +614,19 @@ export function RegisterIdg() {
         {(cfg && cfg.registrationOpen) || session ? (
           <form className="card" onSubmit={onContinue} noValidate>
             <h2 tabIndex={-1} ref={heading} className="step-title">{phase === 'submitting' ? 'Submitting' : step === DONE ? 'Registration received' : TITLES[step]}</h2>
-            {step >= 1 && step <= 4 && phase === 'form' && <p className="hint">* marks a required question.</p>}
+            {step >= 1 && step <= 5 && phase === 'form' && <p className="hint">* marks a required question.</p>}
             {errList.length > 0 && phase === 'form' && (
               <div className="error-summary" role="alert" tabIndex={-1} ref={summary}>
                 <p><strong>Please fix {errList.length === 1 ? 'this' : 'these'} before you continue.</strong></p>
                 <ul>
                   {errList.map(([k, m]) => (
-                    <li key={k}><a href={`#f-${k}`} onClick={(e) => { e.preventDefault(); document.getElementById(`f-${k}`)?.focus() }}>{LABELS[k] ?? 'Field'}: {m}</a></li>
+                    <li key={k}><a href={`#f-${k}`} onClick={(e) => { e.preventDefault(); document.getElementById(`f-${k}`)?.focus() }}>{LABELS[k] ? `${LABELS[k]}: ` : ''}{m}</a></li>
                   ))}
                 </ul>
               </div>
             )}
             {body}
-            <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
+            <input type="text" name="ilead_hp_field" data-lpignore="true" data-1p-ignore="true" data-form-type="other" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
             {showNav && (
               <div className="form-nav">
                 <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>

@@ -1,22 +1,35 @@
 import DOMPurify from 'dompurify'
-import { FIELD_LABEL, PKG_NAMES } from './constants'
+import { FIELD_LABEL, PKG_NAMES, VALUE_LABEL } from './constants'
 import { ApiError, NAME_KEY, errText } from './session'
 import { Order, Split } from './types'
 
 export const vnd = (n: number) => `${new Intl.NumberFormat('en-US').format(n)} VND`
 
-export const when = (s: string | number | null | undefined) => (s == null || s === '' ? '' : typeof s === 'number' ? new Date(s).toISOString().replace('T', ' ').slice(0, 16) : s.replace('T', ' ').slice(0, 16))
+export const when = (s: string | number | null | undefined) => {
+  if (s == null || s === '') return ''
+  const date = new Date(s)
+  if (Number.isNaN(date.getTime())) return String(s)
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date)
+}
 
 /* ---------- orders ---------- */
 /* Readable name for an upload kind: id_front, id_back_2, portrait_3 ... Members 2 and 3 carry a _2 or _3 suffix. */
 export function fileKindLabel(kind: string): string {
   const m = /^(id_front|id_back|portrait|hr_approval)(?:_([23]))?$/.exec(kind)
-  if (!m) return kind.replace(/_/g, ' ')
+  if (!m) return kind === 'passport' ? 'Passport' : kind === 'newbie_letter' ? 'Newbie letter' : kind.replace(/_/g, ' ')
   const base = m[1] === 'id_front' ? 'ID card, front' : m[1] === 'id_back' ? 'ID card, back' : m[1] === 'hr_approval' ? 'HR Approval letter' : 'Portrait'
   return m[2] ? `${base} (member ${m[2]})` : base
 }
 
 export const labelOf = (k: string) => FIELD_LABEL[k] ?? k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, ' ')
+
+/* A stored answer as an admin reads it: codes become words and timestamps are shown in Vietnam time. */
+export const answerText = (key: string, value: unknown): string => {
+  if (Array.isArray(value)) return value.join(', ')
+  const s = String(value)
+  if (key.endsWith('_at') && !Number.isNaN(Date.parse(s))) return when(s)
+  return VALUE_LABEL[key]?.[s] ?? s
+}
 
 export const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US').format(n)} ${cur}`
 
@@ -32,13 +45,19 @@ export function uploadKinds(international: boolean, members: number): [string, s
 
 export const fileSize = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
 
-export const pkgName = (id?: string | null): string => (id ? PKG_NAMES[id] ?? id : '')
+/* The catalogue lists each package once; its "-south" price variant has the same name. */
+export const pkgName = (id?: string | null): string => {
+  if (!id) return ''
+  if (PKG_NAMES[id]) return PKG_NAMES[id]
+  const base = PKG_NAMES[id.replace(/-south$/, '')]
+  return base ? `${base} (other regions)` : id
+}
 
 export function mailCount(o: Order): number {
   return o.paymentMail?.count ?? o.paymentMailCount ?? 0
 }
 
-export const dayOf = (v: string | number | null | undefined) => (v == null || v === '' ? '' : when(v).slice(0, 10))
+export const dayOf = (v: string | number | null | undefined) => (v == null || v === '' ? '' : new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(v)))
 
 /* Untrusted mail HTML goes through DOMPurify and is inserted as a DOM fragment (no innerHTML write). */
 export const fillHtml = (el: HTMLElement, h: string) => {
@@ -96,7 +115,7 @@ export const adjError = (x: unknown) => {
   return errText(x)
 }
 
-export const fmtWhen = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never')
+export const fmtWhen = (iso: string | null) => (iso ? when(iso) : 'Never')
 
 /* 16 characters from an alphabet without look-alikes (no 0/O, 1/l/I). Shown once to the owner, who hands it over. */
 export function makePassword(): string {

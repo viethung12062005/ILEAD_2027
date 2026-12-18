@@ -48,7 +48,7 @@
 .adm-tab[aria-selected='true'], .adm-tab[aria-current='page'] { color: var(--a-accent); border-bottom-color: var(--a-accent); }
 .adm-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .adm-bar input { flex: 1 1 240px; }
-.adm-scroll { overflow-x: auto; margin: 8px 0; border: 1px solid var(--a-line); border-radius: 8px; background: var(--a-surface); }
+.adm-scroll { position: relative; overflow-x: auto; margin: 8px 0; border: 1px solid var(--a-line); border-radius: 8px; background: var(--a-surface); }
 .adm-table { width: 100%; min-width: 900px; border-collapse: collapse; font-size: 13.5px; }
 .adm-table-wide { min-width: 1120px; }
 .adm-table-narrow { min-width: 760px; }
@@ -59,7 +59,7 @@
 .adm-table td.adm-row-actions { text-align: right; white-space: nowrap; }
 .adm-table tbody td:nth-child(6), .adm-table tbody td:nth-child(3) { white-space: nowrap; }
 .adm-table tbody td:nth-child(2) { min-width: 165px; }
-.adm-table tbody tr:last-child td { border-bottom: 0; }
+.adm-table tbody tr:last-child td, .adm-table tbody tr:last-child th { border-bottom: 0; }
 .adm-table tbody tr:hover { background: #fafbfc; }
 .adm-table thead th { position: sticky; top: 0; background: #f8f9fb; color: var(--a-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; white-space: nowrap; }
 .adm-num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -243,3 +243,25 @@
 .adm-day-paid, .adm-key-paid { background: var(--a-ok); }
 .adm-key { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 8px; border-radius: 2px; }
 .adm-small-select { width: auto !important; min-width: 120px; min-height: 32px; padding: 4px 8px; border: 1px solid var(--a-line-strong); border-radius: 6px; background: var(--a-surface); font: inherit; font-size: 13px; }
+.adm-members { margin: 14px 0 0; }
+.adm-members h3 { margin: 0 0 6px; font-size: 14px; }
+.adm-members ul { list-style: none; margin: 0; padding: 0; }
+.adm-members li { margin-top: 10px; padding: 12px; border: 1px solid var(--a-line-strong); border-radius: 8px; }
+.adm-member-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.adm-member-head strong { overflow-wrap: anywhere; }
+.adm-facts-card .adm-members .adm-dl { grid-template-columns: max-content minmax(0, 1fr); gap: 0 12px; margin-top: 8px; }
+.adm-facts-card .adm-members .adm-dl dd .adm-btn { margin-left: 8px; }
+.adm-facts-card .adm-members .adm-actions { margin: 10px 0 0; padding-top: 0; border-top: 0; }
+
+/* Keep tables and dialogs within the viewport on narrow screens. */
+.adm-content, .adm-main, .adm-card, .adm-scroll { min-width: 0; max-width: 100%; }
+.adm-dialog { box-sizing: border-box; max-height: 92vh; overflow: auto; }
+.adm-table td.adm-row-actions { display: table-cell; }
+.adm-table td.adm-row-actions > * + * { margin-left: 6px; }
+.adm-table .adm-sub { overflow-wrap: normal; word-break: normal; white-space: nowrap; }
+@media (max-width: 480px) { .adm-grid { grid-template-columns: minmax(0, 1fr); } .adm-card { box-sizing: border-box; } .adm-dialog { width: 94vw; padding: 16px; } }
+input.adm-vh { width: 1px !important; height: 1px !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; }
+/* Phones: give the values of the fact lists room. */
+@media (max-width: 560px) {
+  .adm-dialog .adm-dl, .adm-facts-card .adm-members .adm-dl { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 0 10px; }
+}

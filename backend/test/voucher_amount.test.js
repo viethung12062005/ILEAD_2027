@@ -45,7 +45,7 @@ function person(entity = "Hanoi") {
   const n = ++nextPerson;
   return {
     full_name: `Price Tester ${n}`, email: `price${n}@example.org`, phone: "0900000000",
-    date_of_birth: "2003-05-17", gender: "Female", id_number: `0020${String(n).padStart(8, "0")}`,
+    date_of_birth: "2003-05-17", id_issue_date: "2020-01-01", vat_invoice: "No", gender: "Female", id_number: `0020${String(n).padStart(8, "0")}`,
     social_link: "https://facebook.com/someone", entity, function: "iGV", role: "Team Member",
     expected_role: "Team Leader", tshirt_size: "M", why_attend: "To learn.", contribution: "Plan.",
     agenda_expectation: "Good.", tribe_expectation: "People.", food_preference: "None", medical: "N/A",
@@ -152,7 +152,7 @@ for (const pkg of SITE.packages.filter((p) => p.groupSize)) {
       ...lead, package: pkg.id, form: "v2", consent: true, ack_english: true, members
     };
     const priced = await quote(registration, pkg, { qty: 3 });
-    const memo = `ILEAD 2027 Group 3 ${name} ${entity} ${lead.function}`;
+    const memo = `ILEAD 2027 Combo 3 ${name} ${entity} ${lead.function}`;
     const { order: savedRegistration, data } = await place({ name, email, phone }, registration, priced, memo);
     assert.equal(priced.discountPerPerson, 0);
     assert.equal(savedRegistration.items[0].qty, 3);

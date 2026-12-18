@@ -120,8 +120,8 @@ window.SITE = {
     cancellation: {
       keepPercent: PRIVATE.cancellationKeepPercent != null ? PRIVATE.cancellationKeepPercent : 50,
       cutoff: {
-        vn: (PV.cancellation || {}).cutoff || "2027-01-01T00:00:00+07:00",
-        idg: (PI.cancellation || {}).cutoff || "2027-01-01T00:00:00+07:00"
+        vn: (PV.cancellation || {}).cutoff || "2027-01-20T23:59:59+07:00",
+        idg: (PI.cancellation || {}).cutoff || "2027-01-03T23:59:59+07:00"
       }
     }
   },
@@ -133,8 +133,8 @@ window.SITE = {
     { id: "earlybird", name: "Early Bird",  from: "2026-12-12", to: "2026-12-12", label: "12 December 2026" },
     { id: "round1",    name: "Round 1",     from: "2026-12-18", to: "2026-12-22", label: "18 to 22 December 2026" },
     { id: "idg",       name: "IDG window",  from: "2026-12-12", to: "2026-12-31", label: "12 to 31 December 2026" },
-    { id: "round2",    name: "Round 2",     from: "2026-12-23", to: "2026-12-27", label: "23 to 27 December 2026" },
-    { id: "extra",     name: "Extra Round", from: "2027-01-09", to: "2027-01-10", label: "9 to 10 January 2027" }
+    { id: "round2",    name: "Round 2",     from: "2026-12-25", to: "2026-12-29", label: "25 to 29 December 2026" },
+    { id: "extra",     name: "Extra Round", from: "2027-01-01", to: "2027-01-05", label: "1 to 5 January 2027" }
   ],
   /* Payment deadline lines for delegates in Vietnam, from PRIVATE.vn.paymentDeadlines. */
   paymentDeadlines: PV.paymentDeadlines || [],
@@ -156,7 +156,7 @@ window.SITE = {
     southEntities: ["Danang", "HCMC", "FHCMC", "HCME", "HCMS", "Cantho"],
     functions: ["YE", "iGV", "EwA", "ER", "F&L", "iGTa", "iGTe", "oGTa", "oGV", "TM", "LC/OE President"],
     roles: ["MC Team", "LC/OE President", "LC/OE Vice President", "Team Leader", "Team Member", "EST/AST", "Alumni", "Newbie (less than 3 months)"],
-    expectedTerm: "Summer 26.27",
+    expectedTerm: "Summer 27.28",
     expectedRoleExtra: ["Outgoing member"],
     genders: ["Male", "Female", "Other", "Prefer not to say"],
     rooms: ["Stay with my LC members", "Stay with other LC members", "No preference"],
@@ -217,25 +217,25 @@ window.SITE = {
      server refuses its registrations and quotes (error round_closed). */
   openPackages: ["idg"],
   /* Also open, by the server clock, from the first to the last day (Vietnam time) of one round above. No redeploy is needed. */
-  openInRound: { round: "round1", packages: ["full", "half", "group3", "night"] },
+  openInRound: { round: "round1", packages: ["full", "group3", "ocip"] },
   packageDefs: [
-    { id: "full",   name: "Full Delegate",  group: "full",   prices: PRICES.full, tshirt: true,
+    { id: "full",   name: "Individual Package (Full Delegate)",  group: "full",   prices: PRICES.full, tshirt: true,
       rounds: ["round1", "round2", "extra"],
       note: "T-shirt and welcome kit, meals and accommodation for 5 days 4 nights, Hanoi to venue transport" },
     { id: "half",   name: "Half Delegate",  group: "half",   prices: PRICES.half, tshirt: false, halfChoice: true,
-      rounds: ["round1", "round2", "extra"],
+      rounds: ["round2", "extra"],
       note: "Welcome kit, 2 days 2 nights, one-way Hanoi transport. No T-shirt" },
     { id: "early",  name: "Early Bird",     group: "early",  prices: PRICES.early, tshirt: true,
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
-    { id: "ocip",   name: "OCIP",           group: "ocip",   prices: PRICES.ocip, tshirt: true,
-      rounds: ["earlybird"],
+    { id: "ocip",   name: "OCIP Discount Package", group: "ocip",   prices: PRICES.ocip, tshirt: true,
+      rounds: ["earlybird", "round1"],
       note: "Full delegate programme for OCIP members" },
-    { id: "group3", name: "Group of 3",     group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
+    { id: "group3", name: "Combo 3",        group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
       rounds: ["round1"],
       note: "Full delegate programme for three delegates registering together" },
     { id: "night",  name: "Award Night",    group: "night",  prices: PRICES.night, tshirt: false, standalone: true,
-      rounds: ["round1", "round2", "extra"],
+      rounds: ["round2", "extra"],
       note: "The award night only. Registered on its own, no delegate pass needed" }
   ],
   packages: [],
@@ -260,7 +260,7 @@ window.SITE = {
     lateVn: "{prefix} Late {label} {name} {lc} {function}",
     refundVn: "{prefix} {label} Refund {name} {lc} {function}",
     refundIdg: "{prefix} {label} Refund {name} {nation} {lc}",
-    labels: Object.assign({ early: "Early Bird", group3: "Group 3", ocip: "OCIP", full: "Full Delegate {region}", half: "Half Delegate {region}", idg: "Standard IDG" }, PI.transferLabels || {}),
+    labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate {region}", half: "Half Delegate {region}", idg: "Standard IDG" }, PI.transferLabels || {}),
     labelAliases: { idg: ["Standard IDG Package"] },
     regionNames: { north: "North", south: "South" },
     qrMaxLength: 50

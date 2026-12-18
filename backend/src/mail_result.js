@@ -9,7 +9,7 @@ const HEADER = asset("result-header.jpg", "jpeg");
 const LOGO = asset("sig-logo.png", "png");
 const PARTNERS = asset("sig-partners.gif", "gif");
 
-export const RESULT_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || EARLY BIRD APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT";
+export const RESULT_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || {package_name} APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT";
 
 const block = (cls, ...lines) => [`<table class="${cls}"><tbody><tr><td>`, ...lines, "</td></tr></tbody></table>"].join("\n");
 const header = `<p class="m-header"><img class="m-banner" src="${HEADER}" alt="ILEAD 2027: Pave the Way" width="586"></p>`;
@@ -40,7 +40,6 @@ const stageBody = (...lines) => [header, block("m-sec", "<h4><strong>Dear {name}
 export const PAID_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || Payment confirmed for {code}";
 export const PAID_BODY = () => stageBody(
   "<p>We have received your payment for registration <strong>{code}</strong>. You are now an <strong>Official Delegate of ILEAD 2027</strong>.</p>",
-  "<p>Your personal check-in code: <strong>{checkin_code}</strong></p>",
   '<p>You can follow your registration in <a href="{account_url}">your account</a>.</p>',
   "<p>We can't wait to welcome you home at ILEAD 2027!</p>");
 
@@ -49,7 +48,7 @@ export const REMINDER_BODY = () => stageBody(
   "<p>This is a friendly reminder that we have not received the delegate fee for your registration <strong>{code}</strong> yet.</p>",
   "<p>Please complete the payment of <strong>{amount}</strong> before the deadline, using the information below.</p>",
   "<p>{qr}</p>",
-  "<p>If you have already paid, please submit your payment proof or ignore this e-mail while we check it.</p>");
+  "<p>If you have already paid, please disregard this reminder while we check it.</p>");
 
 export const RESULT_PASS_BODY = [
   header,
@@ -63,7 +62,7 @@ export const RESULT_PASS_BODY = [
     '<p class="m-center m-big"><strong>✨ CONGRATULATIONS ✨</strong><br><strong>YOU HAVE PASSED THE APPLICATION ROUND</strong></p>'),
   block("m-sec",
     "<p>To help you better prepare for ILEAD 2027, here is an overview of the delegate fee, what it covers, and what you can expect throughout your five-day experience with us.</p>",
-    "<p><strong><em>Early Bird fee:</em></strong></p>",
+    "<p><strong><em>Delegate fee:</em></strong></p>",
     "<ul>",
     "{fee_lines}",
     "</ul>",
@@ -84,7 +83,7 @@ export const RESULT_PASS_BODY = [
     "<p>To be officially recognized as an Official Delegate, please complete the payment of the participation fee for ILEAD 2027 as follows:</p>",
     "<ul>",
     '<li><span>Carefully review the ILEAD 2027 Fee Policy:</span> <strong><a href="{fee_policy_url}">HERE</a></strong></li>',
-    "<li><span>Complete the payment and submit the required payment proof </span><strong><em>before 23h59’ {due_date_dmy}</em></strong><strong>.</strong></li>",
+    "<li><span>Complete the payment </span><strong><em>before 23h59’ {due_date_dmy}</em></strong><strong>.</strong></li>",
     "</ul>",
     '<p class="m-center"><strong><em>BANK ACCOUNT INFORMATION</em></strong></p>'),
   [
@@ -126,7 +125,7 @@ export const RESULT_FAIL_BODY = [
     intro,
     "<p>First and foremost, thank you for choosing to be part of ILEAD 2027. Regardless of the outcome, we truly appreciate the time and effort you have put into your application. We know that applying for an opportunity also means putting yourself out there, and we are genuinely grateful that you considered spending part of your journey with us. Sparing some moments to send you the biggest SO PROUD OF YOU for this courageous decision!</p>",
     "<p>After carefully reviewing all registrations, we are sorry to inform you that:</p>"),
-  block("m-mid", "<p class=\"m-center m-big\"><strong>UNFORTUNATELY, YOUR EARLY BIRD SPOT HASN'T BEEN SECURED THIS TIME.</strong></p>"),
+  block("m-mid", "<p class=\"m-center m-big\"><strong>UNFORTUNATELY, YOU HAVE NOT PASSED THE APPLICATION ROUND THIS TIME.</strong></p>"),
   block("m-sec",
     "<p>We understand that this might not be the news you were hoping for. However, we hope this will not discourage you from being part of ILEAD 2027! </p>",
     "<p>We will be opening the next registration rounds soon, and there will be more opportunities for you to join us. If ILEAD 2027 is still something you would love to be part of, we sincerely hope you will give it another try.</p>",

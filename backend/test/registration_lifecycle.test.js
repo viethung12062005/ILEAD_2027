@@ -39,7 +39,7 @@ const statusOf = async (code) => (await app.db.query("SELECT status FROM registr
 const logOf = async (code) => (await app.db.query("SELECT from_status, to_status, by, note FROM registration_status_log WHERE registration_code=$1 ORDER BY id", [code])).rows;
 
 const answers = (over = {}) => ({
-  form: "v2", package: "full", entity: "Hanoi", date_of_birth: "2003-05-17", gender: "Female", id_number: `0030${String(++n).padStart(8, "0")}`,
+  form: "v2", package: "full", entity: "Hanoi", date_of_birth: "2003-05-17", id_issue_date: "2020-01-01", vat_invoice: "No", gender: "Female", id_number: `0030${String(++n).padStart(8, "0")}`,
   social_link: "https://facebook.com/someone", function: "iGV", role: "Team Member", expected_role: "Team Leader", tshirt_size: "M",
   why_attend: "To learn.", contribution: "Plan.", agenda_expectation: "Good.", tribe_expectation: "People.", food_preference: "None", medical: "N/A",
   room_arrangement: "No preference", emergency_contact: "A Parent - 0900000000 - Mother", night_expectation: "Fun.", consent: true, ack_english: true, ...over
@@ -222,21 +222,21 @@ test("expireStale: an awaiting-payment registration never expires; overdue is on
   } finally { clock = NOW; SITE.idg.earlyBird = null; }
 });
 
-test("no transition sends mail; the payment confirmed mail is its own confirmed action", async () => {
+test("confirm sends payment confirmation once and records it", async () => {
   const c = code(await place());
   const before = sent.length;
   await act(c, "approve"); await act(c, "unapprove"); await act(c, "reject"); await act(c, "unreject"); await act(c, "approve");
   assert.equal((await act(c, "confirm", { by: "OC" })).status, 200);
-  assert.equal(sent.length, before, "approve, unapprove, reject, unreject and confirm send nothing");
+  assert.equal(sent.length, before + 1, "confirm sends the payment confirmation");
   // paid-mail
   assert.equal((await act(c, "paid-mail")).json.code, "confirmation_required");
   assert.equal((await act(c, "paid-mail", { confirm: "yes" })).status, 400);
-  assert.equal(sent.length, before);
-  const pm = await act(c, "paid-mail", { confirm: true, by: "ignored" });
-  assert.equal(pm.status, 200, pm.text);
-  assert.equal(pm.json.sent, true); assert.equal(pm.json.count, 1);
   assert.equal(sent.length, before + 1);
-  assert.match(sent.at(-1).subject, /Payment confirmed/); assert.match(sent.at(-1).text, /ILEAD27:/);
+  const pm = await act(c, "paid-mail", { confirm: true, by: "ignored" });
+  assert.equal(pm.status, 409, pm.text);
+  assert.equal(pm.json.code, "already_sent");
+  assert.equal(sent.length, before + 1);
+  assert.match(sent.at(-1).subject, /Payment confirmed/); assert.doesNotMatch(sent.at(-1).text, /ILEAD27:|check-in/i);
   const row = (await app.db.query("SELECT paid_mail_at, paid_mail_by, paid_mail_count FROM registrations WHERE code=$1", [c])).rows[0];
   assert.ok(row.paid_mail_at); assert.equal(row.paid_mail_by, "admin"); assert.equal(row.paid_mail_count, 1);
   assert.equal((await app.db.query("SELECT count(*)::int AS n FROM registration_edits WHERE registration_code=$1 AND kind='paid_mail'", [c])).rows[0].n, 1);

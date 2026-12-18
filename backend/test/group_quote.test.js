@@ -37,7 +37,7 @@ const call = async (method, path, body, headers = {}) => {
 const person = (over = {}) => {
   const i = ++n;
   return {
-    full_name: `Member ${i}`, email: `grp${i}@example.org`, phone: "0900000000", date_of_birth: "2003-05-17", gender: "Female", id_number: `0020${String(i).padStart(8, "0")}`,
+    full_name: `Member ${i}`, email: `grp${i}@example.org`, phone: "0900000000", date_of_birth: "2003-05-17", id_issue_date: "2020-01-01", vat_invoice: "No", gender: "Female", id_number: `0020${String(i).padStart(8, "0")}`,
     social_link: "https://facebook.com/someone", entity: "Hanoi", function: "iGV", role: "Team Member", expected_role: "Team Leader", tshirt_size: "M",
     why_attend: "To learn.", contribution: "Plan.", agenda_expectation: "Good.", tribe_expectation: "People.", food_preference: "None", medical: "N/A",
     room_arrangement: "No preference", emergency_contact: "A Parent - 0900000000 - Mother", night_expectation: "Fun.", ...over
@@ -180,7 +180,7 @@ test("member ID photos: kinds id_front_2 / id_back_3 are accepted for a group re
   assert.ok(names.some((x) => x.startsWith("Second Person - Hanoi - Front")));
 });
 
-test("admin CSV lists the members of a group as extra rows without an amount of their own", async () => {
+test("admin CSV lists the members of a group as extra rows, each with their own share", async () => {
   const lead = person({ full_name: "Csv Lead" }), members = [person({ full_name: "Csv Two" }), person({ full_name: "Csv Three" })];
   const r = await call("POST", "/api/orders", groupBody({}, { lead, members }));
   assert.equal(r.status, 200);
@@ -188,11 +188,12 @@ test("admin CSV lists the members of a group as extra rows without an amount of 
   const head = csv[0].split(",");
   const rows = csv.filter((l) => l.startsWith(r.json.order.code));
   assert.equal(rows.length, 3);
-  assert.equal(head[head.length - 7], "member_no"); // the payment columns (paidMethod, dueAt, overdue, latePaid) and the VAT columns follow it
-  assert.deepEqual(head.slice(-6), ["paidMethod", "dueAt", "overdue", "latePaid", "vat_requested", "vat_attached"]);
+  assert.ok(head.includes("member_no"));
+  assert.ok(head.includes("vat_invoice") && head.includes("vat_information"));
+  assert.deepEqual(head.slice(-7), ["paidMethod", "dueAt", "overdue", "latePaid", "vat_requested", "vat_attached", "paid_amount_vnd"]);
   assert.ok(rows[0].includes("Csv Lead") && rows[1].includes("Csv Two") && rows[2].includes("Csv Three"));
-  assert.ok(rows[0].includes(String(PER * 3)));
-  assert.ok(!rows[1].includes(String(PER * 3)));
+  const amount = head.indexOf("amount_vnd");
+  assert.deepEqual(rows.map((l) => l.split(",")[amount]), [String(PER), String(PER), String(PER)]);
 });
 
 /* ---------- quote ---------- */
@@ -297,7 +298,7 @@ test("organizing_expectation is optional: absent, empty or filled, the registrat
 });
 
 test("required-ness table: each required field is refused when empty, each optional one is accepted when empty", async () => {
-  const required = ["date_of_birth", "gender", "id_number", "social_link", "function", "role", "expected_role", "tshirt_size", "entity", "why_attend", "contribution",
+  const required = ["date_of_birth", "gender", "id_number", "id_issue_date", "vat_invoice", "social_link", "function", "role", "expected_role", "tshirt_size", "entity", "why_attend", "contribution",
     "agenda_expectation", "tribe_expectation", "food_preference", "medical", "room_arrangement", "emergency_contact", "night_expectation"];
   for (const k of required) {
     const r = await individual({ package: "full", entity: "Hanoi", [k]: "" });
@@ -314,36 +315,33 @@ test("required-ness table: each required field is refused when empty, each optio
   const { full_name, email, ...rest } = person();
   const noPhone = await call("POST", "/api/orders", { kind: "registration", customer: { name: full_name, email, phone: "" }, registration: { form: "v2", consent: true, ack_english: true, ...rest, phone: undefined, package: "full" } });
   assert.equal(noPhone.status, 400); assert.ok(noPhone.json.fields.phone);
-  for (const k of ["organizing_expectation", "night_suggestion", "message", "vat_invoice", "vat_information"]) {
+  for (const k of ["organizing_expectation", "night_suggestion", "message", "vat_information"]) {
     const r = await individual({ package: "full", entity: "Hanoi", [k]: "" });
     assert.equal(r.status, 200, `${k} should be optional: ${JSON.stringify(r.json)}`);
   }
 });
 
 
-test("upload checks and persists each member's file name without rejecting mismatches", async () => {
+test("public and admin uploads store canonical names for each member", async () => {
   const body = groupBody();
   const created = await call("POST", "/api/orders", body);
   assert.equal(created.status, 200);
   const { code } = created.json.order;
   const token = created.json.pollToken;
-  async function send(kind, name) {
-    const response = await fetch(`${base}/api/orders/${code}/files/${kind}`, { method: "POST", headers: { "Content-Type": "image/jpeg", "X-Order-Token": token, ...(name === null ? {} : { "X-File-Name": encodeURIComponent(name) }) }, body: JPEG });
-    assert.equal(response.status, 200);
+  async function send(kind, name, admin = false) {
+    const path = admin ? `/api/admin/orders/${code}/files/${kind}` : `/api/orders/${code}/files/${kind}`;
+    const response = await fetch(base + path, { method: "POST", headers: { "Content-Type": "image/jpeg", ...(admin ? AUTH : { "X-Order-Token": token }), ...(name === null ? {} : { "X-File-Name": encodeURIComponent(name) }) }, body: JPEG });
+    assert.equal(response.status, 200, await response.clone().text());
     return (await response.json()).file;
   }
-  const member = body.registration.members[0];
-  const correct = await send("id_front_2", `${member.full_name} - ${member.entity} - Front.jpg`);
-  assert.equal(correct.nameOk, true);
-  assert.equal(correct.expectedName, `${member.full_name} - ${member.entity} - Front`);
-  const wrong = await send("id_back_3", "wrong.jpg");
-  assert.equal(wrong.nameOk, false);
-  const missing = await send("id_front", null);
-  assert.equal(missing.nameOk, null);
+  const files = [await send("id_front", null), await send("id_front_2", "wrong.JPEG"), await send("id_back_3", "unsafe.exe", true)];
+  const expected = [`${body.customer.name} - ${body.registration.entity} - Front.jpg`, `${body.registration.members[0].full_name} - ${body.registration.members[0].entity} - Front.JPEG`, `${body.registration.members[1].full_name} - ${body.registration.members[1].entity} - Back.jpg`];
   for (const path of [`/api/admin/orders/${code}/files`, `/api/admin/orders/${code}/registration`]) {
-    const files = (await call("GET", path, null, AUTH)).json.files;
-    assert.equal(files.find((f) => f.id === correct.id).originalName, `${member.full_name} - ${member.entity} - Front.jpg`);
-    assert.equal(files.find((f) => f.id === wrong.id).nameOk, false);
-    assert.equal(files.find((f) => f.id === missing.id).nameOk, null);
+    const listed = (await call("GET", path, null, AUTH)).json.files;
+    for (let i = 0; i < files.length; i++) {
+      const item = listed.find((f) => f.id === files[i].id);
+      assert.equal(item.originalName, expected[i]);
+      assert.notEqual(item.nameOk, false);
+    }
   }
 });

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ACT_HELP, ACT_TITLE } from '../constants'
+import { ACT_HELP, ACT_TITLE, SHOW_PAYMENT_MAILS } from '../constants'
 import { mailCount, vnd, when } from '../format'
 import { ApiError, api, errText, may } from '../session'
 import { Act, Order } from '../types'
@@ -14,7 +14,15 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
   const [err, setErr] = useState('')
   const base = `/api/admin/registrations/${encodeURIComponent(order.code)}`
   const st = order.stage
-  const isPaid = st === 'paid'
+  const group = order.members ?? []
+  const anyPaid = group.some((m) => m.paid)
+  const isPaid = st === 'paid' || anyPaid // a partly paid Combo 3 is cancelled with a refund, like a paid registration
+  const resultName = st === 'rejected' ? 'fail mail' : 'pass mail'
+  /* Who a mail dialog will really write to, and the fee it is about. A Combo 3 is billed per member. */
+  const targets = group.filter((m) => (dlg === 'paid-mail' ? m.paid && !m.paidMailAt : dlg === 'result-mail' && st !== 'rejected' ? !m.paid && !m.paymentMailAt : true))
+  const billed = dlg === 'paid-mail' ? targets : group
+  const groupFee = billed.every((m) => m.amount === billed[0]?.amount) && billed.length > 0 ? `${vnd(billed[0].amount)} per member (${billed.length} ${billed.length === 1 ? 'member' : 'members'})` : billed.map((m) => vnd(m.amount)).join(', ')
+  const title = (act: Act) => (act === 'result-mail' ? `Send ${resultName}` : ACT_TITLE[act])
 
   const close = () => {
     setDlg(null)
@@ -42,7 +50,8 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         const body: Record<string, string> = {}
         if (reference.trim()) body.reference = reference.trim()
         if (note.trim()) body.note = note.trim()
-        await api('POST', `${base}/confirm`, body)
+        const result = await api<{ mail: { sent: boolean; error?: string } }>('POST', `${base}/confirm`, body)
+        sentTo = result.mail.sent ? `confirmation mail sent to ${order.email}` : `confirmation mail not sent (${result.mail.error ?? 'unknown error'}); use Send payment confirmed mail to retry`
       } else if (dlg === 'cancel') {
         if (!note.trim()) {
           setErr('Enter a reason for cancelling.')
@@ -61,15 +70,15 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         await api('POST', `${base}/cancel`, body)
       }
       const done: Record<Act, string> = {
-        approve: 'approved',
-        reject: 'rejected (no mail sent)',
+        approve: 'passed (no mail sent)',
+        reject: 'marked Fail (no mail sent)',
         unreject: 're-opened to review',
         'send-mail': `payment mail sent to ${sentTo}`,
         'send-reminder': `payment reminder sent to ${sentTo}`,
-        'result-mail': `result mail sent to ${sentTo}`,
+        'result-mail': `${resultName} sent to ${sentTo}`,
         'paid-mail': `payment confirmed mail sent to ${sentTo}`,
         unapprove: 'sent back to review',
-        confirm: 'confirmed as paid (no mail sent)',
+        confirm: `confirmed as paid; ${sentTo}`,
         cancel: 'cancelled (no mail sent)',
       }
       onChanged(`${order.code}: ${done[dlg]}.`)
@@ -90,16 +99,16 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
     }
   }
 
-  const canCancel = (st === 'in_review' || st === 'awaiting_payment') ? may('orders.manage') : st === 'paid' ? may('payments.manage') : false
+  const canCancel = anyPaid || st === 'paid' ? may('payments.manage') : st === 'in_review' || st === 'awaiting_payment' ? may('orders.manage') : false
   return (
     <div className="adm-actions">
       {st === 'in_review' && may('orders.manage') && (
         <>
           <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('approve')}>
-            Approve
+            Pass
           </button>
           <button type="button" className="adm-btn" onClick={() => setDlg('reject')}>
-            Reject
+            Fail
           </button>
         </>
       )}
@@ -116,29 +125,37 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
       {st === 'awaiting_payment' && may('orders.manage') && (
         <>
           <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('result-mail')}>
-            Send pass mail (with QR)
+            Send pass mail
           </button>
-          <button type="button" className="adm-btn" onClick={() => setDlg('unapprove')}>
-            Send back to review
-          </button>
-        </>
-      )}
-      {st === 'awaiting_payment' && may('payments.manage') && (
-        <>
-          <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('confirm')}>
-            Confirm payment
-          </button>
-          <button type="button" className={mailCount(order) > 0 ? 'adm-btn' : 'adm-btn adm-primary'} onClick={() => setDlg('send-mail')}>
-            {mailCount(order) > 0 ? `Send payment mail again (sent ×${mailCount(order)})` : 'Send payment mail'}
-          </button>
-          {mailCount(order) > 0 && (
-            <button type="button" className="adm-btn" onClick={() => setDlg('send-reminder')}>
-              Send reminder
+          {!anyPaid && (
+            <button type="button" className="adm-btn" onClick={() => setDlg('unapprove')}>
+              Send back to review
             </button>
           )}
         </>
       )}
-      {st === 'paid' && may('payments.manage') && (
+      {st === 'awaiting_payment' && may('payments.manage') && (
+        <>
+          {!group.length && (
+            <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('confirm')}>
+              Confirm payment
+            </button>
+          )}
+          {SHOW_PAYMENT_MAILS && (
+            <>
+              <button type="button" className={mailCount(order) > 0 ? 'adm-btn' : 'adm-btn adm-primary'} onClick={() => setDlg('send-mail')}>
+                {mailCount(order) > 0 ? `Send payment mail again (sent ×${mailCount(order)})` : 'Send payment mail'}
+              </button>
+              {mailCount(order) > 0 && (
+                <button type="button" className="adm-btn" onClick={() => setDlg('send-reminder')}>
+                  Send reminder
+                </button>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {(st === 'paid' || anyPaid) && st !== 'cancelled' && may('payments.manage') && (
         <button type="button" className="adm-btn" onClick={() => setDlg('paid-mail')}>
           Send payment confirmed mail
         </button>
@@ -149,21 +166,21 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         </button>
       )}
       {dlg && (
-        <Modal title={ACT_TITLE[dlg]} onClose={close}>
+        <Modal title={title(dlg)} onClose={close}>
           <dl className="adm-dl">
             <dt>Code</dt>
             <dd>{order.code}</dd>
             <dt>Delegate</dt>
             <dd>{order.name}</dd>
             <dt>Amount</dt>
-            <dd>{vnd(order.amount)}</dd>
+            <dd>{group.length ? groupFee || 'No member needs this mail' : vnd(order.amount)}</dd>
             {(dlg === 'send-mail' || dlg === 'send-reminder' || dlg === 'paid-mail' || dlg === 'result-mail') && (
               <>
                 <dt>To</dt>
-                <dd>{order.email}</dd>
+                <dd>{group.length ? targets.map((m) => m.email).join(', ') || 'No member needs this mail' : order.email}</dd>
               </>
             )}
-            {(dlg === 'confirm' || dlg === 'send-mail') && (
+            {(dlg === 'confirm' || dlg === 'send-mail') && !group.length && (
               <>
                 <dt>Transfer content</dt>
                 <dd>{order.transferContent}</dd>
@@ -198,11 +215,14 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
               {order.paymentMail?.lastAt ? `, last on ${when(order.paymentMail.lastAt)}` : ''}. Sending again gives the delegate another copy.
             </Status>
           )}
+          {group.length > 0 && ['send-mail', 'send-reminder', 'result-mail', 'paid-mail'].includes(dlg) && (
+            <Status kind="info">Combo 3: each member gets their own e-mail with their own share. Members who do not need it, or already got it, are skipped.</Status>
+          )}
           <p className="adm-help">{ACT_HELP[dlg]}</p>
           {err && <Status kind="error">{err}</Status>}
           <div className="adm-actions">
-            <button type="button" className="adm-btn adm-primary" onClick={run} disabled={busy}>
-              {busy ? (dlg === 'send-mail' || dlg === 'send-reminder' ||dlg === 'paid-mail' || dlg === 'result-mail' ? 'Sending' : 'Saving') : dlg === 'send-mail' && mailCount(order) > 0 ? 'Send again' : ACT_TITLE[dlg]}
+            <button type="button" className="adm-btn adm-primary" onClick={run} disabled={busy || (group.length > 0 && (dlg === 'paid-mail' || dlg === 'result-mail') && targets.length === 0)}>
+              {busy ? (dlg === 'send-mail' || dlg === 'send-reminder' ||dlg === 'paid-mail' || dlg === 'result-mail' ? 'Sending' : 'Saving') : dlg === 'send-mail' && mailCount(order) > 0 ? 'Send again' : title(dlg)}
             </button>
             <button type="button" className="adm-btn" onClick={close} disabled={busy}>
               Cancel

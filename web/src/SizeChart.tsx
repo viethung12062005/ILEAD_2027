@@ -14,6 +14,7 @@ export function SizeChart() {
   return (
     <details className="full size-chart">
       <summary>Size chart</summary>
+      <p className="hint">Scroll horizontally to see all sizes.</p>
       <div className="size-chart-scroll" role="region" aria-label="T-shirt size chart" tabIndex={0}>
         <table>
           <caption>T-shirt size chart</caption>

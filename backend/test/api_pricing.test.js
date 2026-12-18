@@ -9,7 +9,7 @@ import { SITE } from "../src/catalog.js";
 // Fees come from the site config, never hard-coded: the full delegate package (north).
 const FULL_PRICE = SITE.packages.find((p) => p.id === "full").price;
 
-/* Round windows use their own clock so the promo clock below can stay in early December. Default: Round 1 / Group 3 (17 Dec 2026).
+/* Round windows use their own clock so the promo clock below can stay in early December. Default: Round 1 / Combo 3 (17 Dec 2026).
    Other apps created in this file pick the same moment from the non-production config override. */
 const R1 = Date.parse("2026-12-17T10:00:00+07:00");
 SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
@@ -39,7 +39,7 @@ const api = async (method, path, body, headers = {}) => {
   const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, json: await r.json() };
 };
-/* ==================== Rounds, Half, Award Night, Group 3, transfer content ==================== */
+/* ==================== Rounds, Half, Award Night, Combo 3, transfer content ==================== */
 
 import { buildTransferContent, normalizeContent } from "../src/transfer.js";
 
@@ -187,7 +187,7 @@ test("transfer content follows the fee policy formats", () => {
   assert.equal(c("half-south").content, "ILEAD 2027 Half Delegate South Nguyen Van A Hanoi OCP");
   assert.equal(c("early").content, "ILEAD 2027 Early Bird Nguyen Van A Hanoi OCP");
   assert.equal(c("ocip-south").content, "ILEAD 2027 OCIP Nguyen Van A Hanoi OCP");
-  assert.equal(c("group3").content, "ILEAD 2027 Group 3 Nguyen Van A Hanoi OCP");
+  assert.equal(c("group3").content, "ILEAD 2027 Combo 3 Nguyen Van A Hanoi OCP");
   assert.equal(c("idg").content, "ILEAD 2027 Standard IDG Nguyen Van A Vietnam");
   assert.deepEqual(c("idg").keys.map((k) => k), [normalizeContent("ILEAD 2027 Standard IDG Nguyen Van A Vietnam"), normalizeContent("ILEAD 2027 Standard IDG Package Nguyen Van A Vietnam")]);
   assert.equal(c("idg", {}, "DISC25").content, "ILEAD 2027 DISC25 Nguyen Van A Vietnam");

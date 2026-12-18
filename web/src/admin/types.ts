@@ -1,7 +1,23 @@
 import { Role } from './session'
 
 /* ---------- types ---------- */
+export type MemberPayment = {
+  position: number
+  name: string
+  email: string
+  amount: number
+  transferContent: string
+  paid: boolean
+  paidAt: number | string | null
+  confirmedBy: string | null
+  paymentMailAt: number | string | null
+  paidMailAt: number | string | null
+}
+
 export type Order = {
+  /* Combo 3 only. */
+  members?: MemberPayment[]
+  paidAmount?: number
   code: string
   stage: string
   transferContent: string
@@ -24,6 +40,7 @@ export type Order = {
   paidMethod?: string | null
   paidReference?: string | null
   vatRequested?: boolean
+  discountApplied?: boolean
   vatAttached?: boolean
   vatDocumentAt?: string | null
   paymentMail?: { sent: boolean; count: number; lastAt: string | number | null; lastBy: string | null }
@@ -31,7 +48,7 @@ export type Order = {
   paymentMailAt?: string | null
 }
 
-export type OrderFile = { id: string | number; kind: string; label?: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string; originalName?: string | null; nameOk?: boolean | null; expectedName?: string | null }
+export type OrderFile = { id: string | number; kind: string; label?: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string }
 
 export type Attachment = {
   id: string

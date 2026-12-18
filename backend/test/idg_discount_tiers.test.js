@@ -212,7 +212,7 @@ test("cancelling a discounted registration frees its slot and tier; the public p
   const pub = await call("POST", "/api/quote", { registration: { package: "idg", form: "v2" } }, { "x-region": "intl" });
   assert.equal(pub.json.amount, FEE);
   for (const needle of [String(TIERS.disc15.feeVnd), String(TIERS.disc25.feeVnd), "DISC15", "disc15"]) assert.ok(!pub.text.includes(needle), needle);
-  await app.db.query("UPDATE registrations SET expires_at = now() - interval '1 day' WHERE code=$1", [code]);
+  await app.db.query("UPDATE registrations SET expires_at = to_timestamp($2 / 1000.0) WHERE code=$1", [code, NOW - 86400000]);
   assert.equal((await tier(code, "disc25")).json.code, "not_editable"); // the sweep expires it first
   const o = await row(code);
   assert.equal(o.status, "EXPIRED"); assert.equal(o.slot, null); assert.equal(o.tier, null);

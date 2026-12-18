@@ -92,7 +92,7 @@ Replaced by: status CANCELLED set by an OC user through one transition endpoint 
 
 - `adjustments.js` (253 lines): `KINDS` late_fine, cancellation, other, package_refund, package_topup, package_change; `STATUSES` recorded, collected, refunded, waived, voided; `cancellationTier` (free until end of the day after the round's last day, half = `keepPercent` until `cutoff`, full_fee after; only when status PAID; reads `SITE.adjustments.cancellation.cutoff[dt]`, `keepPercent`); `suggestionsFor` (late fine VN/IDG from config); `record`, `update`, `voidAdjustment`, `markNotified`, `listAll` (joins registrations), `countsFor`.
 - Package change: `adminEditChoices`/`adminEditRegistration` (`service.js` 714-901). PAID: diff creates `package_topup` or `package_refund` adjustment (`suggested=amount`, status default 'recorded'); PENDING: `package_change` (status 'waived', `change_details` jsonb). Group and IDG price changes blocked (`package_change_not_supported`). Edit log in `registration_edits` (kinds fields/package/file/payment_mail; 019, 024).
-- Private-config values (names read from `adjustments.js`; actual values from the user's handoff, `backend/private-config.json` is gitignored and was not read): VN cutoff `2027-01-20T22:00+07`, IDG cutoff `2027-01-03T23:59:59+07`, `keepPercent` 50, late fine VN 500k (+100k merch), IDG 530k. UNVERIFIED against the live file.
+- Policy cutoff dates: VN `2027-01-20T22:00+07`, IDG `2027-01-03T23:59:59+07`. Other figures in the original handoff: `keepPercent` 50, late fine VN 500k (+100k merch), IDG 530k. UNVERIFIED against the live private configuration.
 
 New ledger design (extend `registration_adjustments`, do not create a second table):
 

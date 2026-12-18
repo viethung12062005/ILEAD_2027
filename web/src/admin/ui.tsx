@@ -71,7 +71,11 @@ export function Brand({ large }: { large?: boolean }) {
 
 export function MailChip({ o }: { o: Order }) {
   const n = mailCount(o)
-  return n > 0 ? <span className="adm-chip adm-chip-ok">Mail sent ×{n}</span> : <span className="adm-chip adm-chip-warn">Mail not sent</span>
+  if (o.members) {
+    const sent = o.members.filter((m) => m.paymentMailAt).length
+    return <span className={sent === o.members.length ? 'adm-chip adm-chip-ok' : 'adm-chip adm-chip-warn'}>Pass mail sent {sent}/{o.members.length}</span>
+  }
+  return n > 0 ? <span className="adm-chip adm-chip-ok">Pass mail sent ×{n}</span> : <span className="adm-chip adm-chip-warn">Pass mail not sent</span>
 }
 
 export function StageChip({ o }: { o: Order }) {

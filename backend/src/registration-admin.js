@@ -5,7 +5,8 @@ import { liveSql } from "./registration-live.js";
 import { buildTransferContent } from "./transfer.js";
 import { qrGif, vietQrPayload, vietqrConfig, idgBankConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
-import { GROUP_SIZE, HttpError, MEMBER_FIELDS, REG_FIELDS, bad, normId } from "./registration-validation.js";
+import { membersByCode, membersOf, paidSum } from "./group-payments.js";
+import { DISCOUNT_FIELDS, GROUP_SIZE, HttpError, MEMBER_FIELDS, REG_FIELDS, bad, normId } from "./registration-validation.js";
 import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName, vatRequested, tierOfItems } from "./registration-helpers.js";
 
 const TIER_NAMES = { standard: "Standard", disc25: "Discount 25%", disc15: "Discount 15%" };
@@ -22,6 +23,19 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
     let rows = stageRows((await db.query(`${SELECT_REGISTRATION} WHERE ${ADMIN_STAGES[stage]} ORDER BY created_at ASC`)).rows, stage);
     if (filters.overdue) rows = rows.filter((o) => opsFields(o).overdue === true);
+    return adminRows(rows, filters);
+  }
+
+  /* One registration in the same shape as a list row, for the admin window: it stays open and refreshed after an action moves it to another stage. */
+  async function getAdminRegistration(code) {
+    await expireStale();
+    const rows = (await db.query(`${SELECT_REGISTRATION} WHERE code = $1`, [code])).rows;
+    if (!rows.length) throw new HttpError(404, "Registration not found.", "not_found");
+    return (await adminRows(rows, {}))[0];
+  }
+
+  async function adminRows(input, filters) {
+    let rows = input;
     const forms = new Map((await db.query("SELECT registration_code, data_json FROM registration_forms WHERE registration_code = ANY($1::text[])", [rows.map((o) => o.code)])).rows.map((r) => [r.registration_code, r.data_json]));
     const vatOf = (o) => {
       const requested = vatRequested(forms.get(o.code) ? JSON.parse(forms.get(o.code)) : {}), attached = o.vat_document_at != null;
@@ -29,6 +43,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     };
     if (filters.vat) rows = rows.filter((o) => vatOf(o).filter === filters.vat);
     const counts = await adjustments.adjustmentCounts(rows.map((o) => o.code));
+    const groups = await membersByCode(db, rows.map((o) => o.code));
     return Promise.all(rows.map(async (o) => {
       const data = forms.get(o.code) ? JSON.parse(forms.get(o.code)) : {};
       const vat = vatOf(o);
@@ -38,7 +53,8 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
         reviewedAt: isoOrNull(o.reviewed_at), reviewedBy: o.reviewed_by || null,
         cancelledAt: o.cancelled_at || null, rejectedAt: o.rejected_at || null, paymentMailCount: o.payment_mail_count, paymentMailAt: isoOrNull(o.payment_mail_at),
-        ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true), discountTier: tierOfItems(o.items_json) } : {}),
+        ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true), discountTier: tierOfItems(o.items_json), discountApplied: data.discount_apply === "Yes" } : {}),
+        ...(groups.has(o.code) ? { members: groups.get(o.code), paidAmount: paidSum(groups.get(o.code)) } : {}),
         adjustments: counts.get(o.code) || { total: 0, active: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
         ...opsFields(o), vatRequested: vat.requested, vatAttached: vat.attached, vatDocumentAt: isoOrNull(o.vat_document_at)
       };
@@ -61,8 +77,9 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       const o = await one(q, "SELECT code, status FROM registrations WHERE code=$1 FOR UPDATE", [c]);
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.status === "PAID") throw new HttpError(409, "This registration is already paid.", "already_paid");
+      if ((await membersOf(q, c)).length) throw new HttpError(409, "This is a Combo 3: confirm the payment of each member.", "confirm_per_member");
       if (o.status === "IN_REVIEW") {
-        if (b.override !== true) throw new HttpError(409, "This registration was never approved. Approve it first, or send override: true.", "not_approved");
+        if (b.override !== true) throw new HttpError(409, "This registration has not passed review yet. Pass it first, or send override: true.", "not_approved");
         await transition(q, c, "approve", { by: confirmedBy || "admin", note: "approved by override", set: { reviewed_at: now(), reviewed_by: confirmedBy } });
       }
       await transition(q, c, "confirm", {
@@ -81,20 +98,12 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const cfg = idgBankConfig(env);
     if (!cfg.accountNo) throw new HttpError(409, "The bank account for international delegates is not set up.", "idg_bank_off");
     const usd = Number(SITE.idg?.feeUsd) > 0 ? ` ($${SITE.idg.feeUsd})` : "";
-    return { cfg, extra: { idg: { fee: `${Number(SITE.idg?.feeVnd).toLocaleString("de-DE")} VND${usd}` }, swift: cfg.swift } };
+    return { cfg, extra: { idg: { fee: `${Number(SITE.idg?.feeVnd).toLocaleString("en-US")} VND${usd}` }, swift: cfg.swift } };
   }
 
-  /* Payment mail is a separate, confirmed admin action for approved registrations. */
-  async function sendPaymentMail(code, by, templateKey = "payment_request") {
-    await expireStale();
-    const c = String(code || "").toUpperCase();
-    return tx(async (q) => {
-    const o = await one(q, "SELECT code, status, reviewed_at, name, email, amount, package_id, transfer_content FROM registrations WHERE code=$1 FOR UPDATE", [c]);
-    if (!o) throw new HttpError(404, "Registration not found.", "not_found");
-    if (o.status === "IN_REVIEW") throw new HttpError(409, "This registration must be approved before a payment link can be sent.", "not_approved");
-    if (o.status !== "AWAITING_PAYMENT") throw new HttpError(409, "This registration cannot receive a payment e-mail.", "mail_not_applicable");
-    /* The QR is built here from our own bank account, the amount and the registration's transfer content. No network call, no gateway. */
-    if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
+  /* The mails of one payer: the registration, or one Combo 3 member (their name, share and transfer content in place of the group's). */
+  async function paymentMail(o, templateKey) {
+    /* The QR is built here from our own bank account, the amount and the transfer content. No network call, no gateway. */
     const { cfg, extra } = payee(o.package_id);
     const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
     const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
@@ -102,35 +111,160 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const tpl = await mailTemplates.get(templateKey);
     const stage = templateKey === "payment_request" ? {} : resultMailVars();
     const mail = renderMail(tpl, { ...stage, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey });
-    await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
-    const sentAt = now();
-    const updated = await one(q, `UPDATE registrations SET payment_mail_at=${ts(1)}, payment_mail_count=payment_mail_count+1 WHERE code=$2 RETURNING payment_mail_count`, [sentAt, o.code]);
-    await q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'payment_mail',$4)`, [o.code, sentAt, String(by || "admin").slice(0, 80), JSON.stringify({ sent: true })]);
-    return { sent: true, count: updated.payment_mail_count, to: o.email, memo, sentAt: new Date(sentAt).toISOString() };
+    return { mail, memo };
+  }
+  async function paidMail(o) {
+    const tpl = await mailTemplates.get("payment_confirmed");
+    return renderMail(tpl, { ...resultMailVars(), name: o.name, code: o.code }, { siteUrl, templateKey: "payment_confirmed" });
+  }
+  const deliver = (to, mail) => mailer.send({ to, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
+  const logMail = (q, code, at, by, kind, changes) => q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'${kind}',$4)`,
+    [code, at, String(by || "admin").slice(0, 80), JSON.stringify(changes)]);
+  const RESULT_COLS = () => `code, status, name, email, amount, package_id, transfer_content, ${ms("created_at")} AS created_at, ${ms("reviewed_at")} AS reviewed_at, ${ms("paid_at")} AS paid_at`;
+
+  /* Combo 3: one transaction per member, so a failed send keeps the members already mailed marked, and a retry mails only the rest. The row lock
+     makes a double click wait and then find nothing left. `only` limits it to one member (after their confirmation). */
+  async function mailMembers(c, { only, check, wants, send }) {
+    const to = [];
+    for (const position of only ? [only] : [1, 2, 3]) {
+      await tx(async (q) => {
+        const o = await one(q, `SELECT ${RESULT_COLS()} FROM registrations WHERE code=$1 FOR UPDATE`, [c]);
+        check(o);
+        const m = (await membersOf(q, c)).find((x) => x.position === position);
+        if (!m || !wants(m, o)) return;
+        await send(q, o, m);
+        to.push(m.email);
+      });
+    }
+    if (!to.length) throw new HttpError(409, "No member is waiting for this e-mail: it was already sent.", "already_sent");
+    return { sent: true, to: to.join(", "), recipients: to.length, sentAt: new Date(now()).toISOString() };
+  }
+  const own = (o, m) => ({ ...o, member: true, name: m.name, amount: m.amount, transfer_content: m.transferContent });
+  const setMember = (q, code, position, sql, at) => q.query(`UPDATE registration_member_payments SET ${sql} WHERE registration_code=$1 AND position=$2`, at === undefined ? [code, position] : [code, position, at]);
+
+  /* Payment mail is a separate, confirmed admin action for approved registrations. A Combo 3 mails each unpaid member their own share: the payment
+     mail once, a reminder again after a few minutes. */
+  const REMINDER_GAP_MS = 10 * 60 * 1000;
+  const MEMBER_RESEND_GAP_MS = 60 * 1000;
+  async function sendPaymentMail(code, by, templateKey = "payment_request") {
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    const check = (o) => {
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
+      if (o.status === "IN_REVIEW") throw new HttpError(409, "This registration must pass review before a payment link can be sent.", "not_approved");
+      if (o.status !== "AWAITING_PAYMENT") throw new HttpError(409, "This registration cannot receive a payment e-mail.", "mail_not_applicable");
+      if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
+    };
+    const record = async (q, o, sentAt, changes) => {
+      const u = await one(q, `UPDATE registrations SET payment_mail_at=${ts(1)}, payment_mail_count=payment_mail_count+1 WHERE code=$2 RETURNING payment_mail_count`, [sentAt, o.code]);
+      await logMail(q, o.code, sentAt, by, "payment_mail", changes);
+      return u.payment_mail_count;
+    };
+    if ((await membersOf(db, c)).length) {
+      const reminder = templateKey !== "payment_request";
+      return mailMembers(c, {
+        check,
+        wants: (m) => !m.paid && (reminder ? !m.reminderMailAt || now() - Number(m.reminderMailAt) >= REMINDER_GAP_MS : !m.paymentMailAt),
+        send: async (q, o, m) => {
+          const { mail } = await paymentMail(own(o, m), templateKey);
+          await deliver(m.email, mail);
+          const sentAt = now();
+          await setMember(q, c, m.position, `${reminder ? "reminder_mail_at" : "payment_mail_at"}=${ts(3)}`, sentAt);
+          await record(q, o, sentAt, { sent: true, member: m.position });
+        }
+      });
+    }
+    return tx(async (q) => {
+      const o = await one(q, "SELECT code, status, reviewed_at, name, email, amount, package_id, transfer_content FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+      check(o);
+      const { mail, memo } = await paymentMail(o, templateKey);
+      await deliver(o.email, mail);
+      const sentAt = now();
+      const count = await record(q, o, sentAt, { sent: true });
+      return { sent: true, count, to: o.email, memo, sentAt: new Date(sentAt).toISOString() };
     });
   }
 
   /* "Payment confirmed" mail: a separate, confirmed admin action for a PAID registration (confirming a payment never sends it). The sent time,
-     the actor and a registration_edits row are recorded, like the payment mail. */
-  async function sendPaidMail(code, by) {
+     the actor and a registration_edits row are recorded, like the payment mail. Combo 3: confirming a member sends it to that member; this action
+     sends what is still missing (a failed send). */
+  async function sendPaidMail(code, by, only) {
     const c = String(code || "").toUpperCase();
-    return tx(async (q) => {
-      const o = await one(q, "SELECT code, status, name, email, checkin_token FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+    const actor = String(by || "admin").slice(0, 80);
+    const record = async (q, o, sentAt, changes) => {
+      const u = await one(q, `UPDATE registrations SET paid_mail_at=${ts(1)}, paid_mail_by=$3, paid_mail_count=paid_mail_count+1 WHERE code=$2 RETURNING paid_mail_count`, [sentAt, o.code, actor]);
+      await logMail(q, o.code, sentAt, actor, "paid_mail", changes);
+      return u.paid_mail_count;
+    };
+    const check = (o) => {
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
-      if (o.status !== "PAID") throw new HttpError(409, "Only a paid registration can receive the payment confirmed e-mail.", "not_paid");
       if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
-      const tpl = await mailTemplates.get("payment_confirmed");
-      const checkinCode = o.checkin_token ? `ILEAD27:${o.code}:${o.checkin_token}` : "";
-      const mail = renderMail(tpl, { ...resultMailVars(), name: o.name, code: o.code, checkin_code: checkinCode }, { siteUrl, templateKey: "payment_confirmed" });
-      await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
-      const sentAt = now(), actor = String(by || "admin").slice(0, 80);
-      const updated = await one(q, `UPDATE registrations SET paid_mail_at=${ts(1)}, paid_mail_by=$3, paid_mail_count=paid_mail_count+1 WHERE code=$2 RETURNING paid_mail_count`, [sentAt, o.code, actor]);
-      await q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'paid_mail',$4)`, [o.code, sentAt, actor, JSON.stringify({ sent: true })]);
-      return { sent: true, count: updated.paid_mail_count, to: o.email, sentAt: new Date(sentAt).toISOString() };
+    };
+    const members = await membersOf(db, c);
+    if (members.length) {
+      if (!members.some((m) => m.paid)) throw new HttpError(409, "Only a paid member can receive the payment confirmed e-mail.", "not_paid");
+      return mailMembers(c, {
+        only,
+        check: (o) => { check(o); if (!["AWAITING_PAYMENT", "PAID"].includes(o.status)) throw new HttpError(409, "This registration is not being paid.", "mail_not_applicable"); },
+        wants: (m) => m.paid && !m.paidMailAt,
+        send: async (q, o, m) => {
+          await deliver(m.email, await paidMail(own(o, m)));
+          const sentAt = now();
+          await setMember(q, c, m.position, `paid_mail_at=${ts(3)}`, sentAt);
+          await record(q, o, sentAt, { sent: true, member: m.position });
+        }
+      });
+    }
+    return tx(async (q) => {
+      const o = await one(q, "SELECT code, status, name, email, paid_mail_at FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
+      if (o.paid_mail_at) throw new HttpError(409, "Payment confirmation was already sent.", "already_sent");
+      if (o.status !== "PAID") throw new HttpError(409, "Only a paid registration can receive the payment confirmed e-mail.", "not_paid");
+      check(o);
+      await deliver(o.email, await paidMail(o));
+      const sentAt = now();
+      const count = await record(q, o, sentAt, { sent: true });
+      return { sent: true, count, to: o.email, sentAt: new Date(sentAt).toISOString() };
     });
   }
 
+  /* Confirm one Combo 3 member's payment and mail that member only. The third confirmation makes the registration PAID. There is no undo, as
+     there is none for a whole registration. A failed mail keeps the confirmation; "Send payment confirmed mail" retries it. */
+  async function confirmMember(code, position, body) {
+    const b = body ?? {};
+    if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(b)) if (!["by", "reference", "note"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    const by = optText(b.by, "by", 80), reference = optText(b.reference, "reference", 120), payNote = optText(b.note, "note", 500);
+    await expireStale();
+    const c = String(code || "").toUpperCase();
+    await tx(async (q) => {
+      const o = await one(q, "SELECT status FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
+      if (o.status === "IN_REVIEW") throw new HttpError(409, "This registration has not passed review yet. Pass it first.", "not_approved");
+      const members = await membersOf(q, c);
+      if (!members.length) throw new HttpError(409, "This registration has no members to confirm one by one.", "not_group");
+      if (members.find((m) => m.position === position)?.paid) throw new HttpError(409, "This member is already paid.", "already_paid");
+      if (o.status !== "AWAITING_PAYMENT") throw new HttpError(409, `This registration is ${o.status.toLowerCase()}: a payment cannot be confirmed.`, "wrong_state");
+      await q.query(`UPDATE registration_member_payments SET confirmed_at=${ts(3)}, confirmed_by=$4, paid_reference=$5, paid_note=$6 WHERE registration_code=$1 AND position=$2`,
+        [c, position, now(), by, reference, payNote]);
+      if (members.every((m) => m.paid || m.position === position)) {
+        await transition(q, c, "confirm", {
+          by: by || "admin", note: reference,
+          set: { paid_at: now(), confirmed_by: by, paid_method: "manual", paid_reference: reference, paid_note: payNote }
+        });
+        await q.query("UPDATE registrations SET checkin_token=$2, note=$3 WHERE code=$1", [c, crypto.randomBytes(16).toString("hex"), "Confirmed manually by an administrator."]);
+      }
+    });
+    let mail;
+    try { mail = await sendPaidMail(c, by, position); } catch (e) { mail = { sent: false, error: e instanceof HttpError ? e.message : "The e-mail could not be sent." }; }
+    return { order: await reload(c), members: await membersOf(db, c), mail };
+  }
+
   const reload = async (c) => publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE code=$1`, [c]), { admin: true, ops: true });
+
+  /* Back in review: the next decision mails every member again. */
+  const resetMemberMails = (q, code, position = null) => q.query(`UPDATE registration_member_payments SET result_mail_kind=NULL, result_mail_sent_at=NULL, payment_mail_at=NULL, reminder_mail_at=NULL
+    WHERE registration_code=$1 AND ($2::int IS NULL OR position=$2)`, [code, position]);
 
   async function approveRegistration(code, by) {
     const reviewedBy = reviewerName(by);
@@ -139,7 +273,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     await tx(async (q) => {
       const st = await one(q, "SELECT status FROM registrations WHERE code=$1", [c]);
       if (st?.status === "PAID") throw new HttpError(409, "This registration is already paid.", "already_paid");
-      if (st?.status === "AWAITING_PAYMENT") throw new HttpError(409, "This registration is already approved.", "already_reviewed");
+      if (st?.status === "AWAITING_PAYMENT") throw new HttpError(409, "This registration has already passed.", "already_reviewed");
       await transition(q, c, "approve", { by: reviewedBy || "admin", set: { reviewed_at: now(), reviewed_by: reviewedBy } });
     });
     return reload(c);
@@ -151,6 +285,8 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const c = String(code || "").toUpperCase();
     await tx(async (q) => {
       await transition(q, c, "unapprove", { by: who || "admin", set: { reviewed_at: null, reviewed_by: null } });
+      if ((await membersOf(q, c)).some((m) => m.paid)) throw new HttpError(409, "A member has already paid, so the pass cannot be undone. Cancel the registration instead.", "members_paid");
+      await resetMemberMails(q, c);
     });
     return reload(c);
   }
@@ -197,6 +333,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         for (const k of keys) if (await idTaken(q, k, c)) throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
       }
       await transition(q, c, "unreject", { by: by || "admin", set: { rejected_at: null, rejected_by: null, reject_reason: null } });
+      await resetMemberMails(q, c);
     });
     return reload(c);
   }
@@ -225,13 +362,15 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     await tx(async (q) => {
       const cur = await one(q, `SELECT code, status, amount, package_id, ${ms("created_at")} AS created_at FROM registrations WHERE code=$1 FOR UPDATE`, [c]);
       if (!cur) throw new HttpError(404, "Registration not found.", "not_found");
-      const paid = cur.status === "PAID";
+      const partial = cur.status === "AWAITING_PAYMENT" ? paidSum(await membersOf(q, c)) : 0; // Combo 3 members who already paid
+      const paid = cur.status === "PAID" || partial > 0;
+      const paidAmount = cur.status === "PAID" ? cur.amount : partial;
       if (paid && ctx.canPay === false) throw new HttpError(403, "Cancelling a paid registration creates a refund and needs the payments permission.", "forbidden");
       if (!paid && refundIn !== null && refundIn > 0) throw bad("Nothing was paid, so there is nothing to refund.");
-      const sug = adjustments.adjustmentLedger.cancellationSuggestion(cur);
+      const sug = adjustments.adjustmentLedger.cancellationSuggestion({ ...cur, paid_amount: partial });
       const refund = paid ? (refundIn ?? sug?.refundAmount ?? 0) : 0;
-      if (paid && refund > cur.amount) throw bad("\"refundAmount\" cannot be more than the amount paid.");
-      if (paid && feeIn !== null && feeIn !== cur.amount - refund) throw bad("For a paid registration the fee is what is kept: amount paid minus the refund. Send refundAmount only.");
+      if (paid && refund > paidAmount) throw bad("\"refundAmount\" cannot be more than the amount paid.");
+      if (paid && feeIn !== null && feeIn !== paidAmount - refund) throw bad("For a paid registration the fee is what is kept: amount paid minus the refund. Send refundAmount only.");
       const o = await transition(q, c, "cancel", { by: by || "admin", note: reason, set: { cancelled_at: now(), cancelled_by: by } });
       await releaseHolds(q, [o]);
       const detail = sug?.tier ? ` (suggested tier ${sug.tier})` : "";
@@ -251,8 +390,8 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
        the amount follows the new package too and the difference lands in the adjustments backlog (package_topup / package_refund)
        for the OC to settle by hand - the system never moves money;
      - every change is logged in registration_edits (sensitive answers are logged by key name only). */
-  const EDIT_BLOCKED = new Set(["package", "half", "group_code", "group_members", "form", "consent", "consent_at", "members"]);
-  const SENSITIVE_KEYS = new Set(["id_number", "date_of_birth", "medical", "emergency_contact"]);
+  const EDIT_BLOCKED = new Set(["package", "half", "group_code", "group_members", "form", "consent", "consent_at", "members", ...DISCOUNT_FIELDS]); // the discount application stays as the delegate sent it
+  const SENSITIVE_KEYS = new Set(["id_number", "id_issue_date", "date_of_birth", "medical", "emergency_contact"]);
   const LEAD_EDITABLE = new Set([...REG_FIELDS].filter((k) => !EDIT_BLOCKED.has(k)));
   const MEMBER_EDITABLE = new Set([...MEMBER_FIELDS]);
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -311,7 +450,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       const o = await one(q, `${SELECT_REGISTRATION} WHERE code=$1 FOR UPDATE`, [code]);
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (!["IN_REVIEW", "AWAITING_PAYMENT", "PAID"].includes(o.status)) {
-        throw new HttpError(409, "This registration is rejected, expired or cancelled and can no longer be edited.", "not_editable");
+        throw new HttpError(409, "This registration is failed, expired or cancelled and can no longer be edited.", "not_editable");
       }
       const regRow = await one(q, "SELECT data_json FROM registration_forms WHERE registration_code=$1 FOR UPDATE", [code]);
       const before = regRow?.data_json ? JSON.parse(regRow.data_json) : {};
@@ -336,7 +475,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       patch(data, body.fields, LEAD_EDITABLE, "");
       const memberIds = [];
       if (body.members != null) {
-        if (!Array.isArray(body.members) || !Array.isArray(data.members)) throw bad("This registration has no group members to edit.");
+        if (!Array.isArray(body.members) || !Array.isArray(data.members)) throw bad("This registration has no Combo 3 members to edit.");
         if (body.members.length > data.members.length) throw bad("Too many members.");
         body.members.forEach((m, i) => { if (m) { patch(data.members[i], m, MEMBER_EDITABLE, `members.${i + 1}.`); memberIds.push(i); } });
       }
@@ -348,7 +487,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       let target = cur, amount = Number(o.amount), lines = JSON.parse(o.items_json), priced = false;
       let earlyChange = null;
       if (wantPrice) {
-        if (!cur || cur.groupSize === GROUP_SIZE || (cur.delegateType || "vn") === "idg") throw new HttpError(409, (cur?.delegateType || "vn") === "idg" ? "An international registration is priced with the discount choice (Standard, Discount 25% or Discount 15%), not a package change." : "The price of a group registration cannot be changed here.", "package_change_not_supported");
+        if (!cur || cur.groupSize === GROUP_SIZE || (cur.delegateType || "vn") === "idg") throw new HttpError(409, (cur?.delegateType || "vn") === "idg" ? "An international registration is priced with the discount choice (Standard, Discount 25% or Discount 15%), not a package change." : "The price of a Combo 3 registration cannot be changed here.", "package_change_not_supported");
         target = wantPkg ? packageById(body.package) : cur;
         if (!target) throw bad("Choose a valid package.");
         if ((target.delegateType || "vn") !== (cur.delegateType || "vn") || target.groupSize === GROUP_SIZE) throw new HttpError(409, "This package cannot be chosen for this registration.", "package_change_not_supported");
@@ -398,7 +537,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         const newAmount = (tier ? tier.feeVnd : base) * qty;
         if (o.status === "PAID" && !legacy && body.confirm !== true) {
           const d = newAmount - Number(o.amount);
-          throw new HttpError(409, `This registration is already paid. Switching to ${TIER_NAMES[want]} changes the amount by ${d > 0 ? "+" : ""}${toMajor(d, cur)} VND; the difference is only recorded in Adjustments and money is settled by hand. Send confirm: true to continue.`, "confirm_required");
+          throw new HttpError(409, `This registration is already paid. Switching to ${TIER_NAMES[want]} changes the amount by ${d > 0 ? "+" : ""}${Number(toMajor(d, cur)).toLocaleString("en-US")} VND; the difference is only recorded in Adjustments and money is settled by hand. Send confirm: true to continue.`, "confirm_required");
         }
         const line = { ...lines[0] };
         let slot = null;
@@ -439,6 +578,8 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       const name = String(data.full_name || o.name).trim();
       await q.query("UPDATE registration_forms SET data_json=$2, email=$3 WHERE registration_code=$1", [code, JSON.stringify(data), data.email || o.email]);
       await q.query("UPDATE registrations SET name=$2, email=$3, phone=$4 WHERE code=$1", [code, name, data.email || o.email, String(data.phone || "").slice(0, 30)]);
+      if ((data.email || o.email) !== o.email) await resetMemberMails(q, code, 1);
+      for (const i of memberIds) if (data.members[i].email !== before.members[i]?.email) await resetMemberMails(q, code, i + 2);
       for (const i of memberIds) await q.query("UPDATE registration_members SET email=$3, id_key=$4 WHERE registration_code=$1 AND position=$2", [code, i + 2, data.members[i].email, normId(data.members[i].id_number)]);
 
       const edits = [];
@@ -450,7 +591,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         if (o.status !== "PAID") {
           const taken = new Set();
           for (const r of (await q.query("SELECT match_keys FROM registrations WHERE status IN ('IN_REVIEW','AWAITING_PAYMENT') AND match_keys IS NOT NULL AND code <> $1", [code])).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
-          let tc = buildTransferContent({ pkg: target, earlyTag: earlyChange?.applied ? discountTiers()[earlyChange.tier].transferLabel : null, name, lc: data.entity, fn: data.function || data.role, nation: data.nation });
+          let tc = buildTransferContent({ pkg: target, earlyTag: earlyChange?.applied ? discountTiers()[earlyChange.tier].transferLabel : null, name, lc: data.entity, fn: data.function || data.role, nation: data.nation, vatInvoice: data.vat_invoice });
           if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
           params.push(tc.content, JSON.stringify(tc.keys));
           tcSql = ", transfer_content=$6, match_keys=$7";
@@ -459,12 +600,13 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         await q.query(`UPDATE registrations SET package_id=$2, half_choice=$3, amount=$4, provider_amount=$4, items_json=$5${tcSql} WHERE code=$1`, params);
         if (diff !== 0 && o.status === "PAID") {
           adjustmentId = "adj_" + crypto.randomBytes(16).toString("hex");
-          const vnd = toMajor(Math.abs(diff), target);
+          const value = toMajor(Math.abs(diff), target);
+          const vnd = value.toLocaleString("en-US");
           const kind = diff > 0 ? "package_diff" : "refund", direction = diff > 0 ? "in" : "out";
           await q.query(
             `INSERT INTO registration_adjustments (id, registration_code, kind, direction, amount, suggested_amount, reason, created_at, created_by, updated_at, updated_by)
              VALUES ($1,$2,$3,$8,$4,$4,$5,${ts(6)},$7,${ts(6)},$7)`,
-            [adjustmentId, code, kind, vnd, earlyChange
+            [adjustmentId, code, kind, value, earlyChange
               ? `Discount changed ${discountLog.from} -> ${discountLog.to} (${cur.id}): ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`
               : `Package change ${cur.id} -> ${target.id}: ${diff > 0 ? "delegate pays" : "refund"} ${vnd} VND`, now(), actor, direction]
           );
@@ -492,47 +634,86 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
   /* Pass/fail result mail: a separate, confirmed admin action owned by OC Dele (orders.manage).
      AWAITING_PAYMENT sends result_pass (with the system QR, recipient amount, memo and due date);
      REJECTED sends result_fail (thanks, no reason, re-apply in a later round, no QR). */
-  async function sendResultMail(code, by) {
+  async function resultMail(o) {
+    const pass = o.status !== "REJECTED";
+    const templateKey = pass ? "result_pass" : "result_fail";
+    const tpl = await mailTemplates.get(templateKey);
+    const isIdg = o.package_id && packageById(o.package_id)?.delegateType === "idg";
+    const feePolicyUrl = isIdg ? (env.IDG_FEE_POLICY_URL || SITE.idg?.feePolicyUrl || "") : (SITE.feePolicyUrlVn || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : ""));
+    let vars, qr = null;
+    if (pass) {
+      const { cfg, extra } = payee(o.package_id);
+      const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
+      const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
+      qr = qrData ? qrGif(qrData) : null;
+      const dueIso = opsFields(o).dueAt;
+      const dueDate = dueIso ? new Date(Date.parse(dueIso) + 7 * 3600e3).toISOString().slice(0, 10) : "";
+      const pkg = o.package_id ? packageById(o.package_id) : null;
+      const fineVnd = pkg?.delegateType === "idg" ? SITE.idg?.lateFineVnd : SITE.adjustments?.lateFine?.vn?.baseVnd;
+      vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "", fee_policy_url: feePolicyUrl, ...extra };
+    } else {
+      vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl, ...(isIdg ? { idg: {} } : {}) };
+    }
+    const mail = renderMail(tpl, { ...resultMailVars(), ...vars, package_name: packageById(o.package_id)?.name || "Registration", ...(pass && o.member ? { member_fee: formatVnd(o.amount) } : {}) }, { qr, siteUrl, templateKey });
+    return { templateKey, mail };
+  }
+  /* `only` (a Combo 3 position) sends or resends that one member's pass mail: unpaid members of an approved group, with a short pause between sends. */
+  async function sendResultMail(code, by, only) {
     await expireStale();
     const c = String(code || "").toUpperCase();
-    return tx(async (q) => {
-      const o = await one(q, `SELECT code, status, name, email, amount, package_id, transfer_content, ${ms("created_at")} AS created_at, ${ms("reviewed_at")} AS reviewed_at, ${ms("paid_at")} AS paid_at FROM registrations WHERE code=$1 FOR UPDATE`, [c]);
+    const check = (o) => {
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.status !== "AWAITING_PAYMENT" && o.status !== "REJECTED") {
-        throw new HttpError(409, "Result mail can only be sent when a registration is awaiting payment (pass) or rejected (fail).", "mail_not_applicable");
+        throw new HttpError(409, "Result mail can only be sent when a registration is awaiting payment (pass) or marked Fail.", "mail_not_applicable");
       }
+      if (only && o.status !== "AWAITING_PAYMENT") throw new HttpError(409, "Payment details are sent only while the Combo 3 is waiting for payment.", "mail_not_applicable");
       if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
-      const pass = o.status === "AWAITING_PAYMENT";
-      const templateKey = pass ? "result_pass" : "result_fail";
-      const tpl = await mailTemplates.get(templateKey);
-      const isIdg = o.package_id && packageById(o.package_id)?.delegateType === "idg";
-      const feePolicyUrl = isIdg ? (env.IDG_FEE_POLICY_URL || SITE.idg?.feePolicyUrl || "") : (SITE.feePolicyUrlVn || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : ""));
-      let vars, qr = null;
-      if (pass) {
-        const { cfg, extra } = payee(o.package_id);
-        const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
-        const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
-        qr = qrData ? qrGif(qrData) : null;
-        const dueIso = opsFields(o).dueAt;
-        const dueDate = dueIso ? new Date(Date.parse(dueIso) + 7 * 3600e3).toISOString().slice(0, 10) : "";
-        const pkg = o.package_id ? packageById(o.package_id) : null;
-        const fineVnd = pkg?.delegateType === "idg" ? SITE.idg?.lateFineVnd : SITE.adjustments?.lateFine?.vn?.baseVnd;
-        vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "", fee_policy_url: feePolicyUrl, ...extra };
-      } else {
-        vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl, ...(isIdg ? { idg: {} } : {}) };
-      }
-      const mail = renderMail(tpl, { ...resultMailVars(), ...vars }, { qr, siteUrl, templateKey });
-      await mailer.send({ to: o.email, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
-      const sentAt = now(), actor = String(by || "admin").slice(0, 80);
-      if (pass) {
-        await q.query(`UPDATE registrations SET result_mail_sent_at=${ts(1)}, payment_mail_at=${ts(1)}, payment_mail_count=payment_mail_count+1 WHERE code=$2`, [sentAt, o.code]);
+    };
+    const record = async (q, o, sentAt, templateKey, changes, count) => {
+      if (templateKey === "result_pass") {
+        await q.query(`UPDATE registrations SET result_mail_sent_at=${ts(1)}, payment_mail_at=${ts(1)}, payment_mail_count=payment_mail_count+$3 WHERE code=$2`, [sentAt, o.code, count]);
       } else {
         await q.query(`UPDATE registrations SET result_mail_sent_at=${ts(1)} WHERE code=$2`, [sentAt, o.code]);
       }
-      await q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'result_mail',$4)`, [o.code, sentAt, actor, JSON.stringify({ kind: templateKey, sent: true })]);
+      await logMail(q, o.code, sentAt, by, "result_mail", { kind: templateKey, ...changes });
+    };
+    if ((await membersOf(db, c)).length) {
+      /* Combo 3: the result goes to each member once, with one share. A member who already paid gets no payment details. */
+      let kind;
+      const result = await mailMembers(c, {
+        only,
+        check,
+        wants: (m, o) => {
+          if (!only) return o.status === "REJECTED" ? m.resultMailKind !== "result_fail" : !m.paid && m.resultMailKind !== "result_pass";
+          if (m.paid) throw new HttpError(409, "This member is already paid.", "already_paid");
+          if (m.paymentMailAt && now() - Number(m.paymentMailAt) < MEMBER_RESEND_GAP_MS) throw new HttpError(409, "This member was e-mailed less than a minute ago.", "just_sent");
+          return true;
+        },
+        send: async (q, o, m) => {
+          const { templateKey, mail } = await resultMail(own(o, m));
+          await deliver(m.email, mail);
+          const sentAt = now();
+          kind = templateKey;
+          await q.query(`UPDATE registration_member_payments SET result_mail_kind=$3, result_mail_sent_at=${ts(4)}${templateKey === "result_pass" ? `, payment_mail_at=${ts(4)}` : ""} WHERE registration_code=$1 AND position=$2`, [c, m.position, templateKey, sentAt]);
+          await record(q, o, sentAt, templateKey, { sent: true, member: m.position }, 1);
+        }
+      });
+      return { ...result, kind };
+    }
+    if (only) {
+      if (!(await one(db, "SELECT code FROM registrations WHERE code=$1", [c]))) throw new HttpError(404, "Registration not found.", "not_found");
+      throw new HttpError(409, "This registration has no members to e-mail one by one.", "not_group");
+    }
+    return tx(async (q) => {
+      const o = await one(q, `SELECT ${RESULT_COLS()} FROM registrations WHERE code=$1 FOR UPDATE`, [c]);
+      check(o);
+      const { templateKey, mail } = await resultMail(o);
+      await deliver(o.email, mail);
+      const sentAt = now();
+      await record(q, o, sentAt, templateKey, { sent: true }, 1);
       return { sent: true, kind: templateKey, to: o.email, sentAt: new Date(sentAt).toISOString() };
     });
   }
 
-  return { listAdminRegistrations, confirmManual, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration };
+  return { listAdminRegistrations, getAdminRegistration, confirmManual, confirmMember, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration };
 }

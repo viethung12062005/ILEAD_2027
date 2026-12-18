@@ -70,7 +70,7 @@ export function Orders() {
   const packages = useMemo(() => {
     const known = new Set(catalog.map((p) => p.id))
     const extra = Array.from(new Set((rows ?? []).map((o) => o.packageId).filter((x): x is string => !!x && !known.has(x)))).sort()
-    return [...catalog, ...extra.map((id) => ({ id, name: id }))]
+    return [...catalog, ...extra.map((id) => ({ id, name: pkgName(id) }))]
   }, [catalog, rows])
   const shown = useMemo(() => {
     if (!rows) return null
@@ -82,7 +82,18 @@ export function Orders() {
   }, [rows, q, pkg, newest])
   const total = useMemo(() => (shown ?? []).reduce((n, o) => n + (o.amount || 0), 0), [shown])
 
-  const winOrder = open ? ((rows ?? []).find((x) => x.code === open) ?? (snap.current?.code === open ? snap.current : null)) : null
+  /* The open registration is re-read after every action, so the window shows its new state even when it left this stage.
+     A server without the single-registration route keeps the last row we have. */
+  const [fresh, setFresh] = useState<Order | null>(null)
+  const refreshOpen = async (code: string) => {
+    try {
+      const r = await api<{ order: Order }>('GET', `/api/admin/registrations/${encodeURIComponent(code)}`)
+      setFresh(r.order)
+    } catch {
+      /* keep what is shown */
+    }
+  }
+  const winOrder = open ? ((fresh?.code === open ? fresh : null) ?? (rows ?? []).find((x) => x.code === open) ?? (snap.current?.code === open ? snap.current : null)) : null
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const onTabKey = (e: React.KeyboardEvent, i: number) => {
     const n = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -1
@@ -140,7 +151,7 @@ export function Orders() {
             <option value="">All packages</option>
             {packages.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name === p.id ? p.id : `${p.name} (${p.id})`}
+                {p.name}
               </option>
             ))}
           </select>
@@ -164,7 +175,7 @@ export function Orders() {
               </label>
               <select id="adm-vat" value={vatFilter} onChange={(e) => setVatFilter(e.target.value)}>
                 <option value="">All VAT</option>
-                <option value="requested_missing">VAT requested, not attached</option>
+                <option value="requested_missing">VAT invoice requested, not attached</option>
                 <option value="attached">VAT attached</option>
                 <option value="none">No VAT</option>
               </select>
@@ -204,6 +215,7 @@ export function Orders() {
                       isOpen={open === o.code}
                       toggle={() => {
                         snap.current = o
+                        setFresh(null)
                         setOpen(open === o.code ? null : o.code)
                       }}
                       onQuick={(act) => {
@@ -225,11 +237,12 @@ export function Orders() {
             onClose={() => setOpen(null)}
             onChanged={(m) => {
               setNote(m)
-              setOpen(null)
+              void refreshOpen(winOrder.code)
               void load(stage, overdueOnly, vatFilter)
             }}
             onEdited={(m) => {
               setNote(m)
+              void refreshOpen(winOrder.code)
               void load(stage, overdueOnly, vatFilter)
             }}
           />
@@ -245,7 +258,7 @@ export function Orders() {
               <dt>E-mail</dt>
               <dd>{quickAct.order.email}</dd>
               <dt>Amount</dt>
-              <dd>{vnd(quickAct.order.amount)}</dd>
+              <dd>{quickAct.order.members ? `${vnd(quickAct.order.members[0].amount)} per member (${quickAct.order.members.length} members)` : vnd(quickAct.order.amount)}</dd>
             </dl>
             {quickAct.act === 'reject' && (
               <>
@@ -256,7 +269,7 @@ export function Orders() {
             <p className="adm-help">
               {quickAct.act === 'approve'
                 ? 'Moves the registration to Awaiting payment. No e-mail is sent automatically.'
-                : 'Moves the registration to Rejected and frees its ID number and held slots. No e-mail is sent automatically.'}
+                : 'Moves the registration to Failed and frees its ID number and held slots. No e-mail is sent automatically.'}
             </p>
             {quickErr && <Status kind="error">{quickErr}</Status>}
             <div className="adm-actions">
@@ -271,7 +284,7 @@ export function Orders() {
                     const base = `/api/admin/registrations/${encodeURIComponent(quickAct.order.code)}`
                     if (quickAct.act === 'approve') await api('POST', `${base}/approve`, {})
                     else await api('POST', `${base}/reject`, quickReason.trim() ? { reason: quickReason.trim() } : {})
-                    setNote(`${quickAct.order.code}: ${quickAct.act === 'approve' ? 'passed (awaiting payment)' : 'marked fail (rejected)'}. No mail sent.`)
+                    setNote(`${quickAct.order.code}: ${quickAct.act === 'approve' ? 'passed (awaiting payment)' : 'marked Fail'}. No mail sent.`)
                     setQuickAct(null)
                     void load(stage, overdueOnly, vatFilter)
                   } catch (x) {
@@ -311,13 +324,17 @@ export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boo
         <td>
           <div>{pkgName(o.packageId)}</div>
         </td>
-        <td className="adm-num">{vnd(o.amount)}</td>
+        <td className="adm-num">
+          {vnd(o.amount)}
+          {o.members && <div className="adm-sub">{o.members.filter((m) => m.paid).length}/{o.members.length} paid</div>}
+        </td>
         <td>{dayOf(o.createdAt)}</td>
         <td>
           <div className="adm-flags">
             <StageChip o={o} />
             {o.stage === 'awaiting_payment' && <MailChip o={o} />}
             {o.overdue && o.stage === 'awaiting_payment' && <span className="adm-chip adm-chip-bad">Overdue</span>}
+            {o.discountApplied && <span className="adm-chip">Applied for discount</span>}
             {o.vatAttached ? (
               <span className="adm-chip adm-chip-ok">VAT attached</span>
             ) : o.vatRequested && o.stage === 'paid' ? (

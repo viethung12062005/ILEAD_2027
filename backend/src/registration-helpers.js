@@ -16,7 +16,7 @@ export const pkgAudience = (pkg) => (isIdgPkg(pkg) ? "intl" : "vn");
 export const assertAudience = (pkg, audience) => {
   if (audience && pkg && pkgAudience(pkg) !== audience) throw new HttpError(403, "region_mismatch", "region_mismatch");
 };
-export const fmtMoney = (minor, pkg) => pkgCurrency(pkg) === "USD" ? `USD ${toMajor(minor, pkg).toFixed(2)}` : `${minor} VND`;
+export const fmtMoney = (minor, pkg) => pkgCurrency(pkg) === "USD" ? `USD ${toMajor(minor, pkg).toFixed(2)}` : `${Number(minor).toLocaleString("en-US")} VND`;
 
 /* The stage is the status in lower case: in_review, rejected, awaiting_payment, paid, cancelled, expired. "overdue" is a filter, not a status. */
 export const stageOf = (o) => String(o.status).toLowerCase();

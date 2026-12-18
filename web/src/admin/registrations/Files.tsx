@@ -39,11 +39,7 @@ export function OrderFiles({ code, refresh }: { code: string; refresh?: number }
                 {f.label ?? fileKindLabel(f.kind)}
                 {f.downloadName ? `: ${f.downloadName}` : ''}
               </a>
-              {f.nameOk === false && (
-                <p className="adm-msg adm-error">
-                  File name does not follow the format. Uploaded as "{f.originalName || 'unknown'}", expected "{f.expectedName}".
-                </p>
-              )}
+
             </li>
           ))}
         </ul>

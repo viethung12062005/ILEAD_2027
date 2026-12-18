@@ -27,6 +27,12 @@ export function qrMemo(content, max = MEMO_MAX, code = "") {
     .replace(/[^A-Za-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
   if (ascii.length <= max) return ascii;
   const c = String(code || "");
+  const hasCode = c && ascii.endsWith(` ${c}`);
+  const beforeCode = hasCode ? ascii.slice(0, -(c.length + 1)) : ascii;
+  if (beforeCode.endsWith(" VAT")) {
+    const suffix = ` VAT${hasCode ? ` ${c}` : ""}`;
+    if (suffix.length < max) return `${beforeCode.slice(0, max - suffix.length).trim()}${suffix}`;
+  }
   if (c && ascii.endsWith(` ${c}`) && c.length + 2 < max) return `${ascii.slice(0, max - c.length - 1).trim()} ${c}`;
   return ascii.slice(0, max).trim();
 }

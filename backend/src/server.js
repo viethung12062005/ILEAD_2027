@@ -111,7 +111,7 @@ export function createApp(opts = {}) {
       if (!env.SHEETS_SPREADSHEET_ID) throw new Error("SHEETS_SYNC is on but SHEETS_SPREADSHEET_ID is not set.");
       client = createSheetsClient({ spreadsheetId: env.SHEETS_SPREADSHEET_ID, tokenProvider: metadataTokenProvider({ fetchImpl: opts.fetchImpl ?? fetch }), fetchImpl: opts.fetchImpl ?? fetch });
     }
-    syncWorker = createSyncWorker({ db, svc, client, intervalMs: Number(env.SHEETS_SYNC_INTERVAL_MS) || 10_000 });
+    syncWorker = createSyncWorker({ db, svc, client, intervalMs: Number(env.SHEETS_SYNC_INTERVAL_MS) || 10_000, siteUrl: env.SITE_URL || "", now });
     ready.then(() => { if (!opts.sheetsManual) syncWorker.start(); }, () => {});
   }
 

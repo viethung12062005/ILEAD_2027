@@ -141,26 +141,31 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     due_date_dmy: esc(String(vars.due_date || "").replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3/$2/$1"))
   };
   const result = OC_FRAME_KEYS.has(templateKey);
-  /* The check-in line goes away when the registration has no code. */
-  const checkin = esc(vars.checkin_code || "");
-  /* The OC-framed mails write amounts with dots, like the OC's originals. */
-  if (result) v.late_fine = v.late_fine.replace(/,/g, ".");
   const images = [];
   let body = sanitizeHtml(body_html);
+  if (result && vars.package_name) {
+    body = body.replaceAll("Delegate fee:", `${esc(vars.package_name)} fee:`).replaceAll("Early Bird fee:", `${esc(vars.package_name)} fee:`).replaceAll("EARLY BIRD SPOT HASN'T BEEN SECURED", "APPLICATION HAS NOT PASSED");
+    body = body.replace("Complete the payment and submit the required payment proof", "Complete the payment");
+  }
   /* The payment parts that differ for international delegates (vars.idg): fee list, extra bank lines, memo example. */
   const feeItem = (label, value) => `<li><strong>${label}</strong>: <span>${value}</span></li>`;
-  const feeLines = vars.idg
+  /* A Combo 3 member (vars.member_fee) is told their own fee only, not the Early Bird price list. */
+  if (vars.member_fee) body = body.replace("Early Bird fee:", "Delegate fee:");
+  const feeLines = vars.member_fee ? feeItem("Combo 3 fee", esc(vars.member_fee))
+    : vars.idg
     ? feeItem("For International Delegates", esc(vars.idg.fee))
-    : feeItem("For North Region", v.fee_north) + feeItem("For Other Region", v.fee_south);
+    : feeItem(esc(vars.package_name || "Delegate fee"), v.amount);
   const bankExtra = vars.idg
     ? [["SWIFT/BIC code", vars.swift], ["Amount", vars.amount]].filter(([, x]) => x).map(([label, x]) => `<p><strong>${label}</strong>: <span>${esc(x)}</span></p>`).join("")
     : "";
-  const example = vars.idg ? "ILEAD 2027 DISC15 Le Xuan Tung Vietnam" : "ILEAD 2027 Early Bird Pham Quynh Chi Hanoi oGV";
+  const example = esc(vars.memo);
   body = body.replaceAll("{fee_lines}", () => feeLines).replaceAll("{bank_extra}", () => bankExtra).replaceAll("{transfer_example}", () => example);
+  if (vars.idg) body = body.replace(/<p><em><span>If the deadline of the late payment fee is not met,[\s\S]*?<\/p>/, "");
   if (vars.idg) body = body.replace(/<td class="m-col">\s*<p>\{qr_image\}<\/p>\s*<\/td>\s*/g, "");
   if (!v.oc_phone) body = body.replace(/<p[^>]*>(?:<em>)?Mobile: \{oc_phone\}(?:<\/em>)?<\/p>/g, "");
-  if (!checkin) body = body.replace(/<p[^>]*>[^<]*(?:<(?!\/p>)[^<]*)*\{checkin_code\}[\s\S]*?<\/p>/g, "");
-  body = body.replaceAll("{checkin_code}", () => checkin);
+  /* No mail carries a check-in code: a saved template that still has the token loses that paragraph. */
+  body = body.replace(/<p[^>]*>[^<]*(?:<(?!\/p>)[^<]*)*\{checkin_code\}[\s\S]*?<\/p>/g, "");
+  body = body.replaceAll("{checkin_code}", "");
   const accountUrl = siteUrl ? esc(`${siteUrl.replace(/\/+$/, "")}/#orders`) : "";
   body = body.replaceAll(' href="{account_url}"', () => (accountUrl ? ` href="${accountUrl}"` : ""));
   body = body.replaceAll("{account_url}", () => accountUrl);
@@ -219,7 +224,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     images.push({ cid, type: `image/${kind}`, data: Buffer.from(data, "base64") });
     return `<img src="cid:${cid}"`;
   });
-  const subj = String(subject || "").replace(/\{(name|code|amount|memo)\}/g, (_m, k) => String(vars[k] ?? "")).replace(/[\r\n]+/g, " ").slice(0, MAX_SUBJECT);
+  const subj = String(subject || "").replace(/EARLY BIRD APPLICATION FORM/g, vars.package_name ? `${String(vars.package_name).toUpperCase()} APPLICATION FORM` : "APPLICATION FORM").replace(/\{(name|code|amount|memo|package_name)\}/g, (_m, k) => String(vars[k] ?? "")).replace(/[\r\n]+/g, " ").slice(0, MAX_SUBJECT);
   const html = result ? resultFrame(body, esc(subj), templateKey) : frame(body, esc(subj), siteUrl);
   return { subject: subj, html, text: htmlToText(body), images };
 }

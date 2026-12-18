@@ -19,7 +19,7 @@ export function Dashboard() {
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '–')
   const tiles: [string, string, string?][] = [
     ['Registrations', fmt(t.registrations)],
-    ['Approved', fmt(t.approved), pct(t.approved, t.registrations) + ' of registered'],
+    ['Passed', fmt(t.approved), pct(t.approved, t.registrations) + ' of registered'],
     ['Paid', fmt(t.paid), pct(t.paid, t.registrations) + ' of registered'],
     ['Overdue', fmt(t.overdue ?? 0)],
     ['Cancelled', fmt(t.cancelled)],
@@ -117,35 +117,37 @@ export function Dashboard() {
       </div>
       <div className="adm-card">
         <h2 className="adm-h2">By package</h2>
-        <table className="adm-table">
-          <thead>
-            <tr>
-              <th>Package</th>
-              <th>Audience</th>
-              <th>Registered</th>
-              <th>Paid</th>
-              <th>Left</th>
-            </tr>
-          </thead>
-          <tbody>
-            {d.byPackage.map((p) => (
-              <tr key={p.id}>
-                <td>{p.name}</td>
-                <td>{p.audience === 'intl' ? 'International' : 'Vietnam'}</td>
-                <td>{fmt(p.total)}</td>
-                <td>{fmt(p.paid)}</td>
-                <td>{d.slots[p.id] ?? '–'}</td>
-              </tr>
-            ))}
-            {d.byPackage.length === 0 && (
+        <div className="adm-scroll">
+          <table className="adm-table">
+            <thead>
               <tr>
-                <td colSpan={5} className="adm-empty">
-                  No registrations yet.
-                </td>
+                <th>Package</th>
+                <th>Audience</th>
+                <th>Registered</th>
+                <th>Paid</th>
+                <th>Left</th>
               </tr>
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {d.byPackage.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.name}</td>
+                  <td>{p.audience === 'intl' ? 'International' : 'Vietnam'}</td>
+                  <td>{fmt(p.total)}</td>
+                  <td>{fmt(p.paid)}</td>
+                  <td>{d.slots[p.id] ?? '–'}</td>
+                </tr>
+              ))}
+              {d.byPackage.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="adm-empty">
+                    No registrations yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
         <p className="adm-help">
           Vietnam {fmt(d.byAudience.vn.total)} registered, {fmt(d.byAudience.vn.paid)} paid. International {fmt(d.byAudience.intl.total)} registered, {fmt(d.byAudience.intl.paid)} paid.
         </p>

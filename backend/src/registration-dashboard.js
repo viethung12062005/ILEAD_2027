@@ -1,4 +1,5 @@
 import { stageOf, registrationPkg, pkgAudience } from "./registration-helpers.js";
+import { PARTIAL_PAID_SQL } from "./group-payments.js";
 
 const TIER_NAMES = { disc25: "Discount 25%", disc15: "Discount 15%" };
 
@@ -7,10 +8,12 @@ export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slo
        A CANCELLED registration that was paid keeps paid_at; its amount stays in collectedVnd and its refund is tracked in refundOwedVnd
        until the refund row is done (when refundedVnd increases and netVnd decreases accordingly). */
     async function financeTotals() {
+      /* A Combo 3 member's share counts as soon as it is confirmed (PARTIAL_PAID_SQL), and is no longer expected. */
       const r = (await db.query(`
         SELECT
-          (SELECT coalesce(sum(amount), 0)::text FROM registrations WHERE status IN ('PAID', 'CANCELLED') AND paid_at IS NOT NULL) AS collected_vnd,
-          (SELECT coalesce(sum(amount), 0)::text FROM registrations WHERE status = 'AWAITING_PAYMENT') AS expected_vnd,
+          (SELECT coalesce(sum(amount), 0) FROM registrations WHERE status IN ('PAID', 'CANCELLED') AND paid_at IS NOT NULL)
+            ::bigint + (${PARTIAL_PAID_SQL("'AWAITING_PAYMENT', 'CANCELLED'")})::bigint AS collected_vnd,
+          (SELECT coalesce(sum(amount), 0) FROM registrations WHERE status = 'AWAITING_PAYMENT')::bigint - (${PARTIAL_PAID_SQL("'AWAITING_PAYMENT'")})::bigint AS expected_vnd,
           (SELECT coalesce(sum(amount), 0)::text FROM registration_adjustments WHERE kind = 'refund' AND status = 'pending') AS refund_owed_vnd,
           (SELECT coalesce(sum(amount), 0)::text FROM registration_adjustments WHERE kind = 'refund' AND status = 'done') AS refunded_vnd,
           (SELECT coalesce(sum(amount), 0)::text FROM registration_adjustments WHERE kind IN ('late_fine', 'cancellation_fee', 'package_diff') AND direction = 'in' AND status = 'done') AS extras_collected_vnd,
@@ -78,7 +81,7 @@ export function createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slo
         totals: { registrations: rows.length, approved, paid, cancelled, overdue },
         funnel: [
           { key: "submitted", label: "Submitted", n: rows.length },
-          { key: "approved", label: "Approved by OC", n: approved },
+          { key: "approved", label: "Passed by OC", n: approved },
           { key: "paid", label: "Paid", n: paid }
         ],
         byStage, byAudience, byPackage: Object.values(byPackage).sort((a, b) => b.total - a.total),

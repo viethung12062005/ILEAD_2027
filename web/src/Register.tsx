@@ -8,11 +8,10 @@ import { PaymentStep, Received, SESSION_KEY, Submitting, PrepareNotice, sniffTyp
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 import { RegisterIdg } from './RegisterIdg'
-import { expectedIdName, idNameOk } from './fileName'
 
 /* Public Register page. Options, packages and rounds come from GET /api/registration/config. Every price shown is the server's:
    POST /api/quote on the Package and Payment steps, and the order response after Register. The client never computes a price.
-   A group of 3 (Vietnam only) is one wizard and one order: three people fill in the Personal Information, Registration and Organizing Preference steps one after another.
+   A group of 3 (Vietnam only) is one wizard and one order: three people fill in Personal Information, then answer shared questions once.
    Payment is information only: the OC reviews the form, then e-mails a QR code for the exact order. The page never shows a QR, a bank account or an upload for proof. */
 
 type Pkg = { id: string; base: string; name: string; region: string; price: number; currency: string; note: string; needsVoucher: boolean; halfChoice: boolean; groupSize: number; standalone: boolean; delegateType: string; tshirt: boolean }
@@ -44,33 +43,45 @@ const PKG_STEP = 2
 const PAY_STEP = 5
 const DONE_STEP = 6
 const PERSON_STEPS = [1, 3, 4]
+const GROUP_PERSONAL = ['food_preference', 'medical', 'room_arrangement', 'emergency_contact']
+const GROUP_SHARED = ['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'night_expectation', 'night_suggestion', 'message']
+const REGION_ERROR = 'The members of a Combo 3 must be from the same region'
 const DRAFT_KEY = 'ilead27.draft'
 const GROUP = 3
+/* The three packages offered on the Introduction step (package ids full / group3 / ocip, each with a -south price variant). */
+const PACKAGE_CHOICES = [
+  { base: 'full', name: 'Individual Package (Full Delegate)', hint: '' },
+  { base: 'group3', name: 'Combo 3', hint: 'For three delegates of the same region (North or South), registering together with one form.' },
+  { base: 'ocip', name: 'OCIP Discount Package', hint: 'The OC checks OCIP status during form review.' },
+]
 /* Every typed answer is kept in the draft on this device, ID number and medical notes included, so a reload or a later visit loses nothing. Files are never kept. */
-const DRAFT_FIELDS = ['full_name', 'email', 'phone', 'date_of_birth', 'id_number', 'medical', 'emergency_contact', 'social_link', 'gender', 'entity', 'nation', 'function', 'role', 'expected_role', 'tshirt_size', 'why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'food_preference', 'room_arrangement', 'night_expectation', 'night_suggestion', 'organizing_expectation', 'message']
-const SHARED_FIELDS = ['delegate', 'base', 'half', 'mode']
+const DRAFT_FIELDS = ['full_name', 'email', 'phone', 'date_of_birth', 'id_number', 'id_issue_date', 'medical', 'emergency_contact', 'social_link', 'gender', 'entity', 'nation', 'function', 'role', 'expected_role', 'tshirt_size', 'why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'food_preference', 'room_arrangement', 'night_expectation', 'night_suggestion', 'organizing_expectation', 'message']
+const SHARED_FIELDS = ['delegate', 'base', 'half', 'mode', 'vat_invoice', 'vat_information']
 const PERSON_KEYS = ['gender', 'gender_other', 'social_link', 'entity', 'nation', 'function', 'role', 'expected_role', 'tshirt_size', 'why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'food_preference', 'room_arrangement', 'night_expectation', 'night_suggestion', 'organizing_expectation', 'message']
 
 const FIELD_STEP: Record<string, number> = {
   ack_english: 0, consent: 0,
-  full_name: 1, email: 1, phone: 1, date_of_birth: 1, gender: 1, gender_other: 1, id_number: 1, social_link: 1, entity: 1, nation: 1, function: 1, role: 1, expected_role: 1, id_photos: 1,
+  full_name: 1, email: 1, phone: 1, date_of_birth: 1, gender: 1, gender_other: 1, id_number: 1, id_issue_date: 1, social_link: 1, entity: 1, nation: 1, function: 1, role: 1, expected_role: 1, id_photos: 1, portrait: 1, hr_approval: 1,
   why_attend: 3, contribution: 3, agenda_expectation: 3, tribe_expectation: 3, organizing_expectation: 4,
   food_preference: 4, medical: 4, room_arrangement: 4, emergency_contact: 4, night_expectation: 4, night_suggestion: 4, message: 4,
-  package: 2, half: 2, members: 2, tshirt_size: PKG_STEP,
+  package: 0, half: 2, vat_invoice: 2, vat_information: 2, members: 2, tshirt_size: PKG_STEP,
 }
 const LABELS: Record<string, string> = {
   hr_approval: 'HR Approval letter',
-  full_name: 'Full name', email: 'Email', phone: 'Phone number', date_of_birth: 'Date of birth', gender: 'Gender', gender_other: 'Gender, in your words', id_number: 'National ID number',
+  full_name: 'Full name', email: 'Email', phone: 'Phone number', date_of_birth: 'Date of birth', gender: 'Gender', gender_other: 'Gender, in your own words', id_number: 'National ID number', id_issue_date: 'Date of issue of your National ID No.', vat_invoice: 'VAT invoice', vat_information: 'Invoice details',
   social_link: 'Facebook link', entity: 'LC / OE', nation: 'Nation', function: 'Function', role: 'Current role', expected_role: 'Expected role', tshirt_size: 'T-shirt size',
   why_attend: 'Why you attend', contribution: 'Your contribution', agenda_expectation: 'Agenda expectations', tribe_expectation: 'Tribe expectations', organizing_expectation: 'Organizing expectations',
   food_preference: 'Food preference', medical: 'Medical conditions', room_arrangement: 'Room arrangement', emergency_contact: 'Emergency contact', night_expectation: 'Night expectations',
-  consent: 'Consent', ack_english: 'English acknowledgement', package: 'Package', half: 'Half', id_photos: 'ID card photos', members: 'Group',
+  consent: 'Consent', ack_english: 'English acknowledgement', package: 'Package', half: 'Which half', id_photos: 'ID card photos', portrait: 'Portrait photo', members: 'Combo 3',
 }
 const REQUIRED: Record<number, string[]> = {
-  1: ['full_name', 'email', 'phone', 'date_of_birth', 'gender', 'id_number', 'social_link', 'function', 'role', 'expected_role'],
+  1: ['full_name', 'email', 'phone', 'date_of_birth', 'gender', 'id_number', 'id_issue_date', 'social_link', 'function', 'role', 'expected_role'],
   3: ['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation'],
   4: ['food_preference', 'medical', 'room_arrangement', 'emergency_contact', 'night_expectation'],
 }
+/* Asked once for the whole Combo 3, so an error on them carries no member number. */
+const ONE_PER_ORDER = ['package', 'half', 'vat_invoice', 'vat_information', 'members', ...GROUP_SHARED]
+const REQUIRED_MSG = 'This field is required.'
 const EMPTY_SHARED: F = { delegate: 'vn' }
 
 const ERR_BY_CODE: Record<string, string> = {
@@ -102,6 +113,9 @@ function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent:
     const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}')
     for (const k of SHARED_FIELDS) if (typeof d.sh?.[k] === 'string') sh[k] = d.sh[k]
     sh.delegate = 'vn'
+    /* A saved choice that is no longer one of the three packages is dropped; the person simply chooses again. */
+    if (!PACKAGE_CHOICES.some((c) => c.base === sh.base)) sh.base = ''
+    sh.mode = sh.base === 'group3' ? 'group' : ''
     for (let i = 0; i < GROUP; i++) for (const k of DRAFT_FIELDS) if (typeof d.people?.[i]?.[k] === 'string') people[i][k] = d.people[i][k]
     /* Resume where the person stopped, but never onto the Payment step: the order is always sent from Payment. */
     if (Number.isInteger(d.step) && d.step > 0) step = Math.min(d.step, PAY_STEP - 1)
@@ -117,7 +131,7 @@ function loadSession(): Session | null {
     const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null')
     if (!s || typeof s.code !== 'string' || typeof s.pollToken !== 'string') return null
     const plan: PlanItem[] | undefined = Array.isArray(s.plan) ? s.plan.filter((x: PlanItem) => x && typeof x.kind === 'string') : undefined
-    return { code: s.code, pollToken: s.pollToken, plan, idg: !!s.idg, people: typeof s.people === 'number' ? s.people : 1, amount: typeof s.amount === 'number' ? s.amount : undefined, packageName: typeof s.packageName === 'string' ? s.packageName : undefined, early: !!s.early }
+    return { code: s.code, pollToken: s.pollToken, plan, idg: !!s.idg, people: typeof s.people === 'number' ? s.people : 1, amount: typeof s.amount === 'number' ? s.amount : undefined, packageName: typeof s.packageName === 'string' ? s.packageName : undefined, early: !!s.early, ocip: !!s.ocip }
   } catch {
     return null
   }
@@ -236,10 +250,11 @@ function RegisterVn() {
     setSh((p) => ({ ...p, [k]: v }))
     clearErr(k)
   }
-  const value = (k: string) => ppl[cur]?.[k] ?? ''
+  const fieldPerson = (k: string) => sh.mode === 'group' && GROUP_SHARED.includes(k) ? 0 : cur
+  const value = (k: string) => ppl[fieldPerson(k)]?.[k] ?? ''
   const setValue = (k: string, v: string) => {
-    setPpl((p) => p.map((x, i) => (i === cur ? { ...x, [k]: v } : x)))
-    clearErr(ek(k, cur))
+    setPpl((p) => p.map((x, i) => (i === fieldPerson(k) ? { ...x, [k]: v } : x)))
+    clearErr(ek(k, fieldPerson(k)))
   }
 
   const idg = sh.delegate === 'idg'
@@ -251,9 +266,12 @@ function RegisterVn() {
   const pkg = cfg?.packages.find((p) => p.id === pkgId) ?? (sh.base && !group && !idg ? cfg?.packages.find((p) => p.id === sh.base) : undefined)
   /* The server decides what is open right now (site-config.js). The page only reads openPackages. */
   const openIds = new Set(cfg?.openPackages ?? [])
-  const choices = (cfg?.packages ?? []).filter((p) => !idg && p.delegateType === 'vn' && (p.region === 'north' || p.region === 'all') && p.groupSize === 0 && ((p.base !== 'early' && p.base !== 'ocip') || (cfg?.openPackages ?? []).includes(p.id)))
-  const groupBase = cfg?.packages.find((p) => p.id === 'group3')
-  const groupOpen = !!groupBase && openIds.has('group3')
+  const baseOpen = (base: string) => openIds.has(base) || openIds.has(`${base}-south`)
+  /* A draft that holds a package which is closed now must not block the form: the choice is cleared and asked again. */
+  const savedBase = sh.base
+  useEffect(() => {
+    if (cfg && savedBase && !idg && !baseOpen(savedBase)) setSh((p) => ({ ...p, base: '', mode: '' }))
+  }, [cfg, savedBase])
   const idgPkg = cfg?.packages.find((p) => p.id === 'idg')
   /* Server price (POST /api/quote): the same pricing code as order creation. Asked on the Package and Payment steps. */
   const leadEntity = ppl[0].entity
@@ -294,24 +312,25 @@ function RegisterVn() {
     if (s === 0) {
       if (!ack) e.ack_english = 'Please confirm that you will fill in the form in English.'
       if (!consent) e.consent = 'You need to accept the consent notice to register.'
-      if (group && !groupOpen) e.package = 'The group package is closed in this round.'
+      if (!idg) {
+        if (!sh.base) e.package = 'Choose a package.'
+        else if (!baseOpen(sh.base)) e.package = 'This package is closed in this round. Choose another package.'
+      }
     }
     if (PERSON_STEPS.includes(s)) {
-      for (let i = 0; i < people; i++) {
+      for (let i = 0; i < (group && s !== 1 ? 1 : people); i++) {
         const p = ppl[i]
         const put = (k: string, m: string) => { e[ek(k, i)] = m }
-        for (const k of REQUIRED[s]) if (!(p[k] || '').trim()) put(k, `${LABELS[k]} is required.`)
+        for (const k of (group ? s === 1 ? [...REQUIRED[1], ...GROUP_PERSONAL] : REQUIRED[s].filter((k) => !GROUP_PERSONAL.includes(k)) : REQUIRED[s])) if (!(p[k] || '').trim()) put(k, REQUIRED_MSG)
         if (s === 1) {
+          if (p.id_issue_date && p.id_issue_date > new Date().toISOString().slice(0, 10)) put('id_issue_date', 'The issue date cannot be in the future.')
           if (p.email && !isEmail(p.email.trim())) put('email', 'Enter a valid email address.')
           if (p.phone && !/^\+?[0-9 ().-]{7,20}$/.test(p.phone)) put('phone', 'Enter a valid phone number.')
           if (p.gender === 'Other' && !(p.gender_other || '').trim()) put('gender_other', 'Describe your gender in your own words.')
-          if (idg ? !(p.nation || '').trim() : !p.entity) put(idg ? 'nation' : 'entity', idg ? 'Nation is required.' : 'Choose your LC / OE.')
+          if (idg ? !(p.nation || '').trim() : !p.entity) put(idg ? 'nation' : 'entity', REQUIRED_MSG)
           if (!idFiles.some((x) => x.person === i && x.side === 'front')) put('id_photos', idg ? 'Add a photo or scan of your passport photo page.' : 'Add a photo or scan of the front of your ID card.')
           else if (!idFiles.some((x) => x.person === i && x.side === 'back')) put('id_photos', idg ? 'Add a second photo or scan of your passport (any other page).' : 'Add a photo or scan of the back of your ID card.')
-          else if (!idg) {
-            const wrong = idFiles.find((x) => x.side !== 'portrait' && x.side !== 'hr' && x.person === i && idNameOk(x.file.name, expectedIdName(p.full_name || '', p.entity || '', x.side)) === false) as (IdFile & { side: IdSide }) | undefined
-            if (wrong) put('id_photos', `Rename "${wrong.file.name}" to "${expectedIdName(p.full_name || '', p.entity || '', wrong.side)}" (keep the extension), then choose it again.`)
-          }
+
           if (!idg && !idFiles.some((x) => x.person === i && x.side === 'portrait')) put('portrait', 'Add a portrait photo for your namecard.')
           if (needsHr(i) && !idFiles.some((x) => x.person === i && x.side === 'hr')) put('hr_approval', 'Add your signed HR Approval letter (Word or PDF).')
         }
@@ -322,16 +341,18 @@ function RegisterVn() {
         for (let i = 1; i < GROUP; i++) {
           if (mails[i] && mails.indexOf(mails[i]) < i) e[ek('email', i)] = 'Each member needs their own email address.'
           if (ids[i] && ids.indexOf(ids[i]) < i) e[ek('id_number', i)] = 'Each member needs their own ID number.'
+          if (cfg && ppl[0].entity && ppl[i].entity && regionOf(ppl[i].entity) !== south) e[ek('entity', i)] = REGION_ERROR
         }
       }
     }
     if (s === PKG_STEP) {
+      if (!idg && !['Yes', 'No'].includes(sh.vat_invoice || '')) e.vat_invoice = 'Choose Yes or No.'
+      if (!idg && sh.vat_invoice === 'Yes' && !(sh.vat_information || '').trim()) e.vat_information = REQUIRED_MSG
       if (!pkg) e.package = 'Choose a package.'
       else {
         if (!idg && !openIds.has(pkg.id)) e.package = 'This package is closed in this round.'
         if (pkg.halfChoice && !sh.half) e.half = 'Choose which half you attend.'
-        if (!idg && pkg.tshirt) for (let i = 0; i < people; i++) if (!ppl[i].tshirt_size) e[ek('tshirt_size', i)] = 'T-shirt size is required.'
-        if (group) for (let i = 1; i < GROUP; i++) if (ppl[i].entity && regionOf(ppl[i].entity) !== south) e[ek('entity', i)] = 'Every member must be in the same region as member 1 for the group price.'
+        if (!idg && pkg.tshirt) for (let i = 0; i < people; i++) if (!ppl[i].tshirt_size) e[ek('tshirt_size', i)] = REQUIRED_MSG
       }
     }
     return e
@@ -351,13 +372,14 @@ function RegisterVn() {
     setErrors({})
     setFormError('')
     setStep(s)
+    if (group && (s === 3 || s === 4)) setCur(0)
     window.scrollTo(0, 0)
   }
-  const stepOfKey = (key: string) => FIELD_STEP[splitKey(key).field] ?? PKG_STEP
+  const stepOfKey = (key: string) => group && GROUP_PERSONAL.includes(splitKey(key).field) ? 1 : FIELD_STEP[splitKey(key).field] ?? PKG_STEP
 
   /* ---------- submit: create the order, then the ID photos, then the Registration received screen ---------- */
   const personReg = (p: F, forMember: boolean): Record<string, string> => {
-    const r: Record<string, string> = { date_of_birth: p.date_of_birth || '', id_number: (p.id_number || '').trim(), medical: (p.medical || '').trim(), emergency_contact: (p.emergency_contact || '').trim() }
+    const r: Record<string, string> = { date_of_birth: p.date_of_birth || '', id_number: (p.id_number || '').trim(), id_issue_date: p.id_issue_date || '', medical: (p.medical || '').trim(), emergency_contact: (p.emergency_contact || '').trim() }
     for (const k of PERSON_KEYS) {
       if (k === 'entity' && idg) continue
       if (k === 'nation' && !idg) continue
@@ -374,7 +396,7 @@ function RegisterVn() {
   }
 
   const planOf = (files: IdFile[]): PlanItem[] =>
-    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${people > 1 ? `Member ${x.person + 1}, ` : ''}${x.side === 'portrait' ? 'Portrait photo' : x.side === 'hr' ? 'HR Approval letter' : x.side === 'front' ? (idg ? 'Passport photo page' : 'ID front') : idg ? 'Passport second page' : 'ID back'}`, name: x.file.name, done: false }))
+    files.map((x, i) => ({ id: i + 1, kind: kindOf(x.person, x.side), label: `${x.side === 'portrait' ? 'Portrait photo' : x.side === 'hr' ? 'HR Approval letter' : x.side === 'front' ? (idg ? 'Passport photo page' : 'ID card, front') : idg ? 'Passport second page' : 'ID card, back'}${people > 1 ? `, member ${x.person + 1}` : ''}`, name: x.file.name, done: false }))
 
   const setUp = (items: PendingFile[]) => {
     uploadsRef.current = items
@@ -402,8 +424,9 @@ function RegisterVn() {
     setPhase('submitting')
     const lead = ppl[0]
     const registration: Record<string, unknown> = { form: 'v2', package: pkg.id, consent: true, ack_english: true, ...personReg(lead, false) }
+    if (!idg) { registration.vat_invoice = sh.vat_invoice; if (sh.vat_invoice === 'Yes') registration.vat_information = (sh.vat_information || '').trim() }
     if (pkg.halfChoice && sh.half) registration.half = sh.half
-    if (group) registration.members = [personReg(ppl[1], true), personReg(ppl[2], true)]
+    if (group) registration.members = [1, 2].map((i) => personReg({ ...ppl[i], ...Object.fromEntries(GROUP_SHARED.map((k) => [k, lead[k] || ''])) }, true))
     try {
       const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/registrations', {
         kind: 'registration',
@@ -413,7 +436,7 @@ function RegisterVn() {
       })
       const files = idFiles
       const plan = planOf(files)
-      const s: Session = { code: r.order.code, pollToken: r.pollToken, plan, idg, people, amount: r.order.amount, packageName: pkg.name, early: pkg.base === 'early' || pkg.base === 'ocip' }
+      const s: Session = { code: r.order.code, pollToken: r.pollToken, plan, idg, people, amount: r.order.amount, packageName: pkg.name, early: pkg.base === 'early', ocip: pkg.base === 'ocip' }
       sessionRef.current = s
       saveSession(s)
       localStorage.removeItem(DRAFT_KEY)
@@ -439,7 +462,7 @@ function RegisterVn() {
       for (const [k, v] of Object.entries(e.fields)) {
         const dup = e.status === 409 && ERR_BY_CODE[e.code] ? ERR_BY_CODE[e.code] : v
         const mm = /^members\.(\d)\.(.+)$/.exec(k)
-        if (mm) m[ek(mm[2] === 'package' ? 'entity' : mm[2], Number(mm[1]))] = mm[2] === 'package' ? 'This member is in a different region than the group package.' : dup
+        if (mm) m[ek(mm[2] === 'package' ? 'entity' : mm[2], group && GROUP_SHARED.includes(mm[2]) ? 0 : Number(mm[1]))] = mm[2] === 'package' ? REGION_ERROR : dup
         else m[k === 'name' ? 'full_name' : k] = dup
       }
     }
@@ -547,8 +570,6 @@ function RegisterVn() {
 
   const errList = Object.entries(errors).filter(([, v]) => v)
   const max = cfg?.form.maxTextLength ?? 2000
-  const personName = (i: number) => (ppl[i].full_name || '').trim().split(/\s+/)[0] || ''
-  const hasErr = (i: number) => errList.some(([k]) => splitKey(k).person === i)
 
   /* ----- small field helpers ----- */
   const err = (k: string) => errors[ek(k, cur)]
@@ -559,7 +580,7 @@ function RegisterVn() {
     <label className={full ? 'full' : undefined}>
       <span>{label}{optional ? ' (optional)' : <Req />}</span>
       {type === 'date'
-        ? <DatePicker id={`f-${ek(k, cur)}`} label={label} value={value(k)} onChange={(v) => setValue(k, v)} max={k === 'date_of_birth' ? new Date().toISOString().slice(0, 10) : undefined} invalid={!!err(k)} describedBy={err(k) ? `e-${ek(k, cur)}` : undefined} />
+        ? <DatePicker id={`f-${ek(k, cur)}`} label={label} value={value(k)} onChange={(v) => setValue(k, v)} max={['date_of_birth', 'id_issue_date'].includes(k) ? new Date().toISOString().slice(0, 10) : undefined} invalid={!!err(k)} describedBy={err(k) ? `e-${ek(k, cur)}` : undefined} />
         : <input {...ctl(k)} type={type} required={!optional} autoComplete={group && cur > 0 ? 'off' : auto} value={value(k)} onChange={(e) => setValue(k, e.target.value)} />}
       {hint && <span className="hint">{hint}</span>}
       {errMsg(k)}
@@ -584,14 +605,14 @@ function RegisterVn() {
       {errMsg(k)}
     </label>
   )
-  /* Switcher shown above the Personal Information, Registration and Organizing Preference steps for a group: the same questions are asked for each of the three members. */
-  const members = group && PERSON_STEPS.includes(step) ? (
+  /* Personal information is collected for each group member. */
+  const members = group && step === 1 ? (
     <div className="members full" role="group" aria-label="Group members">
-      <p className="hint">Group of 3: answer these questions for each member. Switch member below. Everyone needs their own email and ID number.</p>
+      <p className="hint">Answer these questions for each member. Everyone needs their own email and ID number.</p>
       <div className="member-tabs">
         {Array.from({ length: GROUP }, (_, i) => (
           <button key={i} type="button" className={`member-tab${i === cur ? ' on' : ''}`} aria-pressed={i === cur} onClick={() => setCur(i)}>
-            Member {i + 1}{personName(i) ? `: ${personName(i)}` : ''}{hasErr(i) ? ' (fix)' : ''}
+            Member {i + 1}
           </button>
         ))}
       </div>
@@ -619,9 +640,9 @@ function RegisterVn() {
         </div>
         {preview && (
           <div className="full intro-section" role="status">
-            <p className="intro-subhead">The next round opens on {opensOn}</p>
+            <p className="intro-subhead">{beforeRound1 ? `The next round opens on ${opensOn}` : 'Registration is currently closed'}</p>
             <p className="intro-prose">
-              Registration is not open yet. Please prepare the documents below and come back on {opensOn} to complete your registration.
+              {beforeRound1 ? `Registration is not open yet. Please prepare the documents below and come back on ${opensOn} to complete your registration.` : 'Please prepare the documents below and check back for registration updates.'}
             </p>
           </div>
         )}
@@ -645,15 +666,19 @@ function RegisterVn() {
         </div>
         {!preview && !idg && (
           <fieldset className="full delegate">
-            <legend>Who are you registering?</legend>
-            <label className="check-row"><input type="radio" name="mode" checked={!group} onChange={() => { setSh((p) => ({ ...p, mode: '', base: p.base === 'group3' ? '' : p.base })); setCur(0) }} /> <span>Just me</span></label>
-            <label className="check-row">
-              <input type="radio" name="mode" checked={group} disabled={!!cfg && !groupOpen} onChange={() => setSh((p) => ({ ...p, mode: 'group', base: 'group3' }))} />
-              <span>
-                A group of 3 (Vietnam delegates)
-                <span className="hint block">{groupOpen || !cfg ? 'One form, one registration and one payment for three people. You fill in the details of all three, and each needs their own email and ID number.' : 'Not open in the current round.'}</span>
-              </span>
-            </label>
+            <legend>Package<Req /></legend>
+            {PACKAGE_CHOICES.map((c) => {
+              const open = !cfg || baseOpen(c.base)
+              return (
+                <label key={c.base} className="check-row">
+                  <input type="radio" name="package" checked={sh.base === c.base} disabled={!open} onChange={() => { setSh((p) => ({ ...p, base: c.base, mode: c.base === 'group3' ? 'group' : '', half: '' })); clearErr('package'); setCur(0) }} />
+                  <span>
+                    {c.name}
+                    {(c.hint || !open) && <span className="hint block">{open ? c.hint : 'Not open in the current round.'}</span>}
+                  </span>
+                </label>
+              )
+            })}
             {errMsg('package')}
           </fieldset>
         )}
@@ -673,7 +698,7 @@ function RegisterVn() {
     )
   if (!preview && activeStep === 1 && cfg) {
     const mine = (side: IdSide | 'portrait' | 'hr') => idFiles.find((x) => x.person === cur && x.side === side)
-    const sideLabel = (side: IdSide) => (idg ? (side === 'front' ? 'Photo page' : 'Second page') : side === 'front' ? 'Front' : 'Back')
+    const sideLabel = (side: IdSide) => (idg ? (side === 'front' ? 'Photo page' : 'Second page') : side === 'front' ? 'ID card, front' : 'ID card, back')
     body = (
       <div className="form">
         {members}
@@ -688,15 +713,21 @@ function RegisterVn() {
         {pick({ k: 'gender', label: 'Gender', options: cfg.form.genders })}
         {value('gender') === 'Other' && text({ k: 'gender_other', label: 'Gender, in your own words' })}
         {text({ k: 'id_number', label: idg ? 'Passport number' : 'National ID number', hint: 'Used only to check for duplicate registrations.' })}
+        {!idg && text({ k: 'id_issue_date', label: 'Date of issue of your National ID No.', type: 'date' })}
         {text({ k: 'social_link', label: 'Facebook link', type: 'url', hint: 'Paste the link to your profile.' })}
         {idg ? text({ k: 'nation', label: 'Nation' }) : pick({ k: 'entity', label: 'LC / OE', options: cfg.form.entities })}
         {pick({ k: 'function', label: 'Function', options: cfg.form.functions })}
         {pick({ k: 'role', label: 'Current role', options: cfg.form.roles })}
         {pick({ k: 'expected_role', label: `Expected role, ${cfg.form.expectedTerm}`, options: cfg.form.expectedRoles })}
+        {group && <>
+        {text({ k: 'food_preference', label: 'Food preference', hint: 'If you are allergic to certain foods, what kind of food you prefer to eat, how much for each meal, or any kinds of food you particularly do not like (too spicy, vegetarian, etc.), let us know!', full: true })}
+        {text({ k: 'medical', label: 'Medical conditions', hint: 'Please let us know if you have any health problems that we should take notice of! If you don\'t have any medical problems, please type "N/A". Shared only with the OC.', full: true })}
+        {pick({ k: 'room_arrangement', label: 'Room arrangement', options: cfg.form.rooms })}
+        {text({ k: 'emergency_contact', label: 'Emergency contact', hint: 'Name - phone - relationship' })}
+        </>}
         <div className="full">
           <p className="label-like">{idg ? 'Passport photos' : 'ID card photos'}<Req /></p>
           <p className="hint">{idg ? 'The photo page and one more page' : 'Front and back'}, JPG, PNG or PDF, up to {Math.round(cfg.uploads.idPhoto.maxBytes / 1048576)} MB each. They are uploaded after you submit and are visible only to the OC.</p>
-          {!idg && <p className="hint">Name each file <strong>[Full name] - [LC/OE] - Front</strong> or <strong>Back</strong>, for example "{expectedIdName(value('full_name') || 'Nguyen Van A', value('entity') || 'Hanoi', 'front')}".</p>}
           <div className="upload-grid">
             {(['front', 'back'] as const).map((side) => (
               <label key={`${cur}-${side}`}>
@@ -707,11 +738,7 @@ function RegisterVn() {
                   <span className="file-btn" aria-hidden="true">{mine(side) ? 'Replace' : 'Choose file'}</span>
                   <span className="file-name">{mine(side) ? mine(side)?.file.name : 'No file chosen yet'}</span>
                 </span>
-                {!idg && mine(side) && (() => {
-                  const want = expectedIdName(value('full_name'), value('entity'), side)
-                  const ok = idNameOk(mine(side)!.file.name, want)
-                  return ok === null ? null : ok ? <span className="name-ok">File name is correct</span> : <span className="name-bad">Rename the file to "{want}"</span>
-                })()}
+
               </label>
             ))}
           </div>
@@ -722,7 +749,7 @@ function RegisterVn() {
             <p className="label-like">Portrait photo<Req /></p>
             <p className="hint">A clear photo of your face for your namecard, JPG or PNG, up to {Math.round((cfg.uploads.portrait?.maxBytes ?? cfg.uploads.idPhoto.maxBytes) / 1048576)} MB. It is uploaded after you submit and is visible only to the OC.</p>
             <label key={`${cur}-portrait`}>
-              <span>Portrait{group ? `, member ${cur + 1}` : ''}</span>
+              <span>Portrait photo{group ? `, member ${cur + 1}` : ''}</span>
               <span className={`file-pick${mine('portrait') ? ' has-file' : ''}`}>
                 <input id={`f-${ek('portrait', cur)}`} type="file" accept=".jpg,.jpeg,.png" onChange={(e) => { void addId('portrait', e.target.files); e.target.value = '' }} aria-describedby={err('portrait') ? `e-${ek('portrait', cur)}` : undefined} aria-invalid={err('portrait') ? true : undefined} />
                 <span className="file-btn" aria-hidden="true">{mine('portrait') ? 'Replace' : 'Choose file'}</span>
@@ -756,7 +783,6 @@ function RegisterVn() {
   if (!preview && activeStep === 3)
     body = (
       <div className="form">
-        {members}
         {long({ k: 'why_attend', label: 'Why do you want to attend ILEAD 2027?' })}
         {long({ k: 'contribution', label: 'How do you think ILEAD 2027 can contribute to your success in the next 6 months and/or your future plan?' })}
         {long({ k: 'agenda_expectation', label: 'What are your current expectations towards ILEAD 2027 agenda?', hint: 'In terms of sessions you want to hear, mood, flow, activities during sessions,...' })}
@@ -766,12 +792,13 @@ function RegisterVn() {
   if (!preview && activeStep === 4 && cfg)
     body = (
       <div className="form">
-        {members}
         {long({ k: 'organizing_expectation', label: 'What are your current expectations towards ILEAD 2027 organizing?', hint: 'In terms of venue, transportation, delegation process, agenda, organizing, content, welcome mood, especially your expectation about OC service when you join ILEAD 2027 with us!', optional: true })}
-        {text({ k: 'food_preference', label: 'Food preference', hint: 'If you are allergic to certain foods, what kind of food you prefer to eat, how much for each meal, or any kinds of food you particularly do not like (too spicy, vegetarian,..), let us know!', full: true })}
+        {!group && <>
+        {text({ k: 'food_preference', label: 'Food preference', hint: 'If you are allergic to certain foods, what kind of food you prefer to eat, how much for each meal, or any kinds of food you particularly do not like (too spicy, vegetarian, etc.), let us know!', full: true })}
         {text({ k: 'medical', label: 'Medical conditions', hint: 'Please let us know if you have any health problems that we should take notice of! If you don\'t have any medical problems, please type "N/A". Shared only with the OC.', full: true })}
         {pick({ k: 'room_arrangement', label: 'Room arrangement', options: cfg.form.rooms })}
         {text({ k: 'emergency_contact', label: 'Emergency contact', hint: 'Name - phone - relationship' })}
+        </>}
         {long({ k: 'night_expectation', label: 'What do you expect from the night programme?' })}
         {long({ k: 'night_suggestion', label: 'Any suggestion for the night programme?', optional: true })}
         {long({ k: 'message', label: 'Message to the OC', optional: true })}
@@ -784,35 +811,19 @@ function RegisterVn() {
           <div className="full">
             <p><strong>{idgPkg?.name ?? 'International delegate'}</strong>: {idgPkg ? vnd(idgPkg.price) : ''}. {idgPkg?.note}</p>
           </div>
-        ) : group ? (
-          <div className="full">
-            <p><strong>{groupBase?.name ?? 'Group of 3'}</strong>, three people, one payment.</p>
-            <p className="hint block">{groupBase?.note}</p>
-            {!ppl[0].entity && <p className="hint">Choose the LC / OE of member 1 on the Personal Information step so we can show the price for your region.</p>}
-            {errMsg('package')}
-            {Array.from({ length: GROUP - 1 }, (_, j) => errors[ek('entity', j + 1)] && <p key={j} className="field-err">Member {j + 2}: {errors[ek('entity', j + 1)]}</p>)}
-          </div>
         ) : (
-          <fieldset className="full pkgs">
-            <legend>Package<Req /></legend>
-            {!ppl[0].entity && <p className="hint">Choose your LC / OE on the Personal Information step so we can show the price for your region.</p>}
-            {choices.map((p) => {
-              const real = cfg.packages.find((x) => x.id === p.base + (south ? '-south' : '')) ?? p
-              const open = openIds.has(real.id)
-              return (
-                <label key={p.base} className="check-row pkg">
-                  <input type="radio" name="pkg" checked={sh.base === p.base} disabled={!open} onChange={() => setShared('base', p.base)} />
-                  <span>
-                    <strong>{real.name}</strong>, {vnd(real.price)}{!open ? ' (closed in this round)' : ''}
-                    <span className="hint block">{real.note}</span>
-                    {p.base === 'ocip' && <span className="hint block">The OC will check OCIP status during form review.</span>}
-                  </span>
-                </label>
-              )
-            })}
+          <div className="full">
+            <p><strong>{pkg?.name ?? PACKAGE_CHOICES.find((c) => c.base === sh.base)?.name ?? 'Package'}</strong>{pkg ? `, ${vnd(pkg.price)}${group ? ' per person' : ''}` : ''}</p>
+            {group && <p className="hint block">Each member pays their own share.</p>}
+            {pkg?.note && <p className="hint block">{pkg.note}</p>}
+            {sh.base === 'ocip' && <p className="hint block">The OC will check OCIP status during form review.</p>}
+            {!ppl[0].entity && <p className="hint">Choose the LC / OE{group ? ' of member 1' : ''} on the Personal Information step so we can show the price for your region.</p>}
+            <p className="hint">To change the package, go back to the Introduction step.</p>
             {errMsg('package')}
-          </fieldset>
+          </div>
         )}
+        {!idg && <label className="full"><span>Do you want to receive VAT Invoice for your Delegate Fee?<Req /></span><select id="f-vat_invoice" required value={sh.vat_invoice || ''} onChange={(e) => setShared('vat_invoice', e.target.value)} aria-invalid={!!errors.vat_invoice}><option value="">Choose</option><option>Yes</option><option>No</option></select>{errors.vat_invoice && <span className="field-err">{errors.vat_invoice}</span>}</label>}
+        {!idg && sh.vat_invoice === 'Yes' && <label className="full"><span>Invoice details (name, address, e-mail)<Req /></span><textarea id="f-vat_information" required value={sh.vat_information || ''} onChange={(e) => setShared('vat_information', e.target.value)} aria-invalid={!!errors.vat_information} />{errors.vat_information && <span className="field-err">{errors.vat_information}</span>}</label>}
         {pkg?.halfChoice && (
           <label className="full">
             <span>Which half?<Req /></span>
@@ -848,7 +859,7 @@ function RegisterVn() {
   if (!preview && activeStep === PAY_STEP && cfg && phase === 'form')
     body = (
       <div>
-        <PaymentStep idg={false} quote={quote.data ? { base: quote.data.basePerPerson, discount: quote.data.discountPerPerson, amount: quote.data.amount, people: quote.data.people } : null} packageName={pkg?.name ?? ''} early={pkg?.base === 'early' || pkg?.base === 'ocip'} vn={cfg.payment} />
+        <PaymentStep idg={false} quote={quote.data ? { base: quote.data.basePerPerson, discount: quote.data.discountPerPerson, amount: quote.data.amount, people: quote.data.people } : null} packageName={pkg?.name ?? ''} eligibility={pkg?.base === 'ocip' ? 'OCIP' : pkg?.base === 'early' ? 'Early Bird' : undefined} vn={cfg.payment} />
         {quote.state === 'error' && <p className="field-err" role="alert">{quote.message}</p>}
         {formError && <p className="field-err" role="alert">{formError}</p>}
       </div>
@@ -898,7 +909,7 @@ function RegisterVn() {
                     return (
                       <li key={k}>
                         <a href={`#${target}`} onClick={(e) => { e.preventDefault(); setCur(person); window.setTimeout(() => document.getElementById(target)?.focus(), 0) }}>
-                          {group && PERSON_STEPS.includes(step) && field !== 'package' ? `Member ${person + 1}, ` : ''}{LABELS[field] ?? 'Field'}: {v}
+                          {group && !ONE_PER_ORDER.includes(field) ? `Member ${person + 1}, ` : ''}{LABELS[field] ? `${LABELS[field]}: ` : ''}{v}
                         </a>
                       </li>
                     )
@@ -907,7 +918,7 @@ function RegisterVn() {
               </div>
             )}
             {body}
-            <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
+            <input type="text" name="ilead_hp_field" data-lpignore="true" data-1p-ignore="true" data-form-type="other" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hp" />
             {showNav && !preview && (
               <div className="form-nav">
                 <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>

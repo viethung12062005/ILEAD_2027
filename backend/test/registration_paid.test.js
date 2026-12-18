@@ -218,13 +218,14 @@ test("CSV: paidMethod, dueAt, overdue, latePaid are appended after the existing 
     // eslint-disable-next-line no-irregular-whitespace -- Intentional BOM in CSV test data.
     const csv = (await call("GET", `/api/admin/orders/export.csv${q}`, null, adminH)).text.replace(/^﻿/, "").split("\r\n");
     const head = csv[0].split(",");
-    assert.deepEqual(head.slice(-6), ["paidMethod", "dueAt", "overdue", "latePaid", "vat_requested", "vat_attached"]);
+    assert.deepEqual(head.slice(-7), ["paidMethod", "dueAt", "overdue", "latePaid", "vat_requested", "vat_attached", "paid_amount_vnd"]);
     assert.equal(head[0], "order_code"); assert.ok(head.includes("member_no"));
     const rowO = csv.find((l) => l.startsWith(o.code)).split(","), rowP = csv.find((l) => l.startsWith(p.code)).split(",");
     const rowL = csv.find((l2) => l2.startsWith(l.code)).split(",");
-    assert.deepEqual(rowO.slice(-6), ["manual", new Date(DUE_VN).toISOString(), "false", "false", "false", "false"]);
-    assert.deepEqual(rowL.slice(-6), ["manual", new Date(DUE_VN).toISOString(), "false", "true", "false", "false"]);
-    assert.deepEqual(rowP.slice(-6), ["", new Date(DUE_VN).toISOString(), "true", "false", "false", "false"]);
+    assert.deepEqual(rowO.slice(-7, -1), ["manual", new Date(DUE_VN).toISOString(), "false", "false", "false", "false"]);
+    assert.deepEqual(rowL.slice(-7, -1), ["manual", new Date(DUE_VN).toISOString(), "false", "true", "false", "false"]);
+    assert.deepEqual(rowP.slice(-7, -1), ["", new Date(DUE_VN).toISOString(), "true", "false", "false", "false"]);
+    assert.ok(Number(rowO.at(-1)) > 0 && Number(rowL.at(-1)) > 0); assert.equal(rowP.at(-1), "", "nothing paid yet");
   }
   const only = (await call("GET", "/api/admin/orders/export.csv?stage=overdue", null, adminH)).text;
   assert.ok(only.includes(p.code) && !only.includes(o.code));

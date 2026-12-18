@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { crc16, bankBin, BANK_BINS, vietQrPayload, qrGif, qrMemo, vietqrConfig, MEMO_MAX } from "../src/vietqr.js";
+import { memberContents } from "../src/group-payments.js";
 import { buildTransferContent, normalizeContent, contentMatches } from "../src/transfer.js";
 import { SITE } from "../src/catalog.js";
 
@@ -70,7 +71,7 @@ const mk = (id, kind, extra = {}, earlyTag) => buildTransferContent({ pkg: pkgOf
 test("memo per package and kind (the OC convention, prefix ILEAD 2027)", () => {
   const rows = [
     ["early", "vn", "ILEAD 2027 Early Bird Nguyen Van A Hanoi OCP"],
-    ["group3", "vn", "ILEAD 2027 Group 3 Nguyen Van A Hanoi OCP"],
+    ["group3", "vn", "ILEAD 2027 Combo 3 Nguyen Van A Hanoi OCP"],
     ["ocip", "vn", "ILEAD 2027 OCIP Nguyen Van A Hanoi OCP"],
     ["full", "vn", "ILEAD 2027 Full Delegate North Nguyen Van A Hanoi OCP"],
     ["full-south", "vn", "ILEAD 2027 Full Delegate South Nguyen Van A Hanoi OCP"],
@@ -97,4 +98,24 @@ test("memo per package and kind (the OC convention, prefix ILEAD 2027)", () => {
     assert.equal(p.slice(-4), crc16(p.slice(0, -4)));
   }
   assert.equal(mk("idg", "vn", {}, "DISC15").content, "ILEAD 2027 DISC15 Nguyen Van A Laos");
+});
+
+test("VAT stays in transfer content and shortened QR memo", () => {
+  const transfer = mk("full", "vn", { vatInvoice: true });
+  assert.equal(transfer.content, "ILEAD 2027 Full Delegate North Nguyen Van A Hanoi OCP VAT");
+  const memo = qrMemo(`${transfer.content} ILD23456789`, 50, "ILD23456789");
+  assert.ok(memo.length <= 50 && memo.includes(" VAT") && memo.endsWith(" ILD23456789"));
+  assert.ok(contentMatches(normalizeContent(qrMemo(transfer.content)), transfer.keys[0]));
+});
+
+test("Combo 3 VAT follows each member or registration answer", () => {
+  const pkg = pkgOf("group3");
+  const lead = mk("group3", "vn", { vatInvoice: "Yes" });
+  const group = memberContents({ pkg, code: "ILD23456789", lead, vatInvoice: "Yes", max: 50, taken: new Set(), members: [
+    { full_name: "Member Two", entity: "Hanoi", vat_invoice: "No" },
+    { full_name: "Member Three", entity: "Hanoi" }
+  ] });
+  assert.ok(group.contents[0].endsWith(" VAT"));
+  assert.ok(!group.contents[1].endsWith(" VAT"));
+  assert.ok(group.contents[2].endsWith(" VAT"));
 });

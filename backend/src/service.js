@@ -13,10 +13,11 @@ import { liveSql } from "./registration-live.js";
 import { HR_APPROVAL_ROLES, HR_APPROVAL_TEMPLATE_URL } from "./hr-approval.js";
 import { buildTransferContent } from "./transfer.js";
 import {
-  CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, formErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, sanitizeRegistration, sha, validateRegistrationForm,
+  CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, formErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, sanitizeRegistration, sha, validateRegistrationForm, cleanDiscount,
 } from "./registration-validation.js";
 
 import { pkgCurrency, toMajor, pkgAudience, assertAudience, stageOf, registrationPkg, dueMsOf, isoOrNull, tierOfItems } from "./registration-helpers.js";
+import { insertMemberPayments, memberContents, membersByCode, memberView } from "./group-payments.js";
 
 export { HttpError, CODE_RE, normEmail, GROUP_SIZE, isProdEnv };
 
@@ -192,6 +193,7 @@ export function createService({
     if (cleanReg) assertAudience(packageById(cleanReg.package), audience);
     const fullForm = Boolean(cleanReg && cleanReg.form === "v2");
     if (cleanReg) delete cleanReg.form;
+    if (cleanReg) cleanDiscount(cleanReg, fullForm && packageById(cleanReg.package)?.delegateType === "idg");
     const p0 = fullForm ? packageById(cleanReg.package) : null;
     const groupRegistration = Boolean(fullForm && p0 && p0.groupSize === GROUP_SIZE);
     if (fullForm && p0?.delegateType === "idg") {
@@ -204,7 +206,7 @@ export function createService({
       cleanReg.arrival_city = IDG_FORM.arrivalCity || "";
       cleanReg.arrive_at = `${cleanReg.arrive_date}T${cleanReg.arrive_time}`;
       cleanReg.leave_at = `${cleanReg.leave_date}T${cleanReg.leave_time}`;
-      if (cleanReg.social_platform !== "Other") delete cleanReg.social_platform_other;
+      if (!String(cleanReg.social_platform || "").split(",").map((x) => x.trim()).includes("Other")) delete cleanReg.social_platform_other;
       if (cleanReg.join_fully !== "other") delete cleanReg.join_fully_reason;
     }
     if (fullForm) {
@@ -212,7 +214,7 @@ export function createService({
       if (groupRegistration) {
         const members = cleanReg.members || [];
         if (members.length !== GROUP_SIZE - 1) {
-          throw new HttpError(400, "A Group of 3 needs the details of all 3 members.", "group_invalid", { members: "Add the other 2 members." });
+          throw new HttpError(400, "A Combo 3 needs the details of all 3 members.", "group_invalid", { members: "Add the other 2 members." });
         }
         /* The person who registers confirms consent and the English form for the whole group. */
         members.forEach((m, i) => {
@@ -240,7 +242,7 @@ export function createService({
     const { amount, lines, pkg } = await priceRegistration(cleanReg, { group: groupRegistration });
     if (groupRegistration) cleanReg.group_code = newGroupCode();
     const transfer = pkg
-      ? buildTransferContent({ pkg, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation })
+      ? buildTransferContent({ pkg, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation, vatInvoice: cleanReg.vat_invoice })
       : null;
 
     const storedMethod = "bank", provider = "manual", providerCurrency = "vnd", initProviderRef = null;
@@ -293,12 +295,18 @@ export function createService({
         await assertGroupHasRoom(q, cleanReg.group_code);
       }
       let code; do { code = newCode(); } while (await one(q, "SELECT 1 FROM registrations WHERE code=$1", [code]));
-      let tc = transfer;
+      let tc = transfer, contents = null, matchKeys = null;
+      const taken = new Set();
       if (tc) {
         // Two pending registrations with the same policy content (same name, package) could not be told apart: add the registration code to the newer one.
-        const taken = new Set();
         for (const r of (await q.query("SELECT match_keys FROM registrations WHERE status IN ('IN_REVIEW','AWAITING_PAYMENT') AND match_keys IS NOT NULL")).rows) for (const k of JSON.parse(r.match_keys)) taken.add(k);
         if (tc.keys.some((k) => taken.has(k))) tc = { content: `${tc.content} ${code}`, keys: tc.keys.map((k) => k + code) };
+      }
+      matchKeys = tc?.keys || null;
+      if (groupRegistration) {
+        const max = Number(SITE.transfer?.qrMaxLength) || 50;
+        const own = memberContents({ pkg, code, lead: tc, members: cleanReg.members, vatInvoice: cleanReg.vat_invoice, max, taken });
+        contents = own.contents; matchKeys = own.keys;
       }
       await q.query(
         `INSERT INTO registrations (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys)
@@ -306,7 +314,7 @@ export function createService({
         [code, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, storedMethod, provider,
           initProviderRef, providerCurrency, providerAmount, sha(pollToken),
           pkg.id, null, cleanReg.half ?? null,
-          tc ? tc.content : null, tc ? JSON.stringify(tc.keys) : null]
+          tc ? tc.content : null, matchKeys ? JSON.stringify(matchKeys) : null]
       );
       await logStatus(q, code, null, "IN_REVIEW", "delegate", "registered");
       await q.query(`INSERT INTO registration_forms (registration_code,email,data_json,created_at) VALUES ($1,$2,$3,${ts(4)})`, [code, email, JSON.stringify(cleanReg), t]);
@@ -314,6 +322,7 @@ export function createService({
         for (const [i, m] of cleanReg.members.entries()) {
           await q.query("INSERT INTO registration_members (registration_code, position, email, id_key) VALUES ($1,$2,$3,$4)", [code, i + 2, m.email, normId(m.id_number)]);
         }
+        await insertMemberPayments(q, code, amount, contents);
       }
       return one(q, `${SELECT_REGISTRATION} WHERE code=$1`, [code]);
     });
@@ -425,17 +434,38 @@ export function createService({
   const { requestLogin, verifyLogin, userFromSession, revokeSession } = createLogin({ db, mailer, now, siteUrl, tx, one });
   async function me(email) {
     await expireStale();
-    const savedRegistrations = (await db.query(`${SELECT_REGISTRATION} WHERE email=$1 ORDER BY created_at DESC`, [email])).rows
-      .map((o) => publicRegistration(o, { includeCheckIn: true, admin: true }));
+    const mine = (await db.query(`${SELECT_REGISTRATION} WHERE email=$1 OR code IN (SELECT registration_code FROM registration_members WHERE lower(email)=lower($1)) ORDER BY created_at DESC`, [email])).rows;
+    const groups = await membersByCode(db, mine.map((o) => o.code));
+    /* The registering member of a Combo 3 sees their own share only, like the other two. */
+    const savedRegistrations = mine.map((o) => {
+      const pub = publicRegistration(o, { includeCheckIn: true, admin: true });
+      const m = groups.get(o.code)?.find((member) => member.email?.toLowerCase() === email.toLowerCase());
+      return m ? memberView(pub, m) : pub;
+    });
     // Prioritize PAID registrations so an attacker's unpaid registration never shadows a paid registration.
-    const reg = await one(db,
+    const rank = "CASE o.status WHEN 'PAID' THEN 0 WHEN 'AWAITING_PAYMENT' THEN 1 ELSE 2 END";
+    let reg = await one(db,
       `SELECT r.registration_code AS order_code, r.data_json FROM registration_forms r
        JOIN registrations o ON o.code=r.registration_code
        WHERE r.email=$1 AND ${liveSql("o")}
-       ORDER BY CASE o.status WHEN 'PAID' THEN 0 WHEN 'AWAITING_PAYMENT' THEN 1 ELSE 2 END, r.created_at DESC
+       ORDER BY ${rank}, r.created_at DESC
        LIMIT 1`,
       [email]
     );
+    /* Members 2 and 3 of a Combo 3 get their own answers only, never the registering member's. */
+    if (!reg) {
+      const m = await one(db,
+        `SELECT m.registration_code AS order_code, m.position, r.data_json FROM registration_members m
+         JOIN registrations o ON o.code=m.registration_code
+         JOIN registration_forms r ON r.registration_code=m.registration_code
+         WHERE lower(m.email)=lower($1) AND ${liveSql("o")}
+         ORDER BY ${rank}, r.created_at DESC
+         LIMIT 1`,
+        [email]
+      );
+      const own = m && JSON.parse(m.data_json).members?.[m.position - 2];
+      if (own) reg = { order_code: m.order_code, data_json: JSON.stringify(own) };
+    }
     const paidReg = savedRegistrations.find((o) => o.status === "PAID" && o.checkIn);
     return {
       email,
@@ -521,7 +551,7 @@ export function createService({
 
   const adjustments = createAdjustments({ db, tx, one, now, ruleNow, HttpError, releaseHolds, expireStale });
 
-  const { listAdminRegistrations, confirmManual, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration } = createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, transition, releaseHolds });
+  const { listAdminRegistrations, getAdminRegistration, confirmManual, confirmMember, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration } = createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, transition, releaseHolds });
 
   /* Choices for the admin registration editor: packages (with who they are for), local entities and the registration types. */
   function registrationOptions() {
@@ -533,5 +563,5 @@ export function createService({
     };
   }
 
-  return { ...adjustments, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, financeSummary, dashboard, confirmManual, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, getAdminRegistration, financeSummary, dashboard, confirmManual, confirmMember, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

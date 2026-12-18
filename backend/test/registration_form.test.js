@@ -41,7 +41,7 @@ const upload = async (code, token, kind, buf, type) => {
 };
 
 const answers = (over = {}) => ({
-  form: "v2", package: "full", entity: "Hanoi", date_of_birth: "2003-05-17", gender: "Female", id_number: `0010${String(++n).padStart(8, "0")}`,
+  form: "v2", package: "full", entity: "Hanoi", date_of_birth: "2003-05-17", id_issue_date: "2020-01-01", vat_invoice: "No", gender: "Female", id_number: `0010${String(++n).padStart(8, "0")}`,
   social_link: "https://facebook.com/someone", function: "iGV", role: "Team Member", expected_role: "Team Leader", tshirt_size: "M",
   why_attend: "To learn.", contribution: "Plan for the next term.", agenda_expectation: "Good sessions.", tribe_expectation: "Meet people.",
   food_preference: "None", medical: "N/A", room_arrangement: "No preference", emergency_contact: "A Parent - 0900000000 - Mother",
@@ -56,7 +56,10 @@ test("public config serves the option lists, packages and rounds", async () => {
   assert.equal(r.status, 200);
   assert.ok(r.json.form.functions.includes("LC/OE President"));
   assert.ok(r.json.form.expectedRoles.includes("Outgoing member"));
-  assert.equal(r.json.form.expectedTerm, "Summer 26.27");
+  assert.equal(r.json.form.expectedTerm, "Summer 27.28");
+  const round1 = r.json.rounds.find((r) => r.id === "round1");
+  for (const base of ["full", "group3", "ocip"]) assert.ok(round1.packages.includes(base));
+  for (const base of ["half", "night"]) assert.ok(!round1.packages.includes(base));
   assert.deepEqual(r.json.form.rooms.length, 3);
   assert.ok(r.json.form.tshirtSizes.includes("3XL"));
   assert.ok(r.json.packages.some((p) => p.id === "full-south"));
@@ -233,4 +236,32 @@ test("T-shirt size: required for Full and for each Group of 3 member, not stored
   const rows = csv.text.replace(/^﻿/, "").split("\r\n").map((r) => r.split(","));
   const col = rows[0].indexOf("tshirt_size");
   assert.deepEqual(rows.filter((r) => r[0] === ok.json.order.code).map((r) => r[col]), ["S", "L", "2XL"]);
+});
+
+
+test("Vietnam issue dates and VAT answers are validated for registrations and group members", async () => {
+  for (const date of ["", "2999-01-01", "2020-02-30"]) {
+    const r = await place({ id_issue_date: date });
+    assert.equal(r.status, 400);
+    assert.ok(r.json.fields.id_issue_date);
+  }
+  for (const vat of ["", "Maybe"]) {
+    const r = await place({ vat_invoice: vat });
+    assert.equal(r.status, 400);
+    assert.ok(r.json.fields.vat_invoice);
+  }
+  const missing = await place({ vat_invoice: "Yes", vat_information: " " });
+  assert.equal(missing.status, 400);
+  assert.ok(missing.json.fields.vat_information);
+  const member = (i) => answers({ full_name: `Member ${i}`, email: `issuedate${n}@example.org`, phone: "0900000000" });
+  const bad = await place({ package: "group3", members: [member(2), { ...member(3), id_issue_date: "2999-01-01" }] });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.json.fields["members.2.id_issue_date"]);
+  const ok = await place({ vat_invoice: "Yes", vat_information: "Name, address, person@example.org" });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  const plain = await call("GET", "/api/admin/orders/export.csv", null, AUTH);
+  assert.ok(!plain.text.split("\r\n")[0].includes("id_issue_date"));
+  assert.ok(plain.text.includes("Name, address, person@example.org"));
+  const full = await call("GET", "/api/admin/orders/export.csv?full=1", null, AUTH);
+  assert.ok(full.text.split("\r\n")[0].includes("id_issue_date"));
 });

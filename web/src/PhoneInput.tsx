@@ -13,7 +13,7 @@ export function PhoneInput({ id, value, defaultDial, onChange, autoComplete, inv
   const [chosen, setChosen] = useState(() => (parsed ? isoOfDial(parsed.dial) : ''))
   const [typed, setTyped] = useState(parsed ? parsed.number : value)
   /* What is typed (a leading 0, a half-typed "+8") stays on screen as long as it still means the stored value. */
-  const code = parsed?.dial ?? (dialOfIso(chosen) || defaultDial || '+84')
+  const code = parsed?.dial ?? (dialOfIso(chosen) || defaultDial)
   const number = joinPhone(code, typed) === value || (!value && !typed.trim()) ? typed : parsed?.number ?? value
   const iso = dialOfIso(chosen) === code ? chosen : isoOfDial(code)
 
@@ -26,12 +26,12 @@ export function PhoneInput({ id, value, defaultDial, onChange, autoComplete, inv
       return onChange(joinPhone(full.dial, full.number))
     }
     setTyped(raw)
-    onChange(joinPhone(code, raw))
+    onChange(code ? joinPhone(code, raw) : raw)
   }
 
   /* A restored or older number without a code gets the default one. */
   useEffect(() => {
-    const tidy = parsed ? joinPhone(parsed.dial, parsed.number) : value.startsWith('+') ? value : joinPhone(code, value)
+    const tidy = parsed ? joinPhone(parsed.dial, parsed.number) : value.startsWith('+') || !code ? value : joinPhone(code, value)
     if (tidy !== value) onChange(tidy)
   }, [])
   /* The default follows the entity or citizenship until another code is picked. */

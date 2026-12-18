@@ -1,0 +1,96 @@
+/* Delegate Tracking Tool, tab builders (README "Delegate Tracking Tool"). Each builder takes the person model and returns { name, rows, style }.
+   Cells are text (safeCell, so a name that starts with = is shown as text) or numbers; the worker writes them with valueInputOption RAW.
+   `style` is read by trackingStyle.js: header rows, frozen rows and columns, column widths, VND columns, attention texts. */
+import { packageById } from "./catalog.js";
+import { headerLabel } from "./sheetHeaders.js";
+import { vnTime, worthActing } from "./trackingModel.js";
+
+export const plain = (v) => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : "";
+  if (v == null) return "";
+  const t = typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : String(v);
+  if (t === "-") return t; // the worker's own "no goal" marker
+  return /^[=+\-@\t\r]/.test(t) ? "'" + t : t;
+};
+const row = (cells) => cells.map(plain);
+
+const pkgName = (id) => packageById(id)?.name || id || "";
+const lcOf = (p) => p.lc || "";
+const memberOf = (p) => (p.reg.group ? p.position : "");
+const yn = (v) => (v ? "Yes" : "No");
+const sized = (style) => ({ headerRows: [0], frozenRows: 1, frozenCols: 1, widths: {}, vnd: [], attention: [], ...style });
+
+/* Round tab names follow the round names; the IDG round is "IDG Orders" (its tab carries the file links the IDG Registration tab has not). */
+export const roundTabName = (round) => (round.id === "idg" ? "IDG Orders" : round.name);
+
+const FILE_COLUMNS = {
+  vn: [["id_front", "ID card, front"], ["id_back", "ID card, back"], ["portrait", "Portrait"], ["hr_approval", "HR Approval letter"]],
+  idg: [["id_front", "Identity card"], ["passport", "Passport"], ["portrait", "Portrait"], ["newbie_letter", "Newbie letter"], ["hr_approval", "HR Approval letter"]]
+};
+
+/* One tab per round: the registrations of that round, the columns of the registration tab of the same delegate type (the questions of our form, in
+   form order) and then one column per uploaded file kind holding the link to the admin file list of that registration (a signed file link lives
+   only minutes, so the stable admin link is written instead). `reg` is { head, rows, meta } for the type; meta[i] = { code, position }. */
+export function roundTab({ round, type, reg, model, siteUrl }) {
+  const byCode = new Map(model.registrations.map((r) => [r.code, r]));
+  const files = FILE_COLUMNS[type];
+  const rows = [[...reg.head, ...files.map(([, label]) => `File: ${label}`)]];
+  reg.rows.forEach((r, i) => {
+    const { code, position } = reg.meta[i];
+    const o = byCode.get(code);
+    if (!o || o.round !== round.id) return;
+    const link = `${String(siteUrl || "").replace(/\/+$/, "")}/api/admin/orders/${code}/files`;
+    rows.push([...r, ...files.map(([base]) => (o.fileKinds.has(position > 1 ? `${base}_${position}` : base) ? plain(link) : ""))]);
+  });
+  return { name: roundTabName(round), rows, style: sized({ frozenCols: 0, widths: { default: 160 }, wide: true }) };
+}
+
+export function officialDelegates(model) {
+  const head = ["No", "Registration code", "Member", "Name", "LC / Nation", "Delegate type", "Package", "Round", "Email", "Phone", "T-shirt size", "Paid (VND)", "Paid at (Vietnam time)"];
+  const rows = model.persons.filter((p) => p.official).map((p, i) => row([i + 1, p.code, memberOf(p), p.name, lcOf(p), p.idg ? "IDG" : "Vietnam", pkgName(p.pkg), model.roundName(p.round), p.email, p.phone, p.tshirt, p.amount, vnTime(p.paidAt)]));
+  return { name: "Official Delegates", rows: [head, ...rows], style: sized({ frozenCols: 4, widths: { 0: 50, 1: 130, 2: 70, 3: 200, 4: 130, 8: 220 }, vnd: [11] }) };
+}
+
+export function feeSubmission(model) {
+  const head = ["Registration code", "Member", "Name", "LC / Nation", "Amount (VND)", "Transfer content", "VAT requested", "Status", "Confirmed at (Vietnam time)", "Confirmed by"];
+  const rows = model.persons.filter((p) => p.passed || p.paid).map((p) => {
+    const status = p.status === "CANCELLED" ? "Cancelled" : p.paid ? "Paid" : p.reg.overdue ? "Overdue" : "Unpaid";
+    return row([p.code, memberOf(p), p.name, lcOf(p), p.amount, p.content, yn(p.vat), status, p.paid ? vnTime(p.paidAt) : "", p.paid ? p.confirmedBy : ""]);
+  });
+  return { name: "Fee Submission", rows: [head, ...rows], style: sized({ frozenCols: 3, widths: { 0: 130, 1: 70, 2: 200, 3: 130, 5: 360 }, vnd: [4], attention: [{ col: 7, texts: ["Overdue", "Unpaid"] }] }) };
+}
+
+export function groupPass(model) {
+  const head = ["Group code", "Registration code", "Members", "LCs", "Result", "Paid"];
+  const rows = model.registrations.filter((r) => r.group).map((r) => {
+    const ps = model.persons.filter((p) => p.code === r.code);
+    const lcs = [...new Set(ps.map(lcOf).filter(Boolean))].join(", ");
+    return row([r.groupCode, r.code, ps.map((p) => p.name).filter(Boolean).join("; "), lcs, r.grade, `${ps.filter((p) => p.paid).length} of ${ps.length}`]);
+  });
+  return { name: "Group Pass", rows: [head, ...rows], style: sized({ frozenCols: 1, widths: { 0: 130, 1: 130, 2: 420, 3: 200, 4: 100, 5: 80 }, attention: [{ col: 4, texts: ["Fail", "Cancelled", "Expired"] }] }) };
+}
+
+const GRADING_ANSWERS = {
+  vn: ["function", "role", "expected_role", "why_attend", "contribution", "agenda_expectation", "tribe_expectation", "organizing_expectation"],
+  idg: ["function", "role", "commission", "why_attend", "contribution", "agenda_expectation", "tribe_expectation", "organizing_expectation",
+    "discount_apply", "discount_reason", "discount_support", "discount_learning", "discount_contribution", "discount_regular_fee"]
+};
+
+/* Grading is done in the admin app; the sheet only shows it. One row per registration (a Combo 3 is one review). */
+export function formGrading(model, idg) {
+  const type = idg ? "idg" : "vn";
+  const keys = GRADING_ANSWERS[type];
+  const head = ["No", "Round", "Status", "Reason", "Decided by", "Decided at (Vietnam time)", "Registration code", "Name", idg ? "Nation" : "LC / OE", "Package", ...keys.map((k) => headerLabel(type, k))];
+  const rows = model.registrations.filter((r) => r.idg === idg).map((r, i) => {
+    const lead = model.persons.find((p) => p.code === r.code && p.position === 1);
+    return row([i + 1, model.roundName(r.round), r.grade, r.reason, r.by, vnTime(r.at), r.code, lead?.name, lead ? lcOf(lead) : "", pkgName(r.pkg), ...keys.map((k) => r.data[k])]);
+  });
+  return { name: idg ? "Form Grading IDG" : "Form Grading", rows: [head, ...rows], style: sized({ frozenCols: 8, widths: { 0: 50, 1: 100, 2: 90, 3: 240, 6: 130, 7: 200 }, attention: [{ col: 2, texts: ["Fail", "Cancelled", "Expired"] }] }) };
+}
+
+export function specialMeals(model) {
+  const head = ["Registration code", "Member", "Name", "LC / Nation", "Delegate", "Food preference", "Medical conditions", "Phone"];
+  const rows = model.persons.filter((p) => p.passed && (worthActing(p.food) || worthActing(p.medical)))
+    .map((p) => row([p.code, memberOf(p), p.name, lcOf(p), p.official ? "Official" : "Passed, unpaid", p.food, p.medical, p.phone]));
+  return { name: "Special Meals", rows: [head, ...rows], style: sized({ frozenCols: 3, widths: { 0: 130, 2: 200, 5: 260, 6: 320 }, attention: [{ col: 4, texts: ["Passed, unpaid"] }] }) };
+}

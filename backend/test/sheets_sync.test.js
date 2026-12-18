@@ -5,6 +5,7 @@ import { createMailer } from "../src/mail.js";
 import { createMemoryStorage } from "../src/storage.js";
 import { createSheetsClient, metadataTokenProvider } from "../src/sheets.js";
 import { SITE } from "../src/catalog.js";
+import { fakeSheets } from "./sheets_fake.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
 /* One-way copy of registrations to Google Sheets, against a local stand-in for the Sheets API. */
@@ -12,39 +13,6 @@ SITE.roundsNowOverride = "2026-12-17T10:00:00+07:00";
 const NOW = Date.parse("2026-12-17T10:00:00+07:00");
 const AUTH = { Authorization: "Bearer admin-token-for-tests" };
 let app, base, fake, n = 0;
-
-/* Records calls; `fail` makes the next calls answer with that status. */
-function fakeSheets() {
-  const s = { tabs: new Map(), calls: [], fail: 0, tokens: 0 };
-  s.fetch = async (url, init = {}) => {
-    const u = String(url);
-    if (u.includes("/computeMetadata/")) { s.tokens += 1; return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }), { status: 200 }); }
-    const body = init.body ? JSON.parse(init.body) : null;
-    s.calls.push({ method: init.method, url: u, body, auth: init.headers?.Authorization });
-    if (s.fail) return new Response("secret-body-should-not-leak", { status: s.fail });
-    if (u.includes("?fields=")) return new Response(JSON.stringify({ sheets: [...s.tabs.keys()].map((title) => ({ properties: { title } })) }), { status: 200 });
-    if (u.endsWith("/spreadsheets/sheet-id-1:batchUpdate")) { for (const r of body.requests) s.tabs.set(r.addSheet.properties.title, []); return new Response("{}", { status: 200 }); }
-    if (u.endsWith("/values:batchClear")) {
-      for (const r of body.ranges) {
-        const [t, cols] = r.replace(/'/g, "").split("!");
-        const last = cols ? cols.split(":")[1].split("").reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) : Infinity;
-        s.tabs.set(t, (s.tabs.get(t) || []).map((row) => row.map((v, i) => (i < last ? "" : v))));
-      }
-      return new Response("{}", { status: 200 });
-    }
-    if (u.endsWith("/values:batchUpdate")) {
-      assert.equal(body.valueInputOption, "RAW");
-      for (const d of body.data) {
-        const t = d.range.split("!")[0].replace(/'/g, "");
-        const old = s.tabs.get(t) || [];
-        s.tabs.set(t, d.values.map((row, i) => [...row, ...(old[i] || []).slice(row.length)]));
-      }
-      return new Response("{}", { status: 200 });
-    }
-    return new Response("{}", { status: 404 });
-  };
-  return s;
-}
 
 before(async () => {
   fake = fakeSheets();
@@ -65,7 +33,7 @@ const call = async (method, path, body, headers = {}) => {
 const place = (over = {}, name = `Sync Person ${++n}`) => call("POST", "/api/orders", {
   kind: "registration", customer: { name, email: `sync${n}@example.org`, phone: "0900000000" },
   registration: {
-    form: "v2", package: "full", entity: "Hanoi", date_of_birth: "2003-05-17", gender: "Female", id_number: `0020${String(n).padStart(8, "0")}`,
+    form: "v2", package: "full", entity: "Hanoi", date_of_birth: "2003-05-17", id_issue_date: "2020-01-01", vat_invoice: "No", gender: "Female", id_number: `0020${String(n).padStart(8, "0")}`,
     social_link: "https://facebook.com/someone", function: "iGV", role: "Team Member", expected_role: "Team Leader", tshirt_size: "M",
     why_attend: "To learn.", contribution: "Plan.", agenda_expectation: "Good.", tribe_expectation: "Meet.", food_preference: "None", medical: "N/A",
     room_arrangement: "No preference", emergency_contact: "A Parent - 0900000000 - Mother", night_expectation: "Fun.", consent: true, ack_english: true, ...over
