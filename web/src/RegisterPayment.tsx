@@ -152,7 +152,7 @@ export function PaymentStep({ idg, quote, packageName, eligibility, vn, intl }: 
           <dl className="pay-rows">
             <div className={showTotal ? undefined : 'pay-single'}><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}{quote.usd ? ` (${usdText(quote.usd.base)})` : ''}</dd></div>
             {quote.discount > 0 && <div><dt>{quote.label ?? 'Discount'}</dt><dd>-{vnd(quote.discount)}{quote.usd ? ` (-${usdText(quote.usd.discount)})` : ''}</dd></div>}
-            {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? 'Total for all members' : 'Total'}</dt><dd>{vnd(quote.amount)}{quote.usd ? ` (${usdText(quote.usd.amount)})` : ''}</dd></div>}
+            {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? 'Per person after discount' : 'Total'}</dt><dd>{vnd(quote.amount / quote.people)}{quote.usd ? ` (${usdText(quote.usd.amount)})` : ''}</dd></div>}
           </dl>
         ) : (
           <p className="hint">Getting the price from the server</p>
@@ -181,7 +181,7 @@ export function Received({ session, vn, intl, onForget }: { session: Session; vn
       </p>
       {session.amount != null && (
         <p className="pay-amount">
-          {session.packageName || 'Registration'}{(session.people ?? 1) > 1 ? ' total for all members' : ''}: <strong>{vnd(session.amount)}</strong>
+          {session.packageName || 'Registration'}{(session.people ?? 1) > 1 ? ', per person' : ''}: <strong>{vnd(session.amount / (session.people ?? 1))}</strong>
         </p>
       )}
       <p>

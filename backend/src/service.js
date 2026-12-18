@@ -13,7 +13,7 @@ import { liveSql } from "./registration-live.js";
 import { HR_APPROVAL_ROLES, HR_APPROVAL_TEMPLATE_URL } from "./hr-approval.js";
 import { buildTransferContent } from "./transfer.js";
 import {
-  CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, formErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, sanitizeRegistration, sha, validateRegistrationForm, cleanDiscount,
+  CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, groupMemberErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, registrationErrors, sanitizeRegistration, sha, validateRegistrationForm, cleanDiscount,
 } from "./registration-validation.js";
 
 import { pkgCurrency, toMajor, pkgAudience, assertAudience, stageOf, registrationPkg, dueMsOf, isoOrNull, tierOfItems } from "./registration-helpers.js";
@@ -167,11 +167,51 @@ export function createService({
       : null
   });
 
+  /* Is this ID number (normId form) held by a live registration: as its lead, or as member 2 or 3 of a group? */
+  const heldByLead = async (q, idKey) => Boolean(await one(q, `SELECT 1 FROM registration_forms r JOIN registrations o ON o.code=r.registration_code WHERE ${liveSql("o")}
+      AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [idKey]));
+  const heldByMember = async (q, idKey) => Boolean(await one(q, `SELECT 1 FROM registration_members om JOIN registrations o ON o.code=om.registration_code WHERE ${liveSql("o")} AND om.id_key=$1 LIMIT 1`, [idKey]));
+  const DUPLICATE_ID_MSG = "A registration with this ID number already exists.";
+
   /* The registering person's e-mail and ID number against the members (2 and 3) of other live group registrations. */
-  async function assertNotAnotherGroupsMember(q, live, email, idKey) {
-    if (idKey && await one(q, `SELECT 1 FROM registration_members om JOIN registrations o ON o.code=om.registration_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [idKey])) {
-      throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
+  async function assertNotAnotherGroupsMember(q, idKey) {
+    if (idKey && await heldByMember(q, idKey)) throw new HttpError(409, DUPLICATE_ID_MSG, "duplicate_id_number");
+  }
+
+  /* The fields of the Personal Information step. The group-only ones are on that step for a Combo 3, on a later step otherwise. */
+  const PERSONAL_FIELDS = new Set(["full_name", "email", "phone", "date_of_birth", "gender", "gender_other", "id_number", "id_issue_date", "social_link", "entity",
+    "nation", "function", "role", "expected_role", "package", "first_name", "surname", "social_platform", "social_platform_other", "aiesec_country", "citizenship", "lc_oe_ig", "commission"]);
+  const GROUP_PERSONAL_FIELDS = new Set(["food_preference", "medical", "room_arrangement", "emergency_contact"]);
+
+  /* Pre-check for the Personal Information step, so a delegate learns there what order creation would refuse. It writes nothing for the
+     caller and answers only { field: message } with fixed messages, never stored data. Order creation still runs every check itself. */
+  async function checkPersonal(body, audience) {
+    const reg = sanitizeRegistration(body?.registration);
+    const pkg = packageById(reg.package);
+    if (!pkg) throw bad("Unknown package.");
+    assertAudience(pkg, audience);
+    if (!SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
+    if (audience !== "intl" && await getUiMode() === "preview") throw new HttpError(409, "Registration has not opened yet.", "registration_preview");
+    await expireStale();
+    const email = normEmail(body?.customer?.email);
+    const group = pkg.groupSize === GROUP_SIZE;
+    const idg = pkg.delegateType === "idg";
+    if (!group || idg) delete reg.members;
+    const all = registrationErrors(reg, pkg, { name: body?.customer?.name, phone: body?.customer?.phone }, group ? groupMemberErrors(reg, pkg, email) : {});
+    if (!EMAIL_RE.test(email)) all.email = "Enter a valid e-mail.";
+    const fields = {};
+    for (const [key, msg] of Object.entries(all)) {
+      const field = key.replace(/^members\.\d\./, "");
+      if (PERSONAL_FIELDS.has(field) || (group && GROUP_PERSONAL_FIELDS.has(field)) || (idg && field === "tshirt_size")) fields[key] = msg;
     }
+    if (!idg) {
+      const people = [["id_number", reg.id_number], ...(reg.members || []).slice(0, GROUP_SIZE - 1).map((m, i) => [`members.${i + 1}.id_number`, m.id_number])];
+      for (const [key, value] of people) {
+        const idKey = normId(value);
+        if (!fields[key] && idKey && (await heldByLead(db, idKey) || await heldByMember(db, idKey))) fields[key] = DUPLICATE_ID_MSG;
+      }
+    }
+    return { fields };
   }
 
   async function createRegistration(body, audience) {
@@ -211,25 +251,10 @@ export function createService({
     if (fullForm) {
       let extra = {};
       if (groupRegistration) {
-        const members = cleanReg.members || [];
-        if (members.length !== GROUP_SIZE - 1) {
+        if ((cleanReg.members || []).length !== GROUP_SIZE - 1) {
           throw new HttpError(400, "A Combo 3 needs the details of all 3 members.", "group_invalid", { members: "Add the other 2 members." });
         }
-        /* The person who registers confirms consent and the English form for the whole group. */
-        members.forEach((m, i) => {
-          m.consent = cleanReg.consent === true; m.ack_english = cleanReg.ack_english === true; m.package = cleanReg.package;
-          if (!EMAIL_RE.test(normEmail(m.email))) extra[`members.${i + 1}.email`] = "Enter a valid e-mail.";
-          for (const [k, msg] of Object.entries(formErrors(m, p0, { name: m.full_name, phone: m.phone }))) {
-            if (k !== "consent" && k !== "ack_english") extra[`members.${i + 1}.${k}`] = msg;
-          }
-          delete m.package; m.email = normEmail(m.email);
-        });
-        /* The three members must differ, by e-mail and by ID number (same normalisation as the registration-wide check). */
-        const keyOf = [email, ...members.map((m) => m.email)], idOf = [cleanReg.id_number, ...members.map((m) => m.id_number)].map(normId);
-        for (let i = 1; i < GROUP_SIZE; i++) {
-          if (keyOf.indexOf(keyOf[i]) !== i && keyOf[i]) extra[`members.${i}.email`] = "Each member needs a different e-mail.";
-          if (idOf[i] && idOf.indexOf(idOf[i]) !== i) extra[`members.${i}.id_number`] = "Each member needs a different ID number.";
-        }
+        extra = groupMemberErrors(cleanReg, p0, email);
       }
       if (p0) validateRegistrationForm(cleanReg, p0, { name, phone: c.phone }, extra);
       cleanReg.form = "v2";
@@ -262,30 +287,21 @@ export function createService({
         if (idKey) lockKeys.push(`ilead:reg-id:${idKey}`); // IDG has no ID number: only the e-mail is checked
         if (groupRegistration) for (const m of cleanReg.members) lockKeys.push(`ilead:reg-email:${m.email}`, `ilead:reg-id:${normId(m.id_number)}`);
         for (const k of [...new Set(lockKeys)].sort()) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [k]);
-        const live = liveSql("o");
         /* One e-mail may register more than one person (an OC or a friend registers for others), so the e-mail is not checked. */
-        if (idKey && await one(q, `SELECT 1 FROM registration_forms r JOIN registrations o ON o.code=r.registration_code WHERE ${live}
-             AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [idKey])) {
-          throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
-        }
+        if (idKey && await heldByLead(q, idKey)) throw new HttpError(409, DUPLICATE_ID_MSG, "duplicate_id_number");
       }
       if (groupRegistration) {
         /* Same checks for members 2 and 3, against lead registrations and other groups' members. Locks sorted, taken before any read. */
-        const mem = cleanReg.members.map((m, i) => ({ pos: i + 2, email: m.email, idKey: normId(m.id_number) }));
-        const live = liveSql("o");
-        for (const m of mem) {
-          const fi = `members.${m.pos - 1}.id_number`;
-          if (await one(q, `SELECT 1 FROM registration_forms r JOIN registrations o ON o.code=r.registration_code WHERE ${live}
-               AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [m.idKey])
-            || await one(q, `SELECT 1 FROM registration_members om JOIN registrations o ON o.code=om.registration_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [m.idKey])) {
-            throw new HttpError(409, `Member ${m.pos - 1}: a registration with this ID number already exists.`, "duplicate_id_number", { [fi]: "A registration with this ID number already exists." });
+        for (const [i, m] of cleanReg.members.entries()) {
+          const idKey = normId(m.id_number);
+          if (await heldByLead(q, idKey) || await heldByMember(q, idKey)) {
+            throw new HttpError(409, `Member ${i + 1}: a registration with this ID number already exists.`, "duplicate_id_number", { [`members.${i + 1}.id_number`]: DUPLICATE_ID_MSG });
           }
         }
-        /* The lead's e-mail / ID against earlier groups' members too. */
-        await assertNotAnotherGroupsMember(q, live, email, normId(cleanReg.id_number));
+        /* The lead's ID against earlier groups' members too. */
+        await assertNotAnotherGroupsMember(q, normId(cleanReg.id_number));
       } else if (fullForm) {
-        const live = liveSql("o");
-        await assertNotAnotherGroupsMember(q, live, email, normId(cleanReg.id_number));
+        await assertNotAnotherGroupsMember(q, normId(cleanReg.id_number));
       }
       if (transfer) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["ilead:transfer-content"]);
       if (pkg?.groupSize && cleanReg.group_code) {
@@ -562,5 +578,5 @@ export function createService({
     };
   }
 
-  return { ...adjustments, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, getAdminRegistration, financeSummary, dashboard, confirmManual, confirmMember, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, checkPersonal, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, getAdminRegistration, financeSummary, dashboard, confirmManual, confirmMember, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

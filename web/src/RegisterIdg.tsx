@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ApiError, apiJson, apiUpload } from './api'
+import { flushSync } from 'react-dom'
+import { ApiError, apiJson, apiUpload, preCheckPersonal } from './api'
 import { loadRegionConfig } from './region'
 import { SizeChart } from './SizeChart'
 import { fixLink, showFirstError } from './formHelp'
@@ -146,6 +147,7 @@ export function RegisterIdg() {
   const [phase, setPhase] = useState<'form' | 'submitting'>(() => (session?.plan?.some((p) => !p.done) ? 'submitting' : 'form'))
   const [step, setStep] = useState(session ? (session.plan?.some((p) => !p.done) ? PAY : DONE) : initial.step)
   const [creating, setCreating] = useState(false)
+  const [checking, setChecking] = useState(false)
   const [uploads, setUploads] = useState<PendingFile[]>(() =>
     (loadSession()?.plan ?? []).map((p): PendingFile => ({ ...p, state: p.done ? 'done' : 'missing', progress: p.done ? 1 : 0 })),
   )
@@ -229,8 +231,11 @@ export function RegisterIdg() {
     return e
   }
   const fail = (e: F, goStep?: number) => {
-    setErrors(e)
-    if (goStep !== undefined) setStep(goStep)
+    /* flushSync: after an await the fields must be marked before showFirstError looks for the one to focus. */
+    flushSync(() => {
+      setErrors(e)
+      if (goStep !== undefined) setStep(goStep)
+    })
     window.setTimeout(() => showFirstError(summary.current), 0)
   }
   const go = (s: number) => { setErrors({}); setFormError(''); setStep(s); window.scrollTo(0, 0) }
@@ -251,16 +256,7 @@ export function RegisterIdg() {
   }
   const patchUpload = (id: number, p: Partial<PendingFile>) => setUp(uploadsRef.current.map((x) => (x.id === id ? { ...x, ...p } : x)))
 
-  const submit = async () => {
-    if (submitting.current || !cfg || !f) return
-    for (const s of [1, 2, 3, 4, 5, 6, 7]) {
-      const e = check(s)
-      if (Object.keys(e).length) return fail(e, s)
-    }
-    submitting.current = true
-    setFormError('')
-    setCreating(true)
-    setPhase('submitting')
+  const orderBody = () => {
     const registration: Record<string, unknown> = { form: 'v2', package: 'idg', consent: true, ack_english: true }
     for (const k of Object.keys(LABELS)) {
       if (k.startsWith('file_') || ['consent', 'ack_english', 'package', 'email', 'phone', 'newbie_letter', 'social_platform_other', 'join_fully_reason', 'discount_apply', ...DISCOUNT_DETAILS].includes(k)) continue
@@ -273,11 +269,25 @@ export function RegisterIdg() {
     if (val('social_platform').split(', ').includes('Other')) registration.social_platform_other = val('social_platform_other').trim()
     if (val('join_fully') === 'other') registration.join_fully_reason = val('join_fully_reason').trim()
     if (needsHr && picked.hr_approval) registration.newbie_letter = 'yes'
+    return { customer: { name: `${val('first_name').trim()} ${val('surname').trim()}`, email: val('email').trim(), phone: val('phone').trim() }, registration }
+  }
+  /* The server's field names as this form's error keys. */
+  const formKeys = (fields: Record<string, string>): F => Object.fromEntries(Object.entries(fields).map(([k, x]) => [k === 'name' ? 'first_name' : k, x]))
+
+  const submit = async () => {
+    if (submitting.current || !cfg || !f) return
+    for (const s of [1, 2, 3, 4, 5, 6, 7]) {
+      const e = check(s)
+      if (Object.keys(e).length) return fail(e, s)
+    }
+    submitting.current = true
+    setFormError('')
+    setCreating(true)
+    setPhase('submitting')
     try {
       const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/registrations', {
         kind: 'registration',
-        customer: { name: `${val('first_name').trim()} ${val('surname').trim()}`, email: val('email').trim(), phone: val('phone').trim() },
-        registration,
+        ...orderBody(),
       })
       const items = plan()
       const s: Session = { code: r.order.code, pollToken: r.pollToken, plan: items, idg: true, people: 1, amount: r.order.amount, packageName: pkg?.name }
@@ -302,8 +312,8 @@ export function RegisterIdg() {
     if (!(e instanceof ApiError)) return setFormError('Something went wrong. Try again.')
     if (e.status === 429) return setFormError('Too many requests from your connection. Wait a few minutes and try again.')
     if (e.status === 0) return setFormError(e.message)
-    const m: F = {}
-    if (e.fields) for (const [k, x] of Object.entries(e.fields)) m[k === 'name' ? 'first_name' : k] = e.status === 409 && ERR_BY_CODE[e.code] ? ERR_BY_CODE[e.code] : String(x)
+    const dup = e.status === 409 ? ERR_BY_CODE[e.code] : ''
+    const m = formKeys(Object.fromEntries(Object.entries(e.fields ?? {}).map(([k, x]) => [k, dup || x])))
     if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map((k) => STEP_OF[k] ?? 6)))
     const msg = ERR_BY_CODE[e.code] || e.message
     if (e.status === 409 || e.status === 400) {
@@ -365,10 +375,21 @@ export function RegisterIdg() {
     setPicked((p) => ({ ...p, [kind]: { file, type } }))
     clearErr(key)
   }
+  /* Personal Information also asks the server, so what Register would refuse is shown here. */
+  const continuePersonal = async () => {
+    const local = check(1)
+    setChecking(true)
+    const found = formKeys(await preCheckPersonal(orderBody()))
+    const err = { ...found, ...local }
+    setChecking(false)
+    if (Object.keys(err).length) return fail(err)
+    go(2)
+  }
   const onContinue = (e: FormEvent) => {
     e.preventDefault()
-    if (phase === 'submitting') return
+    if (checking || phase === 'submitting') return
     if (step === PAY) return void submit()
+    if (step === 1) return void continuePersonal()
     const err = check(step)
     if (Object.keys(err).length) return fail(err)
     go(step + 1)
@@ -485,7 +506,7 @@ export function RegisterIdg() {
         {pick('gender', f.genders, { hint: 'Used for room allocation.' })}
         <fieldset className="full" aria-describedby={errors.social_platform ? 'e-social_platform' : undefined}>
           <legend>Most used social media<Req /></legend>
-          {f.socialPlatforms.map((platform) => <label className="check-row" key={platform}><input type="checkbox" checked={val('social_platform').split(', ').includes(platform)} onChange={(e) => { const selected = val('social_platform').split(', ').filter(Boolean).filter((x) => x !== platform); if (e.target.checked) selected.push(platform); set('social_platform', selected.join(', ')) }} /> {platform}</label>)}
+          {f.socialPlatforms.map((platform, i) => <label className="check-row" key={platform}><input id={i === 0 ? 'f-social_platform' : undefined} aria-invalid={errors.social_platform ? true : undefined} type="checkbox" checked={val('social_platform').split(', ').includes(platform)} onChange={(e) => { const selected = val('social_platform').split(', ').filter(Boolean).filter((x) => x !== platform); if (e.target.checked) selected.push(platform); set('social_platform', selected.join(', ')) }} /> {platform}</label>)}
           {errMsg('social_platform')}
         </fieldset>
         {val('social_platform').split(', ').includes('Other') && text('social_platform_other')}
@@ -618,7 +639,7 @@ export function RegisterIdg() {
                 <p><strong>Please fix {errList.length === 1 ? 'this' : 'these'} before you continue.</strong></p>
                 <ul>
                   {errList.map(([k, m]) => (
-                    <li key={k}><a href={`#f-${k}`} onClick={(e) => { e.preventDefault(); document.getElementById(`f-${k}`)?.focus() }}>{LABELS[k] ? `${LABELS[k]}: ` : ''}{m}</a></li>
+                    <li key={k}><a href={`#f-${k}`} onClick={(e) => { e.preventDefault(); if (!document.getElementById(`f-${k}`)) setStep(STEP_OF[k] ?? 6); window.setTimeout(() => document.getElementById(`f-${k}`)?.focus(), 0) }}>{LABELS[k] ? `${LABELS[k]}: ` : ''}{m}</a></li>
                   ))}
                 </ul>
               </div>
@@ -626,9 +647,9 @@ export function RegisterIdg() {
             {body}
             {showNav && (
               <div className="form-nav">
-                <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>
+                <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0} disabled={checking}>Back</button>
                 <span />
-                <button type="submit" className="btn-primary" disabled={!cfg}>{step === PAY ? 'Register' : step === 0 ? 'Start' : 'Continue'}</button>
+                <button type="submit" className="btn-primary" disabled={!cfg || checking}>{checking ? 'Checking' : step === PAY ? 'Register' : step === 0 ? 'Start' : 'Continue'}</button>
               </div>
             )}
           </form>

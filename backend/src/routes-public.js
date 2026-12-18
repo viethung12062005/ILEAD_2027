@@ -3,7 +3,7 @@ import { resolveRegion } from "./region.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 
 export function createPublicRoutes(deps) {
-  const { svc, merch, uploads, analytics, limitLookup, limitRegistration, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, requireRegion, env, now, clientIp, isTest, prod, bearer } = deps;
+  const { svc, merch, uploads, analytics, limitLookup, limitRegistration, limitCheck, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, requireRegion, env, now, clientIp, isTest, prod, bearer } = deps;
   return [
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
     ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots() })],
@@ -17,6 +17,10 @@ export function createPublicRoutes(deps) {
       }
       return { ok: true, ...(await svc.createRegistration(body, requireRegion(req))) };
     }],
+    /* Pre-check of the Personal Information step: field errors only. Its own limit, so it never spends the order budget. */
+    ["POST", /^\/api\/orders\/check$/, { jsonOnly: true, limiter: limitCheck }, async ({ req, body }) => ({
+      ok: true, ...(await svc.checkPersonal(body, requireRegion(req)))
+    })],
     ["POST", /^\/api\/merch\/orders$/, { auth: true, jsonOnly: true, limiter: limitRegistration }, async ({ body, user }) => {
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) throw new HttpError(403, "E-mail does not match your account.", "forbidden");
       return { ok: true, ...(await merch.create(body)) };
