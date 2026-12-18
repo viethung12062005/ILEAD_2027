@@ -131,18 +131,46 @@ function idgErrors(d, customer) {
   if (d.ack_english !== true) f.ack_english = "Please confirm that you filled in the form in English.";
   return f;
 }
-export function validateRegistrationForm(d, pkg, customer, extra = {}) {
+/* Every field error of a full form, as { field: message }. Order creation throws them; the Personal Information pre-check returns them. */
+export function registrationErrors(d, pkg, customer, extra = {}) {
   const f = { ...(pkg.delegateType === "idg" ? idgErrors(d, customer) : formErrors(d, pkg, customer)), ...extra };
   if (pkg.delegateType !== "idg") {
     if (!["Yes", "No"].includes(d.vat_invoice)) f.vat_invoice = "Choose Yes or No.";
     if (d.vat_invoice === "Yes" && !String(d.vat_information || "").trim()) f.vat_information = REQUIRED_MSG;
   }
+  return f;
+}
+export function validateRegistrationForm(d, pkg, customer, extra = {}) {
+  const f = registrationErrors(d, pkg, customer, extra);
   if (Object.keys(f).length) throw new HttpError(400, "Please correct the highlighted fields.", "validation_failed", f);
 }
 
 /* Group of 3 (one registration, one payment): the person who registers is member 1; "members" holds the other two. */
 export const GROUP_SIZE = 3;
 export const newGroupCode = () => "GRP" + Array.from(crypto.randomBytes(6), (b) => ALPHABET[b % ALPHABET.length]).join("");
+
+/* Errors of members 2 and 3 of a Combo 3, keyed "members.<n>.<field>", including the rule that all three differ by e-mail and by ID number.
+   Also completes each member in place (shared consent, normalised e-mail), as order creation stores them. */
+export function groupMemberErrors(lead, pkg, email) {
+  const extra = {};
+  const members = lead.members || [];
+  /* The person who registers confirms consent and the English form for the whole group. */
+  members.forEach((m, i) => {
+    m.consent = lead.consent === true; m.ack_english = lead.ack_english === true; m.package = lead.package;
+    if (!EMAIL_RE.test(normEmail(m.email))) extra[`members.${i + 1}.email`] = "Enter a valid e-mail.";
+    for (const [k, msg] of Object.entries(formErrors(m, pkg, { name: m.full_name, phone: m.phone }))) {
+      if (k !== "consent" && k !== "ack_english") extra[`members.${i + 1}.${k}`] = msg;
+    }
+    delete m.package; m.email = normEmail(m.email);
+  });
+  /* The three members must differ, by e-mail and by ID number (same normalisation as the registration-wide check). */
+  const keyOf = [email, ...members.map((m) => m.email)], idOf = [lead.id_number, ...members.map((m) => m.id_number)].map(normId);
+  for (let i = 1; i <= members.length; i++) {
+    if (keyOf.indexOf(keyOf[i]) !== i && keyOf[i]) extra[`members.${i}.email`] = "Each member needs a different e-mail.";
+    if (idOf[i] && idOf.indexOf(idOf[i]) !== i) extra[`members.${i}.id_number`] = "Each member needs a different ID number.";
+  }
+  return extra;
+}
 
 export function sanitizeRegistration(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("Invalid registration payload.");

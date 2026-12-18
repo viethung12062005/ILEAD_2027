@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ApiError, apiJson, apiUpload } from './api'
+import { flushSync } from 'react-dom'
+import { ApiError, apiJson, apiUpload, preCheckPersonal } from './api'
 import { loadRegionConfig, useRegion } from './region'
 import { SizeChart } from './SizeChart'
 import { fixLink, showFirstError } from './formHelp'
@@ -210,6 +211,7 @@ function RegisterVn() {
   const [phase, setPhase] = useState<'form' | 'submitting'>(() => (session?.plan?.some((p) => !p.done) ? 'submitting' : 'form'))
   const [step, setStep] = useState(session ? (session.plan?.some((p) => !p.done) ? PAY_STEP : DONE_STEP) : initial.step)
   const [creating, setCreating] = useState(false)
+  const [checking, setChecking] = useState(false)
   const [uploads, setUploads] = useState<PendingFile[]>(() =>
     (loadSession()?.plan ?? []).map((p): PendingFile => ({ ...p, state: p.done ? 'done' : 'missing', progress: p.done ? 1 : 0 })),
   )
@@ -367,9 +369,12 @@ function RegisterVn() {
     return ps.length ? Math.min(...ps) : cur
   }
   const fail = (e: F, goStep?: number) => {
-    setErrors(e)
-    setCur(firstPersonWithErrors(e))
-    if (goStep !== undefined) setStep(goStep)
+    /* flushSync: after an await the fields must be marked before showFirstError looks for the one to focus. */
+    flushSync(() => {
+      setErrors(e)
+      setCur(firstPersonWithErrors(e))
+      if (goStep !== undefined) setStep(goStep)
+    })
     window.setTimeout(() => showFirstError(summary.current), 0)
   }
   const go = (s: number) => {
@@ -413,6 +418,25 @@ function RegisterVn() {
   }
   const patchUpload = (id: number, p: Partial<PendingFile>) => setUp(uploadsRef.current.map((x) => (x.id === id ? { ...x, ...p } : x)))
 
+  const orderBody = () => {
+    const lead = ppl[0]
+    const registration: Record<string, unknown> = { form: 'v2', package: pkg?.id, consent: true, ack_english: true, ...personReg(lead, false) }
+    if (!idg) { registration.vat_invoice = sh.vat_invoice; if (sh.vat_invoice === 'Yes') registration.vat_information = (sh.vat_information || '').trim() }
+    if (pkg?.halfChoice && sh.half) registration.half = sh.half
+    if (group) registration.members = [1, 2].map((i) => personReg({ ...ppl[i], ...Object.fromEntries(GROUP_SHARED.map((k) => [k, lead[k] || ''])) }, true))
+    return { customer: { name: (lead.full_name || '').trim(), email: (lead.email || '').trim(), phone: (lead.phone || '').trim() }, registration }
+  }
+  /* The server's field names (members.<n>.<field>, name) as this form's error keys. */
+  const formKeys = (fields: Record<string, string>): F => {
+    const m: F = {}
+    for (const [k, v] of Object.entries(fields)) {
+      const mm = /^members\.(\d)\.(.+)$/.exec(k)
+      if (mm) m[ek(mm[2] === 'package' ? 'entity' : mm[2], group && GROUP_SHARED.includes(mm[2]) ? 0 : Number(mm[1]))] = mm[2] === 'package' ? REGION_ERROR : v
+      else m[k === 'name' ? 'full_name' : k] = v
+    }
+    return m
+  }
+
   const submit = async () => {
     if (submitting.current || !cfg || !pkg) return
     for (const s of [0, 1, 2, 3, 4]) {
@@ -426,16 +450,10 @@ function RegisterVn() {
     setFormError('')
     setCreating(true)
     setPhase('submitting')
-    const lead = ppl[0]
-    const registration: Record<string, unknown> = { form: 'v2', package: pkg.id, consent: true, ack_english: true, ...personReg(lead, false) }
-    if (!idg) { registration.vat_invoice = sh.vat_invoice; if (sh.vat_invoice === 'Yes') registration.vat_information = (sh.vat_information || '').trim() }
-    if (pkg.halfChoice && sh.half) registration.half = sh.half
-    if (group) registration.members = [1, 2].map((i) => personReg({ ...ppl[i], ...Object.fromEntries(GROUP_SHARED.map((k) => [k, lead[k] || ''])) }, true))
     try {
       const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/registrations', {
         kind: 'registration',
-        customer: { name: (lead.full_name || '').trim(), email: (lead.email || '').trim(), phone: (lead.phone || '').trim() },
-        registration,
+        ...orderBody(),
       })
       const files = idFiles
       const plan = planOf(files)
@@ -460,15 +478,8 @@ function RegisterVn() {
 
   const handleSubmitError = (e: unknown) => {
     if (!(e instanceof ApiError)) return setFormError('Something went wrong. Try again.')
-    const m: F = {}
-    if (e.fields) {
-      for (const [k, v] of Object.entries(e.fields)) {
-        const dup = e.status === 409 && ERR_BY_CODE[e.code] ? ERR_BY_CODE[e.code] : v
-        const mm = /^members\.(\d)\.(.+)$/.exec(k)
-        if (mm) m[ek(mm[2] === 'package' ? 'entity' : mm[2], group && GROUP_SHARED.includes(mm[2]) ? 0 : Number(mm[1]))] = mm[2] === 'package' ? REGION_ERROR : dup
-        else m[k === 'name' ? 'full_name' : k] = dup
-      }
-    }
+    const dup = e.status === 409 ? ERR_BY_CODE[e.code] : ''
+    const m = formKeys(Object.fromEntries(Object.entries(e.fields ?? {}).map(([k, v]) => [k, dup || v])))
     if (e.status === 429) return setFormError('Too many requests from your connection. Wait a few minutes and try again.')
     if (e.status === 0) return setFormError(e.message)
     if ((e.status === 400 || e.status === 409) && Object.keys(m).length) return fail(m, Math.min(...Object.keys(m).map(stepOfKey)))
@@ -562,10 +573,22 @@ function RegisterVn() {
   const preview = cfg?.uiMode === 'preview' && !session
   const opensOn = round1 ? new Date(`${round1.from}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '18 December 2026'
 
+  /* Personal Information also asks the server, so wrong or already registered details are shown here and not at Register. */
+  const continuePersonal = async () => {
+    const local = check(1)
+    setChecking(true)
+    const found = pkg ? formKeys(await preCheckPersonal(orderBody())) : {}
+    const err = { ...found, ...local }
+    setChecking(false)
+    if (Object.keys(err).length) return fail(err)
+    go(2)
+  }
+
   const onContinue = (e: FormEvent) => {
     e.preventDefault()
-    if (preview || phase === 'submitting') return
+    if (preview || checking || phase === 'submitting') return
     if (step === PAY_STEP) return void submit()
+    if (step === 1) return void continuePersonal()
     const err = check(step)
     if (Object.keys(err).length) return fail(err)
     go(step + 1)
@@ -821,7 +844,7 @@ function RegisterVn() {
             {pkg?.note && <p className="hint block">{pkg.note}</p>}
             {sh.base === 'ocip' && <p className="hint block">The OC will check OCIP status during form review.</p>}
             {!ppl[0].entity && <p className="hint">Choose the LC / OE{group ? ' of member 1' : ''} on the Personal Information step so we can show the price for your region.</p>}
-            <p className="hint">To change the package, go back to the Introduction step.</p>
+            <p className="hint">To change the package, go <button type="button" className="link-btn" onClick={() => go(0)}>back to the Introduction step</button>.</p>
             {errMsg('package')}
           </div>
         )}
@@ -911,7 +934,7 @@ function RegisterVn() {
                     const target = `f-${k}`
                     return (
                       <li key={k}>
-                        <a href={`#${target}`} onClick={(e) => { e.preventDefault(); setCur(person); window.setTimeout(() => document.getElementById(target)?.focus(), 0) }}>
+                        <a href={`#${target}`} onClick={(e) => { e.preventDefault(); setCur(person); if (!document.getElementById(target)) setStep(stepOfKey(k)); window.setTimeout(() => document.getElementById(target)?.focus(), 0) }}>
                           {group && !ONE_PER_ORDER.includes(field) ? `Member ${person + 1}, ` : ''}{LABELS[field] ? `${LABELS[field]}: ` : ''}{v}
                         </a>
                       </li>
@@ -923,10 +946,10 @@ function RegisterVn() {
             {body}
             {showNav && !preview && (
               <div className="form-nav">
-                <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0}>Back</button>
+                <button type="button" className="link-btn" onClick={() => go(step - 1)} hidden={step === 0} disabled={checking}>Back</button>
                 <span />
-                <button type="submit" className="btn-primary" disabled={!cfg}>
-                  {step === PAY_STEP ? 'Register' : 'Continue'}
+                <button type="submit" className="btn-primary" disabled={!cfg || checking}>
+                  {checking ? 'Checking' : step === PAY_STEP ? 'Register' : 'Continue'}
                 </button>
               </div>
             )}

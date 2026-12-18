@@ -99,6 +99,23 @@ export async function apiJson<T>(method: string, path: string, body?: unknown, h
   throw toError(res.status, data)
 }
 
+/* The server's own checks of the Personal Information step (format and duplicates), as { field: message }. Order creation repeats every one,
+   so when this cannot answer (older server, rate limit, network, slow) the form simply continues and Register decides. */
+export async function preCheckPersonal(body: unknown): Promise<Record<string, string>> {
+  let timer = 0
+  try {
+    const r = await Promise.race([
+      apiJson<{ fields?: Record<string, unknown> }>('POST', '/api/registrations/check', body),
+      new Promise<never>((_, reject) => { timer = window.setTimeout(reject, 8000) }),
+    ])
+    return Object.fromEntries(Object.entries(r.fields ?? {}).filter((x): x is [string, string] => typeof x[1] === 'string'))
+  } catch {
+    return {}
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
 /* Raw file upload with progress (fetch cannot report upload progress, so XMLHttpRequest). */
 export function apiUpload<T>(path: string, file: Blob, contentType: string, headers: Record<string, string>, onProgress: (fraction: number) => void): Promise<T> {
   return new Promise((resolve, reject) => {
