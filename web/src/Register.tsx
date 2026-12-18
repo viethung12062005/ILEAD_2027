@@ -266,13 +266,11 @@ function RegisterVn() {
   const pkg = cfg?.packages.find((p) => p.id === pkgId) ?? (sh.base && !group && !idg ? cfg?.packages.find((p) => p.id === sh.base) : undefined)
   /* The server decides what is open right now (site-config.js). The page only reads openPackages. */
   const openIds = new Set(cfg?.openPackages ?? [])
-  const groupBase = cfg?.packages.find((p) => p.id === 'group3')
   const baseOpen = (base: string) => openIds.has(base) || openIds.has(`${base}-south`)
   /* A draft that holds a package which is closed now must not block the form: the choice is cleared and asked again. */
   const savedBase = sh.base
   useEffect(() => {
     if (cfg && savedBase && !idg && !baseOpen(savedBase)) setSh((p) => ({ ...p, base: '', mode: '' }))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cfg, savedBase])
   const idgPkg = cfg?.packages.find((p) => p.id === 'idg')
   /* Server price (POST /api/quote): the same pricing code as order creation. Asked on the Package and Payment steps. */

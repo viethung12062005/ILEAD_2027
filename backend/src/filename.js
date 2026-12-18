@@ -11,6 +11,7 @@ export function canonicalIdName(kind, originalName, registration, data = {}, det
   const entity = person?.entity || person?.lc_oe_ig || person?.nation || person?.citizenship;
   const what = match[1] === "id_front" ? "Front" : match[1] === "id_back" ? "Back" : match[1] === "passport" ? `Passport ${Math.min(Math.max(Number(seq) || 1, 1), 3)}` : LABELS[match[1]];
   const base = [name, entity, what].filter(Boolean).join(" - ")
+    // eslint-disable-next-line no-control-regex -- control characters are stripped from stored file names on purpose
     .replace(/[\\/:*?"<>|\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
   const ext = /\.([a-z0-9]+)$/i.exec(originalName || "")?.[1];
   const valid = detectedExt === "jpg" ? ["jpg", "jpeg"] : [detectedExt];

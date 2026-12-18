@@ -132,7 +132,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         check(o);
         const m = (await membersOf(q, c)).find((x) => x.position === position);
         if (!m || !wants(m, o)) return;
-        await send(q, o, m, to.length === 0);
+        await send(q, o, m);
         to.push(m.email);
       });
     }
@@ -689,7 +689,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
           if (m.paymentMailAt && now() - Number(m.paymentMailAt) < MEMBER_RESEND_GAP_MS) throw new HttpError(409, "This member was e-mailed less than a minute ago.", "just_sent");
           return true;
         },
-        send: async (q, o, m, first) => {
+        send: async (q, o, m) => {
           const { templateKey, mail } = await resultMail(own(o, m));
           await deliver(m.email, mail);
           const sentAt = now();
