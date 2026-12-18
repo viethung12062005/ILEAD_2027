@@ -99,7 +99,7 @@ export async function apiJson<T>(method: string, path: string, body?: unknown, h
   throw toError(res.status, data)
 }
 
-/* The server's own checks of the Personal Information step (format and duplicates), as { field: message }. Order creation repeats every one,
+/* The server's own checks of the Personal Information step (format, and members of one group who share an e-mail or ID number), as { field: message }. Order creation repeats every one,
    so when this cannot answer (older server, rate limit, network, slow) the form simply continues and Register decides. */
 export async function preCheckPersonal(body: unknown): Promise<Record<string, string>> {
   let timer = 0

@@ -122,32 +122,25 @@ test("duplicates inside the group: same e-mail or same ID number between members
   assert.ok(sameAsLead.json.fields["members.1.email"]);
 });
 
-test("duplicates across registrations: a registered member, another group and a duplicate group are refused; rejecting frees everyone", async () => {
+test("across registrations nothing is a duplicate: the same group, a member alone and another group with a member register", async () => {
   const members = [person(), person()], lead = person();
   const first = await call("POST", "/api/orders", groupBody({}, { lead, members }));
   assert.equal(first.status, 200, JSON.stringify(first.json));
   // the very same group again
   const again = await call("POST", "/api/orders", groupBody({}, { lead, members }));
-  assert.equal(again.status, 409);
-  assert.equal(again.json.code, "duplicate_id_number");
+  assert.equal(again.status, 200, JSON.stringify(again.json));
   // a member of the first group registering alone, by e-mail and by ID number
   const m = members[0];
   const asLead = await call("POST", "/api/orders", { kind: "registration", customer: { name: m.full_name, email: m.email, phone: m.phone },
     registration: { form: "v2", package: "full", consent: true, ack_english: true, ...person({ email: undefined, full_name: undefined, phone: undefined }) } });
-  assert.equal(asLead.status, 200, JSON.stringify(asLead.json)); // the e-mail may be reused: only the ID number is unique
+  assert.equal(asLead.status, 200, JSON.stringify(asLead.json));
   const asLeadById = await individual({ package: "full", id_number: m.id_number });
-  assert.equal(asLeadById.status, 409);
-  assert.equal(asLeadById.json.code, "duplicate_id_number");
+  assert.equal(asLeadById.status, 200, JSON.stringify(asLeadById.json));
   // another group that uses the first group's lead or a member
   const clash = await call("POST", "/api/orders", groupBody({}, { members: [person({ email: lead.email }), person()] }));
   assert.equal(clash.status, 200, JSON.stringify(clash.json)); // reusing the lead's e-mail for a member is allowed
   const clashId = await call("POST", "/api/orders", groupBody({}, { members: [person(), person({ id_number: members[1].id_number })] }));
-  assert.equal(clashId.status, 409);
-  assert.equal(clashId.json.code, "duplicate_id_number");
-  assert.ok(clashId.json.fields["members.2.id_number"]);
-  // after the first group is rejected all three can register again
-  assert.equal((await call("POST", `/api/admin/orders/${first.json.order.code}/reject`, {}, AUTH)).status, 200);
-  assert.equal((await call("POST", "/api/orders", groupBody({}, { lead, members }))).status, 200);
+  assert.equal(clashId.status, 200, JSON.stringify(clashId.json));
 });
 
 test("a voucher_code sent with a group registration is ignored: full price per person, no discount", async () => {
@@ -158,12 +151,6 @@ test("a voucher_code sent with a group registration is ignored: full price per p
   assert.equal(r.json.order.items[0].price, PER);
   assert.equal(r.json.order.items[0].basePrice, undefined);
   assert.equal((await call("POST", "/api/orders", groupBody({ voucher_code: "IDGTIER1" }))).status, 200);
-});
-
-test("duplicate check is atomic across groups that share a member", async () => {
-  const shared = person();
-  const res = await Promise.all([1, 2, 3].map(() => call("POST", "/api/orders", groupBody({}, { members: [shared, person()] }))));
-  assert.equal(res.filter((x) => x.status === 200).length, 1, JSON.stringify(res.map((x) => x.status)));
 });
 
 test("member ID photos: kinds id_front_2 / id_back_3 are accepted for a group registration, named after the member", async () => {

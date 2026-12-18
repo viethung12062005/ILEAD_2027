@@ -109,25 +109,14 @@ test("package must match the region of the LC; IDG needs a nation", async () => 
   assert.ok(idg.json.fields.aiesec_country && idg.json.fields.first_name);
 });
 
-test("duplicates: the same ID number is refused (the e-mail may repeat), ignoring case and spacing, among live registrations only", async () => {
+test("the same e-mail and ID number may register again, also while the first registration is live", async () => {
   const a = await place({ id_number: "AB 123-456" }, { email: "Dup.One@example.org" });
   assert.equal(a.status, 200, JSON.stringify(a.json));
   const sameMail = await place({}, { email: "dup.one@EXAMPLE.org" });
-  assert.equal(sameMail.status, 200, JSON.stringify(sameMail.json)); // the same e-mail may register another person
-  const sameId = await place({ id_number: "ab123456" }, { email: "dup.two@example.org" });
-  assert.equal(sameId.status, 409);
-  assert.equal(sameId.json.code, "duplicate_id_number");
-  assert.ok(!JSON.stringify(sameId.json).toLowerCase().includes("ab123456"));
-  // after the first registration is rejected the e-mail and the ID are free again
-  assert.equal((await call("POST", `/api/admin/orders/${a.json.order.code}/reject`, {}, AUTH)).status, 200);
-  assert.equal((await place({ id_number: "ab123456" }, { email: "dup.two@example.org" })).status, 200);
-});
-
-test("duplicate check is atomic under parallel submissions", async () => {
-  const idn = "PAR0000111";
-  const res = await Promise.all([1, 2, 3, 4].map((i) => place({ id_number: idn }, { email: `par${i}@example.org` })));
-  assert.equal(res.filter((x) => x.status === 200).length, 1);
-  assert.equal(res.filter((x) => x.json.code === "duplicate_id_number").length, 3);
+  assert.equal(sameMail.status, 200, JSON.stringify(sameMail.json));
+  const sameId = await place({ id_number: "ab123456" }, { email: "dup.one@example.org" });
+  assert.equal(sameId.status, 200, JSON.stringify(sameId.json));
+  assert.notEqual(sameId.json.order.code, a.json.order.code);
 });
 
 test("a website field sent by an old cached page is ignored", async () => {

@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import { SITE, packageById, resultMailVars } from "./catalog.js";
 import { ts, ms, REGISTRATION_COLS } from "./db.js";
-import { liveSql } from "./registration-live.js";
 import { buildTransferContent } from "./transfer.js";
 import { qrGif, vietQrPayload, vietqrConfig, idgBankConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
@@ -307,7 +306,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     return reload(c);
   }
 
-  /* Take a rejected registration back to review. Refused when the same ID number has registered again in the meantime. */
+  /* Take a rejected registration back to review. */
   async function unrejectRegistration(code, body) {
     const b = body ?? {};
     if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
@@ -326,11 +325,6 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
             await q.query("UPDATE registrations SET idg_early_slot=$2, idg_discount_tier=$3 WHERE code=$1", [c, slot, tier]);
           }
         }
-        const f = await one(q, "SELECT data_json FROM registration_forms WHERE registration_code=$1", [c]);
-        const keys = [normId(JSON.parse(f?.data_json || "{}").id_number),
-          ...(await q.query("SELECT id_key FROM registration_members WHERE registration_code=$1", [c])).rows.map((r) => r.id_key)].filter(Boolean);
-        for (const k of [...new Set(keys)].sort()) await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:reg-id:${k}`]);
-        for (const k of keys) if (await idTaken(q, k, c)) throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number");
       }
       await transition(q, c, "unreject", { by: by || "admin", set: { rejected_at: null, rejected_by: null, reject_reason: null } });
       await resetMemberMails(q, c);
@@ -395,14 +389,6 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
   const LEAD_EDITABLE = new Set([...REG_FIELDS].filter((k) => !EDIT_BLOCKED.has(k)));
   const MEMBER_EDITABLE = new Set([...MEMBER_FIELDS]);
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-  async function idTaken(q, key, code) {
-    if (!key) return false;
-    const live = `${liveSql("o")} AND o.code <> $2`;
-    return Boolean(await one(q, `SELECT 1 FROM registration_forms r JOIN registrations o ON o.code=r.registration_code WHERE ${live}
-         AND lower(regexp_replace(COALESCE((r.data_json::jsonb)->>'id_number',''), '[\\s.-]', '', 'g')) = $1 LIMIT 1`, [key, code])
-      || await one(q, `SELECT 1 FROM registration_members om JOIN registrations o ON o.code=om.registration_code WHERE ${live} AND om.id_key=$1 LIMIT 1`, [key, code]));
-  }
 
   /* What the edit window offers: packages the registration may move to (same delegate type, no group package) and the half choices. */
   async function adminEditChoices(codeRaw) {
@@ -556,19 +542,6 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         earlyChange = { applied: Boolean(tier), slot: tier ? slot : held, tier: want };
         discountLog = { from: heldTier, to: want, fromSlot: held, toSlot: slot, ...(o.status === "PAID" ? { paid: true, confirmed: !legacy } : {}), ...(legacy ? { legacy: true } : {}) };
         priced = true;
-      }
-
-      /* The ID number must stay unique among live registrations (and members of group registrations). */
-      const idChanged = normId(data.id_number) !== normId(before.id_number);
-      if (normId(data.id_number) && idChanged) {
-        await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ilead:reg-id:${normId(data.id_number)}`]);
-        if (await idTaken(q, normId(data.id_number), code)) throw new HttpError(409, "A registration with this ID number already exists.", "duplicate_id_number", { id_number: "A registration with this ID number already exists." });
-      }
-      for (const i of memberIds) {
-        const m = data.members[i], was = before.members[i] || {};
-        if (normId(m.id_number) !== normId(was.id_number) && await idTaken(q, normId(m.id_number), code)) {
-          throw new HttpError(409, `Member ${i + 1}: a registration with this ID number already exists.`, "duplicate_id_number");
-        }
       }
 
       const touched = Object.keys(fieldLog).length > 0 || priced;

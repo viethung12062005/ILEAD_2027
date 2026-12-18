@@ -163,7 +163,7 @@ export function groupMemberErrors(lead, pkg, email) {
     }
     delete m.package; m.email = normEmail(m.email);
   });
-  /* The three members must differ, by e-mail and by ID number (same normalisation as the registration-wide check). */
+  /* The three members must differ, by e-mail and by ID number (ignoring case, spaces, dots and dashes). Across registrations both may repeat. */
   const keyOf = [email, ...members.map((m) => m.email)], idOf = [lead.id_number, ...members.map((m) => m.id_number)].map(normId);
   for (let i = 1; i <= members.length; i++) {
     if (keyOf.indexOf(keyOf[i]) !== i && keyOf[i]) extra[`members.${i}.email`] = "Each member needs a different e-mail.";

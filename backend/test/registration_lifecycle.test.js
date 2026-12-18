@@ -131,44 +131,16 @@ test("cancel works from in review and from awaiting payment too", async () => {
   assert.equal((await act(b, "cancel", { reason: "r" })).json.order.status, "CANCELLED");
 });
 
-test("reject frees the ID number: the same ID registers again, and unreject then conflicts", async () => {
+test("a rejected registration can be unrejected although the same ID number registered again", async () => {
   const idn = "REJ-ID-0001";
-  const first = await place({ id_number: idn });
-  const c = code(first);
-  assert.equal((await place({ id_number: idn })).json.code, "duplicate_id_number");
-  assert.equal((await act(c, "reject", { reason: "dup" })).status, 200);
+  const c = code(await place({ id_number: idn }));
+  assert.equal((await act(c, "reject", { reason: "failed" })).status, 200);
   const again = await place({ id_number: idn });
   assert.equal(again.status, 200, again.text);
   const un = await act(c, "unreject");
-  assert.equal(un.status, 409); assert.equal(un.json.code, "duplicate_id_number");
-  assert.equal(await statusOf(c), "REJECTED");
-  // once the new one is out of the way, the old one can come back
-  assert.equal((await act(code(again), "reject")).status, 200);
-  assert.equal((await act(c, "unreject")).status, 200);
+  assert.equal(un.status, 200, un.text);
   assert.equal(await statusOf(c), "IN_REVIEW");
-});
-
-test("Award Night is an ordinary package: one live registration per ID number, inactive ones release the ID", async () => {
-  for (const state of ["REJECTED", "CANCELLED", "EXPIRED"]) {
-    const id = `NIGHT-${state}-123`;
-    const holder = code(await place({ id_number: id }));
-    const duplicate = await place({ package: "night", id_number: id });
-    assert.equal(duplicate.status, 409, duplicate.text);
-    assert.equal(duplicate.json.code, "duplicate_id_number");
-    if (state === "REJECTED") await act(holder, "reject");
-    else if (state === "CANCELLED") await act(holder, "cancel", { reason: "Withdrew" });
-    else {
-      clock = NOW + (Number(SITE.reviewHoldDays) + 1) * DAY;
-      await app.svc.expireStale();
-      clock = NOW;
-    }
-    assert.equal(await statusOf(holder), state);
-    const night = await place({ package: "night", id_number: id });
-    assert.equal(night.status, 200, night.text);
-    const reverse = await place({ id_number: id });
-    assert.equal(reverse.status, 409, reverse.text);
-    assert.equal(reverse.json.code, "duplicate_id_number");
-  }
+  assert.equal(await statusOf(code(again)), "IN_REVIEW");
 });
 
 test("reject, cancel and expiry free the IDG early slot", async () => {
