@@ -152,12 +152,24 @@ jobs:
           OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
           SUPPRESS_LABEL_WARNING: "True"
         run: |
+          for v in OCI_CLI_USER OCI_CLI_TENANCY OCI_CLI_FINGERPRINT OCI_CLI_KEY_CONTENT OCI_INSTANCE_ID; do
+            [[ -n "${!v:-}" ]] || { echo "::error::Missing GitHub secret ${v}. Run infra/oci/github-oci-setup.sh first."; exit 1; }
+          done
           python3 -m pip install --quiet oci-cli
           mkdir -p ~/.oci && chmod 700 ~/.oci
           printf '%s\n' "$OCI_CLI_KEY_CONTENT" > ~/.oci/key.pem
           chmod 600 ~/.oci/key.pem
-          export OCI_CLI_KEY_FILE="$HOME/.oci/key.pem"
-          unset OCI_CLI_KEY_CONTENT
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=${OCI_CLI_USER}
+          fingerprint=${OCI_CLI_FINGERPRINT}
+          tenancy=${OCI_CLI_TENANCY}
+          region=${OCI_CLI_REGION}
+          key_file=${HOME}/.oci/key.pem
+          EOF
+          chmod 600 ~/.oci/config
+          unset OCI_CLI_KEY_CONTENT OCI_CLI_USER OCI_CLI_TENANCY OCI_CLI_FINGERPRINT OCI_CLI_REGION
+          TENANCY_ID="$(awk -F= '/^tenancy=/{print $2}' ~/.oci/config)"
 
           # Matches /etc/sudoers.d/90-ocarun-shpops: ocarun ALL=(shpops) NOPASSWD: /bin/bash
           SCRIPT="set -euo pipefail
@@ -166,7 +178,7 @@ jobs:
           printf '{"instanceId":"%s"}' "$OCI_INSTANCE_ID" > /tmp/target.json
 
           CMD_ID="$(oci instance-agent command create \
-            --compartment-id "$OCI_CLI_TENANCY" \
+            --compartment-id "$TENANCY_ID" \
             --timeout-in-seconds 300 \
             --target file:///tmp/target.json \
             --content file:///tmp/content.json \
@@ -250,12 +262,24 @@ jobs:
           OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
           SUPPRESS_LABEL_WARNING: "True"
         run: |
+          for v in OCI_CLI_USER OCI_CLI_TENANCY OCI_CLI_FINGERPRINT OCI_CLI_KEY_CONTENT OCI_INSTANCE_ID; do
+            [[ -n "${!v:-}" ]] || { echo "::error::Missing GitHub secret ${v}. Run infra/oci/github-oci-setup.sh first."; exit 1; }
+          done
           python3 -m pip install --quiet oci-cli
           mkdir -p ~/.oci && chmod 700 ~/.oci
           printf '%s\n' "$OCI_CLI_KEY_CONTENT" > ~/.oci/key.pem
           chmod 600 ~/.oci/key.pem
-          export OCI_CLI_KEY_FILE="$HOME/.oci/key.pem"
-          unset OCI_CLI_KEY_CONTENT
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=${OCI_CLI_USER}
+          fingerprint=${OCI_CLI_FINGERPRINT}
+          tenancy=${OCI_CLI_TENANCY}
+          region=${OCI_CLI_REGION}
+          key_file=${HOME}/.oci/key.pem
+          EOF
+          chmod 600 ~/.oci/config
+          unset OCI_CLI_KEY_CONTENT OCI_CLI_USER OCI_CLI_TENANCY OCI_CLI_FINGERPRINT OCI_CLI_REGION
+          TENANCY_ID="$(awk -F= '/^tenancy=/{print $2}' ~/.oci/config)"
 
           # Matches /etc/sudoers.d/90-ocarun-shpops: ocarun ALL=(shpops) NOPASSWD: /bin/bash
           SCRIPT="set -euo pipefail
@@ -264,7 +288,7 @@ jobs:
           printf '{"instanceId":"%s"}' "$OCI_INSTANCE_ID" > /tmp/target.json
 
           CMD_ID="$(oci instance-agent command create \
-            --compartment-id "$OCI_CLI_TENANCY" \
+            --compartment-id "$TENANCY_ID" \
             --timeout-in-seconds 300 \
             --target file:///tmp/target.json \
             --content file:///tmp/content.json \

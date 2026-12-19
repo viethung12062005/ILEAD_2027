@@ -1,6 +1,11 @@
-# Deployment
+# Deployment (Legacy GCP / Cloud Run)
 
-Stack: Cloudflare Pages (web), Google Cloud Run (backend), Supabase Postgres, Cloudflare R2 (uploads), Resend (e-mail).
+> **Important:** Production and staging backends + PostgreSQL have been migrated to the shared OCI VM.
+> See [`infra/oci/README.md`](oci/README.md) and `.github/workflows/deploy-oci.yml` for active operations.
+>
+> **Do not run `./infra/deploy.sh` or `terraform apply` in this directory**: Cloud Run, Artifact Registry, and legacy GCP Secret Manager resources have been destroyed. This directory's state only remains for Cloudflare Pages (`ilead-2027-web`), R2 buckets, and the GCP project/Service Account used by Google Sheets Sync.
+
+Legacy stack: Cloudflare Pages (web), Google Cloud Run (backend), Supabase Postgres, Cloudflare R2 (uploads), Resend (e-mail).
 
 The backend uses bank transfer and manual confirmation. Keep `BANK_ACCOUNT_NO`, `BANK_CODE` and the mail settings configured for payment emails. Gateway credentials and the generated `WEBHOOK_SECRET` are no longer used. Review the Terraform plan before removing existing managed secrets.
 
