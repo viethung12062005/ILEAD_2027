@@ -32,9 +32,9 @@ export function createAdminRoutes(deps) {
       await requireAdmin(req);
       return { ok: true, ...(await analytics.summary(Object.fromEntries(url.searchParams))) };
     }],
-    ["GET", /^\/api\/admin\/utm-links$/, { limiter: limitAdmin }, async ({ req }) => {
+    ["GET", /^\/api\/admin\/utm-links$/, { limiter: limitAdmin }, async ({ req, url }) => {
       await requireAdmin(req);
-      return { ok: true, links: await analytics.listLinks() };
+      return { ok: true, links: await analytics.listLinks(Object.fromEntries(url.searchParams)) };
     }],
     ["POST", /^\/api\/admin\/utm-links$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => {
       const admin = await requireAdmin(req);
@@ -63,7 +63,7 @@ export function createAdminRoutes(deps) {
     /* Dashboard: aggregates only. Money figures are included only for roles that may see payments. */
     ["GET", /^\/api\/admin\/dashboard$/, { limiter: limitAdmin }, async ({ req }) => {
       const a = await requireCan(req, "dashboard.view");
-      return { ok: true, ...(await svc.dashboard({ money: can(a.role, "payments.manage") })) };
+      return { ok: true, ...(await svc.dashboard({ money: can(a.role, "dashboard.money") })) };
     }],
     ["GET", /^\/api\/admin\/users$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireOwner(req);

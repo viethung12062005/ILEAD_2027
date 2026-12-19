@@ -1,28 +1,25 @@
 import crypto from "node:crypto";
+import { hostOf, slug } from "./analytics-words.js";
+import { attributionReport } from "./attribution.js";
+
+export { slug };
 
 /* Visit and campaign analytics.
    Stored: counters per (day, hour, kind, page, link, country, VN/other, referrer host, utm_*), and a daily hash of the visitor for unique counts.
-   Never stored: IP address, user agent, cookie ids, e-mail, anything typed in a form. */
+   Never stored: IP address, user agent, cookie ids, e-mail, anything typed in a form. A "step" event counts that a form step was reached and nothing else. */
 
-const KINDS = ["view", "click", "order"];
+const KINDS = ["view", "click", "order", "step"];
+/* Form steps: the Vietnam form has 6 and the international form 8; the number after the last one means "registration submitted". */
+const FORM_STEPS = { vn: 6, idg: 8 };
+const STEP_RE = /^(vn_[0-6]|idg_[0-8])$/;
 const BOT = /bot|crawl|spider|slurp|headless|preview|lighthouse|pingdom|uptime|monitor|curl|wget|python|axios|node-fetch|go-http|java\//i;
 const VN_OFFSET_MS = 7 * 3600 * 1000;
 
 const str = (v) => (typeof v === "string" ? v.trim() : "");
 
-/* A campaign word: lower case, a-z 0-9 _ - . only, at most 60 characters. */
-export function slug(v) {
-  return str(v).toLowerCase().replace(/\s+/g, "_").replace(/[^a-z0-9_.-]/g, "").slice(0, 60);
-}
-
 function pathOf(v) {
   const p = str(v).split(/[?#]/)[0].replace(/[^A-Za-z0-9/_.-]/g, "").slice(0, 120);
   return p.startsWith("/") ? p : p ? `/${p}` : "/";
-}
-
-function hostOf(v) {
-  const h = str(v).toLowerCase().replace(/^www\./, "");
-  return /^[a-z0-9.-]{1,100}$/.test(h) && h.includes(".") ? h : "";
 }
 
 export function httpsUrl(v, { max = 500, required = false, field = "url" } = {}, HttpError) {
@@ -52,7 +49,9 @@ export function createAnalytics({ db, now, HttpError, salt }) {
     const hour = vn(t).getUTCHours();
     const country = /^[A-Za-z]{2}$/.test(str(ctx.country)) ? str(ctx.country).toUpperCase() : "";
     const grp = country === "VN" ? "vn" : "other";
-    const row = {
+    /* A form step is a bare counter: no page, referrer or campaign word is kept with it. */
+    if (kind === "step" && !STEP_RE.test(str(b.link))) throw new HttpError(400, "Unknown form step.", "bad_request");
+    const row = kind === "step" ? { path: "", link: str(b.link), ref_host: "", utm_source: "", utm_medium: "", utm_campaign: "", utm_content: "" } : {
       path: pathOf(b.path),
       link: kind === "click" ? slug(b.link).slice(0, 40) : "",
       ref_host: hostOf(b.ref),
@@ -85,6 +84,22 @@ export function createAnalytics({ db, now, HttpError, salt }) {
     return { from, to, group: str(q.group) === "hour" ? "hour" : "day" };
   }
 
+  /* Every bucket of the range in order, so a period without visits shows as zeros instead of vanishing from the chart. Hours stop at the
+     current Vietnam hour: the rest of today has not happened yet. */
+  function buckets(from, to, group) {
+    const out = [];
+    const last = `${dayOf(now())} ${String(vn(now()).getUTCHours()).padStart(2, "0")}:00`;
+    for (let ms = Date.parse(`${from}T00:00:00Z`); ms <= Date.parse(`${to}T00:00:00Z`); ms += 86400000) {
+      const day = new Date(ms).toISOString().slice(0, 10);
+      if (group !== "hour") out.push(day);
+      else for (let h = 0; h < 24; h++) {
+        const t = `${day} ${String(h).padStart(2, "0")}:00`;
+        if (t <= last) out.push(t);
+      }
+    }
+    return out;
+  }
+
   const num = (v) => Number(v) || 0;
   const split = (rows, key) => {
     const m = new Map();
@@ -110,14 +125,14 @@ export function createAnalytics({ db, now, HttpError, salt }) {
     const registrations = rows.filter((r) => r.kind === "order");
     const sum = (rs, g) => rs.filter((r) => !g || r.grp === g).reduce((s, r) => s + num(r.n), 0);
 
-    const series = [...split(views, (r) => (group === "hour" ? `${r.day} ${String(r.hour).padStart(2, "0")}:00` : r.day))]
-      .sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, v]) => ({ t, ...v }));
+    const byBucket = split(views, (r) => (group === "hour" ? `${r.day} ${String(r.hour).padStart(2, "0")}:00` : r.day));
+    const series = buckets(from, to, group).map((t) => ({ t, ...(byBucket.get(t) || { vn: 0, other: 0 }) }));
     const uniq = [...split(visitors, (r) => r.day)].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, v]) => ({ t, ...v }));
     const top = (rs, key, limit = 15) => [...split(rs, key)].map(([k, v]) => ({ key: k, ...v, total: v.vn + v.other })).sort((a, b) => b.total - a.total).slice(0, limit);
 
     const campaigns = new Map();
     for (const r of rows) {
-      if (!r.utm_source && !r.utm_campaign) continue;
+      if (r.kind === "step" || (!r.utm_source && !r.utm_campaign)) continue;
       const k = [r.utm_source, r.utm_medium, r.utm_campaign, r.utm_content].join("\u0001");
       const e = campaigns.get(k) || { source: r.utm_source, medium: r.utm_medium, campaign: r.utm_campaign, content: r.utm_content, views: 0, clicks: 0, orders: 0, vn: 0, other: 0 };
       if (r.kind === "view") { e.views += num(r.n); e[r.grp] += num(r.n); }
@@ -134,8 +149,17 @@ export function createAnalytics({ db, now, HttpError, salt }) {
     }).sort((a, b) => b.views - a.views);
 
     const registerViews = views.filter((r) => r.path.startsWith("/register"));
+    const placed = (await db.query(
+      "SELECT status, attribution FROM registrations WHERE (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date BETWEEN $1 AND $2", P)).rows;
+    const reached = split(rows.filter((r) => r.kind === "step"), (r) => r.link);
+    const steps = Object.fromEntries(Object.entries(FORM_STEPS).map(([form, n]) => [form, Array.from({ length: n + 1 }, (_, i) => {
+      const e = reached.get(`${form}_${i}`);
+      return e ? e.vn + e.other : 0;
+    })]));
+
     return {
       range: { from, to, group },
+      attribution: attributionReport(placed), steps,
       totals: {
         views: { vn: sum(views, "vn"), other: sum(views, "other") },
         visitors: { vn: visitors.filter((v) => v.grp === "vn").reduce((s, v) => s + v.n, 0), other: visitors.filter((v) => v.grp === "other").reduce((s, v) => s + v.n, 0) },
@@ -176,12 +200,15 @@ export function createAnalytics({ db, now, HttpError, salt }) {
     return u.toString();
   }
 
-  async function listLinks() {
+  /* With from/to the counts cover that period (the same one as the summary); without them, all time. */
+  async function listLinks(q = {}) {
+    const period = q.from || q.to ? range(q) : null;
     const links = (await db.query("SELECT * FROM utm_links ORDER BY archived, created_at DESC")).rows;
     const stats = (await db.query(
       `SELECT utm_source, utm_medium, utm_campaign, utm_content,
               sum(n) FILTER (WHERE kind='view') AS views, sum(n) FILTER (WHERE kind='click') AS clicks, sum(n) FILTER (WHERE kind='order') AS orders
-         FROM track_daily WHERE utm_source <> '' OR utm_campaign <> '' GROUP BY 1,2,3,4`)).rows;
+         FROM track_daily WHERE (utm_source <> '' OR utm_campaign <> '')${period ? " AND day BETWEEN $1 AND $2" : ""} GROUP BY 1,2,3,4`,
+      period ? [period.from, period.to] : [])).rows;
     const m = new Map(stats.map((s) => [[s.utm_source, s.utm_medium, s.utm_campaign, s.utm_content].join("\u0001"), s]));
     return links.map((r) => shape(r, m.get([r.utm_source, r.utm_medium, r.utm_campaign, r.utm_content].join("\u0001"))));
   }

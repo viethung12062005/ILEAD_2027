@@ -3,6 +3,7 @@ import { ms } from "./db.js";
 import { membersOf, memberView } from "./group-payments.js";
 import { HttpError, bad, normEmail, sha } from "./registration-validation.js";
 import { pkgCurrency, toMajor, pkgAudience, stageOf, registrationPkg, isoOrNull } from "./registration-helpers.js";
+import { describeAttribution } from "./attribution.js";
 
 /* Reading one registration back: by poll token, by upload ticket, by code + e-mail, or the device list. */
 export function createLookup({ db, one, expireStale, SELECT_REGISTRATION, publicRegistration, reviewOf }) {
@@ -24,10 +25,10 @@ export function createLookup({ db, one, expireStale, SELECT_REGISTRATION, public
   }
   async function registrationForAdmin(code) {
     const c = String(code || "").toUpperCase();
-    const savedRegistration = await one(db, `SELECT ${ms("payment_mail_at")} AS payment_mail_at, payment_mail_count FROM registrations WHERE code=$1`, [c]);
+    const savedRegistration = await one(db, `SELECT ${ms("payment_mail_at")} AS payment_mail_at, payment_mail_count, ${ms("created_at")} AS created_at, attribution FROM registrations WHERE code=$1`, [c]);
     if (!savedRegistration) throw new HttpError(404, "Registration not found.", "not_found");
     const last = await one(db, "SELECT by_user FROM registration_edits WHERE registration_code=$1 AND kind='payment_mail' ORDER BY at DESC, id DESC LIMIT 1", [c]);
-    return { code: c, registration: await registrationData(c), paymentMail: { sent: savedRegistration.payment_mail_count > 0, count: savedRegistration.payment_mail_count, lastAt: isoOrNull(savedRegistration.payment_mail_at), lastBy: last?.by_user || null } };
+    return { code: c, registration: await registrationData(c), paymentMail: { sent: savedRegistration.payment_mail_count > 0, count: savedRegistration.payment_mail_count, lastAt: isoOrNull(savedRegistration.payment_mail_at), lastBy: last?.by_user || null }, attribution: describeAttribution(savedRegistration.attribution, savedRegistration.created_at) };
   }
 
   async function lookupRegistration(code, email) {

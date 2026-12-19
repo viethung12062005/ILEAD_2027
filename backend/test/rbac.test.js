@@ -1,6 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
+import { createAdminRoutes } from "../src/routes-admin.js";
 import { allowed, ruleFor } from "../src/rbac.js";
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
@@ -43,10 +44,12 @@ const session = async (u) => { const r = await login(u.email); assert.equal(r.st
 
 const matrix = {
   "dashboard.view": ["promo", "dele", "fl"],
-  "orders.view": ["dele", "fl"],
+  "dashboard.money": ["promo", "fl"],
+  "orders.view": ["promo", "dele", "fl"],
+  "orders.export": ["dele", "fl"],
   "orders.manage": ["dele"],
   "payments.manage": ["fl"],
-  "adjustments.view": ["dele", "fl"],
+  "adjustments.view": ["promo", "dele", "fl"],
   "analytics.view": ["promo"],
   "analytics.manage": ["promo"],
   "mail.manage": ["dele"],
@@ -57,6 +60,7 @@ const matrix = {
 const routes = [
   ["dashboard.view", "GET", "/api/admin/dashboard"],
   ["orders.view", "GET", "/api/admin/orders"],
+  ["orders.export", "GET", "/api/admin/orders/export.csv"],
   ["orders.manage", "GET", "/api/admin/orders/ABC/edit"],
   ["orders.manage", "GET", "/api/admin/order-options"],
   ["payments.manage", "GET", "/api/admin/finance-summary"],
@@ -93,7 +97,7 @@ for (const role of ["owner", "promo", "dele", "fl", "legacy"]) {
     assert.deepEqual([...me.json.user.permissions].sort(), Object.keys(matrix).filter((p) => owner || matrix[p].includes(role)).sort());
     const dashboard = await call("GET", "/api/admin/dashboard", null, headers);
     assert.equal(dashboard.status, 200, dashboard.text);
-    assert.equal(Object.hasOwn(dashboard.json, "money"), owner || role === "fl");
+    assert.equal(Object.hasOwn(dashboard.json, "money"), owner || role === "fl" || role === "promo");
     if (!owner) {
       const unknown = await call("GET", "/api/admin/not-a-route", null, headers);
       assert.equal(unknown.status, 404);
@@ -101,3 +105,36 @@ for (const role of ["owner", "promo", "dele", "fl", "legacy"]) {
     }
   });
 }
+
+/* OC Promo reads Registrations and Adjustments and changes nothing. The route list is read from the handlers, so a new mutating
+   admin route is covered without editing this test. UTM links are Promo's own work (analytics.manage) and login is public. */
+const PROMO_MAY_WRITE = /^\/api\/admin\/(utm-links|login)/;
+const samplePath = (re) => re.source.replace(/^\^|\$$/g, "").replace(/\\\//g, "/")
+  .replace("([A-Za-z0-9]+)", "ABC").replace("([A-Za-z0-9_]+)", "att_" + "0".repeat(32)).replace("([a-z_]{1,40})", "payment")
+  .replace("([a-z_]+)", "vat_document").replace("([a-z0-9_]+)", "id_front").replace("([123])", "1").replace("([0-9]+)", "1").replace("(\\d{1,12})", "1")
+  .replace(/\((?:\?:)?([a-z-]+)(?:\|[a-z-]+)*\)/, "$1");
+
+test("OC Promo: every mutating admin route answers 403, on both path spellings, and the export too", async () => {
+  const headers = bearer(await session(await mkUser("promo")));
+  const mutating = createAdminRoutes({}).filter(([method, re]) => method !== "GET" && !PROMO_MAY_WRITE.test(samplePath(re)));
+  assert.ok(mutating.length >= 25, String(mutating.length));
+  const calls = [];
+  for (const [method, re] of mutating) {
+    /* Alternations such as (approve|reject|...) are expanded so that each action is tried. */
+    const alternatives = re.source.match(/\(([a-z-]+(?:\|[a-z-]+)+)\)/);
+    for (const word of alternatives ? alternatives[1].split("|") : [null]) {
+      const one = word ? new RegExp(re.source.replace(alternatives[0], word)) : re;
+      const path = samplePath(one);
+      assert.match(path, one, `no sample path for ${re}`);
+      calls.push([method, path]);
+    }
+  }
+  calls.push(["GET", "/api/admin/finance-summary"], ["GET", "/api/admin/orders/export.csv"], ["GET", "/api/admin/orders/export.csv?full=1"]);
+  for (const [method, path] of calls) {
+    for (const spelling of new Set([path, path.replace("/api/admin/orders", "/api/admin/registrations")])) {
+      const r = await call(method, spelling, method === "GET" || method === "DELETE" ? null : {}, headers);
+      assert.equal(r.status, 403, `${method} ${spelling}: ${r.status} ${r.text}`);
+      assert.equal(r.json.code, "forbidden", `${method} ${spelling}`);
+    }
+  }
+});

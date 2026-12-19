@@ -259,7 +259,10 @@ test("attachments: files open inline from an allow-list of types, links are http
   // permissions: OC Dele sees them but cannot add or remove; OC F&L can add
   const dele = await mkUser("dele"), fl = await mkUser("fl"), promo = await mkUser("promo");
   assert.equal((await call("GET", `/api/admin/orders/${o.code}/attachments`, null, dele)).status, 200);
-  assert.equal((await call("GET", `/api/admin/orders/${o.code}/attachments`, null, promo)).status, 403);
+  assert.equal((await call("GET", `/api/admin/orders/${o.code}/attachments`, null, promo)).status, 200);
+  assert.equal((await call("POST", `/api/admin/orders/${o.code}/attachments`, { kind: "other_document", url: "https://example.org/" }, promo)).status, 403);
+  assert.equal((await upload(o.code, "other_document", PDF, "application/pdf", {}, promo)).status, 403);
+  assert.equal((await call("DELETE", `/api/admin/attachments/${ok.json.attachment.id}`, null, promo)).status, 403);
   assert.equal((await call("POST", `/api/admin/orders/${o.code}/attachments`, { kind: "other_document", url: "https://example.org/" }, dele)).status, 403);
   assert.equal((await upload(o.code, "other_document", PDF, "application/pdf", {}, dele)).status, 403);
   assert.equal((await call("DELETE", `/api/admin/attachments/${ok.json.attachment.id}`, null, dele)).status, 403);

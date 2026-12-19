@@ -51,7 +51,7 @@ test("only an account with orders.manage can switch; others get 403 and nothing 
   }
   assert.equal((await call("PUT", "/api/admin/registration-mode", { uiMode: "preview" })).status, 401);
   assert.equal((await config()).uiMode, "open");
-  assert.equal((await call("GET", "/api/admin/registration-mode", null, await staff("promo"))).status, 403);
+  assert.equal((await call("GET", "/api/admin/registration-mode", null, await staff("promo"))).status, 200);
 });
 
 test("invalid values are refused", async () => {

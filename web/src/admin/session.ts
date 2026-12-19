@@ -79,7 +79,7 @@ export const ROLE_LABEL: Record<Role, string> = { owner: 'Admin', promo: 'OC Pro
 
 export const ROLE_NOTE: Record<Role, string> = {
   owner: 'Everything, including settings and accounts',
-  promo: 'Dashboard and analytics',
+  promo: 'Dashboard and analytics; registrations and adjustments read-only',
   dele: 'Registrations, approvals, documents and the payment mail',
   fl: 'Registrations and finance: confirm payments, fines and refunds'
 }

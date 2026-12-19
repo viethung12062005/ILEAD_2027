@@ -173,6 +173,10 @@
 .adm-card .adm-table { width: 100%; }
 .adm-two .adm-card { margin-bottom: 0; }
 .adm-chart { margin: 0; }
+.adm-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.adm-steps li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 13px; }
+.adm-steps-bar { grid-column: 1 / -1; height: 8px; background: #e6e9ee; border-radius: 4px; overflow: hidden; }
+.adm-steps-bar span { display: block; height: 100%; background: #1f2a37; }
 .adm-chart svg { width: 100%; height: auto; display: block; }
 .adm-grid { stroke: #e4e4df; stroke-width: 1; }
 .adm-axis { font-size: 11px; fill: #6b6b66; }

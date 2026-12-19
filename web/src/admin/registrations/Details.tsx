@@ -6,7 +6,7 @@ import { OrderActions } from './Actions'
 import { MemberPayments } from './Members'
 import { OrderAttachments, OrderFiles, OrderUpload } from './Files'
 import { api, errText, may } from '../session'
-import { DiscountTierId, EditChoices, Order } from '../types'
+import { DiscountTierId, EditChoices, HowFound, Order, Visit } from '../types'
 import { CopyButton, Field, MailChip, Modal, StageChip, Status } from '../ui'
 
 export function OrderFacts({ o }: { o: Order }) {
@@ -102,10 +102,36 @@ export function OrderFacts({ o }: { o: Order }) {
   )
 }
 
+const visitText = (v: Visit) => [v.source, v.medium, v.campaign, v.content].filter(Boolean).join(' / ')
+
+/* Shown only when the backend knows about it; null means the optional box was not ticked. */
+function HowTheyFoundUs({ found }: { found: HowFound | null }) {
+  return (
+    <section>
+      <h3 className="adm-h3">How they found us</h3>
+      {found ? (
+        <dl className="adm-dl">
+          <dt>First source</dt>
+          <dd>{visitText(found.first)} <span className="adm-sub">{when(found.first.at)}</span></dd>
+          <dt>Last source</dt>
+          <dd>{visitText(found.last)} <span className="adm-sub">{when(found.last.at)}</span></dd>
+          <dt>First visit to submit</dt>
+          <dd>{found.days === 0 ? 'Same day' : `${found.days} day${found.days === 1 ? '' : 's'}`}</dd>
+          <dt>Visits</dt>
+          <dd>{found.visits}</dd>
+        </dl>
+      ) : (
+        <p className="adm-help">Not shared with this registration.</p>
+      )}
+    </section>
+  )
+}
+
 export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) => void }) {
   const code = o.code
   const base = `/api/admin/registrations/${encodeURIComponent(code)}`
   const [data, setData] = useState<Record<string, string> | null | undefined>(undefined)
+  const [found, setFound] = useState<HowFound | null | undefined>(undefined)
   const [choices, setChoices] = useState<EditChoices | null>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<Record<string, string>>({})
@@ -120,8 +146,9 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
 
   const loadAnswers = useCallback(async () => {
     try {
-      const r = await api<{ registration: Record<string, string> | null }>('GET', `${base}/registration`)
+      const r = await api<{ registration: Record<string, string> | null; attribution?: HowFound | null }>('GET', `${base}/registration`)
       setData(r.registration)
+      setFound(r.attribution)
     } catch (x) {
       setErr(errText(x))
     }
@@ -214,6 +241,7 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
       {saved && saved.map((w) => <Status key={w} kind="info">{WARN_TEXT[w] ?? w}</Status>)}
       {data === undefined && !err && <p className="adm-help">Loading answers</p>}
       {data === null && <p className="adm-help">No answers stored for this registration.</p>}
+      {found !== undefined && !editing && <HowTheyFoundUs found={found} />}
       {data && !editing && (
         <dl className="adm-dl">
           {shownKeys.map((k) => {

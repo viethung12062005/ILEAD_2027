@@ -15,6 +15,7 @@ import { buildTransferContent } from "./transfer.js";
 import {
   CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, groupMemberErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, registrationErrors, sanitizeRegistration, sha, validateRegistrationForm, cleanDiscount,
 } from "./registration-validation.js";
+import { sanitizeAttribution } from "./attribution.js";
 
 import { pkgCurrency, toMajor, pkgAudience, assertAudience, stageOf, registrationPkg, dueMsOf, isoOrNull, tierOfItems } from "./registration-helpers.js";
 import { insertMemberPayments, memberContents, membersByCode, memberView } from "./group-payments.js";
@@ -254,6 +255,8 @@ export function createService({
     const providerAmount = amount;
     const ttlMin = Math.round((Number(SITE.reviewHoldDays) || 60) * 1440);
     const t = now();
+    /* Kept only with the optional consent. It sits beside the answers, never inside them, so exports and public reads do not carry it. */
+    const attribution = sanitizeAttribution(body.attribution, t);
 
     const pollToken = crypto.randomBytes(32).toString("hex");
     const savedRegistration = await tx(async (q) => {
@@ -281,12 +284,12 @@ export function createService({
         contents = own.contents; matchKeys = own.keys;
       }
       await q.query(
-        `INSERT INTO registrations (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys)
-         VALUES ($1,$2,$3,$4,$5,$6,'IN_REVIEW',${ts(7)},${ts(8)},$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+        `INSERT INTO registrations (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys,attribution)
+         VALUES ($1,$2,$3,$4,$5,$6,'IN_REVIEW',${ts(7)},${ts(8)},$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
         [code, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, storedMethod, provider,
           initProviderRef, providerCurrency, providerAmount, sha(pollToken),
           pkg.id, null, cleanReg.half ?? null,
-          tc ? tc.content : null, matchKeys ? JSON.stringify(matchKeys) : null]
+          tc ? tc.content : null, matchKeys ? JSON.stringify(matchKeys) : null, attribution ? JSON.stringify(attribution) : null]
       );
       await logStatus(q, code, null, "IN_REVIEW", "delegate", "registered");
       await q.query(`INSERT INTO registration_forms (registration_code,email,data_json,created_at) VALUES ($1,$2,$3,${ts(4)})`, [code, email, JSON.stringify(cleanReg), t]);
