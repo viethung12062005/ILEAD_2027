@@ -1,0 +1,151 @@
+# ILEAD 2027 OCI Docker Compose stack (co-hosted with smart-hospital-platform on the shared Ampere A1 VM).
+# Zero host ports are published: Cloudflare Tunnel (`tunnel`) forwards to the internal Nginx router (`proxy`),
+# which performs zero-downtime blue-green switching between api-*-blue and api-*-green.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-api-healthcheck: &api-healthcheck
+  test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+  interval: 5s
+  timeout: 3s
+  retries: 15
+  start_period: 10s
+
+services:
+  db-prod:
+    image: postgres:17-alpine
+    container_name: ilead-db-prod
+    env_file: ./env/db-prod.env
+    volumes:
+      - ${ILEAD_DATA_DIR:-/opt/shp/ilead}/pg-prod:/var/lib/postgresql/data
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-ilead} -d $${POSTGRES_DB:-ilead}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [ilead-net]
+
+  db-staging:
+    image: postgres:17-alpine
+    container_name: ilead-db-staging
+    env_file: ./env/db-staging.env
+    volumes:
+      - ${ILEAD_DATA_DIR:-/opt/shp/ilead}/pg-staging:/var/lib/postgresql/data
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-ilead_staging} -d $${POSTGRES_DB:-ilead_staging}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [ilead-net]
+
+  api-prod-blue:
+    image: ${PROD_BLUE_IMAGE:-ilead-backend:placeholder}
+    container_name: ilead-api-prod-blue
+    env_file: ./env/prod.env
+    depends_on:
+      db-prod:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *default-logging
+    healthcheck: *api-healthcheck
+    networks: [ilead-net]
+    profiles: ["prod-blue"]
+
+  api-prod-green:
+    image: ${PROD_GREEN_IMAGE:-ilead-backend:placeholder}
+    container_name: ilead-api-prod-green
+    env_file: ./env/prod.env
+    depends_on:
+      db-prod:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *default-logging
+    healthcheck: *api-healthcheck
+    networks: [ilead-net]
+    profiles: ["prod-green"]
+
+  api-staging-blue:
+    image: ${STAGING_BLUE_IMAGE:-ilead-backend:placeholder}
+    container_name: ilead-api-staging-blue
+    env_file: ./env/staging.env
+    depends_on:
+      db-staging:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: 384m
+    cpus: 0.5
+    logging: *default-logging
+    healthcheck: *api-healthcheck
+    networks: [ilead-net]
+    profiles: ["staging-blue"]
+
+  api-staging-green:
+    image: ${STAGING_GREEN_IMAGE:-ilead-backend:placeholder}
+    container_name: ilead-api-staging-green
+    env_file: ./env/staging.env
+    depends_on:
+      db-staging:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: 384m
+    cpus: 0.5
+    logging: *default-logging
+    healthcheck: *api-healthcheck
+    networks: [ilead-net]
+    profiles: ["staging-green"]
+
+  proxy:
+    image: nginx:1.27-alpine
+    container_name: ilead-proxy
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/upstreams:/etc/nginx/upstreams:ro
+    restart: unless-stopped
+    mem_limit: 64m
+    cpus: 0.25
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8088/nginx-health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [ilead-net]
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: ilead-tunnel
+    command: tunnel --no-autoupdate run
+    env_file: ./env/tunnel.env
+    depends_on:
+      proxy:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
+    logging: *default-logging
+    networks: [ilead-net]
+
+networks:
+  ilead-net:
+    name: ilead-net
+    driver: bridge

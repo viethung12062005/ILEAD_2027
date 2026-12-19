@@ -16,7 +16,7 @@ import { createUploads } from "./uploads.js";
 import { createAttachments } from "./attachments.js";
 import { createAnalytics } from "./analytics.js";
 import { createMailTemplates } from "./mail_template.js";
-import { createSheetsClient, metadataTokenProvider } from "./sheets.js";
+import { createSheetsClient, metadataTokenProvider, parseServiceAccountKey, serviceAccountTokenProvider } from "./sheets.js";
 import { createSyncWorker } from "./syncWorker.js";
 import { ruleFor, allowed, can, permissionsOf, ROLE_LABEL } from "./rbac.js";
 
@@ -109,7 +109,11 @@ export function createApp(opts = {}) {
     let client = opts.sheets;
     if (!client) {
       if (!env.SHEETS_SPREADSHEET_ID) throw new Error("SHEETS_SYNC is on but SHEETS_SPREADSHEET_ID is not set.");
-      client = createSheetsClient({ spreadsheetId: env.SHEETS_SPREADSHEET_ID, tokenProvider: metadataTokenProvider({ fetchImpl: opts.fetchImpl ?? fetch }), fetchImpl: opts.fetchImpl ?? fetch });
+      const saKeyRaw = env.GOOGLE_SHEETS_SA_KEY_JSON || env.GOOGLE_SHEETS_SA_KEY_B64 || "";
+      const tokenProvider = saKeyRaw
+        ? serviceAccountTokenProvider({ ...parseServiceAccountKey(saKeyRaw), fetchImpl: opts.fetchImpl ?? fetch, now })
+        : metadataTokenProvider({ fetchImpl: opts.fetchImpl ?? fetch, now });
+      client = createSheetsClient({ spreadsheetId: env.SHEETS_SPREADSHEET_ID, tokenProvider, fetchImpl: opts.fetchImpl ?? fetch });
     }
     syncWorker = createSyncWorker({ db, svc, client, intervalMs: Number(env.SHEETS_SYNC_INTERVAL_MS) || 10_000, siteUrl: env.SITE_URL || "", now });
     ready.then(() => { if (!opts.sheetsManual) syncWorker.start(); }, () => {});
@@ -293,6 +297,23 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8787);
   const host = process.env.HOST || (isProdEnv(process.env) ? "0.0.0.0" : "127.0.0.1");
   const app = createApp();
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[shutdown] received ${signal}, draining connections`);
+    const forceExit = setTimeout(() => {
+      console.error("[shutdown] timed out waiting for connections to drain");
+      process.exit(1);
+    }, 15_000);
+    forceExit.unref();
+    app.close().then(
+      () => process.exit(0),
+      (e) => { console.error("[shutdown]", e?.message || e); process.exit(1); }
+    );
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
   app.ready.then(
     () => app.server.listen(port, host, () => console.log(`ILEAD backend listening on http://${host}:${port}`)),
     (e) => { console.error("[startup]", e?.message || e); process.exit(1); }

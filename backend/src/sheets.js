@@ -1,11 +1,18 @@
-/* Google Sheets client for the one-way sync (design/SHEETS_SYNC.md). Plain fetch, no SDK.
+/* Google Sheets client for the one-way sync (design/SHEETS_SYNC.md). Plain fetch + node:crypto, no SDK.
 
-   Credentials: on Cloud Run the access token comes from the metadata server for the service the backend runs as, so there is no
-   key file and nothing secret in the repo or the environment. Tests inject tokenProvider and base. Values are always written with
-   valueInputOption RAW, so a cell that starts with = + - @ is stored as text and never evaluated as a formula.
+   Credentials:
+   - On Cloud Run: metadataTokenProvider() fetches an access token from the GCP metadata server.
+   - Outside Cloud Run (e.g. OCI VM): serviceAccountTokenProvider() signs a short-lived RS256 JWT assertion
+     with a GCP Service Account JSON key (GOOGLE_SHEETS_SA_KEY_JSON or GOOGLE_SHEETS_SA_KEY_B64) and exchanges
+     it at https://oauth2.googleapis.com/token.
+   Tests inject tokenProvider and base. Values are always written with valueInputOption RAW, so a cell that starts
+   with = + - @ is stored as text and never evaluated as a formula.
    Errors carry only a short code (sheets_http_<status>), never a cell value or a response body. */
 
+import crypto from "node:crypto";
+
 const SCOPE = "https://www.googleapis.com/auth/spreadsheets";
+const DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token";
 
 export class SheetsError extends Error {
   constructor(code, { retryable = false } = {}) {
@@ -13,6 +20,62 @@ export class SheetsError extends Error {
     this.code = code;
     this.retryable = retryable;
   }
+}
+
+/* Parses a GCP Service Account key passed as raw JSON or base64-encoded JSON. */
+export function parseServiceAccountKey(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) throw new Error("GOOGLE_SHEETS_SA_KEY_JSON is empty.");
+  let jsonText = trimmed;
+  if (!trimmed.startsWith("{")) {
+    jsonText = Buffer.from(trimmed, "base64").toString("utf8").trim();
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error("GOOGLE_SHEETS_SA_KEY_JSON is not valid JSON.");
+  }
+  const clientEmail = String(parsed?.client_email || "").trim();
+  const privateKey = String(parsed?.private_key || "").replace(/\\n/g, "\n").trim();
+  const tokenUri = String(parsed?.token_uri || DEFAULT_TOKEN_URI).trim();
+  if (!clientEmail || !privateKey) {
+    throw new Error("Service account key must include client_email and private_key.");
+  }
+  return { clientEmail, privateKey, tokenUri };
+}
+
+const b64url = (input) => Buffer.from(input).toString("base64url");
+
+/* Access token via RS256 JWT assertion for a GCP Service Account, cached until a minute before it expires. */
+export function serviceAccountTokenProvider({ clientEmail, privateKey, tokenUri = DEFAULT_TOKEN_URI, fetchImpl = fetch, now = Date.now } = {}) {
+  if (!clientEmail || !privateKey) throw new Error("clientEmail and privateKey are required.");
+  let token = null;
+  let until = 0;
+  return async () => {
+    if (token && now() < until) return token;
+    const iat = Math.floor(now() / 1000);
+    const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+    const claims = b64url(JSON.stringify({ iss: clientEmail, scope: SCOPE, aud: tokenUri, iat, exp: iat + 3600 }));
+    const signingInput = `${header}.${claims}`;
+    const signature = crypto.createSign("RSA-SHA256").update(signingInput).end().sign(privateKey).toString("base64url");
+    const assertion = `${signingInput}.${signature}`;
+    let res;
+    try {
+      res = await fetchImpl(tokenUri, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: `grant_type=${encodeURIComponent("urn:ietf:params:oauth:grant-type:jwt-bearer")}&assertion=${encodeURIComponent(assertion)}`
+      });
+    } catch {
+      throw new SheetsError("sheets_token_unreachable", { retryable: true });
+    }
+    if (!res.ok) throw new SheetsError(`sheets_token_http_${res.status}`, { retryable: res.status >= 500 });
+    const j = await res.json();
+    token = j.access_token;
+    until = now() + Math.max(0, Number(j.expires_in || 0) - 60) * 1000;
+    return token;
+  };
 }
 
 /* Access token of the runtime service account from the metadata server, cached until a minute before it expires. */

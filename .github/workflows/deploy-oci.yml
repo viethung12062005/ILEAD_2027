@@ -1,0 +1,320 @@
+name: Deploy (OCI)
+
+# Zero-downtime CI/CD for ILEAD 2027 on the shared OCI Always-Free Ampere A1 VM.
+# Flow:
+#   test -> build linux/arm64 image once (GHCR) -> approve "staging" -> blue-green deploy via OCI Run Command + Pages + smoke test
+#        -> approve "production" -> promote exact same image (blue-green) + Pages + smoke test.
+#
+# Primary zero-downtime deployment workflow for ILEAD 2027 on OCI.
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - web/**
+      - .github/workflows/deploy-oci.yml
+  workflow_dispatch:
+    inputs:
+      deploy_ref:
+        description: "Git ref to deploy (defaults to current branch)"
+        required: false
+        default: ""
+      rollback_tag:
+        description: "Optional existing GHCR image tag to roll back to (skips build)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+env:
+  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/ilead-backend
+
+jobs:
+  test:
+    if: inputs.rollback_tag == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ilead
+          POSTGRES_PASSWORD: ilead
+          POSTGRES_DB: ilead_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U ilead -d ilead_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.deploy_ref || github.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Test backend
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://ilead:ilead@localhost:5433/ilead_test
+        run: |
+          npm ci
+          npm test
+      - name: Typecheck and build web
+        working-directory: web
+        env:
+          VITE_API_URL: ""
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+
+  build:
+    needs: test
+    if: always() && (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.rollback_tag == ''
+        with:
+          ref: ${{ inputs.deploy_ref || github.ref }}
+      - name: Compute immutable image tag
+        id: meta
+        run: |
+          REPO_LOWER="$(echo "${IMAGE_REPO}" | tr '[:upper:]' '[:lower:]')"
+          if [[ -n "${{ inputs.rollback_tag }}" ]]; then
+            TAG="${{ inputs.rollback_tag }}"
+          else
+            TAG="${GITHUB_SHA::12}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "image=${REPO_LOWER}:${TAG}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+        if: inputs.rollback_tag == ''
+      - uses: docker/setup-buildx-action@v3
+        if: inputs.rollback_tag == ''
+      - uses: docker/login-action@v3
+        if: inputs.rollback_tag == ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push linux/arm64 backend image
+        if: inputs.rollback_tag == ''
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  staging:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: staging
+      url: ${{ vars.SITE_URL }}
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}
+      TAG: ${{ needs.build.outputs.tag }}
+      PAGES_PROJECT: ${{ vars.PAGES_PROJECT }}
+      SITE: ${{ vars.SITE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.deploy_ref || github.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Blue-green deploy staging backend on OCI VM (via OCI Run Command)
+        env:
+          OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+          OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+          OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+          OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+          OCI_CLI_REGION: ${{ vars.OCI_REGION || 'ap-singapore-1' }}
+          OCI_INSTANCE_ID: ${{ secrets.OCI_INSTANCE_ID }}
+          OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+          SUPPRESS_LABEL_WARNING: "True"
+        run: |
+          python3 -m pip install --quiet oci-cli
+          mkdir -p ~/.oci && chmod 700 ~/.oci
+          printf '%s\n' "$OCI_CLI_KEY_CONTENT" > ~/.oci/key.pem
+          chmod 600 ~/.oci/key.pem
+          export OCI_CLI_KEY_FILE="$HOME/.oci/key.pem"
+          unset OCI_CLI_KEY_CONTENT
+
+          # Matches /etc/sudoers.d/90-ocarun-shpops: ocarun ALL=(shpops) NOPASSWD: /bin/bash
+          SCRIPT="set -euo pipefail
+          sudo -n -u shpops /bin/bash -c '/opt/ilead/scripts/deploy-blue-green.sh staging \"${IMAGE}\"'"
+          jq -n --arg t "$SCRIPT" '{source:{sourceType:"TEXT",text:$t},output:{outputType:"TEXT"}}' > /tmp/content.json
+          printf '{"instanceId":"%s"}' "$OCI_INSTANCE_ID" > /tmp/target.json
+
+          CMD_ID="$(oci instance-agent command create \
+            --compartment-id "$OCI_CLI_TENANCY" \
+            --timeout-in-seconds 300 \
+            --target file:///tmp/target.json \
+            --content file:///tmp/content.json \
+            --display-name "ilead-deploy-staging-${TAG}" \
+            --query 'data.id' --raw-output)"
+          echo "OCI Run Command: ${CMD_ID}"
+
+          DONE=0
+          for i in $(seq 1 60); do
+            EXEC="$(oci instance-agent command-execution get --command-id "$CMD_ID" --instance-id "$OCI_INSTANCE_ID" 2>/dev/null || true)"
+            STATE="$(jq -r '(.data["lifecycle-state"] // "") | ascii_upcase' <<<"$EXEC")"
+            if [[ "$STATE" == "SUCCEEDED" || "$STATE" == "FAILED" || "$STATE" == "TIMED_OUT" || "$STATE" == "CANCELED" ]]; then
+              jq -r '.data.content.text // .data.content.message // ""' <<<"$EXEC"
+              EXIT_CODE="$(jq -r '.data.content["exit-code"] // 0' <<<"$EXEC")"
+              [[ "$STATE" == "SUCCEEDED" && "$EXIT_CODE" == "0" ]] || exit 1
+              DONE=1
+              break
+            fi
+            sleep 5
+          done
+          [[ "$DONE" == "1" ]] || { echo "::error::Timed out waiting for OCI Run Command"; exit 1; }
+      - name: Build web
+        working-directory: web
+        env:
+          VITE_API_URL: ""
+          VITE_REGISTRATION_OPEN: "true"
+        run: |
+          npm ci
+          npm run build
+      - name: Deploy web to Cloudflare Pages
+        working-directory: web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.172.1 pages deploy dist --project-name="$PAGES_PROJECT" --branch=main
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 10); do
+            code="$(curl -sS -o /tmp/health.json -w '%{http_code}' --max-time 20 "$SITE/api/health" || true)"
+            if [ "$code" = "200" ] && grep -q '"ok":true' /tmp/health.json; then break; fi
+            sleep 5
+          done
+          grep -q '"ok":true' /tmp/health.json
+          code="$(curl -sS -o /tmp/config.json -w '%{http_code}' --max-time 20 "$SITE/api/registration/config" || true)"
+          [ "$code" = "200" ] && grep -q '"region"' /tmp/config.json
+      - name: Summary
+        run: |
+          {
+            echo "### Staging deployed (OCI Blue-Green)"
+            echo "- Image: \`$IMAGE\`"
+            echo "- Site: $SITE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  production:
+    needs: [build, staging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}
+      TAG: ${{ needs.build.outputs.tag }}
+      PAGES_PROJECT: ${{ vars.PAGES_PROJECT }}
+      SITE: ${{ vars.SITE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.deploy_ref || github.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Blue-green deploy production backend on OCI VM (via OCI Run Command)
+        env:
+          OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+          OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+          OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+          OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+          OCI_CLI_REGION: ${{ vars.OCI_REGION || 'ap-singapore-1' }}
+          OCI_INSTANCE_ID: ${{ secrets.OCI_INSTANCE_ID }}
+          OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+          SUPPRESS_LABEL_WARNING: "True"
+        run: |
+          python3 -m pip install --quiet oci-cli
+          mkdir -p ~/.oci && chmod 700 ~/.oci
+          printf '%s\n' "$OCI_CLI_KEY_CONTENT" > ~/.oci/key.pem
+          chmod 600 ~/.oci/key.pem
+          export OCI_CLI_KEY_FILE="$HOME/.oci/key.pem"
+          unset OCI_CLI_KEY_CONTENT
+
+          # Matches /etc/sudoers.d/90-ocarun-shpops: ocarun ALL=(shpops) NOPASSWD: /bin/bash
+          SCRIPT="set -euo pipefail
+          sudo -n -u shpops /bin/bash -c '/opt/ilead/scripts/deploy-blue-green.sh prod \"${IMAGE}\"'"
+          jq -n --arg t "$SCRIPT" '{source:{sourceType:"TEXT",text:$t},output:{outputType:"TEXT"}}' > /tmp/content.json
+          printf '{"instanceId":"%s"}' "$OCI_INSTANCE_ID" > /tmp/target.json
+
+          CMD_ID="$(oci instance-agent command create \
+            --compartment-id "$OCI_CLI_TENANCY" \
+            --timeout-in-seconds 300 \
+            --target file:///tmp/target.json \
+            --content file:///tmp/content.json \
+            --display-name "ilead-deploy-prod-${TAG}" \
+            --query 'data.id' --raw-output)"
+          echo "OCI Run Command: ${CMD_ID}"
+
+          DONE=0
+          for i in $(seq 1 60); do
+            EXEC="$(oci instance-agent command-execution get --command-id "$CMD_ID" --instance-id "$OCI_INSTANCE_ID" 2>/dev/null || true)"
+            STATE="$(jq -r '(.data["lifecycle-state"] // "") | ascii_upcase' <<<"$EXEC")"
+            if [[ "$STATE" == "SUCCEEDED" || "$STATE" == "FAILED" || "$STATE" == "TIMED_OUT" || "$STATE" == "CANCELED" ]]; then
+              jq -r '.data.content.text // .data.content.message // ""' <<<"$EXEC"
+              EXIT_CODE="$(jq -r '.data.content["exit-code"] // 0' <<<"$EXEC")"
+              [[ "$STATE" == "SUCCEEDED" && "$EXIT_CODE" == "0" ]] || exit 1
+              DONE=1
+              break
+            fi
+            sleep 5
+          done
+          [[ "$DONE" == "1" ]] || { echo "::error::Timed out waiting for OCI Run Command"; exit 1; }
+      - name: Build web
+        working-directory: web
+        env:
+          VITE_API_URL: ""
+          VITE_REGISTRATION_OPEN: ${{ vars.REGISTRATION_OPEN || 'false' }}
+        run: |
+          npm ci
+          npm run build
+      - name: Deploy web to Cloudflare Pages
+        working-directory: web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.172.1 pages deploy dist --project-name="$PAGES_PROJECT" --branch=main
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 10); do
+            code="$(curl -sS -o /tmp/health.json -w '%{http_code}' --max-time 20 "$SITE/api/health" || true)"
+            if [ "$code" = "200" ] && grep -q '"ok":true' /tmp/health.json; then break; fi
+            sleep 5
+          done
+          grep -q '"ok":true' /tmp/health.json
+          code="$(curl -sS -o /tmp/config.json -w '%{http_code}' --max-time 20 "$SITE/api/registration/config" || true)"
+          [ "$code" = "200" ] && grep -q '"region"' /tmp/config.json
+      - name: Summary
+        run: |
+          {
+            echo "### Production deployed (OCI Blue-Green)"
+            echo "- Image: \`$IMAGE\`"
+            echo "- Site: $SITE"
+            echo "- Registration open: ${{ vars.REGISTRATION_OPEN || 'false' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
