@@ -73,3 +73,31 @@ Populate the secret env files under `/opt/ilead/env/` (all `chmod 600`):
 
 - **Phase 1 rollback**: Set `BACKEND_ORIGIN` back to the Cloud Run `run.app` URL (instant).
 - **Phase 2 rollback (before new writes)**: Point `DATABASE_URL` in `prod.env` back to Supabase and run `deploy-blue-green.sh`.
+
+---
+
+## Remote Terraform State on OCI Object Storage ($0 Always-Free)
+
+Uses Terraform's native `oci` backend (Terraform >= 1.12) with built-in state locking — reads `~/.oci/config` directly, no Customer Secret Key or S3 workaround needed:
+
+1. Apply once locally so Terraform creates the versioned private bucket `ilead-tfstate`.
+2. Copy `backend.tf.example` to `backend.tf` and migrate local state to the cloud:
+   ```bash
+   cp backend.tf.example backend.tf
+   terraform init -migrate-state
+   ```
+   After confirming `terraform plan` shows `No changes`, remove local `terraform.tfstate*` backups.
+
+## Consolidating Cloudflare Pages & R2 into `infra/oci/`
+
+To retire the legacy `infra/` Cloud Run stack completely while keeping Cloudflare Pages and R2 managed in Terraform:
+
+1. Set `manage_cloudflare_aux = true` in `infra/oci/terraform.tfvars`.
+2. Import the existing live resources (zero downtime, `prevent_destroy = true`):
+   ```bash
+   terraform import 'cloudflare_pages_project.web[0]' 'be0e9da6fa8c417ba2a0adbfe8aae94a/ilead-2027-web'
+   terraform import 'cloudflare_r2_bucket.uploads_prod[0]' 'be0e9da6fa8c417ba2a0adbfe8aae94a/ilead-uploads-dev/default'
+   terraform import 'cloudflare_r2_bucket.uploads_staging[0]' 'be0e9da6fa8c417ba2a0adbfe8aae94a/ilead-2027-uploads-staging/default'
+   ```
+3. Run `terraform plan` to confirm `No changes`, then remove those resources from the legacy `infra/` state (`terraform state rm ...`) before retiring `infra/`.
+

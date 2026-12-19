@@ -1,0 +1,12 @@
+# Copy to backend.tf (gitignored) to store Terraform state natively in OCI Object Storage ($0 Always-Free)
+# with built-in state locking. Requires Terraform >= 1.12 and uses ~/.oci/config directly (no AWS/S3 keys needed).
+terraform {
+  backend "oci" {
+    bucket              = "ilead-tfstate"
+    namespace           = "axer6cuadi59"
+    region              = "ap-singapore-1"
+    key                 = "oci/terraform.tfstate"
+    auth                = "ApiKey"
+    config_file_profile = "DEFAULT"
+  }
+}

@@ -18,6 +18,11 @@ output "objectstorage_namespace" {
   value       = data.oci_objectstorage_namespace.this.namespace
 }
 
+output "tfstate_bucket_name" {
+  description = "Private versioned OCI Object Storage bucket for remote Terraform state."
+  value       = oci_objectstorage_bucket.tfstate.name
+}
+
 output "backup_bucket_name" {
   description = "Private OCI Object Storage bucket for off-VM DB backups."
   value       = oci_objectstorage_bucket.backups.name
