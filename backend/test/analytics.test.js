@@ -97,3 +97,27 @@ test("registry: create a tagged link with Drive content and post image, audit it
   assert.equal((await send("PATCH", `/api/admin/utm-links/${l.id}`, {})).status, 400);
   assert.equal((await send("PATCH", "/api/admin/utm-links/999999", { note: "x" })).status, 404);
 });
+
+test("the series covers the whole period with zeros, hours stop at now, and link counts follow the period", async () => {
+  for (const [day, n] of [["2026-09-20", 4], ["2026-11-05", 7], ["2026-12-10", 2]])
+    await db.query(`INSERT INTO track_daily (day,hour,kind,path,link,country,grp,ref_host,utm_source,utm_medium,utm_campaign,utm_content,n)
+      VALUES ($1,9,'view','/','','VN','vn','','period','','period_test','',$2)`, [day, n]);
+  const made = await send("POST", "/api/admin/utm-links", { name: "Period link", baseUrl: "https://example.org/", source: "period", campaign: "period_test" });
+  assert.equal(made.status, 201);
+  for (const [from, days, views] of [["2026-12-06", 7, 2], ["2026-11-01", 42, 9], ["2026-09-14", 90, 13]]) {
+    const period = `from=${from}&to=2026-12-12`;
+    const { body } = await get(`/api/admin/analytics?${period}`);
+    assert.equal(body.series.length, days);
+    assert.deepEqual([body.series[0].t, body.series.at(-1).t], [from, "2026-12-12"]);
+    assert.equal(body.series.find((s) => s.t === "2026-12-10").vn, 2);
+    assert.deepEqual(body.series.find((s) => s.t === "2026-12-09"), { t: "2026-12-09", vn: 0, other: 0 });
+    const links = (await get(`/api/admin/utm-links?${period}`)).body.links;
+    assert.equal(links.find((l) => l.name === "Period link").views, views);
+  }
+  /* now() is 10:00 on 12 December in Vietnam. */
+  const hourly = (await get("/api/admin/analytics?from=2026-12-10&to=2026-12-12&group=hour")).body.series;
+  assert.equal(hourly.length, 24 + 24 + 11);
+  assert.deepEqual([hourly[0].t, hourly.at(-1).t], ["2026-12-10 00:00", "2026-12-12 10:00"]);
+  assert.equal(hourly.find((s) => s.t === "2026-12-10 09:00").vn, 2);
+  assert.equal((await get("/api/admin/utm-links")).body.links.find((l) => l.name === "Period link").views, 13);
+});

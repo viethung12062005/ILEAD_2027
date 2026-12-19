@@ -9,10 +9,12 @@ export const ROLE_LABEL = { owner: "Admin", promo: "OC Promo", dele: "OC Dele", 
 /* Permission -> roles that hold it. The owner holds every permission. */
 export const PERMISSIONS = {
   "dashboard.view": ["promo", "dele", "fl"],
-  "orders.view": ["dele", "fl"],              // list, registration detail, file list, CSV export
+  "dashboard.money": ["promo", "fl"],         // the Finance block on the Dashboard (totals only, read only)
+  "orders.view": ["promo", "dele", "fl"],     // list, registration detail, files and documents (read only)
+  "orders.export": ["dele", "fl"],            // CSV export
   "orders.manage": ["dele"],                  // approve, unapprove, reject, unreject, cancel, edit, upload files
   "payments.manage": ["fl"],                  // confirm payment, payment mail, paid mail, adjustments (fines, refunds), finance summary
-  "adjustments.view": ["dele", "fl"],
+  "adjustments.view": ["promo", "dele", "fl"],
   "analytics.view": ["promo"],                // visit analytics and UTM links
   "analytics.manage": ["promo"],
   "mail.manage": ["dele"],                    // payment mail template
@@ -35,7 +37,7 @@ const RULES = [
   ["POST", new RegExp(`^/api/admin/merch-orders/${P}/cancel$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/merch-orders/${P}/confirm$`), "payments.manage"],
   ["GET", /^\/api\/admin\/orders$/, "orders.view"],
-  ["GET", /^\/api\/admin\/orders\/export\.csv$/, "orders.view"],
+  ["GET", /^\/api\/admin\/orders\/export\.csv$/, "orders.export"],
   ["GET", new RegExp(`^/api/admin/orders/${P}$`), "orders.view"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/registration$`), "orders.view"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/files$`), "orders.view"],

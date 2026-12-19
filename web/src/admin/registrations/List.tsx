@@ -60,6 +60,8 @@ export function Orders() {
   /* Every package of the catalogue, so the filter does not depend on which orders happen to be loaded. */
   const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
   useEffect(() => {
+    /* The options belong to the editor: a role that cannot edit gets the packages from the loaded rows. */
+    if (!may('orders.manage')) return
     api<Opts>('GET', '/api/admin/order-options')
       .then((r) => {
         for (const p of r.packages) PKG_NAMES[p.id] = p.name
@@ -302,7 +304,7 @@ export function Orders() {
             </div>
           </Modal>
         )}
-        <CsvDownload />
+        {may('orders.export') && <CsvDownload />}
       </div>
     </section>
   )

@@ -85,6 +85,22 @@ export function createAnalytics({ db, now, HttpError, salt }) {
     return { from, to, group: str(q.group) === "hour" ? "hour" : "day" };
   }
 
+  /* Every bucket of the range in order, so a period without visits shows as zeros instead of vanishing from the chart. Hours stop at the
+     current Vietnam hour: the rest of today has not happened yet. */
+  function buckets(from, to, group) {
+    const out = [];
+    const last = `${dayOf(now())} ${String(vn(now()).getUTCHours()).padStart(2, "0")}:00`;
+    for (let ms = Date.parse(`${from}T00:00:00Z`); ms <= Date.parse(`${to}T00:00:00Z`); ms += 86400000) {
+      const day = new Date(ms).toISOString().slice(0, 10);
+      if (group !== "hour") out.push(day);
+      else for (let h = 0; h < 24; h++) {
+        const t = `${day} ${String(h).padStart(2, "0")}:00`;
+        if (t <= last) out.push(t);
+      }
+    }
+    return out;
+  }
+
   const num = (v) => Number(v) || 0;
   const split = (rows, key) => {
     const m = new Map();
@@ -110,8 +126,8 @@ export function createAnalytics({ db, now, HttpError, salt }) {
     const registrations = rows.filter((r) => r.kind === "order");
     const sum = (rs, g) => rs.filter((r) => !g || r.grp === g).reduce((s, r) => s + num(r.n), 0);
 
-    const series = [...split(views, (r) => (group === "hour" ? `${r.day} ${String(r.hour).padStart(2, "0")}:00` : r.day))]
-      .sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, v]) => ({ t, ...v }));
+    const byBucket = split(views, (r) => (group === "hour" ? `${r.day} ${String(r.hour).padStart(2, "0")}:00` : r.day));
+    const series = buckets(from, to, group).map((t) => ({ t, ...(byBucket.get(t) || { vn: 0, other: 0 }) }));
     const uniq = [...split(visitors, (r) => r.day)].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, v]) => ({ t, ...v }));
     const top = (rs, key, limit = 15) => [...split(rs, key)].map(([k, v]) => ({ key: k, ...v, total: v.vn + v.other })).sort((a, b) => b.total - a.total).slice(0, limit);
 
@@ -176,12 +192,15 @@ export function createAnalytics({ db, now, HttpError, salt }) {
     return u.toString();
   }
 
-  async function listLinks() {
+  /* With from/to the counts cover that period (the same one as the summary); without them, all time. */
+  async function listLinks(q = {}) {
+    const period = q.from || q.to ? range(q) : null;
     const links = (await db.query("SELECT * FROM utm_links ORDER BY archived, created_at DESC")).rows;
     const stats = (await db.query(
       `SELECT utm_source, utm_medium, utm_campaign, utm_content,
               sum(n) FILTER (WHERE kind='view') AS views, sum(n) FILTER (WHERE kind='click') AS clicks, sum(n) FILTER (WHERE kind='order') AS orders
-         FROM track_daily WHERE utm_source <> '' OR utm_campaign <> '' GROUP BY 1,2,3,4`)).rows;
+         FROM track_daily WHERE (utm_source <> '' OR utm_campaign <> '')${period ? " AND day BETWEEN $1 AND $2" : ""} GROUP BY 1,2,3,4`,
+      period ? [period.from, period.to] : [])).rows;
     const m = new Map(stats.map((s) => [[s.utm_source, s.utm_medium, s.utm_campaign, s.utm_content].join("\u0001"), s]));
     return links.map((r) => shape(r, m.get([r.utm_source, r.utm_medium, r.utm_campaign, r.utm_content].join("\u0001"))));
   }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { EMPTY_LINK } from './constants'
 import { isoDay, sum2 } from './format'
 import { api, errText } from './session'
@@ -7,34 +7,45 @@ import { CopyButton, ExtLink, Field, Status, Tile } from './ui'
 
 /* Two lines on a plain grid: Vietnam in the ink colour, abroad in a muted blue. The table below the chart carries the same numbers for screen readers. */
 export function LineChart({ rows }: { rows: { t: string; vn: number; other: number }[] }) {
-  const W = 720
+  /* Drawn at the real width of the card, so the axis text keeps its size on a narrow screen. */
+  const box = useRef<HTMLElement>(null)
+  const [W, setW] = useState(720)
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const watch = new ResizeObserver(([e]) => e.contentRect.width && setW(e.contentRect.width))
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
   const H = 220
   const L = 36
+  const R = 20
   const B = 24
   const max = Math.max(1, ...rows.map((r) => Math.max(r.vn, r.other)))
-  const x = (i: number) => L + (rows.length <= 1 ? 0 : (i * (W - L - 8)) / (rows.length - 1))
+  const x = (i: number) => L + (rows.length <= 1 ? 0 : (i * (W - L - R)) / (rows.length - 1))
   const y = (v: number) => 8 + (1 - v / max) * (H - B - 8)
   const path = (k: 'vn' | 'other') => rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(r[k]).toFixed(1)}`).join(' ')
-  const ticks = [0, 0.5, 1].map((f) => Math.round(max * f))
-  const every = Math.max(1, Math.ceil(rows.length / 8))
+  const ticks = [...new Set([0, 0.5, 1].map((f) => Math.round(max * f)))]
+  /* Dates only: hourly charts are labelled where a day starts. Counted back from the newest, which is always labelled. */
+  const days = rows.map((_, i) => i).filter((i) => rows[i].t.length === 10 || rows[i].t.endsWith('00:00'))
+  const every = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor((W - L - R) / 56))))
+  const labelled = days.filter((_, n) => (days.length - 1 - n) % every === 0)
   return (
-    <figure className="adm-chart">
+    <figure className="adm-chart" ref={box}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Page views over time, Vietnam and abroad">
         {ticks.map((tv) => (
           <g key={tv}>
-            <line x1={L} x2={W - 8} y1={y(tv)} y2={y(tv)} className="adm-grid" />
+            <line x1={L} x2={W - R} y1={y(tv)} y2={y(tv)} className="adm-grid" />
             <text x={L - 6} y={y(tv) + 4} textAnchor="end" className="adm-axis">
               {tv}
             </text>
           </g>
         ))}
-        {rows.map((r, i) =>
-          i % every === 0 ? (
-            <text key={r.t} x={x(i)} y={H - 6} textAnchor="middle" className="adm-axis">
-              {r.t.length > 10 ? r.t.slice(11, 16) : r.t.slice(5)}
-            </text>
-          ) : null,
-        )}
+        {labelled.map((i) => (
+          <text key={rows[i].t} x={x(i)} y={H - 6} textAnchor="middle" className="adm-axis">
+            {rows[i].t.slice(5, 10)}
+          </text>
+        ))}
         <path d={path('other')} className="adm-line adm-line-b" fill="none" />
         <path d={path('vn')} className="adm-line adm-line-a" fill="none" />
       </svg>
@@ -148,18 +159,26 @@ export function AnalyticsTab() {
   const [data, setData] = useState<Summary | null>(null)
   const [links, setLinks] = useState<UtmLink[] | null>(null)
   const [err, setErr] = useState('')
+  const reqId = useRef(0)
   const load = useCallback(async () => {
+    /* Only the newest request may fill the screen: a slow 90 day answer must not overwrite the period chosen after it. */
+    const id = ++reqId.current
     setErr('')
     const to = new Date()
     const from = new Date(to.getTime() - (days - 1) * 86400_000)
+    const period = `from=${isoDay(from)}&to=${isoDay(to)}`
     try {
       const [s, l] = await Promise.all([
-        api<Summary>('GET', `/api/admin/analytics?from=${isoDay(from)}&to=${isoDay(to)}&group=${group}`),
-        api<{ links: UtmLink[] }>('GET', '/api/admin/utm-links'),
+        api<Summary>('GET', `/api/admin/analytics?${period}&group=${group}`),
+        api<{ links: UtmLink[] }>('GET', `/api/admin/utm-links?${period}`),
       ])
+      if (id !== reqId.current) return
       setData(s)
       setLinks(l.links)
     } catch (x) {
+      if (id !== reqId.current) return
+      setData(null)
+      setLinks(null)
       setErr(errText(x))
     }
   }, [days, group])
@@ -267,6 +286,7 @@ export function AnalyticsTab() {
       )}
       <section className="adm-card">
         <h3 className="adm-h3">Saved UTM links</h3>
+        <p className="adm-help">Views, clicks and registrations are for the selected period.</p>
         <div className="adm-scroll">
           <table className="adm-table">
             <thead>
