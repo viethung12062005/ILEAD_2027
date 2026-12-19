@@ -271,8 +271,6 @@ function RegisterVn() {
   /* The server decides what is open right now (site-config.js). The page only reads openPackages. */
   const openIds = new Set(cfg?.openPackages ?? [])
   const baseOpen = (base: string) => openIds.has(base) || openIds.has(`${base}-south`)
-  const group3Closed = !!cfg && !baseOpen('group3')
-  const otherOpen = PACKAGE_CHOICES.some((c) => c.base !== 'group3' && baseOpen(c.base))
   /* A draft that holds a package which is closed now must not block the form: the choice is cleared and asked again. */
   const savedBase = sh.base
   useEffect(() => {
@@ -703,7 +701,6 @@ function RegisterVn() {
         {!preview && !idg && (
           <fieldset className="full delegate">
             <legend>Package<Req /></legend>
-            {group3Closed && <p className="notice">Group 3 Package registration is now closed.{otherOpen && ' You can still register with the other packages shown below.'}</p>}
             {PACKAGE_CHOICES.map((c) => {
               const open = !cfg || baseOpen(c.base)
               return (
