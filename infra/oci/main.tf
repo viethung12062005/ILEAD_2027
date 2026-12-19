@@ -55,6 +55,21 @@ resource "oci_identity_compartment" "ilead" {
   freeform_tags  = local.tags
 }
 
+# ---------------------------------------------------------------- Remote Terraform State Bucket (Always-Free Object Storage)
+
+resource "oci_objectstorage_bucket" "tfstate" {
+  compartment_id = local.compartment_id
+  namespace      = data.oci_objectstorage_namespace.this.namespace
+  name           = var.tfstate_bucket_name
+  access_type    = "NoPublicAccess"
+  versioning     = "Enabled"
+  freeform_tags  = local.tags
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # ---------------------------------------------------------------- Off-VM PostgreSQL Backups (Always-Free Object Storage)
 
 resource "oci_objectstorage_bucket" "backups" {

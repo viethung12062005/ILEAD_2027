@@ -82,6 +82,36 @@ variable "staging_api_hostname" {
   default     = "api-staging.aivconference.com"
 }
 
+variable "tfstate_bucket_name" {
+  description = "Private versioned OCI Object Storage bucket for remote Terraform state (S3-compatible API)."
+  type        = string
+  default     = "ilead-tfstate"
+}
+
+variable "manage_cloudflare_aux" {
+  description = "Manage existing Cloudflare Pages and R2 upload buckets in this stack (import them before enabling)."
+  type        = bool
+  default     = false
+}
+
+variable "pages_project_name" {
+  description = "Cloudflare Pages project name for the production web frontend."
+  type        = string
+  default     = "ilead-2027-web"
+}
+
+variable "r2_bucket_prod" {
+  description = "Cloudflare R2 bucket name for production uploads."
+  type        = string
+  default     = "ilead-uploads-dev"
+}
+
+variable "r2_bucket_staging" {
+  description = "Cloudflare R2 bucket name for staging uploads."
+  type        = string
+  default     = "ilead-2027-uploads-staging"
+}
+
 variable "tags" {
   description = "Extra freeform tags applied to OCI resources."
   type        = map(string)

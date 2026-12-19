@@ -1,0 +1,20 @@
+# Copy to backend.tf (gitignored) to store Terraform state remotely in OCI Object Storage (Always-Free)
+# via the S3-compatible API — matching smart-hospital-platform's shp-tfstate convention.
+#
+# Credentials: create an OCI Customer Secret Key (OCI Console -> Identity -> My Profile -> Customer Secret Keys)
+# and export AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY before running `terraform init -migrate-state`.
+# Never commit credentials here.
+terraform {
+  backend "s3" {
+    bucket                      = "ilead-tfstate"
+    key                         = "oci/terraform.tfstate"
+    region                      = "ap-singapore-1"
+    endpoints                   = { s3 = "https://axer6cuadi59.compat.objectstorage.ap-singapore-1.oraclecloud.com" }
+    use_path_style              = true
+    skip_region_validation      = true
+    skip_credentials_validation = true
+    skip_requesting_account_id  = true
+    skip_metadata_api_check     = true
+    skip_s3_checksum            = true
+  }
+}
