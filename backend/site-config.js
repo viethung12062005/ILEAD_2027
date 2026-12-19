@@ -216,8 +216,9 @@ window.SITE = {
      Ids: full, half, early, ocip, group3, night, idg. A package that is not listed is shown as "closed in this round" and the
      server refuses its registrations and quotes (error round_closed). */
   openPackages: ["idg"],
-  /* Also open, by the server clock, from the first to the last day (Vietnam time) of one round above. No redeploy is needed. */
-  openInRound: { round: "round1", packages: ["full", "group3", "ocip"] },
+  /* Also open, by the server clock, from the first to the last day (Vietnam time) of one round above. No redeploy is needed.
+     Combo 3 is closed; to reopen it add "group3" back to these packages. Registrations already made are not affected. */
+  openInRound: { round: "round1", packages: ["full", "ocip"] },
   packageDefs: [
     { id: "full",   name: "Individual Package (Full Delegate)",  group: "full",   prices: PRICES.full, tshirt: true,
       rounds: ["round1", "round2", "extra"],
