@@ -1,0 +1,16 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+# Run with: export CLOUDFLARE_API_TOKEN="..." (needs Account:Cloudflare Tunnel:Edit + Zone:DNS:Edit)
+
+region                = "ap-singapore-1"
+tenancy_ocid          = "ocid1.tenancy.oc1..aaaaaaaaw3kuc56n5oocu7ctdxir67lgokknuq2slnwaz4ko7noyjt54rodq"
+existing_instance_id  = "ocid1.instance.oc1.ap-singapore-1.anzwsljrhxe6hcycccrv4vcav6q7rwb7xql4ejrifdavcucoz2pc7remn42a"
+
+cloudflare_account_id = "be0e9da6fa8c417ba2a0adbfe8aae94a"
+cloudflare_zone_id    = "REPLACE_WITH_AIVCONFERENCE_COM_ZONE_ID"
+
+prod_api_hostname     = "api.aivconference.com"
+staging_enabled       = true
+staging_api_hostname  = "api-staging.aivconference.com"
+
+backup_bucket_name    = "ilead-2027-db-backups"
+backup_retention_days = 30

@@ -1,14 +1,8 @@
-name: Deploy
+name: Deploy (Legacy Cloud Run)
 
-# push to main -> test -> approve "staging" -> deploy + smoke test -> approve "production" -> promote the same image.
-# Each approval is the Required reviewers button of the GitHub Environment (see infra/github-setup.sh).
+# Retired after migrating production and staging to the shared OCI VM (see .github/workflows/deploy-oci.yml).
+# Kept manual-only (workflow_dispatch) as an emergency fallback; do not re-enable push triggers.
 on:
-  push:
-    branches: [main]
-    paths:
-      - backend/**
-      - web/**
-      - .github/workflows/deploy.yml
   workflow_dispatch:
 
 permissions:
