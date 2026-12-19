@@ -107,7 +107,7 @@ function HrTemplateLink({ url, children }: { url?: string; children: string }) {
 export function HrLetterReminder({ templateUrl }: { templateUrl?: string }) {
   return (
     <div className="full hr-reminder">
-      <p className="intro-subhead">HR Approval Letter</p>
+      <p className="intro-prose"><strong>HR Approval Letter</strong></p>
       <p className="intro-prose">If you are a newbie, please inform your VP to provide you with an HR Approval Letter using the template below.</p>
       <p className="hint">(You are considered a newbie if you have been in AIESEC for less than 3 months.)</p>
       <p className="intro-prose"><HrTemplateLink url={templateUrl}>Open the HR Approval Letter template</HrTemplateLink></p>
@@ -259,7 +259,7 @@ export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl:
           <li><strong>ID card (front and back):</strong> clear photos or scans of both sides of your ID card (JPG, PNG or PDF).</li>
         )}
         <li><strong>Portrait photo:</strong> a clear portrait photo for your delegate namecard (JPG or PNG).</li>
-        {idg && (
+        {idg ? (
           <li>
             <strong>HR Approval letter (only required for Newbies with less than 3 months in AIESEC):</strong>{' '}
             <a className="intro-link" href={templateUrl || DEFAULT_HR_TEMPLATE_URL} target="_blank" rel="noreferrer noopener">
@@ -267,9 +267,13 @@ export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl:
             </a>
             , fill it in, have it signed, and export it as a PDF.
           </li>
+        ) : (
+          <li>
+            <strong>HR Approval Letter:</strong> If you are a newbie (less than 3 months in AIESEC), please inform your VP to provide you with an HR Approval Letter using{' '}
+            <HrTemplateLink url={templateUrl}>the HR Approval Letter template</HrTemplateLink>. Submit the letter after you receive the e-mail saying your registration form passed, by replying to that e-mail.
+          </li>
         )}
       </ul>
-      {!idg && <HrLetterReminder templateUrl={templateUrl} />}
     </div>
   )
 }
