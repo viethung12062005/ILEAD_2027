@@ -177,7 +177,15 @@ export type Summary = {
   campaigns: Campaign[]
   untagged: { registered: number }
   funnel: { visit: Split; registerPage: Split; order: Split }
+  /* Absent from a backend older than migration 037. */
+  attribution?: { total: number; without: number; first: SourceRow[]; last: SourceRow[] }
+  steps?: { vn: number[]; idg: number[] }
 }
+
+export type SourceRow = { source: string; registrations: number; passed: number; paid: number; paidRate: number | null }
+
+export type Visit = { source: string; medium: string; campaign: string; content: string; referrer: string; at: number }
+export type HowFound = { first: Visit; last: Visit; firstSeen: number; days: number; visits: number }
 
 export type UtmLink = { id: number; name: string; url: string; baseUrl: string; source: string; medium: string; campaign: string; content: string; driveUrl: string; imageUrl: string; note: string; archived: boolean; views: number; clicks: number; orders: number }
 

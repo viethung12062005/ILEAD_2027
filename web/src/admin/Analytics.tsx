@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { EMPTY_LINK } from './constants'
 import { isoDay, sum2 } from './format'
 import { api, errText } from './session'
-import { Summary, TopRow, UtmLink } from './types'
+import { SourceRow, Summary, TopRow, UtmLink } from './types'
 import { CopyButton, ExtLink, Field, Status, Tile } from './ui'
 
 /* Two lines on a plain grid: Vietnam in the ink colour, abroad in a muted blue. The table below the chart carries the same numbers for screen readers. */
@@ -89,6 +89,78 @@ export function TopTable({ title, rows, empty }: { title: string; rows: TopRow[]
         </tbody>
       </table>
       </div>
+    </section>
+  )
+}
+
+function SourceTable({ title, help, rows }: { title: string; help: string; rows: SourceRow[] }) {
+  return (
+    <section className="adm-card">
+      <h3 className="adm-h3">{title}</h3>
+      <p className="adm-help">{help}</p>
+      <div className="adm-scroll">
+        <table className="adm-table adm-top">
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th className="adm-num">Registrations</th>
+              <th className="adm-num">Passed</th>
+              <th className="adm-num">Paid</th>
+              <th className="adm-num">Paid of passed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.source}>
+                <td className="adm-tc">{r.source}</td>
+                <td className="adm-num">{r.registrations}</td>
+                <td className="adm-num">{r.passed}</td>
+                <td className="adm-num">{r.paid}</td>
+                <td className="adm-num">{r.paidRate === null ? <span className="adm-sub">too few</span> : `${Math.round(r.paidRate * 100)}%`}</td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={5} className="adm-empty">
+                  No registration in this period shared this.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+const STEP_NAMES = {
+  vn: ['Introduction', 'Personal Information', 'Package', 'Registration', 'Organizing Preference', 'Payment', 'Submitted'],
+  idg: ['Introduction', 'Personal Information', 'Moving Plan', 'Registration', 'Organizing Preference', 'Discount application', 'Closing', 'Payment', 'Submitted'],
+}
+
+/* One bar per step, as a share of the people who saw the first one. */
+function StepBars({ title, names, counts }: { title: string; names: string[]; counts: number[] }) {
+  const top = Math.max(0, ...counts)
+  return (
+    <section className="adm-card">
+      <h3 className="adm-h3">{title}</h3>
+      {top === 0 ? (
+        <p className="adm-empty">No form visits counted yet.</p>
+      ) : (
+        <ol className="adm-steps">
+          {names.map((name, i) => (
+            <li key={name}>
+              <span>{name}</span>
+              <span className="adm-num">
+                {counts[i]} <span className="adm-sub">{Math.round((counts[i] / top) * 100)}%</span>
+              </span>
+              <span className="adm-steps-bar" aria-hidden="true">
+                <span style={{ width: `${(counts[i] / top) * 100}%` }} />
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
     </section>
   )
 }
@@ -235,6 +307,27 @@ export function AnalyticsTab() {
             <TopTable title="Referring sites" rows={data.referrers} empty="No referrers yet." />
             <TopTable title="Countries" rows={data.countries} empty="No countries yet." />
           </div>
+          {data.attribution && (
+            <>
+              <section className="adm-card">
+                <h3 className="adm-h3">How registrants found us</h3>
+                <p className="adm-help">
+                  {data.attribution.total} registration(s) placed in this period. {data.attribution.without} of them did not share how they found us and are not in the two tables. "Paid of passed" needs at least 10 passed registrations.
+                </p>
+              </section>
+              <SourceTable title="By first source" help="Where the very first visit came from." rows={data.attribution.first} />
+              <SourceTable title="By last source" help="The newest visit with a known source; direct only if there was none." rows={data.attribution.last} />
+            </>
+          )}
+          {data.steps && (
+            <>
+              <p className="adm-help">Form drop-off: browsers that reached each step in this period, anonymous. A browser that goes on another day is counted on the day it reaches the next step.</p>
+              <div className="adm-two">
+                <StepBars title="Vietnam form" names={STEP_NAMES.vn} counts={data.steps.vn} />
+                <StepBars title="International form" names={STEP_NAMES.idg} counts={data.steps.idg} />
+              </div>
+            </>
+          )}
           <section className="adm-card">
             <h3 className="adm-h3">Campaign audit</h3>
             {unregistered > 0 && <Status kind="info">{unregistered} campaign(s) bring traffic but have no saved link below, so nobody can check what was posted.</Status>}

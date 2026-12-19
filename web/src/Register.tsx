@@ -5,10 +5,11 @@ import { loadRegionConfig, useRegion } from './region'
 import { SizeChart } from './SizeChart'
 import { fixLink, showFirstError } from './formHelp'
 import { PhoneInput } from './PhoneInput'
-import { PaymentStep, Received, SESSION_KEY, Submitting, PrepareNotice, HrLetterReminder, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
+import { PaymentStep, Received, SESSION_KEY, Submitting, PrepareNotice, ShareJourney, HrLetterReminder, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 import { RegisterIdg } from './RegisterIdg'
+import { journeyToShare, resetSteps, trackStep } from './track'
 
 /* Public Register page. Options, packages and rounds come from GET /api/registration/config. Every price shown is the server's:
    POST /api/quote on the Package and Payment steps, and the order response after Register. The client never computes a price.
@@ -102,12 +103,13 @@ const splitKey = (key: string): { person: number; field: string } => {
 const kindOf = (person: number, side: IdSide | 'portrait') => `${side === 'portrait' ? 'portrait' : `id_${side}`}${person === 0 ? '' : `_${person + 1}`}`
 const emptyPeople = (): F[] => [{}, {}, {}]
 
-function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent: boolean } {
+function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent: boolean; share: boolean } {
   const sh: F = { ...EMPTY_SHARED }
   const people = emptyPeople()
   let step = 0
   let ack = false
   let consent = false
+  let share = false
   try {
     const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}')
     for (const k of SHARED_FIELDS) if (typeof d.sh?.[k] === 'string') sh[k] = d.sh[k]
@@ -121,10 +123,11 @@ function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent:
     if (sh.base && Number.isInteger(d.step) && d.step > 0) step = Math.min(d.step, PAY_STEP - 1)
     ack = d.ack === true
     consent = d.consent === true
+    share = d.share === true
   } catch {
     /* an unreadable draft is ignored */
   }
-  return { sh, people, step, ack, consent }
+  return { sh, people, step, ack, consent, share }
 }
 function loadSession(): Session | null {
   try {
@@ -201,6 +204,7 @@ function RegisterVn() {
   const [cur, setCur] = useState(0)
   const [ack, setAck] = useState(initial.ack)
   const [consent, setConsent] = useState(initial.consent)
+  const [share, setShare] = useState(initial.share)
   const [idFiles, setIdFiles] = useState<IdFile[]>([])
   const [errors, setErrors] = useState<F>({})
   const [formError, setFormError] = useState('')
@@ -229,7 +233,7 @@ function RegisterVn() {
   /* Draft autosave: every answer, the step and the two ticks stay on this device. Files are never saved. */
   useEffect(() => {
     if (session) return
-    const d: { sh: F; people: F[]; step: number; ack: boolean; consent: boolean } = { sh: {}, people: emptyPeople(), step: Math.min(step, PAY_STEP - 1), ack, consent }
+    const d: { sh: F; people: F[]; step: number; ack: boolean; consent: boolean; share: boolean } = { sh: {}, people: emptyPeople(), step: Math.min(step, PAY_STEP - 1), ack, consent, share }
     for (const k of SHARED_FIELDS) if (sh[k]) d.sh[k] = sh[k]
     ppl.forEach((p, i) => { for (const k of DRAFT_FIELDS) if (p[k]) d.people[i][k] = p[k] })
     try {
@@ -237,7 +241,7 @@ function RegisterVn() {
     } catch {
       /* storage full or blocked: the draft is optional */
     }
-  }, [sh, ppl, session, step, ack, consent])
+  }, [sh, ppl, session, step, ack, consent, share])
 
   const clearErr = (key: string) =>
     setErrors((p) => {
@@ -307,6 +311,11 @@ function RegisterVn() {
   useEffect(() => {
     heading.current?.focus()
   }, [step, phase])
+  /* Anonymous drop-off count: which step the form reached. The preview page has no next step, so it is not counted. */
+  const ready = Boolean(cfg) && cfg?.uiMode !== 'preview'
+  useEffect(() => {
+    if (ready && !session && phase === 'form') trackStep('vn', step)
+  }, [ready, session, phase, step])
 
   /* Per-step validation (the server validates everything again). */
   /* Who is a newbie comes from the server rule (src/hr-approval.js). */
@@ -451,7 +460,10 @@ function RegisterVn() {
       const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/registrations', {
         kind: 'registration',
         ...orderBody(),
+        attribution: share ? journeyToShare() : undefined,
       })
+      trackStep('vn', STEPS.length)
+      resetSteps('vn')
       const files = idFiles
       const plan = planOf(files)
       const s: Session = { code: r.order.code, pollToken: r.pollToken, plan, idg, people, amount: r.order.amount, packageName: pkg.name, newbie: ppl.slice(0, people).some((_, i) => isNewbie(i)), early: pkg.base === 'early', ocip: pkg.base === 'ocip' }
@@ -543,6 +555,7 @@ function RegisterVn() {
     setCur(0)
     setAck(false)
     setConsent(false)
+    setShare(false)
     setPhase('form')
     setQuote({ state: 'idle', message: '' })
     go(0)
@@ -710,9 +723,10 @@ function RegisterVn() {
               {errMsg('ack_english')}
             </label>
             <label className="full">
-              <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> {group ? 'I agree, for myself and on behalf of the two other members, that our data is used for AIESEC internal purposes and that event photos may be used for ILEAD.' : 'I agree that my data is used for AIESEC internal purposes and that event photos may be used for ILEAD.'}<Req /></span>
+              <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> {group ? 'I agree, for myself and on behalf of the two other members, that AIESEC in Vietnam collects and uses the information and files in this form, including our ID and health details, to process our registration and run ILEAD, and that event photos and videos may be used to promote ILEAD and future AIESEC events.' : 'I agree that AIESEC in Vietnam collects and uses the information and files in this form, including my ID and health details, to process my registration and run ILEAD, and that event photos and videos may be used to promote ILEAD and future AIESEC events.'}<Req /></span>
               {errMsg('consent')}
             </label>
+            <ShareJourney checked={share} onChange={setShare} />
           </>
         )}
       </div>

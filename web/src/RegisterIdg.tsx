@@ -7,9 +7,10 @@ import { fixLink, showFirstError } from './formHelp'
 import { Combobox } from './Combobox'
 import { PhoneInput } from './PhoneInput'
 import { COUNTRY_OPTIONS, dialFor } from './countries'
-import { PaymentStep, PrepareNotice, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
+import { PaymentStep, PrepareNotice, ShareJourney, Received, SESSION_KEY, Submitting, sniffType, uploadMessage, type IntlPayment, type PendingFile, type PlanItem, type Session } from './RegisterPayment'
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
+import { journeyToShare, resetSteps, trackStep } from './track'
 
 /* International delegate (IDG) registration. It mirrors the IDG Google Form page by page:
    Welcome, Notice, I Personal information, II Moving sensing, III Registration, IV Organizing preference, Discount application (optional), V Closing, then Payment (information only) and Registration received.
@@ -97,11 +98,12 @@ function validSocialLink(platform: string, value: string) {
 }
 const todayIso = () => new Date().toISOString().slice(0, 10)
 
-function loadDraft(): { v: F; step: number; ack: boolean; consent: boolean } {
+function loadDraft(): { v: F; step: number; ack: boolean; consent: boolean; share: boolean } {
   const v: F = {}
   let step = 0
   let ack = false
   let consent = false
+  let share = false
   try {
     const j = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}')
     for (const k of DRAFT_FIELDS) if (typeof j[k] === 'string') v[k] = j[k]
@@ -109,10 +111,11 @@ function loadDraft(): { v: F; step: number; ack: boolean; consent: boolean } {
     if (Number.isInteger(j.step) && j.step > 0) step = 1
     ack = j.ack === true
     consent = j.consent === true
+    share = j.share === true
   } catch {
     /* an unreadable draft is ignored */
   }
-  return { v, step, ack, consent }
+  return { v, step, ack, consent, share }
 }
 function loadSession(): Session | null {
   try {
@@ -140,6 +143,7 @@ export function RegisterIdg() {
   const [v, setV] = useState<F>(initial.v)
   const [ack, setAck] = useState(initial.ack)
   const [consent, setConsent] = useState(initial.consent)
+  const [share, setShare] = useState(initial.share)
   const [picked, setPicked] = useState<Record<string, Picked>>({})
   const [errors, setErrors] = useState<F>({})
   const [formError, setFormError] = useState('')
@@ -163,17 +167,22 @@ export function RegisterIdg() {
   }, [])
   useEffect(() => {
     if (session) return
-    const d: Record<string, unknown> = { step: Math.min(step, PAY - 1), ack, consent }
+    const d: Record<string, unknown> = { step: Math.min(step, PAY - 1), ack, consent, share }
     for (const k of DRAFT_FIELDS) if (v[k]) d[k] = v[k]
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify(d))
     } catch {
       /* the draft is optional */
     }
-  }, [v, session, step, ack, consent])
+  }, [v, session, step, ack, consent, share])
   useEffect(() => {
     heading.current?.focus()
   }, [step, phase])
+  /* Anonymous drop-off count: which step the form reached. */
+  const ready = Boolean(cfg)
+  useEffect(() => {
+    if (ready && !session && phase === 'form') trackStep('idg', step)
+  }, [ready, session, phase, step])
 
   const f = cfg?.idgForm
   const pkg = cfg?.packages.find((p) => p.id === 'idg')
@@ -288,7 +297,10 @@ export function RegisterIdg() {
       const r = await apiJson<{ order: { code: string; amount: number }; pollToken: string }>('POST', '/api/registrations', {
         kind: 'registration',
         ...orderBody(),
+        attribution: share ? journeyToShare() : undefined,
       })
+      trackStep('idg', STEPS.length)
+      resetSteps('idg')
       const items = plan()
       const s: Session = { code: r.order.code, pollToken: r.pollToken, plan: items, idg: true, people: 1, amount: r.order.amount, packageName: pkg?.name }
       sessionRef.current = s
@@ -360,7 +372,7 @@ export function RegisterIdg() {
     sessionStorage.removeItem(SESSION_KEY)
     sessionRef.current = null
     uploadsRef.current = []
-    setSession(null); setUploads([]); setPicked({}); setV({}); setAck(false); setConsent(false); setPhase('form'); setQuote({ state: 'idle', message: '' })
+    setSession(null); setUploads([]); setPicked({}); setV({}); setAck(false); setConsent(false); setShare(false); setPhase('form'); setQuote({ state: 'idle', message: '' })
     go(0)
   }
   const choose = async (kind: string, list: FileList | null) => {
@@ -487,13 +499,13 @@ export function RegisterIdg() {
         </label>
         <div className="full">
           <p className="label-like">Consent notice<Req /></p>
-          <p>By joining this conference, you agree to allow the organizing team to securely store certain information as internal data for AIESEC purposes.</p>
-          <p>Additionally, you consent to photos and videos being taken during the event, which may be used for promotional materials for ILEAD and future AIESEC events.</p>
+          <p>AIESEC in Vietnam collects and uses the information and files in this form, including your ID and health details, to process your registration and run ILEAD. Photos and videos taken during the event may be used to promote ILEAD and future AIESEC events.</p>
         </div>
         <label className="full">
-          <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> Yes, I am fully aware of this notice.<Req /></span>
+          <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> Yes, I am fully aware of this notice and agree to it.<Req /></span>
           {errMsg('consent')}
         </label>
+        <ShareJourney checked={share} onChange={setShare} />
       </div>
     )
   if (step === 1 && f)
