@@ -236,13 +236,12 @@ export function Received({ session, vn, intl, templateUrl, onForget }: { session
 /* The optional consent below the required one on both forms. */
 export function ShareJourney({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <fieldset className="full share-journey">
-      <legend className="label-like">Help us make ILEAD better (optional)</legend>
+    <div className="full share-journey">
       <label className="check-row">
         <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
         <span>I am happy for the Organizing Committee to keep some information about how I came to ILEAD, including my visits to this website, with my registration to improve how we reach delegates. This is optional and does not affect my registration.</span>
       </label>
-    </fieldset>
+    </div>
   )
 }
 
