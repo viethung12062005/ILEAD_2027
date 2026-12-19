@@ -53,7 +53,7 @@ const GROUP = 3
 /* The three packages offered on the Introduction step (package ids full / group3 / ocip, each with a -south price variant). */
 const PACKAGE_CHOICES = [
   { base: 'full', name: 'Individual Package (Full Delegate)', hint: '' },
-  { base: 'group3', name: 'Combo 3', hint: 'For three delegates of the same region (North or South), registering together with one form.', closedHint: 'Group 3 registration is closed.' },
+  { base: 'group3', name: 'Combo 3', hint: 'For three delegates of the same region (North or South), registering together with one form.' },
   { base: 'ocip', name: 'OCIP Discount Package', hint: 'The OC checks OCIP status during form review.' },
 ]
 /* Every typed answer is kept in the draft on this device, ID number and medical notes included, so a reload or a later visit loses nothing. Files are never kept. */
@@ -708,7 +708,7 @@ function RegisterVn() {
                   <input type="radio" name="package" checked={sh.base === c.base} disabled={!open} onChange={() => { setSh((p) => ({ ...p, base: c.base, mode: c.base === 'group3' ? 'group' : '', half: '' })); clearErr('package'); setCur(0) }} />
                   <span>
                     {c.name}
-                    {(c.hint || !open) && <span className="hint block">{open ? c.hint : c.closedHint ?? 'Not open in the current round.'}</span>}
+                    {(c.hint || !open) && <span className="hint block">{open ? c.hint : 'Not open in the current round.'}</span>}
                   </span>
                 </label>
               )
