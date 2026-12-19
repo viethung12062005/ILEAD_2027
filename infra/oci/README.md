@@ -78,11 +78,10 @@ Populate the secret env files under `/opt/ilead/env/` (all `chmod 600`):
 
 ## Remote Terraform State on OCI Object Storage ($0 Always-Free)
 
-Matches `smart-hospital-platform`'s `shp-tfstate` setup using OCI's S3-compatible API:
+Uses Terraform's native `oci` backend (Terraform >= 1.12) with built-in state locking — reads `~/.oci/config` directly, no Customer Secret Key or S3 workaround needed:
 
 1. Apply once locally so Terraform creates the versioned private bucket `ilead-tfstate`.
-2. Create an OCI Customer Secret Key (OCI Console → Identity → My Profile → Customer Secret Keys) and export `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`.
-3. Copy `backend.tf.example` to `backend.tf` and migrate local state to the cloud:
+2. Copy `backend.tf.example` to `backend.tf` and migrate local state to the cloud:
    ```bash
    cp backend.tf.example backend.tf
    terraform init -migrate-state
