@@ -71,3 +71,13 @@ jobs:
         working-directory: infra
       - run: bash -n deploy.sh
         working-directory: infra
+      - run: terraform init -backend=false -input=false
+        working-directory: infra/oci
+      - run: terraform validate
+        working-directory: infra/oci
+      - run: terraform test
+        working-directory: infra/oci
+      - run: |
+          bash -n github-oci-setup.sh
+          for s in runtime/scripts/*.sh; do bash -n "$s"; done
+        working-directory: infra/oci
