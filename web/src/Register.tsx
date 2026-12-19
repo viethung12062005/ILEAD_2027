@@ -699,7 +699,7 @@ function RegisterVn() {
           )}
         </div>
         {!preview && !idg && (
-          <fieldset className="full delegate">
+          <fieldset className="full intro-section delegate">
             <legend>Package<Req /></legend>
             {PACKAGE_CHOICES.map((c) => {
               const open = !cfg || baseOpen(c.base)
@@ -717,17 +717,23 @@ function RegisterVn() {
           </fieldset>
         )}
         {!preview && (
-          <>
-            <label className="full">
-              <span><input {...ctl('ack_english')} type="checkbox" className="check" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} /> I will fill in this form in English.<Req /></span>
+          <div className="full intro-section intro-consents">
+            <div className="consent-item">
+              <label className="check-row">
+                <input {...ctl('ack_english')} type="checkbox" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} />
+                <span>I will fill in this form in English.<Req /></span>
+              </label>
               {errMsg('ack_english')}
-            </label>
-            <label className="full">
-              <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> {group ? 'I agree, for myself and on behalf of the two other members, that AIESEC in Vietnam collects and uses the information and files in this form, including our ID and health details, to process our registration and run ILEAD, and that event photos and videos may be used to promote ILEAD and future AIESEC events.' : 'I agree that AIESEC in Vietnam collects and uses the information and files in this form, including my ID and health details, to process my registration and run ILEAD, and that event photos and videos may be used to promote ILEAD and future AIESEC events.'}<Req /></span>
+            </div>
+            <div className="consent-item">
+              <label className="check-row">
+                <input {...ctl('consent')} type="checkbox" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} />
+                <span>{group ? 'I agree, for myself and on behalf of the two other members, that AIESEC in Vietnam collects and uses the information and files in this form, including our ID and health details, to process our registration and run ILEAD, and that event photos and videos may be used to promote ILEAD and future AIESEC events.' : 'I agree that AIESEC in Vietnam collects and uses the information and files in this form, including my ID and health details, to process my registration and run ILEAD, and that event photos and videos may be used to promote ILEAD and future AIESEC events.'}<Req /></span>
+              </label>
               {errMsg('consent')}
-            </label>
+            </div>
             <ShareJourney checked={share} onChange={setShare} />
-          </>
+          </div>
         )}
       </div>
     )

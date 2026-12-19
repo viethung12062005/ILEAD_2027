@@ -106,12 +106,12 @@ function HrTemplateLink({ url, children }: { url?: string; children: string }) {
 /* Vietnam only. The HR Approval letter is never uploaded on that form: newbies send it after the pass e-mail, as a reply to it. */
 export function HrLetterReminder({ templateUrl }: { templateUrl?: string }) {
   return (
-    <div className="full">
-      <p className="label-like">HR Approval Letter</p>
-      <p>If you are a newbie, please inform your VP to provide you with an HR Approval Letter using the template below</p>
+    <div className="full hr-reminder">
+      <p className="intro-subhead">HR Approval Letter</p>
+      <p className="intro-prose">If you are a newbie, please inform your VP to provide you with an HR Approval Letter using the template below.</p>
       <p className="hint">(You are considered a newbie if you have been in AIESEC for less than 3 months.)</p>
-      <p><HrTemplateLink url={templateUrl}>Open the HR Approval Letter template</HrTemplateLink></p>
-      <p>Submit the letter after you receive the e-mail saying your registration form passed, by replying to that e-mail.</p>
+      <p className="intro-prose"><HrTemplateLink url={templateUrl}>Open the HR Approval Letter template</HrTemplateLink></p>
+      <p className="intro-prose">Submit the letter after you receive the e-mail saying your registration form passed, by replying to that e-mail.</p>
     </div>
   )
 }
@@ -262,7 +262,7 @@ export function PrepareNotice({ idg, templateUrl }: { idg: boolean; templateUrl:
         {idg && (
           <li>
             <strong>HR Approval letter (only required for Newbies with less than 3 months in AIESEC):</strong>{' '}
-            <a className="intro-link intro-link-lg" href={templateUrl || DEFAULT_HR_TEMPLATE_URL} target="_blank" rel="noreferrer noopener">
+            <a className="intro-link" href={templateUrl || DEFAULT_HR_TEMPLATE_URL} target="_blank" rel="noreferrer noopener">
               Open the HR Approval letter template
             </a>
             , fill it in, have it signed, and export it as a PDF.

@@ -493,19 +493,27 @@ export function RegisterIdg() {
           {f.signoff.length > 0 && <p className="intro-signoff"><em>{f.signoff.join(' ')}</em></p>}
         </div>
         <PrepareNotice idg templateUrl={f.hrApproval?.templateUrl ?? ''} />
-        <label className="full">
-          <span><input {...ctl('ack_english')} type="checkbox" className="check" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} /> Yes, I am fully aware that I have to fill in this form in English. Any other language might result in disqualification of the registration form.<Req /></span>
-          {errMsg('ack_english')}
-        </label>
-        <div className="full">
-          <p className="label-like">Consent notice<Req /></p>
-          <p>AIESEC in Vietnam collects and uses the information and files in this form, including your ID and health details, to process your registration and run ILEAD. Photos and videos taken during the event may be used to promote ILEAD and future AIESEC events.</p>
+        <div className="full intro-section">
+          <p className="intro-subhead">Consent notice<Req /></p>
+          <p className="intro-prose">AIESEC in Vietnam collects and uses the information and files in this form, including your ID and health details, to process your registration and run ILEAD. Photos and videos taken during the event may be used to promote ILEAD and future AIESEC events.</p>
         </div>
-        <label className="full">
-          <span><input {...ctl('consent')} type="checkbox" className="check" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} /> Yes, I am fully aware of this notice and agree to it.<Req /></span>
-          {errMsg('consent')}
-        </label>
-        <ShareJourney checked={share} onChange={setShare} />
+        <div className="full intro-section intro-consents">
+          <div className="consent-item">
+            <label className="check-row">
+              <input {...ctl('ack_english')} type="checkbox" checked={ack} onChange={(e) => { setAck(e.target.checked); clearErr('ack_english') }} />
+              <span>Yes, I am fully aware that I have to fill in this form in English. Any other language might result in disqualification of the registration form.<Req /></span>
+            </label>
+            {errMsg('ack_english')}
+          </div>
+          <div className="consent-item">
+            <label className="check-row">
+              <input {...ctl('consent')} type="checkbox" checked={consent} onChange={(e) => { setConsent(e.target.checked); clearErr('consent') }} />
+              <span>Yes, I am fully aware of this notice and agree to it.<Req /></span>
+            </label>
+            {errMsg('consent')}
+          </div>
+          <ShareJourney checked={share} onChange={setShare} />
+        </div>
       </div>
     )
   if (step === 1 && f)
