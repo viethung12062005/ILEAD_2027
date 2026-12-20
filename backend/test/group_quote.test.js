@@ -101,10 +101,9 @@ test("a group needs exactly 3 complete members; errors name the member and field
   assert.ok(bad.json.fields["members.1.medical"]);
   assert.ok(bad.json.fields["members.2.email"]);
   assert.ok(!JSON.stringify(bad.json).includes("0020")); // no personal data echoed back
-  // a member from another region than the package is refused
+  // members from another region than the lead are allowed
   const south = await call("POST", "/api/orders", groupBody({}, { members: [person({ entity: "Danang" }), person()] }));
-  assert.equal(south.status, 400);
-  assert.ok(south.json.fields["members.1.package"]);
+  assert.equal(south.status, 200, JSON.stringify(south.json));
 });
 
 test("duplicates inside the group: same e-mail or same ID number between members", async () => {
@@ -227,6 +226,31 @@ test("quote: a group (form v2) is 3 times the per-person price, and equals the r
   const o = await call("POST", "/api/orders", groupBody({}));
   assert.equal(o.status, 200, JSON.stringify(o.json));
   assert.equal(q.json.amount, o.json.order.amount);
+});
+
+test("Combo 3 allows members from different regions (North and South) and prices each member by their own region", async () => {
+  const NORTH = PER, SOUTH = 2920000;
+  const qMixed = await quote({ package: "group3", form: "v2", entity: "Hanoi", members: [{ entity: "HCMC" }, { entity: "Hanoi" }] });
+  assert.equal(qMixed.status, 200, JSON.stringify(qMixed.json));
+  assert.deepEqual(qMixed.json.memberAmounts, [NORTH, SOUTH, NORTH]);
+  assert.equal(qMixed.json.amount, NORTH + SOUTH + NORTH);
+
+  const oMixed = await call("POST", "/api/orders", groupBody({}, { members: [person({ entity: "HCMC" }), person({ entity: "Hanoi" })] }));
+  assert.equal(oMixed.status, 200, JSON.stringify(oMixed.json));
+  assert.equal(oMixed.json.order.amount, NORTH + SOUTH + NORTH);
+  const rows = (await db.query("SELECT position, amount FROM registration_member_payments WHERE registration_code=$1 ORDER BY position", [oMixed.json.order.code])).rows;
+  assert.deepEqual(rows.map((r) => [r.position, Number(r.amount)]), [[1, NORTH], [2, SOUTH], [3, NORTH]]);
+
+  const qSouthLead = await quote({ package: "group3-south", form: "v2", entity: "HCMC", members: [{ entity: "Hanoi" }, { entity: "Danang" }] });
+  assert.equal(qSouthLead.status, 200, JSON.stringify(qSouthLead.json));
+  assert.deepEqual(qSouthLead.json.memberAmounts, [SOUTH, NORTH, SOUTH]);
+  assert.equal(qSouthLead.json.amount, SOUTH + NORTH + SOUTH);
+
+  const oSouthLead = await call("POST", "/api/orders", groupBody({ package: "group3-south" }, { lead: person({ entity: "HCMC" }), members: [person({ entity: "Hanoi" }), person({ entity: "Danang" })] }));
+  assert.equal(oSouthLead.status, 200, JSON.stringify(oSouthLead.json));
+  assert.equal(oSouthLead.json.order.amount, SOUTH + NORTH + SOUTH);
+  const rows2 = (await db.query("SELECT position, amount FROM registration_member_payments WHERE registration_code=$1 ORDER BY position", [oSouthLead.json.order.code])).rows;
+  assert.deepEqual(rows2.map((r) => [r.position, Number(r.amount)]), [[1, SOUTH], [2, NORTH], [3, SOUTH]]);
 });
 
 test("quote: IDG equals the registration amount", async () => {

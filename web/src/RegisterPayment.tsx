@@ -159,7 +159,7 @@ function Terms({ idg, ocip, vn, intl }: { idg: boolean; ocip?: boolean; vn?: VnP
 }
 
 /* Numbers of the server quote (POST /api/quote). Nothing here is computed on the client. */
-export type QuoteLines = { base: number; discount: number; label?: string; amount: number; people: number; usd?: { base: number; discount: number; amount: number } }
+export type QuoteLines = { base: number; discount: number; label?: string; amount: number; people: number; memberAmounts?: number[]; memberNames?: string[]; usd?: { base: number; discount: number; amount: number } }
 const usdText = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`
 
 /* Info-only payment step. The amount is the server quote for the chosen type. The Early Bird and OCIP prices are requests: the OC confirms who gets them. */
@@ -175,6 +175,7 @@ export function PaymentStep({ idg, quote, packageName, eligibility, vn, intl, ne
   intl?: IntlPayment
 }) {
   /* One price and no discount: the line is the price, a Total row would only repeat it. */
+  const mixedGroup = !!quote?.memberAmounts && new Set(quote.memberAmounts).size > 1
   const showTotal = !!quote && quote.discount > 0
   return (
     <div className="pay pay-step">
@@ -182,9 +183,17 @@ export function PaymentStep({ idg, quote, packageName, eligibility, vn, intl, ne
         <h3 id="pay-amount-h">Amount to pay</h3>
         {quote ? (
           <dl className="pay-rows">
-            <div className={showTotal ? undefined : 'pay-single'}><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}{quote.usd ? ` (${usdText(quote.usd.base)})` : ''}</dd></div>
-            {quote.discount > 0 && <div><dt>{quote.label ?? 'Discount'}</dt><dd>-{vnd(quote.discount)}{quote.usd ? ` (-${usdText(quote.usd.discount)})` : ''}</dd></div>}
-            {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? 'Per person after discount' : 'Total'}</dt><dd>{vnd(quote.amount / quote.people)}{quote.usd ? ` (${usdText(quote.usd.amount)})` : ''}</dd></div>}
+            {mixedGroup ? (
+              quote.memberAmounts!.map((amt, i) => (
+                <div key={i}><dt>{packageName}, {quote.memberNames?.[i] || `Member ${i + 1}`}</dt><dd>{vnd(amt)}</dd></div>
+              ))
+            ) : (
+              <>
+                <div className={showTotal ? undefined : 'pay-single'}><dt>{packageName}{quote.people > 1 ? `, per person (${quote.people} members)` : ''}</dt><dd>{vnd(quote.base)}{quote.usd ? ` (${usdText(quote.usd.base)})` : ''}</dd></div>
+                {quote.discount > 0 && <div><dt>{quote.label ?? 'Discount'}</dt><dd>-{vnd(quote.discount)}{quote.usd ? ` (-${usdText(quote.usd.discount)})` : ''}</dd></div>}
+                {showTotal && <div className="pay-total"><dt>{quote.people > 1 ? 'Per person after discount' : 'Total'}</dt><dd>{vnd(quote.amount / quote.people)}{quote.usd ? ` (${usdText(quote.usd.amount)})` : ''}</dd></div>}
+              </>
+            )}
           </dl>
         ) : (
           <p className="hint">Getting the price from the server</p>

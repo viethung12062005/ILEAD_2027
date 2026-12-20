@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { SITE } from "./catalog.js";
+import { SITE, packageById } from "./catalog.js";
 
 export class HttpError extends Error {
   constructor(status, message, code, fields) { super(message); this.status = status; this.code = code; if (fields) this.fields = fields; }
@@ -44,7 +44,7 @@ export const MEMBER_FIELDS = REG_FIELDS.filter((k) => !["package", "group_code",
 export const FORM = SITE.registrationForm || {};
 export const expectedRoleList = () => [...(FORM.roles || []), ...(FORM.expectedRoleExtra || [])];
 export const normId = (v) => String(v || "").replace(/[\s.-]/g, "").toLowerCase();
-const isSouthEntity = (e) => (FORM.southEntities || []).some((x) => x.toLowerCase() === String(e || "").trim().toLowerCase());
+export const isSouthEntity = (e) => (FORM.southEntities || []).some((x) => x.toLowerCase() === String(e || "").trim().toLowerCase());
 const validDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "") && Number.isFinite(Date.parse(v + "T00:00:00Z")) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
 const validTime = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || "");
 function dobError(v) {
@@ -156,9 +156,12 @@ export function groupMemberErrors(lead, pkg, email) {
   const members = lead.members || [];
   /* The person who registers confirms consent and the English form for the whole group. */
   members.forEach((m, i) => {
-    m.consent = lead.consent === true; m.ack_english = lead.ack_english === true; m.package = lead.package;
+    const memberPkg = (pkg.groupSize === GROUP_SIZE && m.entity)
+      ? (packageById(isSouthEntity(m.entity) ? `${pkg.base || "group3"}-south` : (pkg.base || "group3")) || pkg)
+      : pkg;
+    m.consent = lead.consent === true; m.ack_english = lead.ack_english === true; m.package = memberPkg.id;
     if (!EMAIL_RE.test(normEmail(m.email))) extra[`members.${i + 1}.email`] = "Enter a valid e-mail.";
-    for (const [k, msg] of Object.entries(formErrors(m, pkg, { name: m.full_name, phone: m.phone }))) {
+    for (const [k, msg] of Object.entries(formErrors(m, memberPkg, { name: m.full_name, phone: m.phone }))) {
       if (k !== "consent" && k !== "ack_english") extra[`members.${i + 1}.${k}`] = msg;
     }
     delete m.package; m.email = normEmail(m.email);

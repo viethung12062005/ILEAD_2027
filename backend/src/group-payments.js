@@ -29,8 +29,9 @@ export function memberContents({ pkg, code, lead, members, vatInvoice, max, take
   return { contents, keys: [...new Set(keys)] };
 }
 
-export async function insertMemberPayments(q, code, total, contents) {
-  for (const [i, amount] of splitShares(total, contents.length).entries()) {
+export async function insertMemberPayments(q, code, total, contents, amounts = null) {
+  const shares = Array.isArray(amounts) && amounts.length === contents.length ? amounts : splitShares(total, contents.length);
+  for (const [i, amount] of shares.entries()) {
     await q.query("INSERT INTO registration_member_payments (registration_code, position, amount, transfer_content) VALUES ($1,$2,$3,$4)", [code, i + 1, amount, contents[i]]);
   }
 }

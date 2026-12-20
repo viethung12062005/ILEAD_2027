@@ -34,7 +34,7 @@ type Config = {
 type Quote = {
   state: 'idle' | 'loading' | 'ok' | 'error'
   message: string
-  data?: { amount: number; perPerson: number; basePerPerson: number; discountPerPerson: number; people: number; group: boolean; voucher: { code: string; label: string } | null }
+  data?: { amount: number; perPerson: number; basePerPerson: number; discountPerPerson: number; people: number; group: boolean; memberAmounts?: number[]; voucher: { code: string; label: string } | null }
 }
 type F = Record<string, string>
 type IdSide = 'front' | 'back'
@@ -47,13 +47,12 @@ const DONE_STEP = 6
 const PERSON_STEPS = [1, 3, 4]
 const GROUP_PERSONAL = ['food_preference', 'medical', 'room_arrangement', 'emergency_contact']
 const GROUP_SHARED = ['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'night_expectation', 'night_suggestion', 'message']
-const REGION_ERROR = 'The members of a Combo 3 must be from the same region'
 const DRAFT_KEY = 'ilead27.draft'
 const GROUP = 3
 /* The three packages offered on the Introduction step (package ids full / group3 / ocip, each with a -south price variant). */
 const PACKAGE_CHOICES = [
   { base: 'full', name: 'Individual Package (Full Delegate)', hint: '' },
-  { base: 'group3', name: 'Combo 3', hint: 'For three delegates of the same region (North or South), registering together with one form.', closedHint: 'Group 3 registration is closed.' },
+  { base: 'group3', name: 'Combo 3', hint: 'For three delegates (North or South, can be from different regions), registering together with one form.' },
   { base: 'ocip', name: 'OCIP Discount Package', hint: 'The OC checks OCIP status during form review.' },
 ]
 /* Every typed answer is kept in the draft on this device, ID number and medical notes included, so a reload or a later visit loses nothing. Files are never kept. */
@@ -283,6 +282,8 @@ function RegisterVn() {
   const idgPkg = cfg?.packages.find((p) => p.id === 'idg')
   /* Server price (POST /api/quote): the same pricing code as order creation. Asked on the Package and Payment steps. */
   const leadEntity = ppl[0].entity
+  const m2Entity = ppl[1]?.entity || ''
+  const m3Entity = ppl[2]?.entity || ''
   const half = sh.half || ''
   const needsHalf = !!pkg?.halfChoice
   const quoteReady = !!pkgId && !!cfg && !(needsHalf && !half)
@@ -294,8 +295,9 @@ function RegisterVn() {
     }
     const my = ++quoteSeq.current
     setQuote((q) => ({ state: 'loading', message: '', data: q.data }))
-    const registration: Record<string, string> = { form: 'v2', package: pkgId }
+    const registration: Record<string, unknown> = { form: 'v2', package: pkgId }
     if (!idg && leadEntity) registration.entity = leadEntity
+    if (group) registration.members = [{ entity: m2Entity }, { entity: m3Entity }]
     if (needsHalf && half) registration.half = half
     apiJson<NonNullable<Quote['data']>>('POST', '/api/quote', { registration })
       .then((r) => {
@@ -306,7 +308,7 @@ function RegisterVn() {
         const code = e instanceof ApiError ? e.code : ''
         setQuote({ state: 'error', message: ERR_BY_CODE[code] || 'We could not get the price from the server. Try again in a moment.' })
       })
-  }, [phase, step, quoteReady, pkgId, idg, half, needsHalf, leadEntity])
+  }, [phase, step, quoteReady, pkgId, idg, group, half, needsHalf, leadEntity, m2Entity, m3Entity])
 
   useEffect(() => {
     heading.current?.focus()
@@ -353,7 +355,6 @@ function RegisterVn() {
         for (let i = 1; i < GROUP; i++) {
           if (mails[i] && mails.indexOf(mails[i]) < i) e[ek('email', i)] = 'Each member needs their own email address.'
           if (ids[i] && ids.indexOf(ids[i]) < i) e[ek('id_number', i)] = 'Each member needs their own ID number.'
-          if (cfg && ppl[0].entity && ppl[i].entity && regionOf(ppl[i].entity) !== south) e[ek('entity', i)] = REGION_ERROR
         }
       }
     }
@@ -437,7 +438,7 @@ function RegisterVn() {
     const m: F = {}
     for (const [k, v] of Object.entries(fields)) {
       const mm = /^members\.(\d)\.(.+)$/.exec(k)
-      if (mm) m[ek(mm[2] === 'package' ? 'entity' : mm[2], group && GROUP_SHARED.includes(mm[2]) ? 0 : Number(mm[1]))] = mm[2] === 'package' ? REGION_ERROR : v
+      if (mm) m[ek(mm[2] === 'package' ? 'entity' : mm[2], group && GROUP_SHARED.includes(mm[2]) ? 0 : Number(mm[1]))] = v
       else m[k === 'name' ? 'full_name' : k] = v
     }
     return m
@@ -708,7 +709,7 @@ function RegisterVn() {
                   <input type="radio" name="package" checked={sh.base === c.base} disabled={!open} onChange={() => { setSh((p) => ({ ...p, base: c.base, mode: c.base === 'group3' ? 'group' : '', half: '' })); clearErr('package'); setCur(0) }} />
                   <span>
                     {c.name}
-                    {(c.hint || !open) && <span className="hint block">{open ? c.hint : c.closedHint ?? 'Not open in the current round.'}</span>}
+                    {(c.hint || !open) && <span className="hint block">{open ? c.hint : 'Not open in the current round.'}</span>}
                   </span>
                 </label>
               )
@@ -837,11 +838,20 @@ function RegisterVn() {
           </div>
         ) : (
           <div className="full">
-            <p><strong>{pkg?.name ?? PACKAGE_CHOICES.find((c) => c.base === sh.base)?.name ?? 'Package'}</strong>{pkg ? `, ${vnd(pkg.price)}${group ? ' per person' : ''}` : ''}</p>
-            {group && <p className="hint block">Each member pays their own share.</p>}
+            {group && quote.data?.memberAmounts && new Set(quote.data.memberAmounts).size > 1 ? (
+              <>
+                <p><strong>{pkg?.name ?? 'Combo 3'}</strong></p>
+                <p className="hint block">
+                  {quote.data.memberAmounts.map((amt, i) => `Member ${i + 1}${ppl[i]?.full_name?.trim() ? ` (${ppl[i].full_name.trim()})` : ''}: ${vnd(amt)}`).join(' · ')}
+                </p>
+              </>
+            ) : (
+              <p><strong>{pkg?.name ?? PACKAGE_CHOICES.find((c) => c.base === sh.base)?.name ?? 'Package'}</strong>{pkg ? `, ${vnd(pkg.price)}${group ? ' per person' : ''}` : ''}</p>
+            )}
+            {group && <p className="hint block">Each member pays their own share based on their LC / OE region.</p>}
             {pkg?.note && <p className="hint block">{pkg.note}</p>}
             {sh.base === 'ocip' && <p className="hint block">The OC will check OCIP status during form review.</p>}
-            {!ppl[0].entity && <p className="hint">Choose the LC / OE{group ? ' of member 1' : ''} on the Personal Information step so we can show the price for your region.</p>}
+            {!ppl[0].entity && <p className="hint">Choose the LC / OE{group ? ' of each member' : ''} on the Personal Information step so we can show the price for your region.</p>}
             <p className="hint">To change the package, go <button type="button" className="link-btn" onClick={() => go(0)}>back to the Introduction step</button>.</p>
             {errMsg('package')}
           </div>
@@ -883,7 +893,7 @@ function RegisterVn() {
   if (!preview && activeStep === PAY_STEP && cfg && phase === 'form')
     body = (
       <div>
-        <PaymentStep idg={false} quote={quote.data ? { base: quote.data.basePerPerson, discount: quote.data.discountPerPerson, amount: quote.data.amount, people: quote.data.people } : null} packageName={pkg?.name ?? ''} eligibility={pkg?.base === 'ocip' ? 'OCIP' : pkg?.base === 'early' ? 'Early Bird' : undefined} vn={cfg.payment} newbie={ppl.slice(0, people).some((_, i) => isNewbie(i))} people={people} templateUrl={cfg.form.hrApproval?.templateUrl} />
+        <PaymentStep idg={false} quote={quote.data ? { base: quote.data.basePerPerson, discount: quote.data.discountPerPerson, amount: quote.data.amount, people: quote.data.people, memberAmounts: quote.data.memberAmounts, memberNames: group ? ppl.slice(0, GROUP).map((p, i) => p.full_name?.trim() || `Member ${i + 1}`) : undefined } : null} packageName={pkg?.name ?? ''} eligibility={pkg?.base === 'ocip' ? 'OCIP' : pkg?.base === 'early' ? 'Early Bird' : undefined} vn={cfg.payment} newbie={ppl.slice(0, people).some((_, i) => isNewbie(i))} people={people} templateUrl={cfg.form.hrApproval?.templateUrl} />
         {quote.state === 'error' && <p className="field-err" role="alert">{quote.message}</p>}
         {formError && <p className="field-err" role="alert">{formError}</p>}
       </div>
