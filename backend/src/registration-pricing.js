@@ -1,6 +1,6 @@
 import { SITE, packageById } from "./catalog.js";
 import { normalizeContent } from "./transfer.js";
-import { HttpError, GROUP_SIZE, bad, sanitizeRegistration } from "./registration-validation.js";
+import { HttpError, GROUP_SIZE, bad, isSouthEntity, sanitizeRegistration } from "./registration-validation.js";
 import { liveSql } from "./registration-live.js";
 import { pkgCurrency, pkgMinor, priceMinorOf, toMajor, isIdgPkg, pkgAudience, assertAudience } from "./registration-helpers.js";
 
@@ -65,8 +65,27 @@ export function createPricing({ db, one, ruleNow, now }) {
     else { delete data.group_code; delete data.group_members; }
     if (!groupRegistration) delete data.members;
 
+    const memberPkgFor = (entity) => {
+      if (!entity) return pkg;
+      const base = pkg.base || pkg.id.replace(/-south$/, "");
+      return packageById(isSouthEntity(entity) ? `${base}-south` : base) || pkg;
+    };
+    if (groupRegistration) {
+      const memberPkgs = Array.isArray(data.members) && data.members.length === GROUP_SIZE - 1
+        ? [memberPkgFor(data.entity), ...data.members.map((m) => memberPkgFor(m?.entity))]
+        : Array.from({ length: GROUP_SIZE }, () => pkg);
+      const memberAmounts = memberPkgs.map((p) => priceMinorOf(p));
+      const totalAmount = memberAmounts.reduce((sum, a) => sum + a, 0);
+      const lineMap = new Map();
+      for (const p of memberPkgs) {
+        const cur = lineMap.get(p.id);
+        if (cur) cur.qty += 1;
+        else lineMap.set(p.id, { id: p.id, name: p.name, price: toMajor(priceMinorOf(p), p), currency: pkgCurrency(p), qty: 1 });
+      }
+      return { amount: totalAmount, perPerson: memberAmounts[0], memberAmounts, lines: [...lineMap.values()], pkg, groupRegistration };
+    }
     const amount = priceMinorOf(pkg); // minor units
-    const perPerson = amount, qty = groupRegistration ? GROUP_SIZE : 1;
+    const perPerson = amount, qty = 1;
     const line = { id: pkg.id, name: pkg.name, price: toMajor(perPerson, pkg), currency: pkgCurrency(pkg), qty };
     if (data.half) line.half = data.half;
     return { amount: perPerson * qty, perPerson, lines: [line], pkg, groupRegistration };
@@ -123,6 +142,7 @@ export function createPricing({ db, one, ruleNow, now }) {
       package: pkg.id, name: pkg.name, currency: pkgCurrency(pkg), minorUnit: pkgMinor(pkg), people, group: r.groupRegistration,
       basePerPerson: toMajor(base, pkg), perPerson: toMajor(r.perPerson, pkg), discountPerPerson: toMajor(base - r.perPerson, pkg),
       amount: toMajor(r.amount, pkg), amountMinor: r.amount,
+      ...(r.groupRegistration && r.memberAmounts ? { memberAmounts: r.memberAmounts.map((a) => toMajor(a, pkg)) } : {}),
       lines: r.lines
     };
   }

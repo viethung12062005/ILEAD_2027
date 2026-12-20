@@ -245,7 +245,7 @@ export function createService({
       cleanReg.email = email;
       if (c.phone) cleanReg.phone = String(c.phone).trim().slice(0, 30);
     }
-    const { amount, lines, pkg } = await priceRegistration(cleanReg, { group: groupRegistration });
+    const { amount, lines, pkg, memberAmounts } = await priceRegistration(cleanReg, { group: groupRegistration });
     if (groupRegistration) cleanReg.group_code = newGroupCode();
     const transfer = pkg
       ? buildTransferContent({ pkg, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation, vatInvoice: cleanReg.vat_invoice })
@@ -297,7 +297,7 @@ export function createService({
         for (const [i, m] of cleanReg.members.entries()) {
           await q.query("INSERT INTO registration_members (registration_code, position, email, id_key) VALUES ($1,$2,$3,$4)", [code, i + 2, m.email, normId(m.id_number)]);
         }
-        await insertMemberPayments(q, code, amount, contents);
+        await insertMemberPayments(q, code, amount, contents, memberAmounts);
       }
       return one(q, `${SELECT_REGISTRATION} WHERE code=$1`, [code]);
     });
