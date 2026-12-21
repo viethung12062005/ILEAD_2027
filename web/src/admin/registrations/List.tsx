@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { COUNT_KEY, PKG_NAMES, STAGES, STAGE_LABEL } from '../constants'
+import { PKG_NAMES, STAGES, STAGE_LABEL } from '../constants'
 import { dayOf, pkgName, vnd } from '../format'
+import { DateFilter, NO_DATE, dateRange, lcOptions, matches, stageCounts } from './filters'
 import { OrderWindow } from './Details'
 import { PageMode } from './PageMode'
 import { CsvDownload } from './Files'
-import { api, errText, may } from '../session'
+import { ApiError, api, errText, may } from '../session'
 import { Opts, Order } from '../types'
 import { CopyButton, MailChip, Modal, PaidMailChip, StageChip, Status } from '../ui'
 
@@ -13,10 +14,11 @@ export function Orders() {
   const [overdueOnly, setOverdueOnly] = useState(false)
   const [vatFilter, setVatFilter] = useState('')
   const [rows, setRows] = useState<Order[] | null>(null)
-  const [counts, setCounts] = useState<Record<string, number>>({})
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
   const [pkg, setPkg] = useState('')
+  const [date, setDate] = useState<DateFilter>(NO_DATE)
+  const [lc, setLc] = useState('')
   const [newest, setNewest] = useState(true)
   const [open, setOpen] = useState<string | null>(null)
   const [quickAct, setQuickAct] = useState<{ order: Order; act: 'approve' | 'reject' } | null>(null)
@@ -27,35 +29,28 @@ export function Orders() {
   const [note, setNote] = useState('')
   const reqId = useRef(0)
 
-  const loadCounts = useCallback(async () => {
+  /* Every stage is loaded once, so the filters apply to the list, the totals and the tab numbers alike. */
+  const load = useCallback(async () => {
+    const id = ++reqId.current
+    setErr('')
+    const get = (s: string) => api<{ orders: Order[] }>('GET', `/api/admin/registrations?stage=${s}`)
     try {
-      const r = await api<{ counts: Record<string, number> }>('GET', '/api/admin/counts')
-      setCounts(r.counts)
-    } catch {
-      /* the numbers are a convenience; the list shows real errors */
+      let list: Order[]
+      try {
+        list = (await get('all')).orders
+      } catch (x) {
+        if (!(x instanceof ApiError && x.status === 400)) throw x
+        /* A server without stage=all: ask for each stage. */
+        list = (await Promise.all(STAGES.map(([s]) => get(s)))).flatMap((r) => r.orders)
+      }
+      if (id === reqId.current) setRows(list)
+    } catch (x) {
+      if (id === reqId.current) setErr(errText(x))
     }
   }, [])
-  const load = useCallback(
-    async (s: string, ov: boolean, vat: string) => {
-      const id = ++reqId.current
-      setRows(null)
-      setErr('')
-      void loadCounts()
-      const params = new URLSearchParams({ stage: s })
-      if (s === 'awaiting_payment' && ov) params.set('overdue', '1')
-      if (s === 'paid' && vat) params.set('vat', vat)
-      try {
-        const r = await api<{ orders: Order[] }>('GET', `/api/admin/registrations?${params.toString()}`)
-        if (id === reqId.current) setRows(r.orders)
-      } catch (x) {
-        if (id === reqId.current) setErr(errText(x))
-      }
-    },
-    [loadCounts]
-  )
   useEffect(() => {
-    void load(stage, overdueOnly, vatFilter)
-  }, [stage, overdueOnly, vatFilter, load])
+    void load()
+  }, [stage, load])
 
   /* Every package of the catalogue, so the filter does not depend on which orders happen to be loaded. */
   const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
@@ -74,14 +69,34 @@ export function Orders() {
     const extra = Array.from(new Set((rows ?? []).map((o) => o.packageId).filter((x): x is string => !!x && !known.has(x)))).sort()
     return [...catalog, ...extra.map((id) => ({ id, name: pkgName(id) }))]
   }, [catalog, rows])
+  const lcs = useMemo(() => lcOptions(rows ?? []), [rows])
+  const range = dateRange(date, Date.now())
+  /* Rows of every stage that pass the filters; the tabs count these. */
+  const found = useMemo(
+    () => (rows ? rows.filter((o) => matches(o, { q, pkg, lc, from: range.from, to: range.to })) : null),
+    [rows, q, pkg, lc, range.from, range.to]
+  )
+  const counts = useMemo(() => stageCounts(found ?? []), [found])
+  const inStage = useMemo(() => (rows ? rows.filter((o) => o.stage === stage).length : 0), [rows, stage])
   const shown = useMemo(() => {
-    if (!rows) return null
-    const t = q.trim().toLowerCase()
-    let list = rows.filter((o) => (!t || `${o.code} ${o.name} ${o.email} ${o.nation ?? ''} ${o.transferContent}`.toLowerCase().includes(t)) && (!pkg || o.packageId === pkg))
+    if (!found) return null
+    let list = found.filter((o) => o.stage === stage)
+    if (stage === 'awaiting_payment' && overdueOnly) list = list.filter((o) => o.overdue)
+    if (stage === 'paid' && vatFilter) {
+      list = list.filter((o) => (o.vatAttached ? 'attached' : o.vatRequested ? 'requested_missing' : 'none') === vatFilter)
+    }
     const key = (o: Order) => (typeof o.createdAt === 'number' ? o.createdAt : Date.parse(String(o.createdAt)) || 0)
-    list = [...list].sort((a, b) => (newest ? key(b) - key(a) : key(a) - key(b)))
-    return list
-  }, [rows, q, pkg, newest])
+    return [...list].sort((a, b) => (newest ? key(b) - key(a) : key(a) - key(b)))
+  }, [found, stage, overdueOnly, vatFilter, newest])
+  const filtered = !!(q.trim() || pkg || lc || date.preset || (stage === 'awaiting_payment' && overdueOnly) || (stage === 'paid' && vatFilter))
+  const clearFilters = () => {
+    setQ('')
+    setPkg('')
+    setLc('')
+    setDate(NO_DATE)
+    setOverdueOnly(false)
+    setVatFilter('')
+  }
   const total = useMemo(() => (shown ?? []).reduce((n, o) => n + (o.amount || 0), 0), [shown])
 
   /* The open registration is re-read after every action, so the window shows its new state even when it left this stage.
@@ -115,7 +130,7 @@ export function Orders() {
       <PageMode />
       <div role="tablist" aria-label="Registration stage" className="adm-tabs">
         {STAGES.map(([id, label], i) => {
-          const n = counts[COUNT_KEY[id]]
+          const n = counts[id]
           return (
             <button
               key={id}
@@ -157,6 +172,39 @@ export function Orders() {
               </option>
             ))}
           </select>
+          <label htmlFor="adm-date" className="adm-vh">
+            Created date (Vietnam time)
+          </label>
+          <select id="adm-date" value={date.preset} onChange={(e) => setDate({ ...date, preset: e.target.value as DateFilter['preset'] })}>
+            <option value="">Created: all time</option>
+            <option value="today">Created today</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="custom">Custom range</option>
+          </select>
+          {date.preset === 'custom' && (
+            <>
+              <label className="adm-date">
+                From
+                <input type="date" value={date.from} max={date.to || undefined} onChange={(e) => setDate({ ...date, from: e.target.value })} />
+              </label>
+              <label className="adm-date">
+                To
+                <input type="date" value={date.to} min={date.from || undefined} onChange={(e) => setDate({ ...date, to: e.target.value })} />
+              </label>
+            </>
+          )}
+          <label htmlFor="adm-lc" className="adm-vh">
+            LC / OE
+          </label>
+          <select id="adm-lc" value={lc} onChange={(e) => setLc(e.target.value)}>
+            <option value="">All LC / OE</option>
+            {lcs.map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
           <label htmlFor="adm-sort" className="adm-vh">
             Sort
           </label>
@@ -183,26 +231,33 @@ export function Orders() {
               </select>
             </>
           )}
-          <button type="button" className="adm-btn" onClick={() => load(stage, overdueOnly, vatFilter)}>
+          {filtered && (
+            <button type="button" className="adm-btn" onClick={clearFilters}>
+              Clear filters
+            </button>
+          )}
+          <button type="button" className="adm-btn" onClick={() => load()}>
             Reload
           </button>
         </div>
         <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
         {err && <Status kind="error">{err}</Status>}
         {!err && shown === null && <p className="adm-help adm-block">Loading registrations</p>}
-        {shown && shown.length === 0 && <p className="adm-help adm-block">{rows && rows.length ? 'No loaded registration matches the filters.' : 'No registrations in this stage.'}</p>}
+        {shown && (
+          <p className="adm-help adm-tally">
+            {shown.length} {shown.length === 1 ? 'registration' : 'registrations'}
+            {shown.length !== inStage ? ` of ${inStage}` : ''} · {vnd(total)}
+          </p>
+        )}
+        {shown && shown.length === 0 && <p className="adm-help adm-block">{inStage ? 'No registration in this stage matches the filters.' : 'No registrations in this stage.'}</p>}
         {shown && shown.length > 0 && (
           <>
-            <p className="adm-help adm-tally">
-              {shown.length} {shown.length === 1 ? 'registration' : 'registrations'}
-              {rows && shown.length !== rows.length ? ` of ${rows.length}` : ''} · {vnd(total)}
-            </p>
-            <div className="adm-scroll">
-              <table className="adm-table">
+            <div className="adm-reg-wrap">
+              <table className="adm-reg">
                 <caption className="adm-vh">Registrations in stage {STAGE_LABEL[stage] ?? stage}</caption>
                 <thead>
                   <tr>
-                    {['Registration', 'Delegate', 'Nation', 'Package', 'Amount', 'Created', 'Status', ''].map((h, i) => (
+                    {['Delegate', 'Package', 'Amount', 'Created', 'Status', ''].map((h, i) => (
                       <th key={i} scope="col" className={h === 'Amount' ? 'adm-num' : undefined}>
                         {h || <span className="adm-vh">Details</span>}
                       </th>
@@ -240,12 +295,12 @@ export function Orders() {
             onChanged={(m) => {
               setNote(m)
               void refreshOpen(winOrder.code)
-              void load(stage, overdueOnly, vatFilter)
+              void load()
             }}
             onEdited={(m) => {
               setNote(m)
               void refreshOpen(winOrder.code)
-              void load(stage, overdueOnly, vatFilter)
+              void load()
             }}
           />
         )}
@@ -288,7 +343,7 @@ export function Orders() {
                     else await api('POST', `${base}/reject`, quickReason.trim() ? { reason: quickReason.trim() } : {})
                     setNote(`${quickAct.order.code}: ${quickAct.act === 'approve' ? 'passed (awaiting payment)' : 'marked Fail'}. No mail sent.`)
                     setQuickAct(null)
-                    void load(stage, overdueOnly, vatFilter)
+                    void load()
                   } catch (x) {
                     setQuickErr(errText(x))
                   } finally {
@@ -314,24 +369,24 @@ export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boo
   return (
     <>
       <tr className={isOpen ? 'adm-row-open' : undefined}>
-        <th scope="row">
-          <span className="adm-code">{o.code}</span>
-          <CopyButton text={o.code} label={`code ${o.code}`} />
-        </th>
-        <td>
-          <div>{o.name}</div>
+        <th scope="row" className="adm-c-who">
+          <div className="adm-reg-name">{o.name}</div>
           <div className="adm-sub">{o.email}</div>
-        </td>
-        <td>{o.nation || ''}</td>
-        <td>
+          <div className="adm-reg-code">
+            <span className="adm-code">{o.code}</span>
+            <CopyButton text={o.code} label={`code ${o.code}`} />
+          </div>
+        </th>
+        <td className="adm-c-pkg">
           <div>{pkgName(o.packageId)}</div>
+          <div className="adm-sub">{o.nation || ''}</div>
         </td>
-        <td className="adm-num">
+        <td className="adm-num adm-c-amount">
           {vnd(o.amount)}
           {o.members && <div className="adm-sub">{o.members.filter((m) => m.paid).length}/{o.members.length} paid</div>}
         </td>
-        <td>{dayOf(o.createdAt)}</td>
-        <td>
+        <td className="adm-c-date">{dayOf(o.createdAt)}</td>
+        <td className="adm-c-status">
           <div className="adm-flags">
             <StageChip o={o} />
             {o.stage === 'awaiting_payment' && <MailChip o={o} />}
@@ -347,15 +402,15 @@ export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boo
             ) : null}
           </div>
         </td>
-        <td className="adm-row-actions">
+        <td className="adm-c-act">
           {o.stage === 'in_review' && may('orders.manage') && (
             <>
               <button type="button" className="adm-btn adm-small adm-primary" onClick={() => onQuick('approve')}>
                 Pass<span className="adm-vh"> {o.code}</span>
-              </button>{' '}
+              </button>
               <button type="button" className="adm-btn adm-small" onClick={() => onQuick('reject')}>
                 Fail<span className="adm-vh"> {o.code}</span>
-              </button>{' '}
+              </button>
             </>
           )}
           <button type="button" className="adm-btn adm-small" aria-haspopup="dialog" onClick={toggle}>

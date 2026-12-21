@@ -109,6 +109,15 @@ export function createAdminRoutes(deps) {
       const order = await svc.confirmManual(m[1], withBy(body, admin));
       return { ok: true, order, mail: NOT_MAILED };
     }],
+    /* Undo a payment confirmation. No mail. */
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/members\/([123])\/unconfirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, ...await svc.unconfirmPayment(m[1], withBy(body, admin), Number(m[2])) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/unconfirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, ...await svc.unconfirmPayment(m[1], withBy(body, admin)) };
+    }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/approve$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
       return { ok: true, order: await svc.approveRegistration(m[1], body?.by ?? actorName(admin)) };
