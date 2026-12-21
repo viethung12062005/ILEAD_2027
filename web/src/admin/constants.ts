@@ -11,16 +11,6 @@ export const STAGES = [
 
 export const STAGE_LABEL: Record<string, string> = Object.fromEntries(STAGES)
 
-/* Which stage tab carries which number from GET /api/admin/counts */
-export const COUNT_KEY: Record<string, string> = {
-  in_review: 'inReview',
-  awaiting_payment: 'awaitingPayment',
-  paid: 'paid',
-  rejected: 'rejected',
-  cancelled: 'cancelled',
-  expired: 'expired',
-}
-
 export const PRESETS: [Preset, string][] = [
   ['early', 'Early Bird'],
   ['ocip', 'OCIP for one LC'],
@@ -93,7 +83,10 @@ export const ACT_TITLE: Record<Act, string> = {
   confirm: 'Confirm payment',
   'paid-mail': 'Send payment confirmed mail',
   cancel: 'Cancel registration',
+  unconfirm: 'Send back to awaiting payment',
 }
+
+export const UNCONFIRM_HELP = 'The confirmation is removed and the registration returns to Awaiting payment. The check-in code stops working. No e-mail is sent.'
 
 export const ACT_HELP: Record<Act, string> = {
   approve: 'The registration moves to awaiting payment and the payment deadline starts now. No e-mail is sent: use Send pass mail when you are ready.',
@@ -106,6 +99,7 @@ export const ACT_HELP: Record<Act, string> = {
   confirm: 'Marks the registration paid and records your name, reference and note. No e-mail is sent: use “Send payment confirmed mail” afterwards.',
   'paid-mail': 'Sends the delegate a payment confirmation e-mail (Combo 3: paid members still waiting for it). Nothing is sent until you press the button below.',
   cancel: 'Moves the registration to Cancelled and frees its ID number and held slots. For a paid registration, a pending refund entry is added to Adjustments. No e-mail is sent.',
+  unconfirm: UNCONFIRM_HELP,
 }
 
 export const ATTACHMENT_KIND_LABEL: Record<string, string> = {

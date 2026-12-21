@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { UNCONFIRM_HELP } from '../constants'
 import { vnd, when } from '../format'
 import { api, errText, may } from '../session'
 import { MemberPayment, Order } from '../types'
@@ -11,6 +12,8 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
   const [pick, setPick] = useState<MemberPayment | null>(null)
   const [mailTo, setMailTo] = useState<MemberPayment | null>(null)
   const [paidTo, setPaidTo] = useState<MemberPayment | null>(null)
+  const [undo, setUndo] = useState<MemberPayment | null>(null)
+  const [reason, setReason] = useState('')
   const [reference, setReference] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -21,12 +24,15 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
   const canConfirm = waiting && may('payments.manage')
   const canSend = waiting && may('orders.manage')
   const canMailPaid = (waiting || order.stage === 'paid') && may('payments.manage')
+  const canUndo = canMailPaid // paid members of a partly or fully paid registration
   const base = `/api/admin/registrations/${encodeURIComponent(order.code)}/members`
 
   const close = () => {
     setPick(null)
     setMailTo(null)
     setPaidTo(null)
+    setUndo(null)
+    setReason('')
     setReference('')
     setNote('')
     setErr('')
@@ -72,6 +78,21 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
     try {
       await api('POST', `${base}/${paidTo.position}/paid-mail`, { confirm: true })
       onChanged(`${order.code}: payment confirmed mail sent to ${paidTo.email}.`)
+      close()
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const sendBack = async () => {
+    if (!undo) return
+    setBusy(true)
+    setErr('')
+    try {
+      await api('POST', `${base}/${undo.position}/unconfirm`, { reason: reason.trim() })
+      onChanged(`${order.code}: ${undo.name} sent back to awaiting payment (no mail sent).`)
       close()
     } catch (x) {
       setErr(errText(x))
@@ -129,10 +150,15 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
                 </>
               )}
             </dl>
-            {m.paid && !m.paidMailAt && canMailPaid && (
+            {m.paid && canUndo && (
               <div className="adm-actions">
-                <button type="button" className="adm-btn adm-primary" onClick={() => setPaidTo(m)}>
-                  Send payment confirmed mail
+                {!m.paidMailAt && (
+                  <button type="button" className="adm-btn adm-primary" onClick={() => setPaidTo(m)}>
+                    Send payment confirmed mail
+                  </button>
+                )}
+                <button type="button" className="adm-btn" onClick={() => setUndo(m)}>
+                  Send back to awaiting payment
                 </button>
               </div>
             )}
@@ -182,6 +208,24 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
           </div>
         </Modal>
       )}
+      {undo && (
+        <Modal title={`Send back to awaiting payment: ${undo.name}`} onClose={close}>
+          <dl className="adm-dl">{details(undo)}</dl>
+          {undo.paidMailAt && <Status kind="info">A payment confirmed e-mail was sent on {at(undo.paidMailAt)}. It cannot be recalled, so tell the delegate yourself.</Status>}
+          <label htmlFor="adm-member-reason">Reason (required)</label>
+          <input id="adm-member-reason" value={reason} required maxLength={500} autoComplete="off" onChange={(e) => setReason(e.target.value)} />
+          <p className="adm-help">Only this member is affected. {UNCONFIRM_HELP}</p>
+          {err && <Status kind="error">{err}</Status>}
+          <div className="adm-actions">
+            <button type="button" className="adm-btn" disabled={busy || !reason.trim()} onClick={() => void sendBack()}>
+              {busy ? 'Saving' : 'Send back to awaiting payment'}
+            </button>
+            <button type="button" className="adm-btn" disabled={busy} onClick={close}>
+              Cancel
+            </button>
+          </div>
+        </Modal>
+      )}
       {pick && (
         <Modal title={`Confirm payment: ${pick.name}`} onClose={close}>
           <dl className="adm-dl">{details(pick)}</dl>
@@ -189,7 +233,7 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
           <input id="adm-member-ref" value={reference} maxLength={120} autoComplete="off" onChange={(e) => setReference(e.target.value)} />
           <label htmlFor="adm-member-note">Note (optional)</label>
           <input id="adm-member-note" value={note} maxLength={500} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
-          <Status kind="info">Marks this member paid. No e-mail is sent: use Send payment confirmed mail afterwards. It cannot be undone.</Status>
+          <Status kind="info">Marks this member paid. No e-mail is sent: use Send payment confirmed mail afterwards. To undo it, use Send back to awaiting payment.</Status>
           {err && <Status kind="error">{err}</Status>}
           <button type="button" className="adm-btn adm-primary" disabled={busy} onClick={() => void confirm()}>
             {busy ? 'Saving' : 'Confirm payment'}

@@ -47,6 +47,14 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
       else if (dlg === 'result-mail') sentTo = (await api<{ to: string }>('POST', `${base}/result-mail`, { confirm: true })).to
       else if (dlg === 'paid-mail') sentTo = (await api<{ to: string }>('POST', `${base}/paid-mail`, { confirm: true })).to
       else if (dlg === 'unapprove') await api('POST', `${base}/unapprove`, {})
+      else if (dlg === 'unconfirm') {
+        if (!note.trim()) {
+          setErr('Enter a reason for sending it back.')
+          setBusy(false)
+          return
+        }
+        await api('POST', `${base}/unconfirm`, { reason: note.trim() })
+      }
       else if (dlg === 'confirm') {
         const body: Record<string, string> = {}
         if (reference.trim()) body.reference = reference.trim()
@@ -80,6 +88,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         unapprove: 'sent back to review',
         confirm: 'confirmed as paid (no mail sent yet: use Send payment confirmed mail)',
         cancel: 'cancelled (no mail sent)',
+        unconfirm: 'sent back to awaiting payment (no mail sent)',
       }
       onChanged(`${order.code}: ${done[dlg]}.`)
       close()
@@ -159,6 +168,11 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
           {group.length ? `Send payment confirmed mail to all paid (${unmailed})` : 'Send payment confirmed mail'}
         </button>
       )}
+      {st === 'paid' && !group.length && may('payments.manage') && (
+        <button type="button" className="adm-btn" onClick={() => setDlg('unconfirm')}>
+          Send back to awaiting payment
+        </button>
+      )}
       {canCancel && (
         <button type="button" className="adm-btn" onClick={() => setDlg('cancel')}>
           Cancel registration
@@ -200,6 +214,15 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
               <input id="adm-act-note" value={note} maxLength={500} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
             </>
           )}
+          {dlg === 'unconfirm' && (
+            <>
+              {order.paidMailAt && (
+                <Status kind="info">A payment confirmed e-mail was sent on {when(order.paidMailAt)}. It cannot be recalled, so tell the delegate yourself.</Status>
+              )}
+              <label htmlFor="adm-act-note">Reason (required)</label>
+              <input id="adm-act-note" value={note} required maxLength={500} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
+            </>
+          )}
           {dlg === 'cancel' && (
             <>
               <label htmlFor="adm-act-note">Reason (required)</label>
@@ -220,7 +243,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
           <p className="adm-help">{ACT_HELP[dlg]}</p>
           {err && <Status kind="error">{err}</Status>}
           <div className="adm-actions">
-            <button type="button" className="adm-btn adm-primary" onClick={run} disabled={busy || (group.length > 0 && (dlg === 'paid-mail' || dlg === 'result-mail') && targets.length === 0)}>
+            <button type="button" className={dlg === 'unconfirm' ? 'adm-btn' : 'adm-btn adm-primary'} onClick={run} disabled={busy || (dlg === 'unconfirm' && !note.trim()) || (group.length > 0 && (dlg === 'paid-mail' || dlg === 'result-mail') && targets.length === 0)}>
               {busy ? (dlg === 'send-mail' || dlg === 'send-reminder' ||dlg === 'paid-mail' || dlg === 'result-mail' ? 'Sending' : 'Saving') : dlg === 'send-mail' && mailCount(order) > 0 ? 'Send again' : title(dlg)}
             </button>
             <button type="button" className="adm-btn" onClick={close} disabled={busy}>

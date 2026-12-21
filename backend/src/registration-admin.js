@@ -15,7 +15,7 @@ const TIER_NAMES = { standard: "Standard", disc25: "Discount 25%", disc15: "Disc
 /* Confirm answers keep the `mail` field: an older admin web reads mail.sent and shows mail.error. */
 export const NOT_MAILED = Object.freeze({ sent: false, error: "Confirming a payment sends no e-mail." });
 
-export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, transition, releaseHolds }) {
+export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, transition, logStatus, releaseHolds }) {
   /* filters: { overdue: true } keeps only approved, unpaid registrations past their due moment (a computed flag, nothing expires);
      { vat: "requested_missing" | "attached" | "none" } filters VAT attachments at any stage; requested_missing applies to paid registrations. */
   const VAT_FILTERS = ["requested_missing", "attached", "none"];
@@ -23,8 +23,9 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     if (filters.vat !== undefined && !VAT_FILTERS.includes(filters.vat)) throw bad("\"vat\" must be requested_missing, attached or none.");
     await expireStale();
     const stage = STAGE_ALIAS[stageIn] || stageIn;
-    if (!Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
-    let rows = stageRows((await db.query(`${SELECT_REGISTRATION} WHERE ${ADMIN_STAGES[stage]} ORDER BY created_at ASC`)).rows, stage);
+    /* "all": every stage in one answer, so the admin list can filter and count the stage tabs itself. */
+    if (stage !== "all" && !Object.hasOwn(ADMIN_STAGES, stage)) throw bad("Unknown stage filter.");
+    let rows = stageRows((await db.query(`${SELECT_REGISTRATION} WHERE ${stage === "all" ? "TRUE" : ADMIN_STAGES[stage]} ORDER BY created_at ASC`)).rows, stage);
     if (filters.overdue) rows = rows.filter((o) => opsFields(o).overdue === true);
     return adminRows(rows, filters);
   }
@@ -53,6 +54,8 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       return {
         code: o.code, status: stageOf(o), stage: stageOf(o), name: o.name, email: o.email, nation: data.nation || "",
         packageId: o.package_id || null, amount: o.amount, currency: "VND", amountMinor: o.amount,
+        /* The LC / OE answers of a Vietnam registration (every Combo 3 member), for the list filter. */
+        entities: o.package_id === "idg" ? [] : [...new Set([data.entity, ...(Array.isArray(data.members) ? data.members.map((m) => m?.entity) : [])].filter(Boolean))],
         transferContent: o.transfer_content || o.code, createdAt: o.created_at, expiresAt: o.expires_at, paidAt: o.paid_at,
         reviewedAt: isoOrNull(o.reviewed_at), reviewedBy: o.reviewed_by || null,
         cancelledAt: o.cancelled_at || null, rejectedAt: o.rejected_at || null, paymentMailCount: o.payment_mail_count, paymentMailAt: isoOrNull(o.payment_mail_at),
@@ -242,8 +245,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     });
   }
 
-  /* Confirm one Combo 3 member's payment. No mail is sent. The third confirmation makes the registration PAID. There is no undo, as there is
-     none for a whole registration. */
+  /* Confirm one Combo 3 member's payment. No mail is sent. The third confirmation makes the registration PAID. Undone by unconfirmPayment. */
   async function confirmMember(code, position, body) {
     const b = body ?? {};
     if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
@@ -270,6 +272,48 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       }
     });
     return { order: await reload(c), members: await membersOf(db, c), mail: NOT_MAILED };
+  }
+
+  /* "Send back to awaiting payment": undo a payment confirmation made by mistake. A whole registration, or with `position` one Combo 3 member
+     (the registration goes back only if it was PAID). Everything the confirmation set is cleared; the sent count and the history stay. Nothing is
+     e-mailed and an e-mail already sent cannot be recalled. Refused while something recorded on top of the payment is still open: a refund or
+     price difference row, or an attached VAT invoice. The system records no check-in, so there is nothing to check for that. */
+  async function unconfirmPayment(code, body, position = null) {
+    const b = body ?? {};
+    if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
+    for (const k of Object.keys(b)) if (!["by", "reason"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
+    const by = reviewerName(b.by), reason = optText(b.reason, "reason", 500);
+    if (!reason) throw bad("\"reason\" is required (1 to 500 characters).");
+    const c = String(code || "").toUpperCase();
+    await tx(async (q) => {
+      const o = await one(q, "SELECT status, vat_document_at FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
+      const members = await membersOf(q, c);
+      if (position) {
+        if (!members.length) throw new HttpError(409, "This registration has no members to send back one by one.", "not_group");
+        if (!members.find((m) => m.position === position)?.paid) throw new HttpError(409, "This member is not paid.", "not_paid");
+        if (o.status !== "PAID" && o.status !== "AWAITING_PAYMENT") throw new HttpError(409, `This registration is ${o.status.toLowerCase()}: a payment cannot be sent back.`, "wrong_state");
+      } else {
+        if (members.length) throw new HttpError(409, "This is a Combo 3: send back the payment of each member.", "confirm_per_member");
+        if (o.status !== "PAID") throw new HttpError(409, "Only a paid registration can be sent back to awaiting payment.", "wrong_state");
+      }
+      if (await one(q, "SELECT 1 FROM registration_adjustments WHERE registration_code=$1 AND kind IN ('refund','package_diff') AND status IN ('pending','done') LIMIT 1", [c])) {
+        throw new HttpError(409, "This registration has a refund or price difference in Adjustments. Void or waive it first.", "adjustments_open");
+      }
+      if (o.vat_document_at != null) throw new HttpError(409, "A VAT invoice is attached to this payment. Remove it first.", "vat_attached");
+      const note = position ? `member ${position}: ${reason}` : reason;
+      if (position) {
+        await q.query("UPDATE registration_member_payments SET confirmed_at=NULL, confirmed_by=NULL, paid_reference=NULL, paid_note=NULL, paid_mail_at=NULL WHERE registration_code=$1 AND position=$2", [c, position]);
+      }
+      if (o.status === "PAID") {
+        await transition(q, c, "unconfirm", { by: by || "admin", note, set: { paid_at: null, confirmed_by: null, paid_method: null, paid_reference: null, paid_note: null } });
+        await q.query("UPDATE registrations SET checkin_token=NULL, note=NULL WHERE code=$1", [c]);
+      } else await logStatus(q, c, o.status, o.status, by || "admin", note); // partly paid Combo 3: the stage stays, the history still says who and why
+      /* A Combo 3 keeps the latest "payment confirmed" time of the members who are still paid. */
+      await q.query(`UPDATE registrations SET paid_mail_at=(SELECT max(paid_mail_at) FROM registration_member_payments WHERE registration_code=$1) WHERE code=$1`, [c]);
+      await q.query("UPDATE registrations SET paid_mail_by=NULL WHERE code=$1 AND paid_mail_at IS NULL", [c]);
+    });
+    return { order: await reload(c), ...(position ? { members: await membersOf(db, c) } : {}) };
   }
 
   const reload = async (c) => publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE code=$1`, [c]), { admin: true, ops: true });
@@ -701,5 +745,5 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     });
   }
 
-  return { listAdminRegistrations, getAdminRegistration, confirmManual, confirmMember, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration };
+  return { listAdminRegistrations, getAdminRegistration, confirmManual, confirmMember, unconfirmPayment, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration };
 }

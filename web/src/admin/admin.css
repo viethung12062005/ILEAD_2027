@@ -47,7 +47,7 @@
 .adm-tab:hover { color: var(--a-text); }
 .adm-tab[aria-selected='true'], .adm-tab[aria-current='page'] { color: var(--a-accent); border-bottom-color: var(--a-accent); }
 .adm-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
-.adm-bar input { flex: 1 1 240px; }
+.adm-bar input[type='search'] { flex: 1 1 240px; }
 .adm-scroll { position: relative; overflow-x: auto; margin: 8px 0; border: 1px solid var(--a-line); border-radius: 8px; background: var(--a-surface); }
 .adm-table { width: 100%; min-width: 900px; border-collapse: collapse; font-size: 13.5px; }
 .adm-table-wide { min-width: 1120px; }
@@ -129,6 +129,47 @@
 .adm-facts { max-width: 760px; }
 .adm-detail > * + * { margin-top: 12px; }
 .adm-bar select { width: auto; min-width: 150px; }
+
+/* Registration filters and list. No horizontal scroll: fixed columns that wrap, a header that stays while the page scrolls,
+   and stacked cards when the space is narrow. */
+.adm-bar input[type='checkbox'] { flex: none; }
+.adm-bar .adm-date { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; }
+.adm .adm-bar .adm-date input[type='date'] { width: 160px; }
+.adm .adm-bar select { max-width: 100%; }
+.adm-reg-wrap { container-type: inline-size; margin: 8px 0; border: 1px solid var(--a-line); border-radius: 8px; background: var(--a-surface); }
+.adm-reg { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
+.adm-reg th, .adm-reg td { padding: 9px 8px; border-bottom: 1px solid var(--a-line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.adm-reg thead th { position: sticky; top: 0; z-index: 2; background: #f8f9fb; color: var(--a-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
+.adm-reg thead th:first-child { width: auto; border-top-left-radius: 7px; }
+.adm-reg thead th:nth-child(2) { width: 17%; }
+.adm-reg thead th:nth-child(3) { width: 118px; }
+.adm-reg thead th:nth-child(4) { width: 94px; }
+.adm-reg thead th:nth-child(5) { width: 158px; }
+.adm-reg thead th:last-child { width: 122px; border-top-right-radius: 7px; }
+.adm-reg tbody th { font-weight: 400; }
+.adm-reg tbody tr:last-child > * { border-bottom: 0; }
+.adm-reg tbody tr:hover { background: #fafbfc; }
+.adm-reg tbody tr.adm-row-open { background: var(--a-accent-soft); }
+.adm-reg-name { font-weight: 600; }
+.adm-reg-code { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 3px; }
+.adm-reg-code .adm-code { margin: 0; font-size: 12.5px; }
+.adm-reg-code .adm-btn { min-height: 24px; padding: 0 8px; font-size: 12px; }
+.adm-reg .adm-chip { border-radius: 10px; white-space: normal; }
+.adm-reg .adm-num { white-space: normal; }
+.adm-reg td.adm-c-act { text-align: right; }
+.adm-c-act .adm-btn { margin: 0 0 4px 4px; }
+@container (max-width: 740px) {
+  .adm-reg, .adm-reg tbody { display: block; }
+  .adm-reg thead { display: none; }
+  .adm-reg tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px; border-bottom: 1px solid var(--a-line); }
+  .adm-reg tbody tr:last-child { border-bottom: 0; }
+  .adm-reg tbody tr > * { display: block; padding: 0; border: 0; }
+  .adm-reg .adm-c-who, .adm-reg .adm-c-status, .adm-reg .adm-c-act { grid-column: 1 / -1; }
+  .adm-reg .adm-c-date { grid-column: 1 / -1; color: var(--a-muted); font-size: 12.5px; }
+  .adm-c-date::before { content: 'Created '; }
+  .adm-reg td.adm-c-act { text-align: left; }
+  .adm-c-act .adm-btn { margin: 0 6px 0 0; min-height: 38px; }
+}
 
 /* Order window: one dialog per order (facts, actions, answers with editing, files with upload, adjustments) */
 .adm-dialog-wide { max-width: min(940px, 96vw); max-height: 92vh; padding: 24px 28px 32px; overflow-y: auto; }

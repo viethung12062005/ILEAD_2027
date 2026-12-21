@@ -13,7 +13,7 @@ export const PERMISSIONS = {
   "orders.view": ["promo", "dele", "fl"],     // list, registration detail, files and documents (read only)
   "orders.export": ["dele", "fl"],            // CSV export
   "orders.manage": ["dele"],                  // approve, unapprove, reject, unreject, cancel, edit, upload files
-  "payments.manage": ["fl"],                  // confirm payment, payment mail, paid mail, adjustments (fines, refunds), finance summary
+  "payments.manage": ["fl"],                  // confirm payment and undo it, payment mail, paid mail, adjustments (fines, refunds), finance summary
   "adjustments.view": ["promo", "dele", "fl"],
   "analytics.view": ["promo"],                // visit analytics and UTM links
   "analytics.manage": ["promo"],
@@ -47,8 +47,8 @@ const RULES = [
   ["POST", new RegExp(`^/api/admin/orders/${P}/files/[a-z0-9_]+$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/(approve|unapprove|reject|unreject|cancel|result-mail)$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/members/[123]/result-mail$`), "orders.manage"],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|payment-mail|payment-reminder|paid-mail)$`), "payments.manage"],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/members/[123]/(confirm|paid-mail)$`), "payments.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|unconfirm|payment-mail|payment-reminder|paid-mail)$`), "payments.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/members/[123]/(confirm|unconfirm|paid-mail)$`), "payments.manage"],
 
   ["GET", /^\/api\/admin\/finance-summary$/, "payments.manage"],
   ["GET", new RegExp(`^/api/admin/orders/${P}/adjustments$`), "adjustments.view"],
