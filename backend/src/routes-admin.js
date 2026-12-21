@@ -3,6 +3,7 @@ import { SITE, resultMailVars } from "./catalog.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import { can, permissionsOf, ROLE_LABEL } from "./rbac.js";
+import { NOT_MAILED } from "./registration-admin.js";
 
 export function createAdminRoutes(deps) {
   const { svc, merch, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker } = deps;
@@ -106,9 +107,7 @@ export function createAdminRoutes(deps) {
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
       const order = await svc.confirmManual(m[1], withBy(body, admin));
-      let mail;
-      try { mail = await svc.sendPaidMail(m[1], actorName(admin)); } catch (e) { mail = { sent: false, error: e instanceof HttpError ? e.message : "The e-mail could not be sent." }; }
-      return { ok: true, order, mail };
+      return { ok: true, order, mail: NOT_MAILED };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/approve$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
@@ -126,6 +125,11 @@ export function createAdminRoutes(deps) {
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);
       return { ok: true, order: await svc.cancelRegistrationByAdmin(m[1], withBy(body, admin), { canPay: can(admin.role, "payments.manage") }) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/members\/([123])\/paid-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the payment confirmed e-mail.", "confirmation_required");
+      return { ok: true, ...(await svc.sendPaidMail(m[1], actorName(admin), Number(m[2]))) };
     }],
     ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/paid-mail$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
       const admin = await requireAdmin(req);

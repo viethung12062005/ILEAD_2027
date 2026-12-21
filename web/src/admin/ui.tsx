@@ -78,6 +78,19 @@ export function MailChip({ o }: { o: Order }) {
   return n > 0 ? <span className="adm-chip adm-chip-ok">Pass mail sent ×{n}</span> : <span className="adm-chip adm-chip-warn">Pass mail not sent</span>
 }
 
+/* Paid people who still have no "payment confirmed" mail: confirming never sends it. */
+export function unmailedPaid(o: Order) {
+  if (o.stage !== 'paid' && o.stage !== 'awaiting_payment') return 0
+  if (o.members) return o.members.filter((m) => m.paid && !m.paidMailAt).length
+  return o.stage === 'paid' && !o.paidMailAt ? 1 : 0
+}
+
+export function PaidMailChip({ o }: { o: Order }) {
+  const n = unmailedPaid(o)
+  if (!n) return null
+  return <span className="adm-chip adm-chip-warn">{o.members ? `Confirmed mail not sent: ${n} paid` : 'Confirmed mail not sent'}</span>
+}
+
 export function StageChip({ o }: { o: Order }) {
   const kind =
     o.stage === 'paid'

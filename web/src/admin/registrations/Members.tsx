@@ -6,10 +6,11 @@ import { CopyButton, Modal, Status } from '../ui'
 
 const at = (v: number | string) => when(Number(v))
 
-/* Combo 3: each member pays their own share and is confirmed (and mailed) on their own. */
+/* Combo 3: each member pays their own share, is confirmed on their own, and is mailed only when an admin sends it. */
 export function MemberPayments({ order, onChanged }: { order: Order; onChanged: (msg: string) => void }) {
   const [pick, setPick] = useState<MemberPayment | null>(null)
   const [mailTo, setMailTo] = useState<MemberPayment | null>(null)
+  const [paidTo, setPaidTo] = useState<MemberPayment | null>(null)
   const [reference, setReference] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -19,11 +20,13 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
   const waiting = order.stage === 'awaiting_payment'
   const canConfirm = waiting && may('payments.manage')
   const canSend = waiting && may('orders.manage')
+  const canMailPaid = (waiting || order.stage === 'paid') && may('payments.manage')
   const base = `/api/admin/registrations/${encodeURIComponent(order.code)}/members`
 
   const close = () => {
     setPick(null)
     setMailTo(null)
+    setPaidTo(null)
     setReference('')
     setNote('')
     setErr('')
@@ -37,9 +40,8 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
       const body: Record<string, string> = {}
       if (reference.trim()) body.reference = reference.trim()
       if (note.trim()) body.note = note.trim()
-      const r = await api<{ mail: { sent: boolean; error?: string } }>('POST', `${base}/${pick.position}/confirm`, body)
-      const mail = r.mail.sent ? `confirmation mail sent to ${pick.email}` : `the mail was NOT sent (${r.mail.error ?? 'unknown error'}), use Send payment confirmed mail`
-      onChanged(`${order.code}: ${pick.name} confirmed as paid, ${mail}.`)
+      await api('POST', `${base}/${pick.position}/confirm`, body)
+      onChanged(`${order.code}: ${pick.name} confirmed as paid (no mail sent yet: use Send payment confirmed mail).`)
       close()
     } catch (x) {
       setErr(errText(x))
@@ -55,6 +57,21 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
     try {
       await api('POST', `${base}/${mailTo.position}/result-mail`, { confirm: true })
       onChanged(`${order.code}: pass mail sent to ${mailTo.email}.`)
+      close()
+    } catch (x) {
+      setErr(errText(x))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const sendPaid = async () => {
+    if (!paidTo) return
+    setBusy(true)
+    setErr('')
+    try {
+      await api('POST', `${base}/${paidTo.position}/paid-mail`, { confirm: true })
+      onChanged(`${order.code}: payment confirmed mail sent to ${paidTo.email}.`)
       close()
     } catch (x) {
       setErr(errText(x))
@@ -104,7 +121,7 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
               <dt>Pass mail</dt>
               <dd>{m.paymentMailAt ? `Sent ${at(m.paymentMailAt)}` : 'Not sent'}</dd>
               <dt>Payment confirmed mail</dt>
-              <dd>{m.paidMailAt ? `Sent ${at(m.paidMailAt)}` : 'Not sent'}</dd>
+              <dd>{m.paidMailAt ? `Sent ${at(m.paidMailAt)}` : m.paid ? <span className="adm-chip adm-chip-warn">Not sent</span> : 'After payment is confirmed'}</dd>
               {m.confirmedBy && (
                 <>
                   <dt>Confirmed by</dt>
@@ -112,6 +129,13 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
                 </>
               )}
             </dl>
+            {m.paid && !m.paidMailAt && canMailPaid && (
+              <div className="adm-actions">
+                <button type="button" className="adm-btn adm-primary" onClick={() => setPaidTo(m)}>
+                  Send payment confirmed mail
+                </button>
+              </div>
+            )}
             {!m.paid && (canSend || canConfirm) && (
               <div className="adm-actions">
                 {canSend && (
@@ -143,6 +167,21 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
           </div>
         </Modal>
       )}
+      {paidTo && (
+        <Modal title="Send payment confirmed mail" onClose={close}>
+          <dl className="adm-dl">{details(paidTo)}</dl>
+          <p className="adm-help">Sends the payment confirmed e-mail to this member only, once. Nothing is sent until you press the button below.</p>
+          {err && <Status kind="error">{err}</Status>}
+          <div className="adm-actions">
+            <button type="button" className="adm-btn adm-primary" disabled={busy} onClick={() => void sendPaid()}>
+              {busy ? 'Sending' : 'Send payment confirmed mail'}
+            </button>
+            <button type="button" className="adm-btn" disabled={busy} onClick={close}>
+              Cancel
+            </button>
+          </div>
+        </Modal>
+      )}
       {pick && (
         <Modal title={`Confirm payment: ${pick.name}`} onClose={close}>
           <dl className="adm-dl">{details(pick)}</dl>
@@ -150,7 +189,7 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
           <input id="adm-member-ref" value={reference} maxLength={120} autoComplete="off" onChange={(e) => setReference(e.target.value)} />
           <label htmlFor="adm-member-note">Note (optional)</label>
           <input id="adm-member-note" value={note} maxLength={500} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
-          <Status kind="info">Marks this member paid and e-mails the payment confirmation to this member only. It cannot be undone.</Status>
+          <Status kind="info">Marks this member paid. No e-mail is sent: use Send payment confirmed mail afterwards. It cannot be undone.</Status>
           {err && <Status kind="error">{err}</Status>}
           <button type="button" className="adm-btn adm-primary" disabled={busy} onClick={() => void confirm()}>
             {busy ? 'Saving' : 'Confirm payment'}

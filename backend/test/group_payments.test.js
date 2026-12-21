@@ -155,7 +155,8 @@ test("members are confirmed one by one; the registration is paid only with all t
   const first = await confirmMember(g, 2);
   assert.equal(first.status, 200, first.text);
   assert.equal(first.json.order.status, "AWAITING_PAYMENT");
-  assert.deepEqual(sent.map((m) => m.to), [g.emails[1]]);
+  assert.equal(first.json.mail.sent, false);
+  assert.equal(sent.length, 0, "confirm sends no mail");
   assert.deepEqual(first.json.members.map((m) => m.paid), [false, true, false]);
   assert.deepEqual(await diff(), [PER, -PER]);
   assert.equal((await confirmMember(g, 2)).json.code, "already_paid");
@@ -183,23 +184,53 @@ test("members are confirmed one by one; the registration is paid only with all t
   const poll = await call("GET", `/api/orders/${g.code}/status`, null, { "X-Poll-Token": g.pollToken });
   if (poll.status === 200) assert.equal(poll.json.amountMinor, PER);
 
-  sent.length = 0; failTo = g.emails[0];
-  const second = await confirmMember(g, 1);
-  assert.equal(second.status, 200);
-  assert.equal(second.json.mail.sent, false, "the confirmation stays when the mail fails");
+  sent.length = 0;
+  assert.equal((await confirmMember(g, 1)).status, 200);
+  assert.equal(sent.length, 0);
+  failTo = g.emails[0];
+  assert.notEqual((await admin(g, "paid-mail")).status, 200);
+  assert.deepEqual((await row(g)).members.map((m) => m.paidMailAt), [null, null, null], "a failed send is not recorded");
   failTo = null;
+  sent.length = 0;
   assert.equal((await admin(g, "paid-mail")).status, 200);
-  assert.deepEqual(sent.map((m) => m.to), [g.emails[0]]);
+  assert.deepEqual(sent.map((m) => m.to), [g.emails[0], g.emails[1]], "every paid member, not the unpaid one");
 
   sent.length = 0;
   const third = await confirmMember(g, 3);
   assert.equal(third.json.order.status, "PAID");
+  assert.equal(sent.length, 0);
+  assert.equal((await admin(g, "members/3/paid-mail")).status, 200);
   assert.deepEqual(sent.map((m) => m.to), [g.emails[2]]);
   assert.doesNotMatch(mailText(sent[0]), /ILEAD27:|check-in/i);
   assert.deepEqual(await diff(), [PER * 3, -PER * 3], "counted once");
   sent.length = 0;
   assert.equal((await admin(g, "paid-mail")).json.code, "already_sent", "nothing is resent once everyone has paid");
   assert.equal(sent.length, 0);
+});
+
+test("the payment confirmed mail of one paid member is sent once, while others are unpaid", async () => {
+  const g = await group();
+  await admin(g, "approve", {});
+  const send = (position, body) => admin(g, `members/${position}/paid-mail`, body);
+  assert.equal((await send(2)).json.code, "not_paid");
+  sent.length = 0;
+  await confirmMember(g, 2);
+  await confirmMember(g, 3);
+  assert.equal(sent.length, 0);
+  assert.equal((await send(2, {})).json.code, "confirmation_required");
+  assert.equal((await send(1)).json.code, "not_paid");
+  assert.equal(sent.length, 0);
+  const both = await Promise.all([send(2), send(2)]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], "a double click sends once");
+  assert.deepEqual(sent.map((m) => m.to), [g.emails[1]]);
+  assert.match(sent[0].subject, /Payment confirmed/);
+  assert.ok(mailText(sent[0]).includes(g.names[1]));
+  assert.equal((await send(2)).json.code, "already_sent");
+  assert.deepEqual((await row(g)).members.map((m) => m.paidMailAt != null), [false, true, false]);
+  assert.equal((await send(3)).status, 200);
+  assert.equal(sent.length, 2);
+  assert.equal((await call("POST", "/api/admin/orders/ILDNOPE0000/members/2/paid-mail", { confirm: true })).status, 404);
+  assert.equal((await call("POST", `/api/admin/orders/${g.code}/members/3/paid-mail`, { confirm: true }, {})).status, 401);
 });
 
 test("cancelling a partly paid Combo 3 refunds at most what was paid and keeps it collected", async () => {
@@ -244,6 +275,7 @@ test("a single registration keeps the whole-registration confirm and has no memb
   const g = { code: r.json.order.code };
   await admin(g, "approve", {});
   assert.equal((await confirmMember(g, 1)).json.code, "not_group");
+  assert.equal((await admin(g, "members/1/paid-mail")).json.code, "not_group");
   assert.equal((await row(g)).members, undefined);
   sent.length = 0;
   assert.equal((await admin(g, "result-mail")).status, 200);
@@ -280,7 +312,7 @@ test("the admin window reads one registration by code, in the shape of a list ro
 });
 
 test("the member routes answer 404 for an unknown code, not not_group", async () => {
-  for (const [action, body] of [["members/2/confirm", { reference: "x" }], ["members/2/result-mail", { confirm: true }]]) {
+  for (const [action, body] of [["members/2/confirm", { reference: "x" }], ["members/2/result-mail", { confirm: true }], ["members/2/paid-mail", { confirm: true }]]) {
     const r = await call("POST", `/api/admin/orders/ILDNOPE0000/${action}`, body);
     assert.equal(r.status, 404, r.text);
     assert.equal(r.json.code, "not_found");

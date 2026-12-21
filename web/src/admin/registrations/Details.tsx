@@ -7,7 +7,7 @@ import { MemberPayments } from './Members'
 import { OrderAttachments, OrderFiles, OrderUpload } from './Files'
 import { api, errText, may } from '../session'
 import { DiscountTierId, EditChoices, HowFound, Order, Visit } from '../types'
-import { CopyButton, Field, MailChip, Modal, StageChip, Status } from '../ui'
+import { CopyButton, Field, MailChip, Modal, PaidMailChip, StageChip, Status } from '../ui'
 
 export function OrderFacts({ o }: { o: Order }) {
   return (
@@ -64,6 +64,12 @@ export function OrderFacts({ o }: { o: Order }) {
             {o.confirmedBy ? ` confirmed by ${o.confirmedBy}` : ''}
             {o.paidReference ? `, ref ${o.paidReference}` : ''}
           </dd>
+        </>
+      )}
+      {!o.members && (o.paidMailAt || o.stage === 'paid') && (
+        <>
+          <dt>Payment confirmed mail</dt>
+          <dd>{o.paidMailAt ? `Sent ${when(o.paidMailAt)}` : <PaidMailChip o={o} />}</dd>
         </>
       )}
       {o.rejectedAt ? (
