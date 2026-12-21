@@ -3,7 +3,7 @@ import { ACT_HELP, ACT_TITLE, SHOW_PAYMENT_MAILS } from '../constants'
 import { mailCount, vnd, when } from '../format'
 import { ApiError, api, errText, may } from '../session'
 import { Act, Order } from '../types'
-import { Modal, Status } from '../ui'
+import { Modal, Status, unmailedPaid } from '../ui'
 
 export function OrderActions({ order, onChanged }: { order: Order; onChanged: (msg: string) => void }) {
   const [dlg, setDlg] = useState<Act | null>(null)
@@ -17,6 +17,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
   const group = order.members ?? []
   const anyPaid = group.some((m) => m.paid)
   const isPaid = st === 'paid' || anyPaid // a partly paid Combo 3 is cancelled with a refund, like a paid registration
+  const unmailed = unmailedPaid(order)
   const resultName = st === 'rejected' ? 'fail mail' : 'pass mail'
   /* Who a mail dialog will really write to, and the fee it is about. A Combo 3 is billed per member. */
   const targets = group.filter((m) => (dlg === 'paid-mail' ? m.paid && !m.paidMailAt : dlg === 'result-mail' && st !== 'rejected' ? !m.paid && !m.paymentMailAt : true))
@@ -50,8 +51,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         const body: Record<string, string> = {}
         if (reference.trim()) body.reference = reference.trim()
         if (note.trim()) body.note = note.trim()
-        const result = await api<{ mail: { sent: boolean; error?: string } }>('POST', `${base}/confirm`, body)
-        sentTo = result.mail.sent ? `confirmation mail sent to ${order.email}` : `confirmation mail not sent (${result.mail.error ?? 'unknown error'}); use Send payment confirmed mail to retry`
+        await api('POST', `${base}/confirm`, body)
       } else if (dlg === 'cancel') {
         if (!note.trim()) {
           setErr('Enter a reason for cancelling.')
@@ -78,7 +78,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         'result-mail': `${resultName} sent to ${sentTo}`,
         'paid-mail': `payment confirmed mail sent to ${sentTo}`,
         unapprove: 'sent back to review',
-        confirm: `confirmed as paid; ${sentTo}`,
+        confirm: 'confirmed as paid (no mail sent yet: use Send payment confirmed mail)',
         cancel: 'cancelled (no mail sent)',
       }
       onChanged(`${order.code}: ${done[dlg]}.`)
@@ -154,9 +154,9 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
           )}
         </>
       )}
-      {(st === 'paid' || anyPaid) && st !== 'cancelled' && may('payments.manage') && (
-        <button type="button" className="adm-btn" onClick={() => setDlg('paid-mail')}>
-          Send payment confirmed mail
+      {unmailed > 0 && may('payments.manage') && (
+        <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('paid-mail')}>
+          {group.length ? `Send payment confirmed mail to all paid (${unmailed})` : 'Send payment confirmed mail'}
         </button>
       )}
       {canCancel && (

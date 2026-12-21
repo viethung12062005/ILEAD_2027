@@ -46,6 +46,7 @@ export type Order = {
   paymentMail?: { sent: boolean; count: number; lastAt: string | number | null; lastBy: string | null }
   paymentMailCount?: number
   paymentMailAt?: string | null
+  paidMailAt?: string | null
 }
 
 export type OrderFile = { id: string | number; kind: string; label?: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string }

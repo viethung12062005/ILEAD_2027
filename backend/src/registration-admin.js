@@ -12,6 +12,9 @@ import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optTe
 const TIER_NAMES = { standard: "Standard", disc25: "Discount 25%", disc15: "Discount 15%" };
 
 /* OC actions on a registration: the stage lists, manual payment confirmation, approval, the payment e-mail and the admin editor. */
+/* Confirm answers keep the `mail` field: an older admin web reads mail.sent and shows mail.error. */
+export const NOT_MAILED = Object.freeze({ sent: false, error: "Confirming a payment sends no e-mail." });
+
 export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, transition, releaseHolds }) {
   /* filters: { overdue: true } keeps only approved, unpaid registrations past their due moment (a computed flag, nothing expires);
      { vat: "requested_missing" | "attached" | "none" } filters VAT attachments at any stage; requested_missing applies to paid registrations. */
@@ -192,8 +195,8 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
   }
 
   /* "Payment confirmed" mail: a separate, confirmed admin action for a PAID registration (confirming a payment never sends it). The sent time,
-     the actor and a registration_edits row are recorded, like the payment mail. Combo 3: confirming a member sends it to that member; this action
-     sends what is still missing (a failed send). */
+     the actor and a registration_edits row are recorded, like the payment mail. Combo 3: it goes to every paid member still waiting for it, or
+     with `only` to that one paid member, also while others are unpaid. Once per person. */
   async function sendPaidMail(code, by, only) {
     const c = String(code || "").toUpperCase();
     const actor = String(by || "admin").slice(0, 80);
@@ -207,7 +210,12 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
     };
     const members = await membersOf(db, c);
+    if (only && !members.length) {
+      if (!(await one(db, "SELECT code FROM registrations WHERE code=$1", [c]))) throw new HttpError(404, "Registration not found.", "not_found");
+      throw new HttpError(409, "This registration has no members to mail one by one.", "not_group");
+    }
     if (members.length) {
+      if (only && !members.find((m) => m.position === only)?.paid) throw new HttpError(409, "Only a paid member can receive the payment confirmed e-mail.", "not_paid");
       if (!members.some((m) => m.paid)) throw new HttpError(409, "Only a paid member can receive the payment confirmed e-mail.", "not_paid");
       return mailMembers(c, {
         only,
@@ -234,8 +242,8 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     });
   }
 
-  /* Confirm one Combo 3 member's payment and mail that member only. The third confirmation makes the registration PAID. There is no undo, as
-     there is none for a whole registration. A failed mail keeps the confirmation; "Send payment confirmed mail" retries it. */
+  /* Confirm one Combo 3 member's payment. No mail is sent. The third confirmation makes the registration PAID. There is no undo, as there is
+     none for a whole registration. */
   async function confirmMember(code, position, body) {
     const b = body ?? {};
     if (typeof b !== "object" || Array.isArray(b)) throw bad("Send a JSON object.");
@@ -261,9 +269,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         await q.query("UPDATE registrations SET checkin_token=$2, note=$3 WHERE code=$1", [c, crypto.randomBytes(16).toString("hex"), "Confirmed manually by an administrator."]);
       }
     });
-    let mail;
-    try { mail = await sendPaidMail(c, by, position); } catch (e) { mail = { sent: false, error: e instanceof HttpError ? e.message : "The e-mail could not be sent." }; }
-    return { order: await reload(c), members: await membersOf(db, c), mail };
+    return { order: await reload(c), members: await membersOf(db, c), mail: NOT_MAILED };
   }
 
   const reload = async (c) => publicRegistration(await one(db, `${SELECT_REGISTRATION} WHERE code=$1`, [c]), { admin: true, ops: true });

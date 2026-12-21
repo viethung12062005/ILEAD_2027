@@ -194,17 +194,22 @@ test("expireStale: an awaiting-payment registration never expires; overdue is on
   } finally { clock = NOW; SITE.idg.earlyBird = null; }
 });
 
-test("confirm sends payment confirmation once and records it", async () => {
+test("confirm sends nothing; paid-mail sends once and records it", async () => {
   const c = code(await place());
   const before = sent.length;
   await act(c, "approve"); await act(c, "unapprove"); await act(c, "reject"); await act(c, "unreject"); await act(c, "approve");
-  assert.equal((await act(c, "confirm", { by: "OC" })).status, 200);
-  assert.equal(sent.length, before + 1, "confirm sends the payment confirmation");
+  const confirmed = await act(c, "confirm", { by: "OC" });
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.json.mail.sent, false);
+  assert.equal(sent.length, before, "confirm sends no mail");
+  assert.equal((await app.db.query("SELECT paid_mail_at FROM registrations WHERE code=$1", [c])).rows[0].paid_mail_at, null);
   // paid-mail
   assert.equal((await act(c, "paid-mail")).json.code, "confirmation_required");
   assert.equal((await act(c, "paid-mail", { confirm: "yes" })).status, 400);
+  assert.equal(sent.length, before);
+  assert.equal((await act(c, "paid-mail", { confirm: true, by: "ignored" })).status, 200);
   assert.equal(sent.length, before + 1);
-  const pm = await act(c, "paid-mail", { confirm: true, by: "ignored" });
+  const pm = await act(c, "paid-mail", { confirm: true });
   assert.equal(pm.status, 409, pm.text);
   assert.equal(pm.json.code, "already_sent");
   assert.equal(sent.length, before + 1);

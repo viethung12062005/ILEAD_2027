@@ -83,9 +83,10 @@ test("admin: disabled without ADMIN_TOKEN, refuses a wrong token, lists and conf
     aMailer.sent.length = 0;
     const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, { override: true }, adminH);
     assert.equal(ok.status, 200); assert.equal(ok.json.order.status, "PAID");
-    assert.equal(aMailer.sent.length, 1); // confirming sends the payment confirmation
+    assert.equal(aMailer.sent.length, 0); // confirming sends nothing
     const pm = await aApi("POST", `/api/admin/orders/${code}/paid-mail`, { confirm: true }, adminH);
-    assert.equal(pm.status, 409, JSON.stringify(pm.json));
+    assert.equal(pm.status, 200, JSON.stringify(pm.json));
+    assert.equal(aMailer.sent.length, 1);
     assert.match(aMailer.sent[0].subject, /Payment confirmed/); assert.doesNotMatch(aMailer.sent[0].text, /ILEAD27:|check-in/i);
     const look = (await aApi("GET", `/api/orders/${code}?email=bank5@example.org`)).json.order;
     assert.equal(look.status, "PAID"); assert.equal(look.stage, "paid");
@@ -170,7 +171,7 @@ test("manual mode: stages in_review, awaiting_payment, paid; only approved regis
   } finally { adminApp.server.close(); }
 });
 
-test("manual mode: admin confirms domestic and IDG registrations, e-mails the delegate, stores confirmed_by, refuses a double confirm", async () => {
+test("manual mode: admin confirms domestic and IDG registrations, sends no mail until paid-mail, stores confirmed_by, refuses a double confirm", async () => {
   await startAdminApp({});
   try {
     for (const [kindOfDelegate, email] of [["full", "man3a@example.org"], ["idg", "man3b@example.org"]]) {
@@ -180,9 +181,10 @@ test("manual mode: admin confirms domestic and IDG registrations, e-mails the de
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, { by: "x".repeat(81) }, adminH)).status, 400);
       const ok = await aApi("POST", `/api/admin/orders/${code}/confirm`, { by: "OC F&L Minh", override: true }, adminH);
       assert.equal(ok.status, 200); assert.equal(ok.json.order.status, "PAID"); assert.equal(ok.json.order.stage, "paid");
-      assert.equal(aMailer.sent.length, 1); // confirmation sends the payment confirmation
+      assert.equal(aMailer.sent.length, 0); // confirming sends nothing
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/paid-mail`, {}, adminH)).json.code, "confirmation_required");
-      assert.equal((await aApi("POST", `/api/admin/orders/${code}/paid-mail`, { confirm: true }, adminH)).status, 409);
+      assert.equal((await aApi("POST", `/api/admin/orders/${code}/paid-mail`, { confirm: true }, adminH)).status, 200);
+      assert.equal((await aApi("POST", `/api/admin/orders/${code}/paid-mail`, { confirm: true }, adminH)).json.code, "already_sent");
       assert.equal(aMailer.sent.length, 1); assert.equal(aMailer.sent[0].to, email); assert.match(aMailer.sent[0].subject, /Payment confirmed/);
       assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM registrations WHERE code=$1", [code])).confirmed_by, "OC F&L Minh");
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).status, 409);

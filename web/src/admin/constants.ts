@@ -103,7 +103,7 @@ export const ACT_HELP: Record<Act, string> = {
   'send-reminder': 'Sends the payment reminder with the bank details and QR code. Nothing is sent until you press the button below.',
   'result-mail': 'Sends the pass mail (with payment details and due date) for a passed registration, or the fail mail (without a reason) for a failed one. Nothing is sent until you confirm.',
   unapprove: 'Moves the registration back to review. The delegate can no longer pay until you pass it again.',
-  confirm: 'Marks the registration paid and records your name, reference and note. The delegate will be e-mailed a payment confirmation.',
+  confirm: 'Marks the registration paid and records your name, reference and note. No e-mail is sent: use “Send payment confirmed mail” afterwards.',
   'paid-mail': 'Sends the delegate a payment confirmation e-mail (Combo 3: paid members still waiting for it). Nothing is sent until you press the button below.',
   cancel: 'Moves the registration to Cancelled and frees its ID number and held slots. For a paid registration, a pending refund entry is added to Adjustments. No e-mail is sent.',
 }

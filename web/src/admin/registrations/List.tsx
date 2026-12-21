@@ -6,7 +6,7 @@ import { PageMode } from './PageMode'
 import { CsvDownload } from './Files'
 import { api, errText, may } from '../session'
 import { Opts, Order } from '../types'
-import { CopyButton, MailChip, Modal, StageChip, Status } from '../ui'
+import { CopyButton, MailChip, Modal, PaidMailChip, StageChip, Status } from '../ui'
 
 export function Orders() {
   const [stage, setStage] = useState<string>('in_review')
@@ -335,6 +335,7 @@ export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boo
           <div className="adm-flags">
             <StageChip o={o} />
             {o.stage === 'awaiting_payment' && <MailChip o={o} />}
+            <PaidMailChip o={o} />
             {o.overdue && o.stage === 'awaiting_payment' && <span className="adm-chip adm-chip-bad">Overdue</span>}
             {o.discountApplied && <span className="adm-chip">Applied for discount</span>}
             {o.vatAttached ? (

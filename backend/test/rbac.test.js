@@ -138,3 +138,7 @@ test("OC Promo: every mutating admin route answers 403, on both path spellings, 
     }
   }
 });
+
+test("the per-member payment confirmed mail needs the same permission as paid-mail", () => {
+  for (const path of ["/api/admin/orders/ABC/paid-mail", "/api/admin/orders/ABC/members/2/paid-mail"]) assert.deepEqual(ruleFor("POST", path), { permission: "payments.manage" }, path);
+});
