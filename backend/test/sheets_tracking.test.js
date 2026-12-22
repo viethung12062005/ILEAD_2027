@@ -9,6 +9,7 @@ import { headerLabel } from "../src/sheetHeaders.js";
 import { roundOf } from "../src/trackingModel.js";
 import { parseGoals, lcNames } from "../src/trackingLive.js";
 import { trackingTabNames } from "../src/trackingSync.js";
+import { packageTabList } from "../src/trackingTabs.js";
 import { styleRequests, COLOR } from "../src/trackingStyle.js";
 import { fakeSheets } from "./sheets_fake.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
@@ -201,6 +202,40 @@ test("Group Pass shows members, LCs, result and the paid count of 3", async () =
   assert.equal(rows[0].LCs, "Hanoi, NEU, FHN");
   assert.equal(rows[0].Result, "Pass");
   assert.equal(rows[0].Paid, "1 of 3");
+});
+
+test("one tab per package, north and south together, with result and paid", async () => {
+  assert.deepEqual(trackingTabNames().slice(-7), ["Individual Package (Full Delegate)", "Half Delegate", "Early Bird (package)",
+    "OCIP Discount Package", "Combo 3", "Award Night", "International delegate"]);
+  const full = table("Individual Package (Full Delegate)");
+  assert.deepEqual(Object.keys(full[0]), ["Registration code", "Name", "LCs / Nation", "Round", "Result", "Paid"]);
+  assert.equal(full.length, 4);
+  const by = (name) => full.find((r) => r.Name === name);
+  assert.deepEqual([by("'=Evil Delegate").Result, by("'=Evil Delegate").Paid], ["Pass", "Yes"]);
+  assert.deepEqual([by("Unpaid Passed").Result, by("Unpaid Passed").Paid, by("Unpaid Passed")["LCs / Nation"]], ["Pass", "No", "Danang"]);
+  assert.deepEqual([by("Still In Review").Result, by("Rejected Person").Result, by("Rejected Person").Round], ["In review", "Fail", "Round 1"]);
+  const combo = table("Combo 3");
+  assert.deepEqual(Object.keys(combo[0]), ["Group code", "Registration code", "Names", "LCs / Nation", "Round", "Result", "Paid"]);
+  assert.equal(combo.length, 1);
+  assert.match(combo[0]["Group code"], /^GRP/);
+  assert.deepEqual([combo[0].Names, combo[0]["LCs / Nation"], combo[0].Paid], ["Combo Lead; Combo Second; Combo Third", "Hanoi, NEU, FHN", "1 of 3"]);
+  assert.equal(table("International delegate")[0]["LCs / Nation"], "Germany");
+  assert.deepEqual(tab("Early Bird (package)"), [["Registration code", "Name", "LCs / Nation", "Round", "Result", "Paid"]]);
+  const rows = fake.tabs.get("Individual Package (Full Delegate)");
+  const bad = rows.findIndex((r) => r[4] === "Fail");
+  assert.deepEqual(fake.formats.get(fake.ids.get("Individual Package (Full Delegate)")).get(`${bad},4`).backgroundColor, COLOR.coral);
+});
+
+test("package tab names are valid, unique, and cover ids that are no longer configured", () => {
+  const packages = [{ id: "a", name: "Pass: day/night [x]", delegateType: "vn" }, { id: "a-south", base: "a", name: "Pass: day/night [x]", delegateType: "vn" },
+    { id: "v", name: "Delegate", delegateType: "vn" }, { id: "i", name: "delegate", delegateType: "idg" },
+    { id: "l1", name: "L".repeat(150), delegateType: "vn" }, { id: "l2", name: "L".repeat(150), delegateType: "vn" }];
+  const names = packageTabList(["gone", "a-south", null, "gone"], ["pass day night x"], packages).map((t) => t.name);
+  assert.deepEqual(names.slice(0, 3), ["Pass day night x (package)", "Delegate (Vietnam)", "delegate (IDG)"]);
+  assert.equal(names.length, 6);
+  assert.equal(names[5], "gone");
+  assert.ok(names.every((t) => t.length <= 100 && !/[[\]*?:/\\]/.test(t)));
+  assert.equal(new Set(names.map((t) => t.toLowerCase())).size, names.length);
 });
 
 test("Form Grading and Form Grading IDG show the admin status, reason and decider", async () => {
@@ -426,6 +461,18 @@ test("the stand-in refuses what the real API refuses", async () => {
   await assert.rejects(client.batchUpdate([{ mergeCells: { range: range(1, 3) } }]), /sheets_http_400/, "merge across the frozen edge");
   await assert.rejects(client.batchUpdate([{ repeatCell: { range: range(1001, 1), cell: {} } }]), /sheets_http_400/);
   await assert.rejects(client.batchUpdate([{ addChart: { chart: { position: { overlayPosition: { anchorCell: { sheetId: id, rowIndex: 1000, columnIndex: 0 } } } } } }]), /sheets_http_400/);
+});
+
+test("a package tab whose rows all disappear is rewritten empty; an unconfigured package id gets a tab", async () => {
+  const one = table("International delegate")[0]["Registration code"];
+  await app.db.query("UPDATE registrations SET package_id = 'retired' WHERE code = $1", [one]);
+  try {
+    assert.equal(await app.syncWorker.resync(), "synced");
+    assert.equal(tab("International delegate").length, 1, "header only");
+    assert.equal(table("retired")[0]["Registration code"], one);
+  } finally {
+    await app.db.query("UPDATE registrations SET package_id = 'idg' WHERE code = $1", [one]);
+  }
 });
 
 test("a tab the OC deleted is created again", async () => {
