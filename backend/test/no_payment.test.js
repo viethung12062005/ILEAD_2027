@@ -45,11 +45,11 @@ const idgReg = (extra = {}) => ({
 test("the shipped open list is exactly IDG (edit openPackages in backend/site-config.js to change it)", () => {
   assert.deepEqual([...SITE.openPackages].sort(), ["idg"]);
   assert.ok(SITE.packageDefs.find((d) => d.id === "ocip").rounds.includes("round1"));
-  assert.deepEqual([...SITE.openInRound.packages], ["full", "group3", "ocip"]);
+  assert.deepEqual([...SITE.openInRound.packages], ["full", "ocip"]);
 });
 
-test("Round 1 opens Full Delegate, Combo 3 and OCIP by server time, 18 to 22 December 2026 Vietnam time", async () => {
-  const timed = ["full", "full-south", "group3", "group3-south", "ocip", "ocip-south"];
+test("Round 1 opens Full Delegate and OCIP (Combo 3 is closed) by server time, 18 to 22 December 2026 Vietnam time", async () => {
+  const timed = ["full", "full-south", "ocip", "ocip-south"];
   const closed = { full: "round_closed", half: "round_closed", group3: "round_closed", night: "round_closed", early: "round_closed", ocip: "round_closed" };
   const state = async (iso) => {
     rulesClock = Date.parse(iso);
@@ -68,9 +68,26 @@ test("Round 1 opens Full Delegate, Combo 3 and OCIP by server time, 18 to 22 Dec
   try {
     for (const iso of ["2026-12-17T23:59:59+07:00", "2026-12-23T00:00:00+07:00"]) assert.deepEqual(await state(iso), { open: [], quoted: closed, night: 409 }, iso);
     for (const iso of ["2026-12-18T00:00:00+07:00", "2026-12-22T23:59:59+07:00"]) {
-      assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", group3: "open", ocip: "open" }, night: 409 }, iso);
+      assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", ocip: "open" }, night: 409 }, iso);
     }
   } finally { rulesClock = NOW; }
+});
+
+test("Combo 3 is closed during round 1: a complete group registration is refused, and listing it again is all it takes to reopen", async () => {
+  const group = (pkg) => vnReg(pkg, { group_members: ["A One", "B Two", "C Three"] });
+  rulesClock = Date.parse("2026-12-19T10:00:00+07:00");
+  const packages = SITE.openInRound.packages;
+  try {
+    for (const pkg of ["group3", "group3-south"]) {
+      const o = await call("POST", "/api/orders", group(pkg), { "x-region": "vn" });
+      assert.equal(o.status, 409, pkg); assert.equal(o.json.code, "round_closed", pkg);
+      const q = await call("POST", "/api/quote", { registration: { package: pkg, form: "v2" } }, { "x-region": "vn" });
+      assert.equal(q.json.code, "round_closed", `quote ${pkg}`);
+    }
+    SITE.openInRound.packages = [...packages, "group3"];
+    const r = await call("POST", "/api/orders", group("group3"), { "x-region": "vn" });
+    assert.equal(r.status, 200, r.text);
+  } finally { SITE.openInRound.packages = packages; rulesClock = NOW; }
 });
 
 test("Vietnam registration is closed with the shipped list: orders and quotes answer round_closed", async () => {
