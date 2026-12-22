@@ -31,7 +31,7 @@ terraform init -backend=false && terraform validate && terraform test
 
 ## Step 2: Bootstrap `/opt/ilead` on the Shared OCI VM
 
-Copy `infra/oci/runtime/` to the VM (e.g. `scp -r infra/oci/runtime shpops@161.118.219.146:/tmp/ilead-runtime`) and run:
+The VM is reached through an OCI Managed SSH Bastion session (see [Access the VM](#access-the-vm)), not public SSH. Package `infra/oci/runtime/` into `/tmp/ilead-oci-bundle.tar.gz`, upload it with `bash infra/oci/runtime/scripts/upload-bundle-bastion.sh [bundle] [remote-path]`, unpack it on the VM (e.g. into `/tmp/ilead-runtime`) and run:
 
 ```bash
 bash /tmp/ilead-runtime/scripts/bootstrap-vm.sh
@@ -42,6 +42,69 @@ Populate the secret env files under `/opt/ilead/env/` (all `chmod 600`):
 - `db-prod.env`: `POSTGRES_USER=ilead`, `POSTGRES_DB=ilead`, `POSTGRES_PASSWORD=<terraform output -raw prod_db_password>`
 - `db-staging.env`: `POSTGRES_USER=ilead_staging`, `POSTGRES_DB=ilead_staging`, `POSTGRES_PASSWORD=<terraform output -raw staging_db_password>`
 - `prod.env` & `staging.env`: copy env vars/secrets from Cloud Run (`HOST=0.0.0.0`, `PORT=8080`, `GOOGLE_SHEETS_SA_KEY_B64=<base64 of SA JSON>`).
+
+## Access the VM
+
+The VM has no public SSH. `runtime/scripts/ilead-vm.sh` finds the ACTIVE OCI Bastion, then calls the vendored `runtime/scripts/oci-bastion-ssh.sh` (copied from smart-hospital-platform `tools/ops/oci-bastion-ssh.sh`; update it by copying, do not fork it). It creates a Managed SSH session or reuses an ACTIVE one. It needs the `oci` CLI configured and an SSH key (`~/.ssh/id_ed25519` or `id_rsa`). The OS user is `shpops`.
+
+```bash
+bash infra/oci/runtime/scripts/ilead-vm.sh                   # interactive login
+bash infra/oci/runtime/scripts/ilead-vm.sh -- 'docker ps'    # run one command and return
+```
+
+- A session lives at most 10800 s (3 h). Running the script again reuses the ACTIVE session or makes a new one.
+- Use `tmux` on the VM for long jobs, because an open connection drops when the session expires.
+- Overrides (environment variables): `OCI_REGION` (default `ap-singapore-1`), `OCI_INSTANCE_OCID`, `OCI_BASTION_OCID` (skips the bastion lookup), `OCI_SSH_USER`, `OCI_SSH_KEY`. Example: `OCI_SSH_KEY=~/.ssh/other bash infra/oci/runtime/scripts/ilead-vm.sh`.
+- The instance and bastion OCIDs are identifiers, not secrets; access is controlled by OCI IAM and your SSH key.
+- To upload the bundle, use `upload-bundle-bastion.sh` (Step 2).
+
+### Delete a registration (production)
+
+Use this only for a registration that must disappear completely (test or duplicate data). Prefer cancelling a real one in the admin. Log in first with `ilead-vm.sh`; the commands below run on the VM (replace `ILD-XXXX`). Take a backup:
+
+```bash
+/opt/ilead/scripts/backup-db.sh
+```
+
+Preview what will be removed (replace `ILD-XXXX` everywhere):
+
+```bash
+docker exec -i ilead-db-prod psql -U ilead -d ilead <<'SQL'
+SELECT code, email, status, amount FROM registrations WHERE code = 'ILD-XXXX';
+SELECT 'registration_attachments', count(*) FROM registration_attachments WHERE registration_code = 'ILD-XXXX'
+UNION ALL SELECT 'registration_adjustments', count(*) FROM registration_adjustments WHERE registration_code = 'ILD-XXXX'
+UNION ALL SELECT 'registration_member_payments', count(*) FROM registration_member_payments WHERE registration_code = 'ILD-XXXX'
+UNION ALL SELECT 'registration_members', count(*) FROM registration_members WHERE registration_code = 'ILD-XXXX'
+UNION ALL SELECT 'registration_files', count(*) FROM registration_files WHERE registration_code = 'ILD-XXXX'
+UNION ALL SELECT 'registration_edits', count(*) FROM registration_edits WHERE registration_code = 'ILD-XXXX'
+UNION ALL SELECT 'registration_status_log', count(*) FROM registration_status_log WHERE registration_code = 'ILD-XXXX'
+UNION ALL SELECT 'registration_forms', count(*) FROM registration_forms WHERE registration_code = 'ILD-XXXX'
+UNION ALL SELECT 'payments', count(*) FROM payments WHERE registration_code = 'ILD-XXXX';
+SELECT object_key FROM registration_files WHERE registration_code = 'ILD-XXXX';
+SELECT storage_key FROM registration_attachments WHERE registration_code = 'ILD-XXXX' AND storage_key IS NOT NULL;
+SQL
+```
+
+If the preview is the right registration, delete in one transaction, child tables first (`registration_attachments` references `registration_adjustments`, so it goes before it):
+
+```bash
+docker exec -i ilead-db-prod psql -U ilead -d ilead -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DELETE FROM registration_attachments      WHERE registration_code = 'ILD-XXXX';
+DELETE FROM registration_adjustments      WHERE registration_code = 'ILD-XXXX';
+DELETE FROM registration_member_payments  WHERE registration_code = 'ILD-XXXX';
+DELETE FROM registration_members          WHERE registration_code = 'ILD-XXXX';
+DELETE FROM registration_files            WHERE registration_code = 'ILD-XXXX';
+DELETE FROM registration_edits            WHERE registration_code = 'ILD-XXXX';
+DELETE FROM registration_status_log       WHERE registration_code = 'ILD-XXXX';
+DELETE FROM registration_forms            WHERE registration_code = 'ILD-XXXX';
+DELETE FROM payments                      WHERE registration_code = 'ILD-XXXX';
+DELETE FROM registrations                 WHERE code = 'ILD-XXXX';
+COMMIT;
+SQL
+```
+
+`payments` has a `registration_code` column but no foreign key; it is deleted too so no bank transaction points at a missing registration (skip that line if you want to keep the bank record). Follow-up (not done by the SQL): delete the uploaded files in Cloudflare R2 (the `object_key` / `storage_key` values listed by the preview), and remove the registration's row from the Google Sheet, because the sheet sync is one-way and a delete only marks the sync log dirty.
 
 ## Step 3: Zero-Downtime 2-Phase Migration Cutover
 
