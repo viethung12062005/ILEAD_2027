@@ -1,7 +1,7 @@
 /* Delegate Tracking Tool, tab builders (README "Delegate Tracking Tool"). Each builder takes the person model and returns { name, rows, style }.
    Cells are text (safeCell, so a name that starts with = is shown as text) or numbers; the worker writes them with valueInputOption RAW.
    `style` is read by trackingStyle.js: header rows, frozen rows and columns, column widths, VND columns, attention texts. */
-import { packageById } from "./catalog.js";
+import { SITE, packageById } from "./catalog.js";
 import { headerLabel } from "./sheetHeaders.js";
 import { vnTime, worthActing } from "./trackingModel.js";
 
@@ -71,6 +71,56 @@ export function groupPass(model) {
     return row([r.groupCode, r.code, ps.map((p) => p.name).filter(Boolean).join("; "), lcs, r.grade, `${ps.filter((p) => p.paid).length} of ${ps.length}`]);
   });
   return { name: "Group Pass", rows: [head, ...rows], style: sized({ frozenCols: 1, widths: { 0: 130, 1: 130, 2: 420, 3: 200, 4: 100, 5: 80 }, attention: [{ col: 4, texts: ["Fail", "Cancelled", "Expired"] }] }) };
+}
+
+/* One tab per registration package, named after it. The north and south prices of a package are one package (`base`), so they share a tab. A
+   Sheets title has at most 100 characters and is unique ignoring case; characters a spreadsheet export refuses in a title are replaced.
+   `usedIds` are the package ids found in registrations: one that is no longer configured gets its own tab under its id. `taken` are the other
+   tab names of the worker: a package of the same name ("Early Bird", also a round) is "<name> (package)". Returns [{ base, name, group }],
+   configured packages first. */
+const TITLE_MAX = 100;
+const baseOf = (id) => packageById(id)?.base || id;
+const titleText = (v) => String(v).replace(/[[\]*?:/\\\p{Cc}]+/gu, " ").replace(/\s+/g, " ").trim().replace(/^'+|'+$/g, "");
+
+export function packageTabList(usedIds = [], taken = [], packages = SITE.packages) {
+  const list = new Map();
+  for (const p of packages) {
+    const base = p.base || p.id;
+    if (!list.has(base)) list.set(base, { base, label: p.name || base, type: p.delegateType === "idg" ? "IDG" : "Vietnam", group: p.groupSize > 1 });
+  }
+  const known = new Set(packages.map((p) => p.id));
+  for (const id of [...new Set(usedIds)].filter((x) => x && !known.has(x)).sort()) {
+    if (!list.has(id)) list.set(id, { base: id, label: id, type: "", group: false });
+  }
+  const all = [...list.values()];
+  const same = (a) => all.filter((b) => titleText(b.label).toLowerCase() === titleText(a.label).toLowerCase());
+  const used = new Set(taken.map((n) => n.toLowerCase()));
+  return all.map((t) => {
+    const twins = same(t);
+    let suffix = twins.length > 1 && t.type && twins.filter((b) => b.type === t.type).length === 1 ? ` (${t.type})` : twins.length > 1 ? ` (${titleText(t.base)})` : "";
+    const fit = (tail) => titleText(t.label).slice(0, TITLE_MAX - tail.length).trimEnd() + tail;
+    if (used.has(fit(suffix).toLowerCase())) suffix += " (package)";
+    let name = fit(suffix);
+    for (let i = 2; used.has(name.toLowerCase()); i++) name = fit(`${suffix} ${i}`);
+    used.add(name.toLowerCase());
+    return { base: t.base, name, group: t.group };
+  });
+}
+
+/* The registrations of one package, one row each, in the manner of Group Pass. A group package (and an unconfigured one that holds a group) also
+   has the group code, and counts how many of its members have paid. */
+export function packagePass(model, { base, name, group }) {
+  const regs = model.registrations.filter((r) => r.pkg && baseOf(r.pkg) === base);
+  const grouped = group || regs.some((r) => r.group);
+  const head = [...(grouped ? ["Group code"] : []), "Registration code", grouped ? "Names" : "Name", "LCs / Nation", "Round", "Result", "Paid"];
+  const rows = regs.map((r) => {
+    const ps = model.persons.filter((p) => p.code === r.code);
+    const lcs = [...new Set(ps.map(lcOf).filter(Boolean))].join(", ");
+    const paid = r.group ? `${ps.filter((p) => p.paid).length} of ${ps.length}` : yn(ps[0]?.paid);
+    return row([...(grouped ? [r.groupCode] : []), r.code, ps.map((p) => p.name).filter(Boolean).join("; "), lcs, model.roundName(r.round), r.grade, paid]);
+  });
+  const widths = grouped ? [130, 130, 420, 200, 110, 100, 80] : [130, 220, 200, 110, 100, 80];
+  return { name, rows: [head, ...rows], style: sized({ frozenCols: 1, widths: { ...widths }, attention: [{ col: head.indexOf("Result"), texts: ["Fail", "Cancelled", "Expired"] }] }) };
 }
 
 const GRADING_ANSWERS = {

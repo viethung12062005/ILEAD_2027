@@ -99,11 +99,17 @@ export function createSyncWorker({ db, svc, client, intervalMs = 10_000, now = D
         const tabs = await registrationTabs();
         const vn = tabs.vn.map((r) => r.map(safeCell));
         const idg = tabs.idg.map((r) => r.map(safeCell));
-        const existing = await client.ensureTabs([TABS.vn, TABS.idg, ...trackingTabNames()]);
+        /* A package tab follows from the configured packages and from the package ids the registrations hold. */
+        const packageCol = tabs.table[0].indexOf("package");
+        const packageIds = tabs.table.slice(1).map((r) => r[packageCol]);
+        const taken = Object.values(TABS);
+        const names = trackingTabNames(packageIds, taken);
+        const existing = await client.ensureTabs([...taken, ...names]);
         await client.replaceTab(TABS.vn, vn);
         await client.replaceTab(TABS.idg, idg);
         /* The tracking tabs (README "Delegate Tracking Tool"). They are written after the two registration tabs, so those never wait for them. */
-        await syncTracking({ client, existing, build: (goals) => buildTracking({ db, reg: tabs.reg, table: tabs.table, answers: tabs.answers, now: now(), siteUrl, goals, log }) });
+        await syncTracking({ client, existing, names,
+          build: (goals) => buildTracking({ db, reg: tabs.reg, table: tabs.table, answers: tabs.answers, now: now(), siteUrl, goals, packageIds, taken, log }) });
         if (last != null) await db.query("DELETE FROM sync_dirty WHERE id <= $1", [last]);
         await db.query(
           "UPDATE sync_status SET last_ok_at = now(), last_error = NULL, failures = 0, orders_rows = $1, answers_rows = $1 WHERE id = 1",

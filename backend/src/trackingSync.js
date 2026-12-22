@@ -3,15 +3,19 @@
    left as it was and only its name is logged, never a cell value. */
 import { SITE } from "./catalog.js";
 import { loadModel } from "./trackingModel.js";
-import { officialDelegates, feeSubmission, groupPass, formGrading, specialMeals, roundTab, roundTabName } from "./trackingTabs.js";
+import { officialDelegates, feeSubmission, groupPass, formGrading, specialMeals, roundTab, roundTabName, packageTabList, packagePass } from "./trackingTabs.js";
 import { LIVE, GOALS, goalsTab, parseGoals, liveUpdate } from "./trackingLive.js";
 import { styleRequests, tabWidth } from "./trackingStyle.js";
 
 const FIXED = ["Official Delegates", "Fee Submission", "Group Pass", "Form Grading", "Form Grading IDG", "Special Meals"];
-export const trackingTabNames = () => [LIVE, GOALS, ...SITE.rounds.map(roundTabName), ...FIXED];
+const baseNames = () => [LIVE, GOALS, ...SITE.rounds.map(roundTabName), ...FIXED];
+/* `taken` are the tab names the worker uses outside this module (the two registration tabs). */
+const packageTabs = (packageIds, taken = []) => packageTabList(packageIds, [...baseNames(), ...taken]);
+/* The package tabs come last, so missing ones are added after the other tabs. */
+export const trackingTabNames = (packageIds = [], taken = []) => [...baseNames(), ...packageTabs(packageIds, taken).map((t) => t.name)];
 
 /* reg = { vn, idg } as built by the worker: { head, rows, meta: [{ code, position }] } per delegate type, table = the admin export. */
-export async function buildTracking({ db, reg, table, answers, now, siteUrl, goals, log = console }) {
+export async function buildTracking({ db, reg, table, answers, now, siteUrl, goals, packageIds = [], taken = [], log = console }) {
   const model = await loadModel({ db, table, answers, now });
   const tabs = [];
   const failed = [];
@@ -29,13 +33,13 @@ export async function buildTracking({ db, reg, table, answers, now, siteUrl, goa
   add("Form Grading", () => formGrading(model, false));
   add("Form Grading IDG", () => formGrading(model, true));
   add("Special Meals", () => specialMeals(model));
+  for (const t of packageTabs(packageIds, taken)) add(t.name, () => packagePass(model, t));
   return { tabs, failed };
 }
 
 /* Creates the missing tabs, writes the Goals template only into a tab created now (an existing Goals tab is never written, only read),
    rewrites the other tabs in one clear and one RAW write, and styles them in one batchUpdate. `existing` is what ensureTabs returned. */
-export async function syncTracking({ client, build, existing }) {
-  const names = trackingTabNames();
+export async function syncTracking({ client, build, existing, names = trackingTabNames() }) {
   const info = existing; // Map title -> { sheetId, created, merges }, plus chartIds
   const goalsInfo = info.get(GOALS);
   let goals = new Map();
