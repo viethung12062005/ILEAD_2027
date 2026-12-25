@@ -13,10 +13,12 @@ const vnDate = (v) => new Date(Number(v) + 7 * HOUR).toISOString().slice(0, 10);
 export const GRADE = { IN_REVIEW: "In review", AWAITING_PAYMENT: "Pass", PAID: "Pass", REJECTED: "Fail", CANCELLED: "Cancelled", EXPIRED: "Expired" };
 export const PASSED = new Set(["AWAITING_PAYMENT", "PAID"]);
 
-/* Registrations store no round. A registration belongs to the round of its package whose window holds the day it was made (Vietnam time);
-   made outside every window of its package, it goes to the latest round of the package that had started, else to the package's first round.
-   IDG registrations are the IDG round. */
-export function roundOf(createdMs, pkgId, rounds = SITE.rounds) {
+/* A registration made since migration 041 stores its round (registrations.round_id): that is used as it is, so changing the dates of a
+   round later never moves existing people between tabs. An older row has none: it belongs to the round of its package whose window holds
+   the day it was made (Vietnam time); made outside every window of its package, it goes to the latest round of the package that had started,
+   else to the package's first round. IDG registrations are the IDG round. */
+export function roundOf(createdMs, pkgId, rounds = SITE.rounds, storedRoundId = null) {
+  if (storedRoundId && rounds.some((r) => r.id === storedRoundId)) return storedRoundId;
   const pkg = packageById(pkgId);
   if (pkg?.delegateType === "idg") return rounds.find((r) => (pkg.rounds || []).includes(r.id))?.id || "idg";
   const mine = rounds.filter((r) => (pkg ? (pkg.rounds || []).includes(r.id) : (packageById("idg")?.rounds || []).indexOf(r.id) < 0));
@@ -41,7 +43,7 @@ export async function loadModel({ db, table, answers, now, rounds = SITE.rounds 
     due.set(r[0], { dueAt: r[col("dueAt")] || "", overdue: r[col("overdue")] === true || r[col("overdue")] === "true" });
   }
   const regs = (await db.query(`SELECT code, name, email, phone, status, package_id, amount, transfer_content, confirmed_by, reviewed_by, rejected_by, reject_reason,
-      cancelled_by, ${ms("created_at")} AS created, ${ms("expires_at")} AS expires, ${ms("paid_at")} AS paid_at, ${ms("reviewed_at")} AS reviewed_at,
+      cancelled_by, round_id, ${ms("created_at")} AS created, ${ms("expires_at")} AS expires, ${ms("paid_at")} AS paid_at, ${ms("reviewed_at")} AS reviewed_at,
       ${ms("rejected_at")} AS rejected_at, ${ms("cancelled_at")} AS cancelled_at FROM registrations ORDER BY created_at, code`)).rows;
   const pays = new Map();
   for (const p of (await db.query(`SELECT registration_code AS code, position, amount, transfer_content, ${ms("confirmed_at")} AS confirmed_at, confirmed_by
@@ -67,7 +69,7 @@ export async function loadModel({ db, table, answers, now, rounds = SITE.rounds 
     const members = Array.isArray(d.members) ? d.members : [];
     const pay = pays.get(o.code) || [];
     const size = pkg?.groupSize || (members.length ? members.length + 1 : 0) || pay.length || 1;
-    const round = roundOf(o.created, o.package_id, rounds);
+    const round = roundOf(o.created, o.package_id, rounds, o.round_id);
     const grade = GRADE[o.status] || "In review";
     const log = lastLog.get(o.code);
     let reason = "", by = "", at = null;

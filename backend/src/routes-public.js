@@ -7,7 +7,7 @@ export function createPublicRoutes(deps) {
   return [
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
     ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots() })],
-    ["GET", /^\/api\/rounds$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...svc.roundsStatus(region) })],
+    ["GET", /^\/api\/rounds$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...(await svc.roundsStatus(region)) })],
     ["GET", /^\/api\/registration\/config$/, { limiter: limitLookup, region: true }, async ({ region }) => ({ ok: true, ...(await svc.registrationConfig(region)) })],
     ["POST", /^\/api\/quote$/, { jsonOnly: true, limiter: limitLookup, region: true }, async ({ body, region }) => ({ ok: true, ...(await svc.quote(body, region)) })],
     ["POST", /^\/api\/orders$/, { auth: true, jsonOnly: true, limiter: limitRegistration }, async ({ req, body, user }) => {

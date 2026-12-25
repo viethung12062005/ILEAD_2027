@@ -87,6 +87,23 @@ export function createAdminRoutes(deps) {
       const admin = await requireAdmin(req);
       return { ok: true, ...(await svc.setUiMode(body?.uiMode, actorName(admin) || "admin")) };
     }],
+    /* Registration rounds (backend/README.md, "Registration rounds"). Every write is logged with the admin's name in registration_round_log and audited. */
+    ["GET", /^\/api\/admin\/rounds$/, { limiter: limitAdmin }, async ({ req }) => {
+      await requireAdmin(req);
+      return { ok: true, ...(await svc.listRounds()) };
+    }],
+    ["GET", /^\/api\/admin\/rounds\/log$/, { limiter: limitAdmin }, async ({ req, url }) => {
+      await requireAdmin(req);
+      return { ok: true, log: await svc.roundLog(url.searchParams.get("limit")) };
+    }],
+    ["PUT", /^\/api\/admin\/rounds\/([A-Za-z0-9]+)$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, round: await svc.saveRound(m[1], body, actorName(admin) || "admin") };
+    }],
+    ["POST", /^\/api\/admin\/rounds\/([A-Za-z0-9]+)\/reset$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, round: await svc.resetRound(m[1], actorName(admin) || "admin") };
+    }],
     ["GET", /^\/api\/admin\/settings$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
       return { ok: true, ...(await svc.getSettings()) };

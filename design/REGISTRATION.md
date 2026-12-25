@@ -78,7 +78,7 @@ Files (private storage, 10 MB, JPG/PNG/PDF): `id_front` (identity card, one file
 - Deadlines, late fines, the IDG fee and the IDG payment window are in the private pricing config, not in this repository (see `backend/README.md`, "Private pricing config").
 - Early Bird and OCIP need no voucher and have no quota: they are requests, the OC confirms who gets the price during review. The package step comes right after About you; OCIP shows "The OC will check OCIP status during form review."
 - Discount codes are removed for good: the form has no code field, the server reads no `voucher_code` or `voucherCode`, and the voucher endpoints and admin API are gone. The `vouchers` table and `orders.voucher_code` column are left in the database, unused.
-- Which packages are open is one static list, `openPackages` in `backend/site-config.js` (now Early Bird, OCIP and IDG). Full, Half, Group of 3 and Award Night show "closed in this round" and the server refuses them (409 `round_closed`). Edit the list by hand to open packages in waves.
+- Which packages are open is one rule (`backend/README.md`, "Registration rounds"): IDG is always open, every other package is on sale while a round that lists it is open. An admin opens, closes or moves a round and edits its package list in Admin > Rounds, with no deploy; the defaults live in `backend/site-config.js`. A package outside every open round shows "closed in this round" and the server refuses it (409 `round_closed`).
 
 ## Registration lifecycle (status model, phase 1)
 - Statuses: `IN_REVIEW`, `REJECTED`, `AWAITING_PAYMENT`, `PAID`, `CANCELLED`, `EXPIRED`. One helper, `transition()`, is the only writer of status and logs each change in `registration_status_log`.

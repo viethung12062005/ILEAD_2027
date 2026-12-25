@@ -28,7 +28,8 @@ type Config = {
   registrationOpen: boolean
   /* 'preview': the first page only, no Continue button (set by the OC in the admin). Absent or 'open': the full form. */
   uiMode?: 'preview' | 'open'
-  rounds: { id: string; name: string; from: string; label: string; open: boolean; packages: string[] }[]
+  /* state, to and onSale come from servers that support admin-controlled rounds; an older server leaves them out. */
+  rounds: { id: string; name: string; from: string; to?: string; label: string; open: boolean; state?: 'upcoming' | 'open' | 'closed'; packages: string[]; onSale?: string[] }[]
   bookletUrls?: { vn?: string; idg?: string }
 }
 type Quote = {
@@ -579,7 +580,8 @@ function RegisterVn() {
     clearErr(key)
   }
 
-  const round1 = cfg?.rounds.find((r) => r.id === 'round1')
+  /* The round the page talks about while nothing is on sale: the next one that has not started (by its effective dates), else Round 1. */
+  const round1 = cfg?.rounds.find((r) => r.state === 'upcoming' && r.id !== 'idg') ?? cfg?.rounds.find((r) => r.id === 'round1')
   const beforeRound1 = !!cfg && !!round1 && Date.parse(cfg.rulesTime) < Date.parse(`${round1.from}T00:00:00+07:00`)
   /* Preview: the first page only, shown even before round 1 opens. Delegates cannot advance to any later step. */
   const preview = cfg?.uiMode === 'preview' && !session
@@ -912,7 +914,7 @@ function RegisterVn() {
       <Scene tone="lake" art={<RegisterArt />}>
         <div className="register">
           <h1>Register</h1>
-          <p className="notice" role="status">{beforeRound1 ? `Registration is closed for now. Round 1 is open from ${round1!.label} (Vietnam time).` : 'Registration is closed.'}</p>
+          <p className="notice" role="status">{beforeRound1 ? `Registration is closed for now. ${round1!.name} is open from ${round1!.label} (Vietnam time).` : 'Registration is closed.'}</p>
         </div>
       </Scene>
     )

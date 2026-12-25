@@ -11,7 +11,9 @@ import { openDbForTest, closeTestDbs } from "./helpers.js";
 const SHIPPED = /openPackages:\s*(\[[^\]]*\])/.exec(fs.readFileSync(new URL("../site-config.js", import.meta.url), "utf8"));
 const NOW = Date.parse("2026-12-12T10:00:00+07:00");
 SITE.roundsNowOverride = "2026-12-12T10:00:00+07:00";
-let rulesClock = NOW;
+/* The rules clock sits between Round 1 and Round 2, where no round is open, so only the always-open list (IDG) is on sale. */
+const QUIET = Date.parse("2026-12-23T10:00:00+07:00");
+let rulesClock = QUIET;
 const ACCOUNT_NO = "7777000011112222", ACCOUNT_NAME = "SECRET HOLDER NAME";
 const BANK_LITERALS = /7777000011112222|SECRET HOLDER NAME|qrUrl|qrCode|vietqr\.io|accountNo|accountName|beneficiary|addInfo/i;
 let app, base, n = 0;
@@ -45,7 +47,9 @@ const idgReg = (extra = {}) => ({
 test("the shipped open list is exactly IDG (edit openPackages in backend/site-config.js to change it)", () => {
   assert.deepEqual([...SITE.openPackages].sort(), ["idg"]);
   for (const id of ["full", "ocip", "half", "night"]) assert.ok(SITE.packageDefs.find((d) => d.id === id).rounds.includes("round2"));
-  assert.deepEqual([...SITE.openInRound.packages], ["full", "ocip", "half", "night"]);
+  const round = (id) => SITE.effectiveRounds(null, 0).find((r) => r.id === id);
+  assert.deepEqual([...round("round2").packages], ["full", "half", "ocip", "night"]);
+  assert.deepEqual([...round("extra").packages], ["full", "half", "ocip", "night"]);
 });
 
 test("Round 2 opens Full Delegate, OCIP, Half Delegate and Award Night (Combo 3 and Early Bird stay closed) by server time, 25 to 29 December 2026 Vietnam time", async () => {
@@ -70,13 +74,13 @@ test("Round 2 opens Full Delegate, OCIP, Half Delegate and Award Night (Combo 3 
     for (const iso of ["2026-12-25T00:00:00+07:00", "2026-12-29T23:59:59+07:00"]) {
       assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", ocip: "open", half: "open", night: "open" }, night: 200 }, iso);
     }
-  } finally { rulesClock = NOW; }
+  } finally { rulesClock = QUIET; }
 });
 
 test("Combo 3 is closed during round 2: a complete group registration is refused, and listing it again is all it takes to reopen", async () => {
   const group = (pkg) => vnReg(pkg, { group_members: ["A One", "B Two", "C Three"] });
   rulesClock = Date.parse("2026-12-26T10:00:00+07:00");
-  const packages = SITE.openInRound.packages;
+  const settings = app.svc.roundSettings;
   try {
     for (const pkg of ["group3", "group3-south"]) {
       const o = await call("POST", "/api/orders", group(pkg), { "x-region": "vn" });
@@ -84,10 +88,11 @@ test("Combo 3 is closed during round 2: a complete group registration is refused
       const q = await call("POST", "/api/quote", { registration: { package: pkg, form: "v2" } }, { "x-region": "vn" });
       assert.equal(q.json.code, "round_closed", `quote ${pkg}`);
     }
-    SITE.openInRound.packages = [...packages, "group3"];
+    await app.db.query("INSERT INTO registration_rounds (round_id, mode, packages) VALUES ('round2', 'auto', $1)", [JSON.stringify(["full", "half", "ocip", "night", "group3"])]);
+    settings.invalidate();
     const r = await call("POST", "/api/orders", group("group3"), { "x-region": "vn" });
     assert.equal(r.status, 200, r.text);
-  } finally { SITE.openInRound.packages = packages; rulesClock = NOW; }
+  } finally { await app.db.query("DELETE FROM registration_rounds"); settings.invalidate(); rulesClock = QUIET; }
 });
 
 test("Vietnam registration is closed with the shipped list: orders and quotes answer round_closed", async () => {

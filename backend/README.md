@@ -41,7 +41,7 @@ Reject, cancel, expire and paid send no mail automatically. `REJECTED` never exp
 
 Early Bird and OCIP are requests, not quota-limited: anyone can pick them without a code and the OC confirms who gets that price during the review. There are no discount codes.
 
-Open packages: `openPackages` in `site-config.js` (ids `full`, `half`, `early`, `ocip`, `group3`, `night`, `idg`) is open all the time. Now: `["idg"]`. `openInRound` (`{ round: "round2", packages: ["full", "ocip", "half", "night"] }`: Individual Package (Full Delegate), OCIP Discount Package, Half Delegate and Award Night; Combo 3 and Early Bird are closed in round 2) opens those packages by the server clock from the first to the last day of that round, Vietnam time (UTC+7): Round 2 is 25 to 29 December 2026, so nothing in Vietnam opens before 25 December 00:00 or after 29 December 23:59, and no redeploy is needed. Round 1 (18 to 22 December) opened Full Delegate and OCIP. The register form's Introduction step asks for the package once (`full`, `group3`, `ocip`); the Package step only shows it with the server price and the T-shirt sizes.
+Open packages: which packages are on sale is decided by one rule, described in [Registration rounds](#registration-rounds-migration-041): IDG is always on sale (`openPackages: ["idg"]` in `site-config.js`), every other package is on sale while a round that lists it is open. Round dates and package lists are defaults in `site-config.js` that an admin can override in the Rounds screen, with no deploy. The register form's Introduction step asks for the package once (`full`, `group3`, `ocip`); the Package step only shows it with the server price and the T-shirt sizes.
 
 Upload names: every upload (Vietnam single, Combo 3 members, IDG; public and admin) is stored with a server-made name, `[full name] - [LC/OE or nation] - Front | Back | Portrait | HR Approval | Passport 1 | Passport 2` plus the detected extension (`src/filename.js`). Registrants are never asked to rename a file; the IDG passport takes at most two files. The web "closed in this round" label and the server refusal (409 `round_closed` on `POST /api/orders` and `POST /api/quote`) both read the same rule. `/api/registration/config` exposes the open ids as `openPackages`.
 
@@ -81,6 +81,39 @@ How a registration was paid and when it was due (migration 013, OC output only):
 - `dueAt` (ISO or `null`): Vietnam, the end (23:59, Asia/Ho_Chi_Minh) of the fee deadline day of the registration's round from the private config `feeDeadlines` (the round is resolved like the cancellation suggestion: the round that offers the package on the day the registration was placed; `null` when no round or deadline matches). IDG, `reviewed_at` plus `payment.dueDaysAfterEmail` days (default 7), `null` until the OC approved the registration.
 - `overdue`: `AWAITING_PAYMENT` and `dueAt` passed (a flag; the registration expires only 7 days later). `latePaid`: `PAID` and `paid_at` after `dueAt`.
 - None of these fields, and no amount of a finance summary, appear in any public or delegate endpoint (`/api/registration/config`, `/api/orders/*`, lookup).
+
+## Registration rounds (migration 041)
+
+Round 2 (25 to 29 December 2026) and the Extra Round (1 to 5 January 2027) are opened, closed, moved and given a package list by an admin in **Admin > Rounds**, without a deploy. Prices are not part of this: there is one price per package, whatever the round.
+
+**Rule** (one function, `SITE.packageOnSale` in `site-config.js`, used by quote, create, group, `/api/registration/config` and the tests). A package base id is on sale at time `now` when `registrationOpen` is on and either it is in `openPackages` (IDG), or some round R satisfies all of: R is `open`, or R is `auto` and `now` is inside R's effective window (first day 00:00 to last day 23:59:59, Vietnam time); R is not `closed`; and the package is in R's effective package list. A `closed` round sells nothing, even inside its dates, and does not close another round that lists the same package. Effective = the row in `registration_rounds` if there is one, else the defaults in `site-config.js`.
+
+**Defaults seeded in code** (no rows are inserted): Round 2 and the Extra Round sell Full Delegate, OCIP, Half Delegate and Award Night. Combo 3 is closed everywhere after Round 1 unless an admin adds it to a round. Early Bird and Round 1 keep the lists from `packageDefs` (their dates are in the past). The IDG round is always open and cannot be edited.
+
+**Tables** (`041_round_settings.sql`, additive, every statement `IF NOT EXISTS`):
+- `registration_rounds(round_id PK, mode auto|open|closed, date_from, date_to, packages, updated_at, updated_by)`. `date_*` are `YYYY-MM-DD` Vietnam days or null (null = the default); `packages` is a JSON array of base ids or null (null = the default). A row whose values all equal the defaults is deleted, so "Default" means no row.
+- `registration_round_log(id, round_id, at, by_user, action update|reset, old_value, new_value, note)`: append only, one row per change, with the admin's name and the old and new effective settings.
+- `registrations.round_id` (nullable): the round the registration was made in (IDG registrations get the IDG round). The Delegate Tracking round tabs, late-fine due dates and cancellation tiers use it when present and fall back to the date-window rule for older rows. Existing registrations are never rewritten.
+
+The old backend ignores the new tables and column, and the new backend works with the table empty (it then behaves exactly like the defaults), so the migration can run before or after the code.
+
+**Fail safe and cache.** Settings are cached in memory for 5 seconds per backend instance and the cache is cleared on every admin write in that instance; with several instances a change can take up to 5 seconds to reach all of them. If the settings read fails (database error, table missing) the code defaults are used for 1 second and the failure is logged as `[round_settings_read_failed]`. A failed read never opens everything.
+
+**Admin API** (same permissions as the registration switch: read = `orders.view` (OC Promo, OC Dele, OC F&L, Admin); write = `orders.manage` (OC Dele, Admin)):
+- `GET /api/admin/rounds`: per round the effective mode, dates, label, packages, `state` (`upcoming|open|closed`), `onSale`, `source` (`default|override`), `updatedBy`, `updatedAt`, the defaults, and counts of live registrations by round and package.
+- `PUT /api/admin/rounds/:id` with `{ mode, from?, to?, packages?, note? }`. Unknown fields, unknown package ids, bad dates and `from` after `to` answer 400 `validation_failed` with `fields`; an unknown round is 404; the IDG round is 400 `round_fixed`.
+- `POST /api/admin/rounds/:id/reset`: back to the defaults.
+- `GET /api/admin/rounds/log?limit=N`: the change log, newest first.
+Every write is audited with the admin's identity.
+
+**Public config.** `GET /api/registration/config` and `GET /api/rounds` keep `id`, `name`, `from`, `to`, `label`, `open`, `packages` and `openPackages`. `label`, `from`, `to` and `packages` are now the effective values; `state` (`upcoming|open|closed`) and `onSale` (package ids on sale now) are new, so an older web page keeps working and a newer one tolerates their absence.
+
+**Runbook: reopen a round.** Admin > Rounds > the round > Follow dates (new "To" date) or Open now > Save > read the confirmation > Confirm. To go back, Reset to default. Refused sign-ups answer `round_closed` until then.
+
+**Runbook: open Half Delegate in the Extra Round.** Half Delegate is already in the Extra Round's default list. If it was unticked, tick Half Delegate in the Extra Round card and Save. To open the round early, choose Open now. To sell Combo 3 in a round, tick it there (it is off by default).
+
+**Known limit.** Cancellation tiers and late-fine due dates use the stored round but the round's code-default dates, not an admin's moved dates.
+
 
 ## Private pricing config
 
