@@ -436,6 +436,7 @@ The built-in `result_pass`, `result_fail` and `payment_confirmed` bodies follow 
 | `{transfer_format}` | the transfer content pattern from `SITE.transfer` ("ILEAD 2027 [Package] [Full Name] [LC] [Function]") |
 | `{oc_representative}` | `vn.ocRepresentative` (private config). The whole sender sentence is dropped when it is empty |
 | `{group_url}`, `{register_url}` | `vn.delegateGroupUrl` (private config) and `SITE_URL` + `/register` |
+| `{stay_days}` | `3` for a Half Delegate package (first or second half, North or South), `5` for every other package. The built-in `payment_confirmed` says "these upcoming {stay_days} days". A template saved in the database is not changed by code: an OC-edited `payment_confirmed` keeps its literal "5 days" until someone edits it or uses Reset in the admin Mail tab. A saved template that does not use `{stay_days}` renders exactly as before |
 
 Phone numbers, e-mail addresses, bank details and fees are never in the defaults: they come from the private config, the bank env variables or text the OC edits. Default wording changes never touch a saved template (a saved row always wins); a template without `{newbie_notice}` keeps the older generic HR letter block. **To get a new default on production, open Settings, Mail, pick the template and press Reset** (`POST /api/admin/mail-templates/:key/reset`); a key with no saved row already uses the new default. Reset removes the OC's own edits of that template, so copy them first (the history table keeps earlier saves).
 

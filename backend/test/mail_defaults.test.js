@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, sanitizeHtml, renderMail } from "../src/mail_template.js";
+import { DEFAULTS, PLACEHOLDERS, sanitizeHtml, renderMail } from "../src/mail_template.js";
 import { SITE, packageById, resultMailVars } from "../src/catalog.js";
 import { mailFacts, packageContents, dmyOf } from "../src/mail_facts.js";
 import { HR_APPROVAL_TEMPLATE_URL } from "../src/hr-approval.js";
@@ -112,4 +112,67 @@ test("facts helpers", () => {
   assert.equal(dmyOf(""), "");
   assert.equal(dmyOf("garbage"), "");
   assert.ok(resultMailVars().contact_url !== undefined);
+});
+
+test("payment confirmed says 3 days for a half order and 5 days for every other package", () => {
+  const days = (pkgId, extra = {}) => {
+    const html = render("payment_confirmed", { ...facts(pkgId, extra) }).html;
+    assert.equal(left(html), null);
+    return /upcoming (\d+) days/.exec(html)?.[1];
+  };
+  assert.equal(days("half", { half: "half1" }), "3");
+  assert.equal(days("half", { half: "half2" }), "3");
+  assert.equal(days("half-south", { half: "half2" }), "3");
+  for (const id of ["full", "full-south", "early", "ocip", "group3", "idg"]) if (packageById(id)) assert.equal(days(id), "5", id);
+  assert.equal(facts("half", { half: "half1" }).stay_days, "3");
+  assert.equal(facts("full").stay_days, "5");
+});
+
+test("stay_days is an allowed placeholder and old saved templates keep working", () => {
+  assert.ok(PLACEHOLDERS.includes("stay_days"));
+  const saved = { subject: "Hi", body_html: "<p>Only {stay_days} or 5 days, {unknown_token}.</p>" };
+  const mail = renderMail(saved, { ...BASE, ...facts("half", { half: "half1" }) }, { templateKey: "payment_confirmed" });
+  assert.match(mail.html, /Only 3 or 5 days, \{unknown_token\}/);
+  const literal = renderMail({ subject: "Hi", body_html: "<p>these upcoming 5 days</p>" }, { ...BASE, ...facts("half", { half: "half1" }) }, { templateKey: "payment_confirmed" });
+  assert.match(literal.html, /upcoming 5 days/);
+  assert.equal(renderMail(saved, { ...BASE }, { templateKey: "payment_confirmed" }).html.includes("Only 5 or"), true);
+});
+
+test("payment confirmed keeps a blank line after the sign-off, the other mails are unchanged", () => {
+  const body = sanitizeHtml(DEFAULTS.payment_confirmed.body_html);
+  assert.match(body, /AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>\s*<\/td>/);
+  const html = render("payment_confirmed", { ...facts("full") }).html;
+  assert.match(html, /AIESECly yours\.<\/em><\/strong><\/p>\s*<p [^>]*><br><\/p>\s*<\/td>/);
+  for (const key of ["payment_reminder", "result_pass", "result_fail"]) assert.ok(!/AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>/.test(DEFAULTS[key].body_html), key);
+});
+
+test("result subject shows the round and package name in capitals", () => {
+  for (const [round, want] of [["Round 1", "ROUND 1"], ["Round 2", "ROUND 2"], ["Extra Round", "EXTRA ROUND"]]) {
+    const m = render("result_pass", { ...facts("full"), round_name: round, hr_letter: false });
+    assert.equal(m.subject, `[AIESEC in Vietnam] ILEAD 2027 || ${want} APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT`);
+    assert.ok(m.html.includes(`<title>${m.subject.replace(/\|/g, "|")}</title>`));
+  }
+  const early = renderMail({ subject: "ILEAD || EARLY BIRD APPLICATION FORM RESULT", body_html: "<p>x</p>" }, { ...BASE, package_name: "Early Bird" }, { templateKey: "result_pass" });
+  assert.equal(early.subject, "ILEAD || EARLY BIRD APPLICATION FORM RESULT");
+  const noRound = renderMail({ subject: "ILEAD || {round_name} APPLICATION FORM", body_html: "<p>x</p>" }, { ...BASE, round_name: "", package_name: "Early Bird" }, { templateKey: "result_pass" });
+  assert.equal(noRound.subject, "ILEAD || EARLY BIRD APPLICATION FORM");
+});
+
+test("critical notice is a real numbered list in the body font with the reference wording", () => {
+  const html = render("result_pass", { ...facts("full"), hr_letter: true, hr_deadline: "27/12/2026", late_fine: "500.000 VND" }).html;
+  const notice = html.slice(html.indexOf("CRITICAL NOTICE"), html.indexOf("Once again"));
+  assert.equal((notice.match(/<ol /g) || []).length, 1);
+  assert.equal((notice.match(/<li /g) || []).length, 3);
+  assert.doesNotMatch(notice, /\(\d\)/);
+  assert.match(notice, /500,000 VND\/delegate/);
+  assert.ok(!notice.includes("500.000"));
+  assert.match(notice, /<strong[^>]*><a [^>]*>HERE<\/a><\/strong>/);
+  assert.match(notice, /<strong[^>]*><a [^>]*>this designated folder<\/a><\/strong>/);
+  assert.match(notice, /<strong[^>]*><a [^>]*>this template<\/a><\/strong>/);
+  assert.doesNotMatch(notice, /background/);
+  const items = notice.match(/<li [\s\S]*?<\/li>/g);
+  assert.ok(items.every((i) => i.includes("<em>")), "every item is italic like the reference");
+  assert.ok(items.every((i) => /^<li style="[^"]*color:#000000/.test(i)));
+  const plain = render("result_pass", { ...facts("full"), hr_letter: false }).html;
+  assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<li /g) || []).length, 2, "newbie item only for newbies");
 });

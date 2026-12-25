@@ -46,7 +46,7 @@ export const PAID_BODY = () => [
   block("m-sec",
     "<h4><strong>Dear {name},</strong></h4>",
     "<p>We're writing to confirm that your payment for your ILEAD 2027 registration <strong>{code}</strong> ({package_name}) has been <strong>successfully</strong> received.</p>",
-    "<p>We're really glad to have you joining us! Whether you have been looking forward to this for a while or are just beginning to picture what these upcoming 5 days might look like, we're excited to have you be part of it.</p>",
+    "<p>We're really glad to have you joining us! Whether you have been looking forward to this for a while or are just beginning to picture what these upcoming {stay_days} days might look like, we're excited to have you be part of it.</p>",
     "<p>We hope you're just as excited as we are for what's coming. There are still so many things waiting for us in the days ahead, and we can't wait for you to meet the people, experience the moments, and be part of everything we've been preparing for.</p>",
     "<p>With your registration confirmed and participation fee successfully received, we're excited to officially welcome you as:</p>"),
   block("m-mid", '<p class="m-center m-big"><strong>✨ AN OFFICIAL DELEGATE OF ILEAD 2027 ✨</strong></p>'),
@@ -68,7 +68,8 @@ export const PAID_BODY = () => [
     "<p>As we get closer to <strong>ILEAD 2027</strong>, we hope you feel at ease knowing that everything is being prepared with you in mind. Whether you are joining us from a familiar place or travelling from somewhere new, we want <strong>ILEAD</strong> to be a place where you feel comfortable, included, and genuinely welcomed.</p>",
     `<p>Should you have any questions or concerns regarding your participation, please feel free to reach out to your LC/OE's OCIP Team at <strong><a href="{contact_url}"><em>HERE</em></a></strong><strong>.</strong></p>`,
     "<p>Can't wait to welcome you home at ILEAD 2027!</p>",
-    "<p><strong><em>AIESECly yours.</em></strong></p>"),
+    "<p><strong><em>AIESECly yours.</em></strong></p>",
+    "<p><br></p>"),
   signature
 ].join("\n");
 
@@ -133,7 +134,7 @@ export const RESULT_PASS_BODY = [
     '<p class="m-center"><strong><em>CRITICAL NOTICE</em></strong></p>',
     "<ol>",
     "{late_fine_notice}",
-    "<li><span>The final session of the conference agenda is expected to end around 5:30 - 6:00 PM on 31 January 2027. Therefore, we highly recommend booking your return flights or train tickets for departures after </span><strong>11:30 PM on 31 January 2027</strong><span> to allow sufficient travel time and ensure a comfortable journey.</span></li>",
+    "<li><span><em>The final session of the conference agenda is expected to end around 5:30 - 6:00 PM on 31 January 2027. Therefore, we highly recommend booking your return flights or train tickets for departures after </em></span><strong><em>11:30 PM on 31 January 2027</em></strong><span><em> to allow sufficient travel time and ensure a comfortable journey.</em></span></li>",
     "{newbie_notice}",
     "</ol>"),
   "<hr>",
@@ -185,6 +186,7 @@ const TAGS = {
   h3: "margin:0 0 10px;font-size:22px;line-height:1.2",
   h4: "margin:0 0 10px;font-size:20px;line-height:1.2;font-weight:normal",
   ul: "margin:0 0 10px;padding:0 0 0 40px",
+  li: "color:#000000;font-size:inherit;line-height:inherit",
   ol: "margin:0 0 10px;padding:0 0 0 40px",
   span: "color:#000000",
   strong: `color:${BLUE}`,

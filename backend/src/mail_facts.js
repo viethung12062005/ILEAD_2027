@@ -34,6 +34,11 @@ function stay(site, nights) {
   return m ? `${m[1]} days and ${m[2]} nights` : String(site.event?.nights || "the conference days");
 }
 
+/* Days the delegate is told to expect in the payment confirmed mail: 3 for a Half Delegate package (either half, north or south), 5 for every other package. */
+export function stayDays(pkg) {
+  return pkg?.base === "half" ? "3" : "5";
+}
+
 /* What the package includes and does not include, from its definition (T-shirt flag, half choice, stand-alone Award Night, group size). */
 export function packageContents(pkg, site, halfId) {
   const idg = pkg?.delegateType === "idg";
@@ -92,6 +97,7 @@ export function mailFacts({ o, pkg, form, site }) {
     included: contents.included,
     not_included: contents.notIncluded,
     per_person: Number(pkg?.groupSize) > 1,
+    stay_days: stayDays(pkg),
     transfer_format: transferFormat(site, idg),
     newbie: needsHrLetter(data, pkg?.delegateType, o.position)
   };

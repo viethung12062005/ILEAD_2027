@@ -25,7 +25,7 @@ for (const key of ["result_pass", "result_fail"]) {
 
   test(`${key}: renders without leftover placeholders, with inline images and links`, () => {
     const mail = renderMail(DEFAULTS[key], vars, { qr, templateKey: key });
-    assert.equal(mail.subject, "[AIESEC in Vietnam] ILEAD 2027 || Individual APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT");
+    assert.equal(mail.subject, "[AIESEC in Vietnam] ILEAD 2027 || INDIVIDUAL APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT");
     assert.doesNotMatch(mail.html.replace(/<style>[\s\S]*?<\/style>/, ""), /\{[a-z_]+\}/);
     assert.doesNotMatch(mail.html, /data:image/);
     assert.match(mail.html, /border:12px solid #104a7a/);
