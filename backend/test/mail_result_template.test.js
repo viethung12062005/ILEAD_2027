@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, PLACEHOLDERS, sanitizeHtml, renderMail, hrDeadlineDmy } from "../src/mail_template.js";
-import { resultMailVars, SITE } from "../src/catalog.js";
+import { resultMailVars, packageById, SITE } from "../src/catalog.js";
+import { mailFacts } from "../src/mail_facts.js";
 
 const vars = {
   package_name: "Individual", name: "Nguyen Van A", code: "ILDSAMPLE01", amount: "2,500,000 VND", memo: "ILEAD 2027 Early Bird A Hanoi Member", bank: "TCB", account: "000111", holder: "SAMPLE HOLDER",
@@ -139,7 +140,9 @@ test("group link: the IDG mail renders the button with the IDG URL", () => {
 
 const REP_LINE = /My name is <b[^>]*>Sample Representative<\/b>, representative from OC Delegation of ILEAD 2027\./;
 const PROOF_URL = "https://example.com/payment-proof-folder";
-const PROOF_BULLET = /Once the payment is completed, please upload your payment proof to the designated folder <\/span><b[^>]*><a href="https:\/\/example\.com\/payment-proof-folder"[^>]*>HERE<\/a><\/b><span[^>]*> for verification\. Please name the uploaded file using the following format: ILEAD 2027 \[Package\] \[Full Name\] \[LC\] \[Function\]\./;
+const PROOF_PREFIX = /Once the payment is completed, please upload your payment proof to the designated folder <\/span><b[^>]*><a href="https:\/\/example\.com\/payment-proof-folder"[^>]*>HERE<\/a><\/b><span[^>]*> for verification\. /;
+const PROOF_BULLET_FALLBACK = new RegExp(`${PROOF_PREFIX.source}Please name the uploaded file using the following format: ILEAD 2027 \\[Package\\] \\[Full Name\\] \\[LC\\] \\[Function\\]\\.`);
+const PROOF_BULLET_FILLED = (name) => new RegExp(`${PROOF_PREFIX.source}Please name the uploaded file as follows: <b[^>]*>${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}<\\/b>\\.`);
 
 test("sender line: default body prints it after Dear {name}, and drops it when the name is empty", () => {
   assert.equal(PLACEHOLDERS.includes("oc_representative"), true);
@@ -173,18 +176,41 @@ test("sender line: a saved template with {oc_representative} renders it again, a
   assert.match(off.text, /Dear Nguyen Van A[\s\S]*Congratulations!/);
 });
 
-test("payment proof bullet: Vietnam result_pass only, last bullet after the due line, left out without a valid https URL", () => {
-  const on = renderMail(DEFAULTS.result_pass, { ...vars, proof_folder_url: PROOF_URL }, { qr, templateKey: "result_pass" });
-  assert.match(on.html, PROOF_BULLET);
-  const list = on.html.slice(on.html.indexOf("Carefully review"));
+test("payment proof bullet: Vietnam result_pass fills the delegate's transfer_format file name, falls back when data is missing, IDG unchanged", () => {
+  const filledFacts = mailFacts({
+    o: { created_at: Date.parse("2026-12-10T10:00:00+07:00"), package_id: "full", name: "Trần Minh Khang" },
+    pkg: packageById("full"),
+    form: { full_name: "Trần Minh Khang", entity: "Hanoi", function: "oGV" },
+    site: SITE
+  });
+  const expectedName = "ILEAD 2027 Full Delegate Tran Minh Khang Hanoi oGV";
+  assert.equal(filledFacts.transfer_format, expectedName);
+
+  const filled = renderMail(DEFAULTS.result_pass, { ...vars, ...filledFacts, proof_folder_url: PROOF_URL }, { qr, templateKey: "result_pass" });
+  assert.match(filled.html, PROOF_BULLET_FILLED(expectedName));
+  assert.doesNotMatch(filled.html, /\[Package\]|\[Full Name\]|\[LC\]|\[Function\]/);
+  const list = filled.html.slice(filled.html.indexOf("Carefully review"));
   assert.ok(list.indexOf("before 23h59") < list.search(/Once the payment is completed/), "after the due line");
   assert.match(list.slice(list.search(/Once the payment is completed/)), /^[\s\S]*?<\/li>\s*<\/ul>/);
+
+  const noTransfer = renderMail(DEFAULTS.result_pass, { ...vars, proof_folder_url: PROOF_URL }, { qr, templateKey: "result_pass" });
+  assert.match(noTransfer.html, PROOF_BULLET_FALLBACK);
+
+  const missingLcFacts = mailFacts({
+    o: { created_at: Date.parse("2026-12-10T10:00:00+07:00"), package_id: "full", name: "Trần Minh Khang" },
+    pkg: packageById("full"),
+    form: { full_name: "Trần Minh Khang", function: "oGV" },
+    site: SITE
+  });
+  const partial = renderMail(DEFAULTS.result_pass, { ...vars, ...missingLcFacts, proof_folder_url: PROOF_URL }, { qr, templateKey: "result_pass" });
+  assert.match(partial.html, PROOF_BULLET_FALLBACK);
+
   for (const bad of ["", undefined, "http://example.com/folder", "javascript:alert(1)", "https://exa mple.com/x"]) {
-    const off = renderMail(DEFAULTS.result_pass, { ...vars, proof_folder_url: bad }, { qr, templateKey: "result_pass" });
+    const off = renderMail(DEFAULTS.result_pass, { ...vars, ...filledFacts, proof_folder_url: bad }, { qr, templateKey: "result_pass" });
     assert.doesNotMatch(off.html, /designated folder|Once the payment is completed|\{proof_bullet\}/i, String(bad));
   }
-  const idg = renderMail(DEFAULTS.result_pass, { ...vars, idg: { fee: vars.amount }, proof_folder_url: PROOF_URL, oc_representative: "Sample Representative" }, { templateKey: "result_pass" });
-  assert.doesNotMatch(idg.html, /designated folder|Once the payment is completed|payment-proof-folder/i);
+  const idg = renderMail(DEFAULTS.result_pass, { ...vars, ...filledFacts, idg: { fee: vars.amount }, proof_folder_url: PROOF_URL, oc_representative: "Sample Representative" }, { templateKey: "result_pass" });
+  assert.doesNotMatch(idg.html, /designated folder|Once the payment is completed|payment-proof-folder|Please name the uploaded file/i);
   assert.match(idg.html, REP_LINE, "the sender line follows its own key, as before");
 });
 
