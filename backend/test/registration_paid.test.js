@@ -268,7 +268,7 @@ test("finance-summary: counts and VND sums only, admin only, no-store, no person
     const m1 = await vnOn(f.base), m2 = await idgOn(f.base), p1 = await vnOn(f.base), od = await vnOn(f.base), inRev = await vnOn(f.base), cx = await vnOn(f.base);
     for (const o of [m1, m2, od, cx]) await approve(o, f.base);
     await confirm(m1, {}, f.base); await confirm(m2, {}, f.base);
-    await f.app.db.query("UPDATE registrations SET status='PAID', paid_at=now() WHERE code=$1", [p1.code]); // historical payment without a recorded method
+    await f.app.db.query("UPDATE registrations SET status='PAID', paid_at=$2 WHERE code=$1", [p1.code, new Date(T0)]); // historical payment without a recorded method
     // the Vietnam registration is overdue after its deadline; the IDG registration is paid, so only `od` counts
     setClock(DUE_VN + HOUR);
     const adj = (code, body) => call2("POST", `/api/admin/orders/${code}/adjustments`, body, adminH);
