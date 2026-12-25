@@ -3,7 +3,7 @@
     "feePolicyUrl": "https://example.com/vietnam-delegation-fee-policy",
     "contactUrl": "https://example.com/oc-delegate-contacts",
     "ocPhone": "+84 000 000 000",
-    "delegateGroupUrl": "https://example.com/official-delegates-group",
+    "delegateGroupUrl": "https://www.facebook.com/share/g/EXAMPLE/",
     "hrLetterFolderUrl": "https://example.com/hr-approval-letters",
     "ocRepresentative": "Sample Representative",
     "prices": {
@@ -135,7 +135,8 @@
       "TIER1": "TIER1",
       "TIER2": "TIER2"
     },
-    "feePolicyUrl": "https://example.com/idg-delegation-fee-policy"
+    "feePolicyUrl": "https://example.com/idg-delegation-fee-policy",
+    "delegateGroupUrl": "https://www.facebook.com/share/g/EXAMPLE-IDG/"
   },
   "cancellationKeepPercent": 40
 }

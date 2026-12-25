@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, sanitizeHtml, renderMail } from "../src/mail_template.js";
-import { resultMailVars } from "../src/catalog.js";
+import { resultMailVars, SITE } from "../src/catalog.js";
 
 const vars = {
   package_name: "Individual", name: "Nguyen Van A", code: "ILDSAMPLE01", amount: "2,500,000 VND", memo: "ILEAD 2027 Early Bird A Hanoi Member", bank: "TCB", account: "000111", holder: "SAMPLE HOLDER",
@@ -97,4 +97,42 @@ test("result mails of Individual and IDG name their own package, never Early Bir
       assert.doesNotMatch(`${mail.subject}\n${mail.text}`, /early bird/i, `${templateKey} ${package_name}`);
     }
   }
+});
+
+/* Official Delegates Group button: one shared mail, a link per audience, no dead button. */
+const GROUP_VN = "https://www.facebook.com/share/g/EXAMPLE/", GROUP_IDG = "https://www.facebook.com/share/g/EXAMPLE-IDG/";
+const groupMail = (group_url, extra = {}) => renderMail(DEFAULTS.payment_confirmed, { ...vars, group_url, ...extra }, { templateKey: "payment_confirmed" });
+
+test("payment confirmed: the group button links to the configured https URL", () => {
+  const mail = groupMail(GROUP_VN);
+  assert.match(mail.html, /<a [^>]*href="https:\/\/www\.facebook\.com\/share\/g\/EXAMPLE\/"[^>]*>\s*Official Delegate's Group/);
+});
+
+test("payment confirmed: with no usable URL the button is left out, not a link-less button", () => {
+  for (const bad of ["", undefined, "javascript:alert(1)", "http://example.com/g", "not a url"]) {
+    const mail = groupMail(bad);
+    assert.doesNotMatch(mail.html, /Official Delegate's Group ⛵/, String(bad));
+    assert.doesNotMatch(mail.html, /\{group_url\}|javascript:/);
+    assert.match(mail.html, /Join the Official Delegate's Group/); /* the text stays, only the button goes */
+    assert.match(mail.html, /Arrange your departure plan/);
+  }
+});
+
+test("group link: each audience reads its own key, IDG falls back to the Vietnam key", () => {
+  const site = SITE, before = [site.delegateGroupUrlVn, site.delegateGroupUrlIdg];
+  try {
+    site.delegateGroupUrlVn = GROUP_VN; site.delegateGroupUrlIdg = GROUP_IDG;
+    assert.equal(resultMailVars().group_url, GROUP_VN);
+    assert.equal(resultMailVars({ idg: true }).group_url, GROUP_IDG);
+    site.delegateGroupUrlIdg = "";
+    assert.equal(resultMailVars({ idg: true }).group_url, GROUP_VN);
+    site.delegateGroupUrlVn = "";
+    assert.equal(resultMailVars({ idg: true }).group_url, "");
+    assert.equal(resultMailVars().group_url, "");
+  } finally { [site.delegateGroupUrlVn, site.delegateGroupUrlIdg] = before; }
+});
+
+test("group link: the IDG mail renders the button with the IDG URL", () => {
+  const mail = groupMail(GROUP_IDG, { idg: { fee: "100 USD" } });
+  assert.ok(mail.html.includes('href="https://www.facebook.com/share/g/EXAMPLE-IDG/"'));
 });

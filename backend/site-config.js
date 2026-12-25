@@ -116,6 +116,9 @@ window.SITE = {
   /* Also printed in the mails, all from the private config and empty when not set: the official delegates group (PRIVATE.vn.delegateGroupUrl),
      the folder for the newbies' HR Approval letters (PRIVATE.vn.hrLetterFolderUrl) and the sender name of the pass mail (PRIVATE.vn.ocRepresentative). */
   delegateGroupUrlVn: PV.delegateGroupUrl || "",
+  /* The same mail goes to both audiences, each with its own group link: PRIVATE.idg.delegateGroupUrl for international delegates,
+     falling back to the Vietnam link when it is not set (see resultMailVars in catalog.js). */
+  delegateGroupUrlIdg: PI.delegateGroupUrl || "",
   hrLetterFolderUrlVn: PV.hrLetterFolderUrl || "",
   ocRepresentative: PV.ocRepresentative || "",
 
