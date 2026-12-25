@@ -38,6 +38,8 @@ const signature = block("m-signature",
   `<p class="m-sig"><img src="${PARTNERS}" alt="Our National Partners" width="420"></p>`
 );
 
+/* The sender line is dropped at send time when no representative name is configured (PRIVATE.vn.ocRepresentative). */
+const intro = "<p>My name is <b>{oc_representative}</b>, representative from OC Delegation of ILEAD 2027.</p>";
 const greeting = "<p>Warmest greetings from <strong>OC Delegation of ILEAD 2027</strong>!</p>";
 const contact = "please contact your LC/OE’s OCP OCIP or our OC Delegate at";
 
@@ -50,7 +52,7 @@ export const PAID_BODY = () => [
   header,
   block("m-sec",
     "<h4><strong>Dear {name},</strong></h4>",
-    "<p>We're writing to confirm that your payment for your ILEAD 2027 registration <strong>{code}</strong> ({package_name}) has been <strong>successfully</strong> received.</p>",
+    "<p>We're writing to confirm that your payment for your ILEAD 2027 registration has been <strong>successfully</strong> received.</p>",
     "<p>We're really glad to have you joining us! Whether you have been looking forward to this for a while or are just beginning to picture what these upcoming {stay_days} days might look like, we're excited to have you be part of it.</p>",
     "<p>We hope you're just as excited as we are for what's coming. There are still so many things waiting for us in the days ahead, and we can't wait for you to meet the people, experience the moments, and be part of everything we've been preparing for.</p>",
     "<p>With your registration confirmed and participation fee successfully received, we're excited to officially welcome you as:</p>"),
@@ -89,6 +91,7 @@ export const RESULT_PASS_BODY = [
   header,
   block("m-sec",
     "<h4><strong>Dear {name},</strong></h4>",
+    intro,
     "<p>First and foremost, thank you for choosing to be part of ILEAD 2027. We truly appreciate the time and effort you have put into your application, and we are grateful for your interest in joining us on this journey.</p>",
     "<p>We truly hope that the days ahead will bring you new perspectives, genuine connections, and experiences that stay with you long after the conference comes to an end. And we are so happy to take this next step with you!</p>",
     "<p>Without further ado, we are pleased to announce the official result of your ILEAD 2027 application:</p>"),
@@ -114,6 +117,7 @@ export const RESULT_PASS_BODY = [
     "<ul>",
     '<li><span>Carefully review the ILEAD 2027 Fee Policy:</span> <strong><a href="{fee_policy_url}">HERE</a></strong></li>',
     "{due_line}",
+    "{proof_bullet}",
     "</ul>",
     '<p class="m-center"><strong><em>BANK ACCOUNT INFORMATION</em></strong></p>'),
   [
@@ -190,7 +194,7 @@ const TAGS = {
   h4: "margin:0 0 10px;font-size:20px;line-height:1.2;font-weight:normal",
   ul: "margin:0 0 10px;padding:0 0 0 40px",
   li: "color:#000000;font-size:inherit;line-height:inherit",
-  ol: "margin:0 0 10px;padding:0 0 0 40px",
+  ol: "margin:0 0 10px;padding:0 0 0 20px",
   span: "color:#000000",
   strong: `color:${BLUE}`,
   b: `color:${BLUE}`,

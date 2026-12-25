@@ -40,7 +40,11 @@ test("pass mail follows the reference sections in order", () => {
   assert.ok(!html.includes("For example:"), "default result_pass drops the separate For example line");
   assert.match(html, /write the transaction content in the exact format above/);
   assert.match(html, /before 23h59’ 24\/12\/2026/);
-  assert.doesNotMatch(html, /My name is|representative from|\{oc_representative\}/i);
+  assert.doesNotMatch(html, /My name is|representative from|\{oc_representative\}|designated folder/i, "both configured lines are absent when their values are empty");
+  const full = render("result_pass", { ...facts("full"), hr_letter: false, oc_representative: "Sample Representative", proof_folder_url: "https://example.com/proof" }).html;
+  assert.match(full, /My name is <b[^>]*>Sample Representative<\/b>, representative from OC Delegation of ILEAD 2027\./);
+  assert.match(full, /please upload your payment proof to the designated folder <\/span><b[^>]*><a href="https:\/\/example\.com\/proof"[^>]*>HERE<\/a><\/b><span[^>]*> for verification/);
+  assert.ok(full.indexOf("before 23h59") < full.indexOf("upload your payment proof"));
 });
 
 test("package contents come from the package definition", () => {
@@ -236,6 +240,10 @@ test("critical notice is a real numbered list in the body font with the referenc
   const items = notice.match(/<li [\s\S]*?<\/li>/g);
   assert.ok(items.every((i) => i.includes("<em>")), "every item is italic like the reference");
   assert.ok(items.every((i) => /^<li style="[^"]*color:#000000/.test(i)));
+  assert.match(notice, /<ol style="margin:0 0 10px;padding:0 0 0 20px">/);
+  assert.ok(items.every((i) => !i.includes("list-style-position:inside") && !i.includes("text-indent:")));
+  const feeSection = html.slice(0, html.indexOf("CRITICAL NOTICE"));
+  assert.match(feeSection, /<ul style="margin:0 0 10px;padding:0 0 0 40px">/);
   const plain = render("result_pass", { ...facts("full"), hr_letter: false }).html;
   assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<li /g) || []).length, 2, "newbie item only for newbies");
 });

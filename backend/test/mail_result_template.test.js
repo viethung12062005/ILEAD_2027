@@ -74,10 +74,10 @@ test("the Early Bird fees of the pass mail come from the private config", () => 
 
 test("payment confirmed carries no check-in code, also from a saved template that still has the token", () => {
   const saved = { subject: "Paid {code}", body_html: "<p>Received {code}.</p><p>Your personal check-in code: <strong>{checkin_code}</strong></p><p>Bye</p>" };
-  for (const tpl of [DEFAULTS.payment_confirmed, saved]) {
+  for (const [tpl, hasCode] of [[DEFAULTS.payment_confirmed, false], [saved, true]]) {
     const mail = renderMail(tpl, { ...vars, checkin_code: "ILEAD27:X:abc" }, { templateKey: "payment_confirmed" });
     assert.doesNotMatch(mail.text, /check-in|ILEAD27:|\{checkin_code\}/i);
-    assert.ok(mail.text.includes(vars.code));
+    assert.equal(mail.text.includes(vars.code), hasCode);
   }
 });
 
@@ -137,25 +137,55 @@ test("group link: the IDG mail renders the button with the IDG URL", () => {
   assert.ok(mail.html.includes('href="https://www.facebook.com/share/g/EXAMPLE-IDG/"'));
 });
 
-test("ocRepresentative is removed: default body has no sender line and saved templates drop the paragraph", () => {
-  assert.equal(SITE.ocRepresentative, undefined);
-  assert.equal("oc_representative" in resultMailVars(), false);
-  assert.equal(PLACEHOLDERS.includes("oc_representative"), false);
-  const def = renderMail(DEFAULTS.result_pass, { ...vars, oc_representative: "Should Not Appear" }, { qr, templateKey: "result_pass" });
-  assert.doesNotMatch(def.html, /My name is|Should Not Appear|\{oc_representative\}|\{hr_deadline\}/i);
+const REP_LINE = /My name is <b[^>]*>Sample Representative<\/b>, representative from OC Delegation of ILEAD 2027\./;
+const PROOF_URL = "https://example.com/payment-proof-folder";
+const PROOF_BULLET = /Once the payment is completed, please upload your payment proof to the designated folder <\/span><b[^>]*><a href="https:\/\/example\.com\/payment-proof-folder"[^>]*>HERE<\/a><\/b><span[^>]*> for verification\. Please name the uploaded file using the following format: ILEAD 2027 \[Package\] \[Full Name\] \[LC\] \[Function\]\./;
 
+test("sender line: default body prints it after Dear {name}, and drops it when the name is empty", () => {
+  assert.equal(PLACEHOLDERS.includes("oc_representative"), true);
+  assert.equal("oc_representative" in resultMailVars(), true);
+  assert.equal("proof_folder_url" in resultMailVars(), true);
+  const on = renderMail(DEFAULTS.result_pass, { ...vars, oc_representative: "Sample Representative" }, { qr, templateKey: "result_pass" });
+  assert.match(on.html, REP_LINE);
+  assert.ok(on.html.indexOf("Dear Nguyen Van A") < on.html.search(REP_LINE), "line sits right after the greeting");
+  for (const empty of ["", "   ", undefined]) {
+    const off = renderMail(DEFAULTS.result_pass, { ...vars, oc_representative: empty }, { qr, templateKey: "result_pass" });
+    assert.doesNotMatch(off.html, /My name is|representative from|\{oc_representative\}/i);
+    assert.doesNotMatch(off.html, /<p[^>]*>\s*<\/p>\s*<p[^>]*>\s*First and foremost/);
+  }
+});
+
+test("sender line: a saved template with {oc_representative} renders it again, and drops the paragraph when empty", () => {
   const saved = {
     subject: "Pass {code}",
     body_html: [
       "<p>Dear {name},</p>",
-      "<p>My name is {oc_representative}, representative from <strong>OC Delegation of ILEAD 2027</strong>.</p>",
+      "<p>My name is <b>{oc_representative}</b>, representative from OC Delegation of ILEAD 2027.</p>",
       "<p>Leftover {hr_deadline} check.</p>",
       "<p>Congratulations!</p>"
     ].join("\n")
   };
-  const rendered = renderMail(saved, { ...vars, oc_representative: "Should Not Appear", hr_deadline: "99/99/9999" }, { templateKey: "result_pass" });
-  assert.doesNotMatch(rendered.html, /My name is|Should Not Appear|\{oc_representative\}|\{hr_deadline\}/i);
-  assert.match(rendered.text, /Dear Nguyen Van A[\s\S]*Congratulations!/);
+  const on = renderMail(saved, { ...vars, oc_representative: "Sample Representative", hr_deadline: "99/99/9999" }, { templateKey: "result_pass" });
+  assert.match(on.html, REP_LINE);
+  assert.doesNotMatch(on.html, /\{oc_representative\}|\{hr_deadline\}|99\/99\/9999/);
+  const off = renderMail(saved, { ...vars, oc_representative: "" }, { templateKey: "result_pass" });
+  assert.doesNotMatch(off.html, /My name is|\{oc_representative\}|\{hr_deadline\}/i);
+  assert.match(off.text, /Dear Nguyen Van A[\s\S]*Congratulations!/);
+});
+
+test("payment proof bullet: Vietnam result_pass only, last bullet after the due line, left out without a valid https URL", () => {
+  const on = renderMail(DEFAULTS.result_pass, { ...vars, proof_folder_url: PROOF_URL }, { qr, templateKey: "result_pass" });
+  assert.match(on.html, PROOF_BULLET);
+  const list = on.html.slice(on.html.indexOf("Carefully review"));
+  assert.ok(list.indexOf("before 23h59") < list.search(/Once the payment is completed/), "after the due line");
+  assert.match(list.slice(list.search(/Once the payment is completed/)), /^[\s\S]*?<\/li>\s*<\/ul>/);
+  for (const bad of ["", undefined, "http://example.com/folder", "javascript:alert(1)", "https://exa mple.com/x"]) {
+    const off = renderMail(DEFAULTS.result_pass, { ...vars, proof_folder_url: bad }, { qr, templateKey: "result_pass" });
+    assert.doesNotMatch(off.html, /designated folder|Once the payment is completed|\{proof_bullet\}/i, String(bad));
+  }
+  const idg = renderMail(DEFAULTS.result_pass, { ...vars, idg: { fee: vars.amount }, proof_folder_url: PROOF_URL, oc_representative: "Sample Representative" }, { templateKey: "result_pass" });
+  assert.doesNotMatch(idg.html, /designated folder|Once the payment is completed|payment-proof-folder/i);
+  assert.match(idg.html, REP_LINE, "the sender line follows its own key, as before");
 });
 
 test("HR letter deadline is send date + 2 calendar days in Vietnam time (folder, fallback, rollovers, UTC midnight)", () => {

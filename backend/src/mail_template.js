@@ -8,7 +8,7 @@ import { INLINE_ASSET_NAMES, RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY,
 export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail", "payment_reminder", "payment_confirmed"];
 /* Keys drawn in the OC's frame (header image, thick border, signature) instead of the plain branded one. */
 const OC_FRAME_KEYS = new Set(["result_pass", "result_fail", "payment_reminder", "payment_confirmed"]);
-export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "group_url", "register_url", "stay_days"];
+export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "oc_representative", "proof_bullet", "group_url", "register_url", "stay_days"];
 const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
@@ -167,6 +167,14 @@ function newbieItem(vars, deadline) {
   return `<li><span><em>For newbies who have not yet received their official probation results, ${how} to ensure that your participation in ILEAD 2027 has been acknowledged and approved.</em></span></li>`;
 }
 
+/* Payment proof bullet: Vietnam (domestic) mails only, and only with a valid https folder URL (vars.proof_folder_url). */
+function proofItem(vars) {
+  if (vars.idg) return "";
+  const url = /^https:\/\/[^\s"'<>]+$/i.test(String(vars.proof_folder_url || "")) ? String(vars.proof_folder_url) : "";
+  if (!url) return "";
+  return `<li><span>Once the payment is completed, please upload your payment proof to the designated folder </span><b><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">HERE</a></b><span> for verification. Please name the uploaded file using the following format: ILEAD 2027 [Package] [Full Name] [LC] [Function].</span></li>`;
+}
+
 /* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the frame.
    Returns { subject, html, text, images:[{cid,filename,type,data}] }. qrGifBuffer may be null: {qr} then becomes the plain transfer note. */
 export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = "", templateKey = "", now = Date.now } = {}) {
@@ -213,12 +221,13 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     "{package_name}": esc(vars.package_name || "Delegate"), "{round_name}": esc(vars.round_name || ""), "{lc}": esc(vars.lc || ""), "{stay_days}": esc(vars.stay_days || "5"),
     "{included_lines}": items(vars.included), "{not_included_lines}": items(vars.not_included), "{per_person}": vars.per_person ? " (per person)" : "",
     "{due_line}": dueLine, "{late_fine_notice}": lateFineItem(vars, "{fee_policy_url}"), "{newbie_notice}": newbieItem(vars, hrDeadline),
-    "{transfer_format}": filledTransfer
+    "{transfer_format}": filledTransfer, "{proof_bullet}": proofItem(vars)
   };
   for (const [token, value] of Object.entries(facts)) body = body.replaceAll(token, () => value);
-  /* Saved templates in the DB may still contain a paragraph with {oc_representative}: always drop it so no raw token is ever sent. */
-  body = body.replace(/<p[^>]*>[^<]*\{oc_representative\}[\s\S]*?<\/p>/g, "");
-  body = body.replaceAll("{oc_representative}", "").replaceAll("{hr_deadline}", "");
+  /* Without a configured name the sender paragraph is dropped, so no raw token is ever sent. */
+  const rep = String(vars.oc_representative || "").trim();
+  body = body.replace(/<p[^>]*>(?:(?!<\/p>)[\s\S])*?\{oc_representative\}[\s\S]*?<\/p>/g, (all) => (rep ? all.replaceAll("{oc_representative}", () => esc(rep)) : ""));
+  body = body.replaceAll("{oc_representative}", () => esc(rep)).replaceAll("{hr_deadline}", "");
   body = body.replaceAll("{fee_lines}", () => feeLines).replaceAll("{bank_extra}", () => bankExtra).replaceAll("{transfer_example}", () => filledTransfer);
   if (vars.idg) body = body.replace(/<p><em><span>If the deadline of the late payment fee is not met,[\s\S]*?<\/p>/, "");
   if (vars.idg) body = body.replace(/<td class="m-col">\s*<p>\{qr_image\}<\/p>\s*<\/td>\s*/g, "");
