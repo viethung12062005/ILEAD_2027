@@ -229,7 +229,13 @@ export function createAdminRoutes(deps) {
       if (m[2] === "preview") {
         /* A browser cannot open cid: links, so the preview carries the pictures inline. */
         const inline = new Map(mail.images.map((i) => [i.cid, `data:${i.type};base64,${i.data.toString("base64")}`]));
-        return { ok: true, subject: mail.subject, html: mail.html.replace(/cid:([A-Za-z0-9._-]+)/g, (_c, cid) => inline.get(cid) || "#") };
+        /* The group button is left out of a mail whose audience has no https link, so the preview says which one is missing. */
+        const warnings = [];
+        if (draft.body_html.includes("{group_url}")) {
+          if (!/^https:\/\//i.test(resultMailVars().group_url)) warnings.push("No Official Delegates Group link for Vietnam delegates (vn.delegateGroupUrl): the button is left out of their mail.");
+          if (!/^https:\/\//i.test(resultMailVars({ idg: true }).group_url)) warnings.push("No Official Delegates Group link for IDG delegates (idg.delegateGroupUrl, or vn.delegateGroupUrl as fallback): the button is left out of their mail.");
+        }
+        return { ok: true, subject: mail.subject, html: mail.html.replace(/cid:([A-Za-z0-9._-]+)/g, (_c, cid) => inline.get(cid) || "#"), warnings };
       }
       const to = typeof body?.to === "string" ? body.to.trim() : "";
       if (!/^[^\s@<>",;]{1,64}@[^\s@<>",;]{1,120}\.[A-Za-z]{2,}$/.test(to)) throw new HttpError(400, "\"to\" must be one e-mail address.", "bad_request");

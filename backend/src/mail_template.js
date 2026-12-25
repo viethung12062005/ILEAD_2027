@@ -223,6 +223,8 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   const contactUrl = /^https:\/\/[^\s"'<>]+$/i.test(String(vars.contact_url || "")) ? String(vars.contact_url) : "";
   const httpsOnly = (u) => (/^https:\/\/[^\s"'<>]+$/i.test(String(u || "")) ? String(u) : "");
   const registerUrl = siteUrl ? `${siteUrl.replace(/\/+$/, "")}/register` : "";
+  /* With no usable group link the button block is dropped, never sent as a link-less button. */
+  if (!httpsOnly(vars.group_url)) body = body.replace(/<table class="m-btn">(?:(?!<\/table>)[\s\S])*?\{group_url\}[\s\S]*?<\/table>\n?/g, "");
   for (const [token, url] of [["{fee_policy_url}", feePolicyUrl], ["{contact_url}", contactUrl], ["{group_url}", httpsOnly(vars.group_url)], ["{register_url}", httpsOnly(registerUrl)]]) {
     body = body.replaceAll(` href="${token}"`, () => (url ? ` href="${esc(url)}"` : ""));
     body = body.replaceAll(token, () => esc(url));
