@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, sanitizeHtml, renderMail } from "../src/mail_template.js";
+import { DEFAULTS, PLACEHOLDERS, sanitizeHtml, renderMail } from "../src/mail_template.js";
 import { SITE, packageById, resultMailVars } from "../src/catalog.js";
 import { mailFacts, packageContents, dmyOf } from "../src/mail_facts.js";
 import { HR_APPROVAL_TEMPLATE_URL } from "../src/hr-approval.js";
@@ -45,7 +45,7 @@ test("package contents come from the package definition", () => {
   assert.match(full, /T-shirt/);
   const half = facts("half", { half: "half1" });
   assert.ok(!half.included.join("|").includes("T-shirt"), "a half package has no T-shirt");
-  assert.match(half.included.join("|"), /2 days and 2 nights/);
+  assert.match(half.included.join("|"), /2 days 2 nights/);
   const night = packageById("night") ? facts("night") : null;
   if (night) {
     assert.match(night.included.join("|"), /Award Night/);
@@ -57,6 +57,67 @@ test("package contents come from the package definition", () => {
     assert.match(g, /\(per person\)/);
   }
   assert.ok(!render("result_pass", { ...facts("full"), hr_letter: false }).html.includes("(per person)"));
+});
+
+test("Vietnam packages follow the Domestic Delegation Fee Policy wording", () => {
+  const FULL = [
+    "A T-shirt of ILEAD 2027 & Delegate Welcome Kit",
+    "Meals & Accommodation for 5 days 4 nights during the conference on-site (lunch & dinner for day 1, full 3 meals per day from day 2 to day 4, and breakfast & lunch for day 5)",
+    "Transportation from Hanoi to the venue (Day 1) and from the venue back to Hanoi (Day 5)",
+    "New friends and unforgettable memories"
+  ];
+  for (const id of ["full", "early", "ocip", "group3"]) {
+    if (!packageById(id)) continue;
+    const f = facts(id);
+    assert.deepEqual(f.included, FULL, id);
+    assert.deepEqual(f.not_included, ["Other personal services at the venue", "Other damages in your room or at the venue"], id);
+    assert.ok(!f.included.join("|").includes("Exclusive"), `${id}: no Early Bird extra line`);
+  }
+});
+
+test("the international package keeps its own wording", () => {
+  const idg = facts("idg");
+  assert.match(idg.included[1], /5 days and 4 nights/);
+  assert.equal(idg.included.length, 4);
+});
+
+test("a half package prints only the half the delegate chose", () => {
+  const h1 = facts("half", { half: "half1" });
+  const h2 = facts("half", { half: "half2" });
+  assert.deepEqual(h1.included, [
+    "Delegate Welcome Kit",
+    "Meals & Accommodation for 2 days 2 nights during the conference on-site (lunch and dinner for day 1, three meals for day 2, breakfast and lunch for day 3)",
+    "Transportation from Hanoi to the venue on Day 1",
+    "New friends and unforgettable memories"
+  ]);
+  assert.deepEqual(h1.not_included, [
+    "ILEAD 2027 T Shirt",
+    "Other personal services at the venue",
+    "Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)",
+    "Other damages in your room or at the venue"
+  ]);
+  assert.deepEqual(h2.included, [
+    "Delegate Welcome Kit",
+    "Meals & Accommodation for 2 days 2 nights during the conference on-site (dinner for day 3, three meals for day 4, breakfast and lunch for day 5)",
+    "Transportation from the venue back to Hanoi on Day 5",
+    "New friends and unforgettable memories"
+  ]);
+  assert.deepEqual(h2.not_included, [
+    "ILEAD 2027 T Shirt",
+    "Other personal services at the venue",
+    "Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)",
+    "Other damages in your room or at the venue"
+  ]);
+  const mail = render("result_pass", { ...h2, hr_letter: false }).html;
+  assert.match(mail, /Transportation from the venue back to Hanoi on Day 5/);
+  assert.ok(!/Second Half Delegates\)[^<]*<[^]*First Half Delegates/.test(mail) && !mail.includes("for First Half Delegates"));
+});
+
+test("a half package with no known half prints a neutral list", () => {
+  const f = facts("half", {});
+  assert.match(f.included.join("|"), /2 days 2 nights/);
+  assert.ok(f.not_included.includes("ILEAD 2027 T Shirt"));
+  assert.ok(!f.included.join("|").includes("Day 3"), "no half-specific day in the neutral list");
 });
 
 test("newbie line only for a newbie, with the HR deadline only when the round has one", () => {
@@ -112,4 +173,67 @@ test("facts helpers", () => {
   assert.equal(dmyOf(""), "");
   assert.equal(dmyOf("garbage"), "");
   assert.ok(resultMailVars().contact_url !== undefined);
+});
+
+test("payment confirmed says 3 days for a half order and 5 days for every other package", () => {
+  const days = (pkgId, extra = {}) => {
+    const html = render("payment_confirmed", { ...facts(pkgId, extra) }).html;
+    assert.equal(left(html), null);
+    return /upcoming (\d+) days/.exec(html)?.[1];
+  };
+  assert.equal(days("half", { half: "half1" }), "3");
+  assert.equal(days("half", { half: "half2" }), "3");
+  assert.equal(days("half-south", { half: "half2" }), "3");
+  for (const id of ["full", "full-south", "early", "ocip", "group3", "idg"]) if (packageById(id)) assert.equal(days(id), "5", id);
+  assert.equal(facts("half", { half: "half1" }).stay_days, "3");
+  assert.equal(facts("full").stay_days, "5");
+});
+
+test("stay_days is an allowed placeholder and old saved templates keep working", () => {
+  assert.ok(PLACEHOLDERS.includes("stay_days"));
+  const saved = { subject: "Hi", body_html: "<p>Only {stay_days} or 5 days, {unknown_token}.</p>" };
+  const mail = renderMail(saved, { ...BASE, ...facts("half", { half: "half1" }) }, { templateKey: "payment_confirmed" });
+  assert.match(mail.html, /Only 3 or 5 days, \{unknown_token\}/);
+  const literal = renderMail({ subject: "Hi", body_html: "<p>these upcoming 5 days</p>" }, { ...BASE, ...facts("half", { half: "half1" }) }, { templateKey: "payment_confirmed" });
+  assert.match(literal.html, /upcoming 5 days/);
+  assert.equal(renderMail(saved, { ...BASE }, { templateKey: "payment_confirmed" }).html.includes("Only 5 or"), true);
+});
+
+test("payment confirmed keeps a blank line after the sign-off, the other mails are unchanged", () => {
+  const body = sanitizeHtml(DEFAULTS.payment_confirmed.body_html);
+  assert.match(body, /AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>\s*<\/td>/);
+  const html = render("payment_confirmed", { ...facts("full") }).html;
+  assert.match(html, /AIESECly yours\.<\/em><\/strong><\/p>\s*<p [^>]*><br><\/p>\s*<\/td>/);
+  for (const key of ["payment_reminder", "result_pass", "result_fail"]) assert.ok(!/AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>/.test(DEFAULTS[key].body_html), key);
+});
+
+test("result subject shows the round and package name in capitals", () => {
+  for (const [round, want] of [["Round 1", "ROUND 1"], ["Round 2", "ROUND 2"], ["Extra Round", "EXTRA ROUND"]]) {
+    const m = render("result_pass", { ...facts("full"), round_name: round, hr_letter: false });
+    assert.equal(m.subject, `[AIESEC in Vietnam] ILEAD 2027 || ${want} APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT`);
+    assert.ok(m.html.includes(`<title>${m.subject.replace(/\|/g, "|")}</title>`));
+  }
+  const early = renderMail({ subject: "ILEAD || EARLY BIRD APPLICATION FORM RESULT", body_html: "<p>x</p>" }, { ...BASE, package_name: "Early Bird" }, { templateKey: "result_pass" });
+  assert.equal(early.subject, "ILEAD || EARLY BIRD APPLICATION FORM RESULT");
+  const noRound = renderMail({ subject: "ILEAD || {round_name} APPLICATION FORM", body_html: "<p>x</p>" }, { ...BASE, round_name: "", package_name: "Early Bird" }, { templateKey: "result_pass" });
+  assert.equal(noRound.subject, "ILEAD || EARLY BIRD APPLICATION FORM");
+});
+
+test("critical notice is a real numbered list in the body font with the reference wording", () => {
+  const html = render("result_pass", { ...facts("full"), hr_letter: true, hr_deadline: "27/12/2026", late_fine: "500.000 VND" }).html;
+  const notice = html.slice(html.indexOf("CRITICAL NOTICE"), html.indexOf("Once again"));
+  assert.equal((notice.match(/<ol /g) || []).length, 1);
+  assert.equal((notice.match(/<li /g) || []).length, 3);
+  assert.doesNotMatch(notice, /\(\d\)/);
+  assert.match(notice, /500,000 VND\/delegate/);
+  assert.ok(!notice.includes("500.000"));
+  assert.match(notice, /<strong[^>]*><a [^>]*>HERE<\/a><\/strong>/);
+  assert.match(notice, /<strong[^>]*><a [^>]*>this designated folder<\/a><\/strong>/);
+  assert.match(notice, /<strong[^>]*><a [^>]*>this template<\/a><\/strong>/);
+  assert.doesNotMatch(notice, /background/);
+  const items = notice.match(/<li [\s\S]*?<\/li>/g);
+  assert.ok(items.every((i) => i.includes("<em>")), "every item is italic like the reference");
+  assert.ok(items.every((i) => /^<li style="[^"]*color:#000000/.test(i)));
+  const plain = render("result_pass", { ...facts("full"), hr_letter: false }).html;
+  assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<li /g) || []).length, 2, "newbie item only for newbies");
 });

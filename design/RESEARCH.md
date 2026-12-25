@@ -11,8 +11,8 @@ Compiled 2026-12-07 from the materials the user listed. Facts only; decisions ar
 ## 2. Fees (source: ILEAD 2027 Delegation Fee Policies doc)
 Rounds: Early Bird 12/12/2026; Round 1 and Group 3 16-20/12/2026; Round 2 25-29/12/2026; Extra Round 01-05/01/2027. Delegate pays OCP OCIP by 23h59 22/12 (EB, R1) or 29/12 (R2).
 - Package prices (full, half, OCIP, per region): private pricing config, see `backend/README.md`.
-- Half delegate: 2 days 2 nights, no T-shirt, one-way transport. Price in the private pricing config.
-- Full includes: T-shirt and welcome kit, meals and stay 5d4n, Hanoi-venue transport. Not included: personal services, damages.
+- Half delegate: 2 days 2 nights, no T-shirt, one-way transport. First half: Hanoi to the venue on Day 1, return on Day 3 not included. Second half: venue back to Hanoi on Day 5, Hanoi to the venue on Day 3 not included. Price in the private pricing config.
+- Full (also Early Bird, OCIP, Combo 3 per delegate) includes: T-shirt and Delegate Welcome Kit, meals and accommodation for 5 days 4 nights, Hanoi-venue-Hanoi transport, new friends and unforgettable memories. Not included: personal services, damages. The exact wording is in `backend/site-config.js` (halves) and `web/src/inclusions.ts`.
 - IDG: fee, discount tiers and slots, payment window: private pricing config. Payment in VND by transfer, or cash on arrival (upload flight proof within 10 days).
 - Late fees, cancellation tiers and cutoffs: private pricing config. Substitution possible after fee paid. Attending without paying is prohibited.
 - Bank details and transfer content formats per package are in the Fee Policy doc (not reproduced here); the account is configured through env vars.

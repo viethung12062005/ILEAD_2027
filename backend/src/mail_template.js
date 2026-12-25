@@ -8,7 +8,7 @@ import { RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_
 export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail", "payment_reminder", "payment_confirmed"];
 /* Keys drawn in the OC's frame (header image, thick border, signature) instead of the plain branded one. */
 const OC_FRAME_KEYS = new Set(["result_pass", "result_fail", "payment_reminder", "payment_confirmed"]);
-export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "oc_representative", "group_url", "register_url"];
+export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "oc_representative", "group_url", "register_url", "stay_days"];
 const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
@@ -142,17 +142,18 @@ function addHrLetter(body) {
 function lateFineItem(vars, feePolicyToken) {
   if (!vars.late_fine || !vars.due_date) return "";
   const policy = vars.idg ? "" : ` <span><em>If the deadline of the late payment fee is not met, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</em></span> <strong><a href="${feePolicyToken}">HERE</a></strong>.`;
-  return `<li><span><em>For delegates who submit the fee after the deadline, the late payment fine will be </em></span><strong><em>${esc(vars.late_fine)}/delegate</em></strong><span><em> for the delegation fee.</em></span>${policy}</li>`;
+  const fine = String(vars.late_fine).replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1,"); /* 500.000 VND is written 500,000 VND */
+  return `<li><span><em>For delegates who submit the fee after the deadline, the late payment fine will be </em></span><strong><em>${esc(fine)}/delegate</em></strong><span><em> for the delegation fee.</em></span>${policy}</li>`;
 }
 function newbieItem(vars) {
   if (!vars.hr_letter) return "";
   const by = vars.hr_deadline ? ` by <strong>${esc(vars.hr_deadline)}</strong>` : "";
-  const template = `<a href="${esc(HR_APPROVAL_TEMPLATE_URL)}" target="_blank" rel="noopener noreferrer">this template</a>`;
+  const template = `<strong><a href="${esc(HR_APPROVAL_TEMPLATE_URL)}" target="_blank" rel="noopener noreferrer">this template</a></strong>`;
   const folder = /^https:\/\/[^\s"'<>]+$/i.test(String(vars.hr_folder_url || "")) ? String(vars.hr_folder_url) : "";
   const how = folder
-    ? `please upload your HR Approval Letter to <a href="${esc(folder)}" target="_blank" rel="noopener noreferrer">this designated folder</a>${by} from your LCVP/OEVP using ${template}`
+    ? `please upload your HR Approval Letter to <strong><a href="${esc(folder)}" target="_blank" rel="noopener noreferrer">this designated folder</a></strong>${by} from your LCVP/OEVP using ${template}`
     : `please ask your LCVP/OEVP for an HR Approval Letter using ${template}, then reply to this e-mail with the letter attached${by}`;
-  return `<li><span>For newbies who have not yet received their official probation results, ${how} to ensure that your participation in ILEAD 2027 has been acknowledged and approved.</span></li>`;
+  return `<li><span><em>For newbies who have not yet received their official probation results, ${how} to ensure that your participation in ILEAD 2027 has been acknowledged and approved.</em></span></li>`;
 }
 
 /* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the frame.
@@ -197,7 +198,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   const ownsNewbieLine = body.includes("{newbie_notice}");
   const dueLine = vars.due_date ? `<li><span>Complete the payment </span><strong><em>before 23h59’ ${v.due_date_dmy}</em></strong><strong>.</strong></li>` : "";
   const facts = {
-    "{package_name}": esc(vars.package_name || "Delegate"), "{round_name}": esc(vars.round_name || ""), "{lc}": esc(vars.lc || ""),
+    "{package_name}": esc(vars.package_name || "Delegate"), "{round_name}": esc(vars.round_name || ""), "{lc}": esc(vars.lc || ""), "{stay_days}": esc(vars.stay_days || "5"),
     "{included_lines}": items(vars.included), "{not_included_lines}": items(vars.not_included), "{per_person}": vars.per_person ? " (per person)" : "",
     "{due_line}": dueLine, "{late_fine_notice}": lateFineItem(vars, "{fee_policy_url}"), "{newbie_notice}": newbieItem(vars),
     "{transfer_format}": esc(vars.transfer_format || vars.memo || "")
@@ -273,7 +274,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     images.push({ cid, type: `image/${kind}`, data: Buffer.from(data, "base64") });
     return `<img src="cid:${cid}"`;
   });
-  const subj = String(subject || "").replace(/EARLY BIRD APPLICATION FORM/g, vars.package_name ? `${String(vars.package_name).toUpperCase()} APPLICATION FORM` : "APPLICATION FORM").replace(/\{round_name\}/g, () => String(vars.round_name || vars.package_name || "")).replace(/\{(name|code|amount|memo|package_name)\}/g, (_m, k) => String(vars[k] ?? "")).replace(/[\r\n]+/g, " ").slice(0, MAX_SUBJECT);
+  const subj = String(subject || "").replace(/EARLY BIRD APPLICATION FORM/g, vars.package_name ? `${String(vars.package_name).toUpperCase()} APPLICATION FORM` : "APPLICATION FORM").replace(/\{round_name\}/g, () => String(vars.round_name || vars.package_name || "").toUpperCase()).replace(/\{(name|code|amount|memo|package_name)\}/g, (_m, k) => String(vars[k] ?? "")).replace(/[\r\n]+/g, " ").slice(0, MAX_SUBJECT);
   const html = result ? resultFrame(body, esc(subj), templateKey) : frame(body, esc(subj), siteUrl);
   return { subject: subj, html, text: htmlToText(body), images };
 }
