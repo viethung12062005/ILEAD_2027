@@ -160,6 +160,8 @@ export const MAIL_TOKENS: [string, string][] = [
   ['{late_fine_notice}', 'Late fine line of the critical notice (empty without fine or deadline)'],
   ['{newbie_notice}', 'HR approval letter line (newbies only)'],
   ['{transfer_format}', 'Transfer content format'],
+  ['{oc_representative}', 'Sender name line (removed when not set)'],
+  ['{proof_bullet}', 'Payment proof upload bullet (Vietnam delegates only, removed when no folder link is set)'],
   ['{group_url}', 'Official Delegates Group link'],
   ['{register_url}', 'Registration page link'],
   ['{stay_days}', 'Number of conference days: 3 for Half Delegate, 5 for every other package'],

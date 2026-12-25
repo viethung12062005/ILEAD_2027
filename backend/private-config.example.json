@@ -5,6 +5,8 @@
     "ocPhone": "+84 000 000 000",
     "delegateGroupUrl": "https://www.facebook.com/share/g/EXAMPLE/",
     "hrLetterFolderUrl": "https://example.com/hr-approval-letters",
+    "paymentProofFolderUrl": "https://example.com/payment-proof-folder",
+    "ocRepresentative": "Sample Representative",
     "prices": {
       "full": {
         "north": 1000000,
