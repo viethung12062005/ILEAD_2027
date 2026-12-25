@@ -167,12 +167,17 @@ function newbieItem(vars, deadline) {
   return `<li><span><em>For newbies who have not yet received their official probation results, ${how} to ensure that your participation in ILEAD 2027 has been acknowledged and approved.</em></span></li>`;
 }
 
-/* Payment proof bullet: Vietnam (domestic) mails only, and only with a valid https folder URL (vars.proof_folder_url). */
+/* Payment proof bullet: Vietnam (domestic) mails only, and only with a valid https folder URL (vars.proof_folder_url).
+   Uses the already-filled transfer_format string as the file name, falling back to the literal pattern when data is missing. */
 function proofItem(vars) {
   if (vars.idg) return "";
   const url = /^https:\/\/[^\s"'<>]+$/i.test(String(vars.proof_folder_url || "")) ? String(vars.proof_folder_url) : "";
   if (!url) return "";
-  return `<li><span>Once the payment is completed, please upload your payment proof to the designated folder </span><b><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">HERE</a></b><span> for verification. Please name the uploaded file using the following format: ILEAD 2027 [Package] [Full Name] [LC] [Function].</span></li>`;
+  const fileName = String(vars.transfer_format || "").trim();
+  const naming = fileName && !/\[[^\]]+\]/.test(fileName)
+    ? `Please name the uploaded file as follows: <b>${esc(fileName)}</b>.`
+    : "Please name the uploaded file using the following format: ILEAD 2027 [Package] [Full Name] [LC] [Function].";
+  return `<li><span>Once the payment is completed, please upload your payment proof to the designated folder </span><b><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">HERE</a></b><span> for verification. ${naming}</span></li>`;
 }
 
 /* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the frame.
