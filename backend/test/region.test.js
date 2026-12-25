@@ -93,6 +93,7 @@ test("config: no audience is refused, each audience gets only its own packages a
   assert.ok(vn.json.packages.every((p) => p.delegateType !== "idg"));
   assert.equal(vn.json.idgForm, undefined); assert.equal(vn.json.idgMethods, undefined); assert.equal(vn.json.payment.dueDaysAfterEmail, undefined);
   assert.ok(vn.json.payment.feeDeadlines.length && vn.json.payment.lateFineVnd === 400000);
+  assert.equal(vn.json.payment.lateFineMerchVnd, 150000, "merchandise late fine comes from PRIVATE.vn.lateFine.merchVnd");
   assert.equal(vn.json.bookletUrls.idg, undefined); assert.equal(vn.json.uploads.idg, undefined);
   assert.ok(vn.json.openPackages.every((id) => !/idg/.test(id)));
   assert.ok(vn.json.rounds.every((x) => !x.packages.includes("idg")));
@@ -106,7 +107,7 @@ test("config: no audience is refused, each audience gets only its own packages a
   assert.equal(intl.json.bookletUrls.vn, undefined);
   assert.ok(intl.json.rounds.every((x) => x.packages.every((id) => id === "idg")));
   assert.ok(!intl.json.packages.some((p) => p.id === "full"));
-  assert.equal(intl.json.payment.feeDeadlines, undefined); assert.equal(intl.json.payment.dueDaysAfterEmail, 9); assert.equal(intl.json.payment.lateFineVnd, 450000);
+  assert.equal(intl.json.payment.feeDeadlines, undefined); assert.equal(intl.json.payment.dueDaysAfterEmail, 9); assert.equal(intl.json.payment.lateFineVnd, 450000); assert.equal(intl.json.payment.lateFineMerchVnd, undefined);
   assert.ok(!JSON.stringify(vn.json).includes("450000"));
 
   const rounds = await prodCall("GET", "/api/rounds", null, hdr("vn"));

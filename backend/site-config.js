@@ -107,6 +107,9 @@ window.SITE = {
   feeDeadlines: PV.feeDeadlines || { rounds: [], lateFineVnd: 0 },
   /* Link to the Delegation Fee Policy for delegates in Vietnam (PRIVATE.vn.feePolicyUrl). Sent only to the Vietnam audience. */
   feePolicyUrlVn: PV.feePolicyUrl || "",
+  /* Merchandise late fine per delegate (PRIVATE.vn.lateFine.merchVnd, the same value the admin suggestion uses). Shown on the public Fee Policy
+     page only when the private config sets a positive whole number; 0 means "not configured" and the page omits the sentence. */
+  lateFineMerchVndVn: PV.lateFine && Number.isSafeInteger(PV.lateFine.merchVnd) && PV.lateFine.merchVnd > 0 ? PV.lateFine.merchVnd : 0,
   /* OC contact list and OC phone number printed in the result mails (PRIVATE.vn.contactUrl, PRIVATE.vn.ocPhone). */
   contactUrlVn: PV.contactUrl || "",
   ocPhone: PV.ocPhone || "",
