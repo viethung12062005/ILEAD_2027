@@ -36,6 +36,10 @@ const includedFor = (base: string, vn: boolean) => [
 const NOT_INCLUDED = ['Other personal services at the venue', 'Other damages in your room or at the venue']
 /** Packages that carry the full programme. The others (half, award night) describe themselves in their own note. */
 const FULL_BASES = ['full', 'early', 'ocip', 'group3', 'idg']
+const INCLUDED_HALF = ['The Delegate Welcome Kit', 'Meals and accommodation for 2 days 2 nights at the venue', 'One-way transportation from Hanoi to the venue']
+const NOT_INCLUDED_HALF = NOT_INCLUDED
+/** Packages that show an Included / Not included sheet (the price note under the tiles is then redundant). */
+const hasSheet = (base: string) => FULL_BASES.includes(base) || base === 'half'
 
 /** The Vietnam delegate page shows this round while no other round is open; once the OC opens a later round (or its dates arrive) the page follows it. */
 const PINNED_ROUND = 'round1'
@@ -159,13 +163,13 @@ function Rounds({ cfg, rounds, round, vn, pinned, onPick }: { cfg: Cfg; rounds: 
                 </div>
               ))}
             </div>
-            {g.note && <p className="fine">{g.note}</p>}
-            {FULL_BASES.includes(g.base) && (
+            {g.note && !hasSheet(g.base) && <p className="fine">{g.note}</p>}
+            {hasSheet(g.base) && (
               <div className="fee-sheet">
                 <h4>Included</h4>
-                <ul>{includedFor(g.base, vn).map((t) => <li key={t}>{t}</li>)}</ul>
+                <ul>{(g.base === 'half' ? INCLUDED_HALF : includedFor(g.base, vn)).map((t) => <li key={t}>{t}</li>)}</ul>
                 <h4>Not included</h4>
-                <ul>{NOT_INCLUDED.map((t) => <li key={t}>{t}</li>)}</ul>
+                <ul>{(g.base === 'half' ? NOT_INCLUDED_HALF : NOT_INCLUDED).map((t) => <li key={t}>{t}</li>)}</ul>
               </div>
             )}
           </section>
