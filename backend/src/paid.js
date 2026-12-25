@@ -25,7 +25,7 @@ export function dueAtFor(o, pkg, { site, idgDays }) {
     return Number(o.reviewed_at) + days * 24 * 3600 * 1000;
   }
   const created = Number(o.created_at);
-  const round = (site.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= site.dayStart(r.from) && created <= site.dayEnd(r.to));
+  const round = (o.round_id && (site.rounds || []).find((r) => r.id === o.round_id)) || (site.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= site.dayStart(r.from) && created <= site.dayEnd(r.to));
   if (!round) return null;
   const fee = ((site.feeDeadlines || {}).rounds || []).find((f) => (f.roundIds || []).includes(round.id));
   return fee ? endOfVietnamDay(fee.deadline, site) : null;

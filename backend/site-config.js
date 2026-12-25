@@ -127,7 +127,9 @@ window.SITE = {
   },
 
   /* Registration calendar (Vietnam delegates). Dates are inclusive, Vietnam time (fee policy, slide 1).
-     Which packages each round offers is set per package below (packageDefs[].rounds); the "packages" list of every round
+     These dates and the package lists below are the DEFAULTS. The OC can open or close a round, move its dates and choose its packages
+     from the admin app (Rounds), without a deploy; a change is stored in the database and wins over these defaults until it is reset.
+     Which packages each round offers by default is set per package below (packageDefs[].rounds); the "packages" list of every round
      is generated at the bottom of this file. */
   rounds: [
     { id: "earlybird", name: "Early Bird",  from: "2026-12-12", to: "2026-12-12", label: "12 December 2026" },
@@ -202,23 +204,22 @@ window.SITE = {
        id            unique id; the generated ids are "<id>" (north) and "<id>-south" (stable, the API uses them)
        name, note    shown in the register page and on the fees page
        prices        { north, south } or { all } for one price everywhere (taken from PRICES, i.e. the private config)
-       rounds        ids of the rounds above in which the package is on sale (or use window: { from, to })
        needsVoucher  true = can only be bought with a voucher code that applies to it (see "vouchers"). Early Bird and OCIP no longer use it:
                      anyone can request them and the OC confirms eligibility while reviewing the form. A code is always optional.
-       rounds        which rounds list the package in the calendar. Open or closed is decided only by openPackages above
+       rounds        the DEFAULT rounds in which the package is on sale. The admin app can change this per round (Rounds) without a deploy.
        halfChoice    true = the order must carry half: "half1" or "half2" (see "halves")
        groupSize     n = the package is for a group of n people registering together (group code or n names)
        tshirt        false = no T-shirt, so the size question is skipped
        standalone    true = its own flow, not tied to a delegate pass (Award Night)
        priceConfirmed false = the fee policy does not state this price; placeholder to confirm with the organising committee
      The international delegate package ("idg") is priced in VND from idg.feeVnd and is kept separate from this list. */
-  /* WHICH PACKAGES CAN BE REGISTERED RIGHT NOW. Edit by hand: openPackages (open all the time) and openInRound (below).
-     Ids: full, half, early, ocip, group3, night, idg. A package that is not listed is shown as "closed in this round" and the
-     server refuses its registrations and quotes (error round_closed). */
+  /* WHICH PACKAGES CAN BE REGISTERED RIGHT NOW. Ids: full, half, early, ocip, group3, night, idg. A package that is not on sale is shown as
+     "closed in this round" and the server refuses its registrations and quotes (error round_closed).
+     openPackages: on sale all the time, whatever the rounds say (only IDG). Every other package is on sale when some round is open
+     (by its dates, or switched on by the OC) and lists the package. The default list of each round is packageDefs[].rounds below.
+     Do NOT edit a round by hand to open or close it: use the admin app (Rounds). Registrations already made are never affected.
+     Combo 3 (group3) is listed only in Round 1, so it stays closed unless an admin adds it to a round in the admin app. */
   openPackages: ["idg"],
-  /* Also open, by the server clock, from the first to the last day (Vietnam time) of one round above. No redeploy is needed.
-     Combo 3 is closed; to reopen it add "group3" back to these packages. Registrations already made are not affected. */
-  openInRound: { round: "round2", packages: ["full", "ocip", "half", "night"] },
   packageDefs: [
     { id: "full",   name: "Individual Package (Full Delegate)",  group: "full",   prices: PRICES.full, tshirt: true,
       rounds: ["round1", "round2", "extra"],
@@ -230,7 +231,7 @@ window.SITE = {
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
     { id: "ocip",   name: "OCIP Discount Package", group: "ocip",   prices: PRICES.ocip, tshirt: true,
-      rounds: ["earlybird", "round1", "round2"],
+      rounds: ["earlybird", "round1", "round2", "extra"],
       note: "Full delegate programme for OCIP members" },
     { id: "group3", name: "Combo 3",        group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
       rounds: ["round1"],
@@ -357,25 +358,69 @@ window.SITE = {
     needsVoucher: false, needsOcip: false, halfChoice: false, standalone: false, groupSize: 0, tshirt: false, priceConfirmed: true, delegateType: "idg", rounds: ["idg"], window: null });
   S.rounds.forEach((r) => {
     r.packages = S.packages.filter((p) => p.rounds.indexOf(r.id) >= 0).map((p) => p.id);
+    /* Package base ids (no "-south" twins): the unit the admin app and the on-sale rule work with. */
+    r.bases = [];
+    S.packages.forEach((p) => { if (p.rounds.indexOf(r.id) >= 0 && r.bases.indexOf(p.base) < 0) r.bases.push(p.base); });
   });
-  /* Ids of the rounds that are open at time `now` (ms). Ignores the registrationOpen switch. */
-  S.openRoundIds = function (now) {
-    return S.rounds.filter((r) => now >= day(r.from) && now <= day(r.to, true)).map((r) => r.id);
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const parts = (d) => ({ y: +d.slice(0, 4), m: +d.slice(5, 7) - 1, d: +d.slice(8, 10) });
+  /* "12 December 2026", "18 to 22 December 2026", "29 December 2026 to 3 January 2027" from two Vietnam-time days. */
+  S.dayLabel = function (from, to) {
+    const f = parts(from), t = parts(to), one = (p) => p.d + " " + MONTHS[p.m] + " " + p.y;
+    if (from === to) return one(f);
+    if (f.y === t.y && f.m === t.m) return f.d + " to " + one(t);
+    return one(f) + " to " + one(t);
   };
-  /* True when the package entry (from S.packages) is on sale at `now`. */
-  S.packageOnSale = function (pkg, now) {
+  /* THE resolution rule (the server, the public config and the tests all call these). `overrides` holds the OC's changes keyed by round id
+     (a Map or a plain object; a value is { mode, from, to, packages, updatedAt, updatedBy } where from, to and packages may be null =
+     keep the default). With no overrides every round follows the defaults of this file.
+     Effective round: mode "auto" (follow the dates), "open" (open now) or "closed"; the window and the package list are the override's, else the default.
+     State: open (mode open, or auto and now is inside the window), closed (mode closed, or auto and the window is over), upcoming (auto, not started). */
+  S.effectiveRounds = function (overrides, now) {
+    const get = (id) => (!overrides ? undefined : typeof overrides.get === "function" ? overrides.get(id) : overrides[id]);
+    return S.rounds.map((r) => {
+      const o = get(r.id) || null;
+      const mode = o && (o.mode === "open" || o.mode === "closed") ? o.mode : "auto";
+      const from = (o && o.from) || r.from, to = (o && o.to) || r.to;
+      const packages = o && Array.isArray(o.packages) ? o.packages.slice() : (r.bases || []).slice();
+      const state = mode === "open" ? "open" : mode === "closed" ? "closed" : now < day(from) ? "upcoming" : now > day(to, true) ? "closed" : "open";
+      return {
+        id: r.id, name: r.name, mode, from, to, label: from === r.from && to === r.to ? r.label : S.dayLabel(from, to), packages, state, open: state === "open",
+        source: o ? "override" : "default", updatedAt: (o && o.updatedAt) || null, updatedBy: (o && o.updatedBy) || null,
+        defaults: { from: r.from, to: r.to, label: r.label, packages: (r.bases || []).slice() }
+      };
+    });
+  };
+  /* Ids of the rounds that are open at time `now` (ms). Ignores the registrationOpen switch. */
+  S.openRoundIds = function (now, overrides) {
+    return S.effectiveRounds(overrides, now).filter((r) => r.open).map((r) => r.id);
+  };
+  /* The round that makes package base `base` (e.g. "full") on sale at `now`, or null. A round the OC switched on ("open") wins over a round
+     that is only open by its dates; otherwise the first round in the calendar order. */
+  S.saleRound = function (base, now, overrides) {
+    const hits = S.effectiveRounds(overrides, now).filter((r) => r.open && r.packages.indexOf(base) >= 0);
+    const r = hits.find((x) => x.mode === "open") || hits[0];
+    return r ? r.id : null;
+  };
+  /* True when the package entry (from S.packages) is on sale at `now`: on the always-open list, or listed by an open round. */
+  S.packageOnSale = function (pkg, now, overrides) {
     if ((S.openPackages || []).indexOf(pkg.base) >= 0) return true;
-    const timed = S.openInRound;
-    return !!timed && timed.packages.indexOf(pkg.base) >= 0 && S.openRoundIds(now).indexOf(timed.round) >= 0;
+    return S.saleRound(pkg.base, now, overrides) != null;
+  };
+  /* The round to store on a new registration of this package: the round that made it on sale; for an always-open package (IDG) its own round. */
+  S.roundFor = function (pkg, now, overrides) {
+    const id = S.saleRound(pkg.base, now, overrides);
+    if (pkg.delegateType === "idg") return (pkg.rounds || [])[0] || id;
+    return id || (S.openPackages.indexOf(pkg.base) >= 0 ? (pkg.rounds || [])[0] || null : null);
   };
   S.dayStart = function (d) { return day(d); };
   S.dayEnd = function (d) { return day(d, true); };
   /* Packages on sale at time `now` for a region ("north" or "south"). who = { voucher: bool, group: bool } filters by eligibility (who.ocip is an alias of who.voucher). */
-  S.packagesAt = function (now, region, who) {
+  S.packagesAt = function (now, region, who, overrides) {
     who = who || {};
     return S.packageDefs.filter((def) => {
       const pkg = S.packages.find((p) => p.id === def.id || p.base === def.id);
-      return (!S.registrationOpen ? false : S.packageOnSale(pkg, now)) && (!def.needsVoucher || who.voucher || who.ocip) && (!def.groupSize || who.group);
+      return (!S.registrationOpen ? false : S.packageOnSale(pkg, now, overrides)) && (!def.needsVoucher || who.voucher || who.ocip) && (!def.groupSize || who.group);
     }).map((def) => {
       const r = def.prices[region] != null ? region : "all";
       return S.packages.find((p) => p.id === (r === "south" ? def.id + "-south" : def.id));

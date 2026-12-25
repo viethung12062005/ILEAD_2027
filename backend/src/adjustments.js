@@ -69,7 +69,7 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, expire
     const base = { tier: null, feePercent: null, feeAmount: null, refundAmount: null, paidAmount: paid, amount: o.amount, freeUntil: null, cutoff: Number.isFinite(cutoff) ? new Date(cutoff).toISOString() : null, round: null, delegateType: dt, note: "" };
     if (!Number.isFinite(cutoff) || !Number.isFinite(keep)) return { ...base, note: "The cancellation policy is not configured." };
     const created = o.created_at;
-    const round = (SITE.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= SITE.dayStart(r.from) && created <= SITE.dayEnd(r.to));
+    const round = (o.round_id && (SITE.rounds || []).find((r) => r.id === o.round_id)) || (SITE.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= SITE.dayStart(r.from) && created <= SITE.dayEnd(r.to));
     if (!round) return { ...base, note: "The registration round of this registration could not be determined." };
     const freeUntil = SITE.dayEnd(round.to) + 24 * 3600 * 1000;
     const t = ruleNow();

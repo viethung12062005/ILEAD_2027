@@ -4,23 +4,33 @@ import { HttpError, GROUP_SIZE, bad, isSouthEntity, sanitizeRegistration } from 
 import { liveSql } from "./registration-live.js";
 import { pkgCurrency, pkgMinor, priceMinorOf, toMajor, isIdgPkg, pkgAudience, assertAudience } from "./registration-helpers.js";
 
-export function createPricing({ db, one, ruleNow, now }) {
+export function createPricing({ db, one, ruleNow, now, rounds }) {
   /* ---------- pricing: always computed on the server ---------- */
   /* ---------- rounds ---------- */
-  function assertPackageOpen(pkg) {
+  /* Refuses a package that no open round puts on sale (error round_closed) and returns the round to store on the new registration.
+     The rule is SITE.packageOnSale / SITE.roundFor over the OC's settings (rounds.js); when the settings cannot be read the defaults apply. */
+  async function assertPackageOpen(pkg) {
     if (!SITE.registrationOpen) throw new HttpError(409, "Registration is closed.", "closed");
-    const t = ruleNow();
-    if (!SITE.packageOnSale(pkg, t)) {
+    const t = ruleNow(), ov = await rounds.overrides();
+    if (!SITE.packageOnSale(pkg, t, ov)) {
       throw new HttpError(409, `${pkg.name} is not open for registration at the moment.`, "round_closed");
     }
+    return SITE.roundFor(pkg, t, ov);
   }
-  function roundsStatus(audience) {
-    const t = ruleNow(), open = SITE.registrationOpen ? SITE.openRoundIds(t) : [];
-    const mine = (id) => { const p = packageById(id); return !audience || (p && pkgAudience(p) === audience); };
+  /* Public rounds: the effective dates and state, the packages each round sells (packages) and the ones on sale right now (onSale), plus the
+     flat openPackages. Every field the first web build read (id, name, from, to, label, open, packages, openPackages) is still there. */
+  async function roundsStatus(audience) {
+    const t = ruleNow(), ov = await rounds.overrides(), reg = !!SITE.registrationOpen;
+    const eff = SITE.effectiveRounds(ov, t);
+    const mine = (p) => !audience || pkgAudience(p) === audience;
+    const idsOf = (bases) => SITE.packages.filter((p) => mine(p) && bases.includes(p.base)).map((p) => p.id);
     return {
-      serverTime: new Date(now()).toISOString(), rulesTime: new Date(t).toISOString(), registrationOpen: !!SITE.registrationOpen,
-      rounds: SITE.rounds.map((r) => ({ id: r.id, name: r.name, from: r.from, to: r.to, label: r.label, open: open.includes(r.id), packages: audience ? (r.packages || []).filter(mine) : r.packages })).filter((r) => !audience || (r.packages || []).length),
-      openPackages: SITE.packages.filter((p) => (!audience || pkgAudience(p) === audience) && SITE.registrationOpen && SITE.packageOnSale(p, t)).map((p) => p.id)
+      serverTime: new Date(now()).toISOString(), rulesTime: new Date(t).toISOString(), registrationOpen: reg,
+      rounds: eff.map((r) => {
+        const open = reg && r.open, packages = idsOf(r.packages);
+        return { id: r.id, name: r.name, from: r.from, to: r.to, label: r.label, open, state: r.state, packages, onSale: open ? packages : [], _any: idsOf(r.defaults.packages).length + packages.length };
+      }).filter((r) => !audience || r._any > 0).map(({ _any, ...r }) => r),
+      openPackages: SITE.packages.filter((p) => mine(p) && reg && SITE.packageOnSale(p, t, ov)).map((p) => p.id)
     };
   }
 
@@ -50,7 +60,7 @@ export function createPricing({ db, one, ruleNow, now }) {
   async function priceRegistration(data, { group = false } = {}) {
     const pkg = packageById(data?.package);
     if (!pkg) throw bad("Choose a valid package.");
-    assertPackageOpen(pkg);
+    const roundId = await assertPackageOpen(pkg);
     const groupRegistration = group && pkg.groupSize === GROUP_SIZE;
     if (pkg.standalone) {
       for (const k of ["tshirt_size", "half", "group_code", "group_members"]) delete data[k];
@@ -82,13 +92,13 @@ export function createPricing({ db, one, ruleNow, now }) {
         if (cur) cur.qty += 1;
         else lineMap.set(p.id, { id: p.id, name: p.name, price: toMajor(priceMinorOf(p), p), currency: pkgCurrency(p), qty: 1 });
       }
-      return { amount: totalAmount, perPerson: memberAmounts[0], memberAmounts, lines: [...lineMap.values()], pkg, groupRegistration };
+      return { amount: totalAmount, perPerson: memberAmounts[0], memberAmounts, lines: [...lineMap.values()], pkg, groupRegistration, roundId };
     }
     const amount = priceMinorOf(pkg); // minor units
     const perPerson = amount, qty = 1;
     const line = { id: pkg.id, name: pkg.name, price: toMajor(perPerson, pkg), currency: pkgCurrency(pkg), qty };
     if (data.half) line.half = data.half;
-    return { amount: perPerson * qty, perPerson, lines: [line], pkg, groupRegistration };
+    return { amount: perPerson * qty, perPerson, lines: [line], pkg, groupRegistration, roundId };
   }
 
   /* ---------- IDG discount tiers (admin-granted) ----------

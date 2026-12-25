@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { AdjustmentsTab } from './admin/Adjustments'
 import { AnalyticsTab } from './admin/Analytics'
 import { Dashboard } from './admin/Dashboard'
+import { RoundsTab } from './admin/Rounds'
 import { MailEditor, SettingsTab } from './admin/Settings'
 import { SignIn } from './admin/SignIn'
 import { TeamTab } from './admin/Team'
@@ -15,7 +16,7 @@ import { Brand } from './admin/ui'
 /* Internal admin page for OC F&L / OC Delegation. Reached only by /admin, not linked anywhere.
    The admin token lives in memory and sessionStorage only. It is never put in a URL, a log or an error message. */
 
-const VIEW_TITLE: Record<View, string> = { dashboard: 'Dashboard', mail: 'Payment mail', orders: 'Registrations', analytics: 'Analytics', adjustments: 'Adjustments', settings: 'Settings', team: 'Team' }
+const VIEW_TITLE: Record<View, string> = { dashboard: 'Dashboard', mail: 'Payment mail', orders: 'Registrations', analytics: 'Analytics', adjustments: 'Adjustments', rounds: 'Rounds', settings: 'Settings', team: 'Team' }
 
 export function AdminPage() {
   const [me, setMe] = useState<Me | null>(null)
@@ -63,7 +64,7 @@ export function AdminPage() {
       </div>
     )
   }
-  const NEED: Record<View, string> = { dashboard: 'dashboard.view', mail: 'mail.manage', orders: 'orders.view', analytics: 'analytics.view', adjustments: 'adjustments.view', settings: 'settings.manage', team: 'users.manage' }
+  const NEED: Record<View, string> = { dashboard: 'dashboard.view', mail: 'mail.manage', orders: 'orders.view', analytics: 'analytics.view', adjustments: 'adjustments.view', rounds: 'orders.view', settings: 'settings.manage', team: 'users.manage' }
   setActiveMe(me)
   const views = (Object.keys(NEED) as View[]).filter((v) => can(me, NEED[v]))
   const current: View | null = view && views.includes(view) ? view : views[0] || null
@@ -92,7 +93,7 @@ export function AdminPage() {
             <h1 className="adm-h1">{current ? VIEW_TITLE[current] : 'No access'}</h1>
           </header>
           <main className="adm-main">
-            {current === 'dashboard' ? <Dashboard /> : current === 'orders' ? <Orders /> : current === 'mail' ? <MailEditor me={me} /> : current === 'analytics' ? <AnalyticsTab /> : current === 'settings' ? <SettingsTab /> : current === 'team' ? <TeamTab /> : current === 'adjustments' ? <AdjustmentsTab /> : <p className="adm-help">This account has no sections yet. Ask an Admin to check its role.</p>}
+            {current === 'dashboard' ? <Dashboard /> : current === 'orders' ? <Orders /> : current === 'mail' ? <MailEditor me={me} /> : current === 'analytics' ? <AnalyticsTab /> : current === 'settings' ? <SettingsTab /> : current === 'team' ? <TeamTab /> : current === 'adjustments' ? <AdjustmentsTab /> : current === 'rounds' ? <RoundsTab canEdit={can(me, 'orders.manage')} /> : <p className="adm-help">This account has no sections yet. Ask an Admin to check its role.</p>}
           </main>
         </div>
       </div>

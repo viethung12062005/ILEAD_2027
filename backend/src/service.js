@@ -8,6 +8,7 @@ import { createAdmin } from "./registration-admin.js";
 import { createLookup } from "./registration-lookup.js";
 import { createLogin } from "./registration-login.js";
 import { createPricing } from "./registration-pricing.js";
+import { createRoundSettings } from "./rounds.js";
 import { paidState } from "./paid.js";
 import { liveSql } from "./registration-live.js";
 import { HR_APPROVAL_ROLES, HR_APPROVAL_TEMPLATE_URL } from "./hr-approval.js";
@@ -47,7 +48,8 @@ export function createService({
   /* First row of a statement on the pool or on a transaction client. */
   const one = async (q, text, params) => (await q.query(text, params)).rows[0];
 
-  const { roundsStatus, assertGroupHasRoom, priceRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, quote } = createPricing({ db, one, ruleNow, now });
+  const roundSettings = createRoundSettings({ db });
+  const { roundsStatus, assertGroupHasRoom, priceRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, quote } = createPricing({ db, one, ruleNow, now, rounds: roundSettings });
 
   /* ---------- registrations ---------- */
   /* Give back the promo slots held by registrations. Call inside a transaction, after the registrations were set to EXPIRED by this same
@@ -246,7 +248,7 @@ export function createService({
       cleanReg.email = email;
       if (c.phone) cleanReg.phone = String(c.phone).trim().slice(0, 30);
     }
-    const { amount, lines, pkg, memberAmounts } = await priceRegistration(cleanReg, { group: groupRegistration });
+    const { amount, lines, pkg, memberAmounts, roundId } = await priceRegistration(cleanReg, { group: groupRegistration });
     if (groupRegistration) cleanReg.group_code = newGroupCode();
     const transfer = pkg
       ? buildTransferContent({ pkg, name, lc: cleanReg.entity, fn: cleanReg.function || cleanReg.role, nation: cleanReg.nation, vatInvoice: cleanReg.vat_invoice })
@@ -285,12 +287,12 @@ export function createService({
         contents = own.contents; matchKeys = own.keys;
       }
       await q.query(
-        `INSERT INTO registrations (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys,attribution)
-         VALUES ($1,$2,$3,$4,$5,$6,'IN_REVIEW',${ts(7)},${ts(8)},$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+        `INSERT INTO registrations (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_ref,provider_currency,provider_amount,poll_token_hash,package_id,voucher_code,half_choice,transfer_content,match_keys,attribution,round_id)
+         VALUES ($1,$2,$3,$4,$5,$6,'IN_REVIEW',${ts(7)},${ts(8)},$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
         [code, email, name, String(c.phone || "").slice(0, 30), JSON.stringify(lines), amount, t, t + ttlMin * 60000, storedMethod, provider,
           initProviderRef, providerCurrency, providerAmount, sha(pollToken),
           pkg.id, null, cleanReg.half ?? null,
-          tc ? tc.content : null, matchKeys ? JSON.stringify(matchKeys) : null, attribution ? JSON.stringify(attribution) : null]
+          tc ? tc.content : null, matchKeys ? JSON.stringify(matchKeys) : null, attribution ? JSON.stringify(attribution) : null, roundId || null]
       );
       await logStatus(q, code, null, "IN_REVIEW", "delegate", "registered");
       await q.query(`INSERT INTO registration_forms (registration_code,email,data_json,created_at) VALUES ($1,$2,$3,${ts(4)})`, [code, email, JSON.stringify(cleanReg), t]);
@@ -373,12 +375,12 @@ export function createService({
         payment: { dueDaysAfterEmail: Number(SITE.idg.bankHoldDays) || 7, lateFineVnd: SITE.idg.lateFineVnd, lateFineUsdApprox: SITE.idg.lateFineUsdApprox || 0, feeVnd: SITE.idg.feeVnd, feeUsd: SITE.idg.feeUsd || 0, feePolicyUrl: env.IDG_FEE_POLICY_URL || IDG_FORM.feePolicyUrl || "" },
         uploads: { idg: { kinds: ["id_front", "passport", "portrait", "newbie_letter"], maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
           hrApproval: { kind: "hr_approval", maxFiles: 1, maxBytes: 10 * 1024 * 1024, types: ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"] }},
-        ...roundsStatus("intl")
+        ...(await roundsStatus("intl"))
       };
     }
     if (audience === "vn") {
       /* A delegate sees the deadline of the round that is open now, not the other rounds. */
-      const openNow = SITE.registrationOpen ? SITE.openRoundIds(ruleNow()) : [];
+      const openNow = SITE.registrationOpen ? SITE.openRoundIds(ruleNow(), await roundSettings.overrides()) : [];
       const uiMode = await getUiMode();
       return {
         region: "vn",
@@ -398,7 +400,7 @@ export function createService({
         uploads: { idPhoto: { kinds: ["id_front", "id_back"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png", "application/pdf"] },
           hrApproval: { kind: "hr_approval", memberKinds: { 2: "hr_approval_2", 3: "hr_approval_3" }, maxFiles: 1, maxBytes: 10 * 1024 * 1024, types: ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"] },
           portrait: { kind: "portrait", memberKinds: { 2: "portrait_2", 3: "portrait_3" }, maxFiles: 1, maxBytes: 10 * 1024 * 1024, types: ["image/jpeg", "image/png"] }},
-        ...roundsStatus("vn")
+        ...(await roundsStatus("vn"))
       };
     }
     throw new HttpError(403, "region_required", "region_required");
@@ -539,5 +541,5 @@ export function createService({
     };
   }
 
-  return { ...adjustments, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, checkPersonal, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, getAdminRegistration, financeSummary, dashboard, confirmManual, confirmMember, unconfirmPayment, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, listRounds: (t = ruleNow()) => roundSettings.list(t), saveRound: (id, body, by) => roundSettings.save(id, body, by, ruleNow()), resetRound: (id, by) => roundSettings.reset(id, by, ruleNow()), roundLog: (n) => roundSettings.log(n), roundSettings, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, checkPersonal, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, getAdminRegistration, financeSummary, dashboard, confirmManual, confirmMember, unconfirmPayment, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

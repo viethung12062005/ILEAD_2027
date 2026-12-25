@@ -26,7 +26,7 @@ export const REGISTRATION_COLS = [
   `${ms("paid_mail_at")} AS paid_mail_at`, "paid_mail_by", "paid_mail_count",
   `${ms("rejected_at")} AS rejected_at`, "rejected_by", "reject_reason",
   "paid_method", "paid_reference", "paid_note",
-  `${ms("vat_document_at")} AS vat_document_at`, "vat_document_by"
+  `${ms("vat_document_at")} AS vat_document_at`, "vat_document_by", "round_id"
 ].join(", ");
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;

@@ -72,6 +72,12 @@ const RULES = [
 
   ["GET", /^\/api\/admin\/registration-mode$/, "orders.view"],
   ["PUT", /^\/api\/admin\/registration-mode$/, "orders.manage"],
+  /* Registration rounds: open/close a round, its dates and its packages. Same permissions as the registration page mode above:
+     every registration reader may look, the registration manager (OC Dele) and the owner may change. */
+  ["GET", /^\/api\/admin\/rounds$/, "orders.view"],
+  ["GET", /^\/api\/admin\/rounds\/log$/, "orders.view"],
+  ["PUT", new RegExp(`^/api/admin/rounds/${P}$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/rounds/${P}/reset$`), "orders.manage"],
   ["GET", /^\/api\/admin\/settings$/, "settings.manage"],
   ["PUT", /^\/api\/admin\/settings$/, "settings.manage"],
   ["GET", /^\/api\/admin\/users$/, "users.manage"],

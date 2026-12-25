@@ -8,7 +8,7 @@ import { Art, Scene } from './ui'
    percentages, never money, bank details or contact people (those stay in the full Fee Policy document the page links to). */
 
 type Pkg = { id: string; base: string; name: string; region: string; price: number; currency: string; note: string }
-type Round = { id: string; name: string; from: string; to: string; label: string; open: boolean; packages: string[] }
+type Round = { id: string; name: string; from: string; to: string; label: string; open: boolean; state?: 'upcoming' | 'open' | 'closed'; packages: string[] }
 type Deadline = { id: string; name: string; label: string; roundIds?: string[] }
 type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineUsdApprox?: number; feeUsd?: number; feePolicyUrl?: string }
 type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment }
@@ -37,7 +37,7 @@ const NOT_INCLUDED = ['Other personal services at the venue', 'Other damages in 
 /** Packages that carry the full programme. The others (half, award night) describe themselves in their own note. */
 const FULL_BASES = ['full', 'early', 'ocip', 'group3', 'idg']
 
-/** The Vietnam delegate page stays on this round until the OC opens the later ones. */
+/** The Vietnam delegate page shows this round while no other round is open; once the OC opens a later round (or its dates arrive) the page follows it. */
 const PINNED_ROUND = 'round1'
 
 export function FeePolicy() {
@@ -46,8 +46,9 @@ export function FeePolicy() {
   const rounds = cfg.rounds ?? []
   const [picked, setPicked] = useState<string | null>(null)
   const vn = r.status === 'ready' && r.region === 'vn'
-  /* On the Vietnam page Round 1 is shown selected and the other rounds cannot be opened. The international page is not pinned. */
-  const pinned = vn && rounds.some((x) => x.id === PINNED_ROUND) ? PINNED_ROUND : undefined
+  /* On the Vietnam page the round that is open now (Round 1 when none is) is shown selected and the other rounds cannot be opened. The international page is not pinned. */
+  const live = rounds.find((x) => x.open && x.id !== 'idg')
+  const pinned = vn ? (live ? live.id : rounds.some((x) => x.id === PINNED_ROUND) ? PINNED_ROUND : undefined) : undefined
   const round = rounds.find((x) => x.id === pinned) ?? rounds.find((x) => x.id === picked) ?? rounds.find((x) => x.open) ?? rounds[0]
 
   return (
@@ -74,6 +75,7 @@ export function FeePolicy() {
 /** A round that has not started cannot be opened yet: its prices and rules are not shown until it begins. */
 function roundState(x: Round, serverTime?: string): 'open' | 'closed' | 'soon' {
   if (x.open) return 'open'
+  if (x.state) return x.state === 'upcoming' ? 'soon' : 'closed'
   const today = (serverTime ?? '').slice(0, 10)
   if (today && x.to < today) return 'closed'
   return 'soon'

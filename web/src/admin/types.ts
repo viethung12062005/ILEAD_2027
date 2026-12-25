@@ -218,4 +218,27 @@ export type DashData = {
   money?: FinanceMoney
 }
 
-export type View = 'dashboard' | 'mail' | 'orders' | 'analytics' | 'adjustments' | 'settings' | 'team'
+export type View = 'dashboard' | 'mail' | 'orders' | 'analytics' | 'adjustments' | 'rounds' | 'settings' | 'team'
+
+/* ---------- registration rounds (GET /api/admin/rounds) ---------- */
+export type RoundMode = 'auto' | 'open' | 'closed'
+export type RoundSnapshot = { mode: RoundMode; from: string; to: string; packages: string[] }
+export type RoundRow = {
+  id: string
+  name: string
+  editable: boolean
+  mode: RoundMode
+  from: string
+  to: string
+  label: string
+  packages: string[]
+  state: 'upcoming' | 'open' | 'closed'
+  onSale: string[]
+  source: 'default' | 'override'
+  updatedAt: string | null
+  updatedBy: string | null
+  defaults: { from: string; to: string; label: string; packages: string[] }
+  counts: { total: number; byPackage: Record<string, number> }
+}
+export type RoundsReply = { registrationOpen: boolean; alwaysOpen: string[]; packages: { id: string; name: string }[]; rounds: RoundRow[] }
+export type RoundLogRow = { id: number; roundId: string; roundName: string; at: string; by: string; action: 'update' | 'reset'; old: Partial<RoundSnapshot> | null; new: Partial<RoundSnapshot> | null; note: string | null }
