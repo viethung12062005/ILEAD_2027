@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { DEFAULTS, PLACEHOLDERS, sanitizeHtml, renderMail } from "../src/mail_template.js";
 import { SITE, packageById, resultMailVars } from "../src/catalog.js";
 import { mailFacts, packageContents, dmyOf, stripDiacritics, transferFormat } from "../src/mail_facts.js";
+import { qrMemo } from "../src/vietqr.js";
+import { normalizeContent } from "../src/transfer.js";
 import { HR_APPROVAL_TEMPLATE_URL } from "../src/hr-approval.js";
 
 /* Synthetic data only: example.com links, made-up names and amounts. */
@@ -283,11 +285,33 @@ test("transfer_format fills the delegate's own bank text without diacritics (VN,
   assert.equal(transferFormat(SITE, true), "ILEAD 2027 [Package] [Full Name] [Nation]");
 
   const stored = facts("half", { half: "half1", o: { transfer_content: "ILEAD 2027 Half Delegate North Trần Việt Hưng Hanoi oGV VAT" } }, { full_name: "Trần Việt Hưng", entity: "Hanoi", function: "oGV" });
-  assert.equal(stored.transfer_format, "ILEAD 2027 Half Delegate North Tran Viet Hung Hanoi oGV VAT");
+  assert.equal(stored.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV VAT");
 
   const legacySite = { transfer: { ...SITE.transfer, labels: { ...SITE.transfer.labels, full: "Full Delegate South", half: "North Half Delegate" } } };
   assert.equal(transferFormat(legacySite, false, { pkg: packageById("full-south"), person: { full_name: "Le Ngoc Anh", entity: "HCMC", function: "iGV" } }), "ILEAD 2027 Full Delegate Le Ngoc Anh HCMC iGV");
   assert.equal(transferFormat(legacySite, false, { pkg: packageById("half"), person: { full_name: "Tran Minh Khang", entity: "Hanoi", function: "oGV" } }), "ILEAD 2027 Half Delegate Tran Minh Khang Hanoi oGV");
+});
+
+test("old orders show the rebuilt transfer content (no region, current name) in the mail and the same string in the QR memo", () => {
+  const form = { full_name: "Trần Việt Hưng", entity: "Hanoi", function: "oGV" };
+  const oldOrder = { transfer_content: "ILEAD 2027 Half Delegate North Hanoi oGV", name: "", code: "ILDSAMPLE02" };
+  const f = facts("half", { half: "half1", o: oldOrder }, form);
+  assert.equal(f.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV");
+  const memo = qrMemo(f.transfer_format, Number(SITE.transfer?.qrMaxLength) || 50, oldOrder.code);
+  assert.equal(memo, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV");
+  assert.ok(memo.length <= 50);
+  assert.ok(render("result_pass", { ...f, memo, hr_letter: false }).text.includes(memo));
+
+  // Data without a name: the stored content, region word removed, so the mail never shows less than before.
+  const noName = facts("half", { half: "half1", o: { transfer_content: "ILEAD 2027 Half Delegate North Tran Viet Hung Hanoi oGV" } }, { entity: "Hanoi", function: "oGV" });
+  assert.equal(noName.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV");
+  // No name anywhere and nothing stored: the bracketed pattern, as before.
+  assert.equal(facts("half", { half: "half1" }, { entity: "Hanoi", function: "oGV" }).transfer_format, "ILEAD 2027 Half Delegate [Full Name] Hanoi oGV");
+  // Order code suffix (collision) of the stored content is kept; a South-labelled stored content is rebuilt too.
+  const coll = facts("half", { half: "half1", o: { code: "ILDSAMPLE03", transfer_content: "ILEAD 2027 Half Delegate South Tran Viet Hung Hanoi oGV ILDSAMPLE03" } }, form);
+  assert.equal(coll.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV ILDSAMPLE03");
+  // Matching keys are untouched by the mail: the stored content is not read for them here.
+  assert.equal(normalizeContent("ILEAD 2027 Half Delegate North Hanoi oGV"), "ILEAD2027HALFDELEGATENORTHHANOIOGV");
 });
 
 test("result_pass renders one filled Transfer content line; saved templates with both tokens render the same filled string", () => {

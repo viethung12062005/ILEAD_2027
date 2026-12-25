@@ -127,12 +127,13 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
   async function paymentMail(o, templateKey) {
     /* The QR is built here from our own bank account, the amount and the transfer content. No network call, no gateway. */
     const { cfg, extra } = payee(o.package_id);
-    const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
+    const facts = await factsOf(o);
+    const memo = qrMemo(facts.transfer_format || o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
     const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
     const bank = cfg.bankId, account = cfg.accountNo;
     const tpl = await mailTemplates.get(templateKey);
     const stage = templateKey === "payment_request" ? {} : resultMailVars({ idg: Boolean(extra.idg) });
-    const mail = renderMail(tpl, { ...stage, ...(await factsOf(o)), name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, hr_letter: await hrLetter(o), ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey, now });
+    const mail = renderMail(tpl, { ...stage, ...facts, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, hr_letter: await hrLetter(o), ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey, now });
     return { mail, memo };
   }
   async function paidMail(o) {
@@ -685,7 +686,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     let vars, qr = null;
     if (pass) {
       const { cfg, extra } = payee(o.package_id);
-      const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
+      const memo = qrMemo(facts.transfer_format || o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
       const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
       qr = qrData ? qrGif(qrData) : null;
       const dueIso = opsFields(o).dueAt;
@@ -694,7 +695,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       const fineVnd = pkg?.delegateType === "idg" ? SITE.idg?.lateFineVnd : SITE.adjustments?.lateFine?.vn?.baseVnd;
       vars = { result: "pass", ...facts, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "", fee_policy_url: feePolicyUrl, ...extra };
     } else {
-      vars = { result: "fail", ...facts, name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl, ...(isIdg ? { idg: {} } : {}) };
+      vars = { result: "fail", ...facts, name: o.name, code: o.code, amount: formatVnd(o.amount), memo: facts.transfer_format || o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl, ...(isIdg ? { idg: {} } : {}) };
     }
     const mail = renderMail(tpl, { ...resultMailVars({ idg: Boolean(isIdg) }), ...vars, hr_letter: pass && await hrLetter(o), ...(pass && o.member ? { member_fee: formatVnd(o.amount) } : {}) }, { qr, siteUrl, templateKey, now });
     return { templateKey, mail };

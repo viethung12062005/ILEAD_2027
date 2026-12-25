@@ -217,7 +217,7 @@ export function createAdminRoutes(deps) {
         name: "Nguyen Van A",
         code: "ILDSAMPLE01",
         amount: formatVnd(2500000),
-        memo: "ILEAD 2027 Full Delegate North Nguyen Van A Hanoi oGV",
+        memo: "ILEAD 2027 Full Delegate Nguyen Van A Hanoi oGV",
         due_date: "2026-12-24",
         late_fine: formatVnd(500000),
         fee_policy_url: SITE.feePolicyUrlVn || (env.SITE_URL ? `${env.SITE_URL.replace(/\/+$/, "")}/fees` : ""),

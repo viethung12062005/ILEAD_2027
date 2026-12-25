@@ -120,7 +120,27 @@ export function transferFormat(site, idg, { pkg = null, person = null, name = ""
   return tpl.replace(/\{(\w+)\}/g, (_m, k) => parts[k] ?? "").replace(/\s+/g, " ").trim();
 }
 
-/* o: { created_at (ms), package_id, half_choice, position?, name? }; form: the stored registration form data (or {}). */
+/* The transfer content a mail shows (and the QR memo carries) for one order: always rebuilt from the current data, so old orders show the
+   same region-free string as new ones. The stored content is never shown as is; it is only the fallback when the rebuilt string still has an
+   unfilled "[...]" part, then with its first North/South token removed and no diacritics. A stored VAT suffix or order-code suffix is kept. */
+export function mailTransferContent(site, idg, { o = {}, pkg = null, person = null } = {}) {
+  const fresh = transferFormat(site, idg, { pkg, person, name: o.name });
+  const stored = String(o.transfer_content || "").trim();
+  const tails = [];
+  if (stored) {
+    if (/\sVAT$/.test(stored) && !/\sVAT$/.test(fresh)) tails.push("VAT");
+    if (o.code && stored.endsWith(` ${o.code}`) && !fresh.endsWith(` ${o.code}`)) tails.push(o.code);
+  }
+  if (stored && /\[[^\]]*\]/.test(fresh)) {
+    const prefix = stripDiacritics(site.transfer?.prefix || "");
+    const body = prefix && stored.startsWith(prefix) ? stored.slice(prefix.length) : stored;
+    const noRegion = body.replace(/(^|\s)(?:North|South)(?=\s|$)/i, "$1").replace(/\s+/g, " ").trim();
+    return stripDiacritics(`${prefix} ${noRegion}`);
+  }
+  return [fresh, ...tails].join(" ");
+}
+
+/* o: { created_at (ms), package_id, half_choice, position?, name?, transfer_content?, code? }; form: the stored registration form data (or {}). */
 export function mailFacts({ o, pkg, form, site }) {
   const data = form || {};
   const idg = pkg?.delegateType === "idg";
@@ -135,7 +155,7 @@ export function mailFacts({ o, pkg, form, site }) {
     not_included: contents.notIncluded,
     per_person: Number(pkg?.groupSize) > 1,
     stay_days: stayDays(pkg),
-    transfer_format: o.transfer_content ? stripDiacritics(o.transfer_content) : transferFormat(site, idg, { pkg, person, name: o.name }),
+    transfer_format: mailTransferContent(site, idg, { o, pkg, person }),
     newbie: needsHrLetter(data, pkg?.delegateType, o.position)
   };
 }
