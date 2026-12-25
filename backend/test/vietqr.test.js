@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { crc16, bankBin, BANK_BINS, vietQrPayload, qrGif, qrMemo, vietqrConfig, MEMO_MAX } from "../src/vietqr.js";
 import { memberContents } from "../src/group-payments.js";
-import { buildTransferContent, normalizeContent, contentMatches } from "../src/transfer.js";
+import { buildTransferContent, normalizeContent, contentMatches, stripRegionLabel } from "../src/transfer.js";
+import { mailFacts } from "../src/mail_facts.js";
 import { SITE } from "../src/catalog.js";
 
 /* All account numbers here are fake. */
@@ -73,13 +74,13 @@ test("memo per package and kind (the OC convention, prefix ILEAD 2027)", () => {
     ["early", "vn", "ILEAD 2027 Early Bird Nguyen Van A Hanoi OCP"],
     ["group3", "vn", "ILEAD 2027 Combo 3 Nguyen Van A Hanoi OCP"],
     ["ocip", "vn", "ILEAD 2027 OCIP Nguyen Van A Hanoi OCP"],
-    ["full", "vn", "ILEAD 2027 Full Delegate North Nguyen Van A Hanoi OCP"],
-    ["full-south", "vn", "ILEAD 2027 Full Delegate South Nguyen Van A Hanoi OCP"],
-    ["half", "vn", "ILEAD 2027 Half Delegate North Nguyen Van A Hanoi OCP"],
-    ["half-south", "vn", "ILEAD 2027 Half Delegate South Nguyen Van A Hanoi OCP"],
+    ["full", "vn", "ILEAD 2027 Full Delegate Nguyen Van A Hanoi OCP"],
+    ["full-south", "vn", "ILEAD 2027 Full Delegate Nguyen Van A Hanoi OCP"],
+    ["half", "vn", "ILEAD 2027 Half Delegate Nguyen Van A Hanoi OCP"],
+    ["half-south", "vn", "ILEAD 2027 Half Delegate Nguyen Van A Hanoi OCP"],
     ["idg", "vn", "ILEAD 2027 Standard IDG Nguyen Van A Laos"],
-    ["full", "late", "ILEAD 2027 Late Full Delegate North Nguyen Van A Hanoi OCP"],
-    ["full", "refund", "ILEAD 2027 Full Delegate North Refund Nguyen Van A Hanoi OCP"],
+    ["full", "late", "ILEAD 2027 Late Full Delegate Nguyen Van A Hanoi OCP"],
+    ["full", "refund", "ILEAD 2027 Full Delegate Refund Nguyen Van A Hanoi OCP"],
     ["idg", "refund", "ILEAD 2027 Standard IDG Refund Nguyen Van A Laos Hanoi"]
   ];
   for (const [id, kind, want] of rows) {
@@ -102,10 +103,80 @@ test("memo per package and kind (the OC convention, prefix ILEAD 2027)", () => {
 
 test("VAT stays in transfer content and shortened QR memo", () => {
   const transfer = mk("full", "vn", { vatInvoice: true });
-  assert.equal(transfer.content, "ILEAD 2027 Full Delegate North Nguyen Van A Hanoi OCP VAT");
+  assert.equal(transfer.content, "ILEAD 2027 Full Delegate Nguyen Van A Hanoi OCP VAT");
   const memo = qrMemo(`${transfer.content} ILD23456789`, 50, "ILD23456789");
   assert.ok(memo.length <= 50 && memo.includes(" VAT") && memo.endsWith(" ILD23456789"));
   assert.ok(contentMatches(normalizeContent(qrMemo(transfer.content)), transfer.keys[0]));
+});
+
+test("stripRegionLabel drops {region} and leading/trailing region words without touching other labels", () => {
+  assert.equal(stripRegionLabel("Full Delegate {region}"), "Full Delegate");
+  assert.equal(stripRegionLabel("Half Delegate {region}"), "Half Delegate");
+  assert.equal(stripRegionLabel("Full Delegate North"), "Full Delegate");
+  assert.equal(stripRegionLabel("Half Delegate South"), "Half Delegate");
+  assert.equal(stripRegionLabel("North Full Delegate"), "Full Delegate");
+  assert.equal(stripRegionLabel("South Half Delegate"), "Half Delegate");
+  assert.equal(stripRegionLabel("Full Delegate north"), "Full Delegate");
+  assert.equal(stripRegionLabel("Early Bird"), "Early Bird");
+  assert.equal(stripRegionLabel("Combo 3"), "Combo 3");
+  assert.equal(stripRegionLabel("Standard IDG"), "Standard IDG");
+  assert.equal(stripRegionLabel("DISC25"), "DISC25");
+});
+
+test("typical VN, IDG and Combo 3 transfer contents stay within 50 chars and match QR memo to mail text", () => {
+  const samples = [
+    { id: "half", form: { full_name: "Trần Minh Khang", entity: "Hanoi", function: "oGV" }, want: "ILEAD 2027 Half Delegate Tran Minh Khang Hanoi oGV" },
+    { id: "full-south", form: { full_name: "Lê Ngọc Anh", entity: "HCMC", function: "iGV" }, want: "ILEAD 2027 Full Delegate Le Ngoc Anh HCMC iGV" },
+    { id: "idg", form: { first_name: "Amina", surname: "Hassan", aiesec_country: "Egypt" }, want: "ILEAD 2027 Standard IDG Amina Hassan Egypt" }
+  ];
+  for (const s of samples) {
+    const pkg = pkgOf(s.id);
+    const name = s.form.full_name || `${s.form.first_name} ${s.form.surname}`;
+    const tc = buildTransferContent({ pkg, name, lc: s.form.entity, fn: s.form.function, nation: s.form.aiesec_country });
+    const memo = qrMemo(tc.content);
+    const facts = mailFacts({ o: { package_id: s.id, name, transfer_content: tc.content, created_at: Date.parse("2026-12-20T05:00:00Z") }, pkg, form: s.form, site: SITE });
+    assert.equal(memo, s.want, s.id);
+    assert.ok(memo.length <= MEMO_MAX, `${s.id} length ${memo.length}`);
+    assert.equal(memo, facts.transfer_format, `${s.id} QR memo equals mail text`);
+  }
+  const comboPkg = pkgOf("group3");
+  const leadForm = {
+    full_name: "Phạm Gia Huy", entity: "Hanoi", function: "oGV",
+    members: [
+      { full_name: "Đỗ Thảo Vy", entity: "HCMC", function: "iGV" },
+      { full_name: "Vũ Hoàng Nam", entity: "Danang", function: "TM" }
+    ]
+  };
+  const lead = buildTransferContent({ pkg: comboPkg, name: leadForm.full_name, lc: leadForm.entity, fn: leadForm.function });
+  const group = memberContents({ pkg: comboPkg, code: "ILD99887766", lead, members: leadForm.members, max: MEMO_MAX, taken: new Set() });
+  const wantCombo = [
+    "ILEAD 2027 Combo 3 Pham Gia Huy Hanoi oGV",
+    "ILEAD 2027 Combo 3 Do Thao Vy HCMC iGV",
+    "ILEAD 2027 Combo 3 Vu Hoang Nam Danang TM"
+  ];
+  group.contents.forEach((content, i) => {
+    const memo = qrMemo(content);
+    const facts = mailFacts({ o: { package_id: "group3", position: i + 1, transfer_content: content, created_at: Date.parse("2026-12-20T05:00:00Z") }, pkg: comboPkg, form: leadForm, site: SITE });
+    assert.equal(memo, wantCombo[i], `combo member ${i + 1}`);
+    assert.ok(memo.length <= MEMO_MAX, `combo member ${i + 1} length ${memo.length}`);
+    assert.equal(memo, facts.transfer_format, `combo member ${i + 1} QR memo equals mail text`);
+  });
+});
+
+test("old stored transfer contents (with region) and new contents (without region) both match when pending at once", () => {
+  const oldStored = "ILEAD 2027 Half Delegate North Tran Minh Khang Hanoi oGV";
+  const oldKey = normalizeContent(oldStored);
+  const oldTruncatedQr = qrMemo(oldStored);
+  const newBuilt = buildTransferContent({ pkg: pkgOf("half"), name: "Tran Minh Khang", lc: "Hanoi", fn: "oGV" });
+  const newKey = newBuilt.keys[0];
+
+  assert.notEqual(oldKey, newKey);
+  assert.ok(contentMatches(normalizeContent(`FT12345 ${oldStored}`), oldKey));
+  assert.ok(contentMatches(normalizeContent(oldTruncatedQr), oldKey));
+  assert.ok(!contentMatches(normalizeContent(oldStored), newKey));
+  assert.ok(contentMatches(normalizeContent(`FT67890 ${newBuilt.content}`), newKey));
+  assert.ok(contentMatches(normalizeContent(qrMemo(newBuilt.content)), newKey));
+  assert.ok(!contentMatches(normalizeContent(newBuilt.content), oldKey));
 });
 
 test("Combo 3 VAT follows each member or registration answer", () => {

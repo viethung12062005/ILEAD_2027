@@ -113,14 +113,13 @@ window.SITE = {
   /* OC contact list and OC phone number printed in the result mails (PRIVATE.vn.contactUrl, PRIVATE.vn.ocPhone). */
   contactUrlVn: PV.contactUrl || "",
   ocPhone: PV.ocPhone || "",
-  /* Also printed in the mails, all from the private config and empty when not set: the official delegates group (PRIVATE.vn.delegateGroupUrl),
-     the folder for the newbies' HR Approval letters (PRIVATE.vn.hrLetterFolderUrl) and the sender name of the pass mail (PRIVATE.vn.ocRepresentative). */
+  /* Also printed in the mails, all from the private config and empty when not set: the official delegates group (PRIVATE.vn.delegateGroupUrl)
+     and the folder for the newbies' HR Approval letters (PRIVATE.vn.hrLetterFolderUrl). */
   delegateGroupUrlVn: PV.delegateGroupUrl || "",
   /* The same mail goes to both audiences, each with its own group link: PRIVATE.idg.delegateGroupUrl for international delegates,
      falling back to the Vietnam link when it is not set (see resultMailVars in catalog.js). */
   delegateGroupUrlIdg: PI.delegateGroupUrl || "",
   hrLetterFolderUrlVn: PV.hrLetterFolderUrl || "",
-  ocRepresentative: PV.ocRepresentative || "",
 
   /* Suggestions for the OC admin page (late fines and cancellations are recorded BY HAND, nothing is charged or refunded automatically).
      Values come from the private config (PRIVATE.vn.lateFine, PRIVATE.*.cancellation, PRIVATE.cancellationKeepPercent). The OC can
@@ -266,7 +265,6 @@ window.SITE = {
         "New friends and unforgettable memories"
       ],
       notIncluded: [
-        "ILEAD 2027 T Shirt",
         "Other personal services at the venue",
         "Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)",
         "Other damages in your room or at the venue"
@@ -280,14 +278,13 @@ window.SITE = {
         "New friends and unforgettable memories"
       ],
       notIncluded: [
-        "ILEAD 2027 T Shirt",
         "Other personal services at the venue",
         "Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)",
         "Other damages in your room or at the venue"
       ] }
   ],
 
-  /* Transfer content (fee policy, "Noi dung chuyen khoan"). Placeholders: {prefix} {label} {name} {lc} {function} {nation} {region}.
+  /* Transfer content (fee policy, "Noi dung chuyen khoan"). Placeholders: {prefix} {label} {name} {lc} {function} {nation}.
      Missing parts are left out. Matching ignores case, accents and punctuation. The Award Night has no format in the policy:
      it uses the order code only. Both policy documents spell the IDG label "Standard IDG"; the older "Standard IDG Package" is still accepted when matching. */
   transfer: {
@@ -297,7 +294,7 @@ window.SITE = {
     lateVn: "{prefix} Late {label} {name} {lc} {function}",
     refundVn: "{prefix} {label} Refund {name} {lc} {function}",
     refundIdg: "{prefix} {label} Refund {name} {nation} {lc}",
-    labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate {region}", half: "Half Delegate {region}", idg: "Standard IDG" }, PI.transferLabels || {}),
+    labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate", half: "Half Delegate", idg: "Standard IDG" }, PI.transferLabels || {}),
     labelAliases: { idg: ["Standard IDG Package"] },
     regionNames: { north: "North", south: "South" },
     qrMaxLength: 50

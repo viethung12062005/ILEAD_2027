@@ -9,6 +9,13 @@ const HEADER = asset("result-header.jpg", "jpeg");
 const LOGO = asset("sig-logo.png", "png");
 const PARTNERS = asset("sig-partners.gif", "gif");
 
+/* Attachment names keyed by the exact data-URI content of each bundled asset (never guessed by position). */
+export const INLINE_ASSET_NAMES = new Map([
+  [HEADER, "PAVE THE WAY.jpg"],
+  [LOGO, "AIESEC.png"],
+  [PARTNERS, "Our National Partners.gif"]
+]);
+
 export const RESULT_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || {round_name} APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT";
 
 const block = (cls, ...lines) => [`<table class="${cls}"><tbody><tr><td>`, ...lines, "</td></tr></tbody></table>"].join("\n");
@@ -31,8 +38,6 @@ const signature = block("m-signature",
   `<p class="m-sig"><img src="${PARTNERS}" alt="Our National Partners" width="420"></p>`
 );
 
-/* The sender line is dropped at send time when no representative name is configured (PRIVATE.vn.ocRepresentative). */
-const intro = "<p>My name is {oc_representative}, representative from <strong>OC Delegation of ILEAD 2027</strong>.</p>";
 const greeting = "<p>Warmest greetings from <strong>OC Delegation of ILEAD 2027</strong>!</p>";
 const contact = "please contact your LC/OE’s OCP OCIP or our OC Delegate at";
 
@@ -84,7 +89,6 @@ export const RESULT_PASS_BODY = [
   header,
   block("m-sec",
     "<h4><strong>Dear {name},</strong></h4>",
-    intro,
     "<p>First and foremost, thank you for choosing to be part of ILEAD 2027. We truly appreciate the time and effort you have put into your application, and we are grateful for your interest in joining us on this journey.</p>",
     "<p>We truly hope that the days ahead will bring you new perspectives, genuine connections, and experiences that stay with you long after the conference comes to an end. And we are so happy to take this next step with you!</p>",
     "<p>Without further ado, we are pleased to announce the official result of your ILEAD 2027 application:</p>"),
@@ -124,7 +128,6 @@ export const RESULT_PASS_BODY = [
     "<p><strong>Account Name</strong>: <span>{holder}</span></p>",
     "{bank_extra}",
     "<p><strong>Transfer content:</strong> <span>{transfer_format}</span></p>",
-    "<p><strong>For example:</strong> <span>{transfer_example}</span></p>",
     "<p><br></p>",
     "<p><em>*<span>Delegates</span> <strong>MUST</strong> <span>write the transaction content in the exact format above</span>.</em></p>",
     "</td>",

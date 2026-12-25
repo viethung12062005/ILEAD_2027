@@ -8,7 +8,7 @@ import { MARK_KINDS } from "./mail_marks.js";
 import { NOT_MAILED } from "./registration-admin.js";
 
 export function createAdminRoutes(deps) {
-  const { svc, merch, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker } = deps;
+  const { svc, merch, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, now = () => Date.now(), clientIp, syncWorker } = deps;
   return [
     ["GET", /^\/api\/admin\/merch-orders$/, { limiter: limitAdmin }, async () => ({ ok: true, orders: await merch.list() })],
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.confirm(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
@@ -211,13 +211,13 @@ export function createAdminRoutes(deps) {
       };
       const sample = {
         ...resultMailVars(),
-        ...mailFacts({ o: { package_id: "full", created_at: Date.now() }, pkg: packageById("full"), form: { entity: "Sample LC" }, site: SITE }),
+        ...mailFacts({ o: { package_id: "full", created_at: now(), name: "Nguyen Van A" }, pkg: packageById("full"), form: { full_name: "Nguyen Van A", entity: "Hanoi", function: "oGV" }, site: SITE }),
         hr_letter: true,
         result: m[1] === "result_fail" ? "fail" : "pass",
         name: "Nguyen Van A",
         code: "ILDSAMPLE01",
         amount: formatVnd(2500000),
-        memo: "ILEAD2027SAMPLE01",
+        memo: "ILEAD 2027 Full Delegate North Nguyen Van A Hanoi oGV",
         due_date: "2026-12-24",
         late_fine: formatVnd(500000),
         fee_policy_url: SITE.feePolicyUrlVn || (env.SITE_URL ? `${env.SITE_URL.replace(/\/+$/, "")}/fees` : ""),
@@ -225,7 +225,7 @@ export function createAdminRoutes(deps) {
         account: env.BANK_ACCOUNT_NO || "",
         holder: env.BANK_ACCOUNT_NAME || ""
       };
-      const mail = renderMail(draft, sample, { qr: null, siteUrl: env.SITE_URL || "", templateKey: m[1] });
+      const mail = renderMail(draft, sample, { qr: null, siteUrl: env.SITE_URL || "", templateKey: m[1], now });
       if (m[2] === "preview") {
         /* A browser cannot open cid: links, so the preview carries the pictures inline. */
         const inline = new Map(mail.images.map((i) => [i.cid, `data:${i.type};base64,${i.data.toString("base64")}`]));

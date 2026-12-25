@@ -2,9 +2,22 @@
    the package contents, the round and its dates, the LC/OE and the transfer content format. Nothing here is typed per round
    or per person; a round with no entry in the (private) fee deadlines simply yields no date. Pure functions: the config is passed in. */
 import { needsHrLetter } from "./hr-approval.js";
+import { stripRegionLabel } from "./transfer.js";
 
 const VN_OFFSET_MS = 7 * 3600 * 1000;
 const MEAL_PLAN = "lunch & dinner for day 1, full 3 meals per day from day 2 to day 4, and breakfast & lunch for day 5";
+
+/* Bank-safe ASCII text: NFD normalise, strip combining marks, map đ/Đ to d/D, drop characters other than letters, digits, space and hyphen, collapse spaces. Keeps original case. */
+export function stripDiacritics(value) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\u0111/g, "d")
+    .replace(/\u0110/g, "D")
+    .replace(/[^A-Za-z0-9 -]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 /* dd/mm/yyyy of an ISO instant or a plain date, in Vietnam time. "" when it is not a date. */
 export function dmyOf(value) {
@@ -67,7 +80,6 @@ export function packageContents(pkg, site, halfId) {
         memories
       ],
       notIncluded: [
-        "ILEAD 2027 T Shirt",
         notIncluded[0],
         "Transportation in the other direction: back from the venue to Hanoi on Day 3 (First Half Delegates) or from Hanoi to the venue on Day 3 (Second Half Delegates)",
         notIncluded[1]
@@ -85,31 +97,45 @@ export function packageContents(pkg, site, halfId) {
   };
 }
 
-/* The transfer content pattern the delegate must follow, from the fee policy format: "ILEAD 2027 [Package] [Full Name] [LC] [Function]". */
-export function transferFormat(site, idg) {
+/* The transfer content the delegate must use, filled from the fee policy format (site.transfer) without Vietnamese diacritics.
+   Falls back to the old bracketed pattern for missing required parts (name, package, LC/nation); an omitted function is left out. */
+export function transferFormat(site, idg, { pkg = null, person = null, name = "", earlyTag = null } = {}) {
   const T = site.transfer || {};
   const tpl = (idg ? T.idg : T.vn) || "";
-  const parts = { prefix: T.prefix || "", label: "[Package]", name: "[Full Name]", lc: "[LC]", function: "[Function]", nation: "[Nation]" };
+  const rawLabel = pkg ? (pkg.id === "idg" && earlyTag ? String(earlyTag) : T.labels?.[pkg.base]) : "";
+  const cleanLabel = rawLabel ? stripDiacritics(stripRegionLabel(rawLabel, T.regionNames).replace(/Group 3/gi, "Combo 3")) : "";
+  const rawName = person?.full_name || [person?.first_name, person?.surname].filter(Boolean).join(" ") || name || "";
+  const cleanName = stripDiacritics(rawName);
+  const cleanLc = stripDiacritics(person?.entity || "");
+  const cleanNation = stripDiacritics(person?.nation || person?.aiesec_country || "");
+  const cleanFn = stripDiacritics(person?.function || person?.role || "");
+  const parts = {
+    prefix: stripDiacritics(T.prefix || ""),
+    label: cleanLabel || "[Package]",
+    name: cleanName || "[Full Name]",
+    lc: cleanLc || "[LC]",
+    function: cleanFn || (cleanName ? "" : "[Function]"),
+    nation: cleanNation || "[Nation]"
+  };
   return tpl.replace(/\{(\w+)\}/g, (_m, k) => parts[k] ?? "").replace(/\s+/g, " ").trim();
 }
 
-/* o: { created_at (ms), package_id, half_choice, position? }; form: the stored registration form data (or {}). */
+/* o: { created_at (ms), package_id, half_choice, position?, name? }; form: the stored registration form data (or {}). */
 export function mailFacts({ o, pkg, form, site }) {
   const data = form || {};
   const idg = pkg?.delegateType === "idg";
   const person = o.position ? (o.position === 1 ? data : (Array.isArray(data.members) ? data.members[o.position - 2] : null) || {}) : data;
-  const { round, fee } = roundOf(o.created_at, pkg, site);
+  const { round } = roundOf(o.created_at, pkg, site);
   const contents = packageContents(pkg, site, o.half_choice);
   return {
     package_name: pkg?.name || "Registration",
     round_name: round?.name || "",
-    hr_deadline: dmyOf(fee?.hrLetterDeadline),
     lc: String(person?.entity || ""),
     included: contents.included,
     not_included: contents.notIncluded,
     per_person: Number(pkg?.groupSize) > 1,
     stay_days: stayDays(pkg),
-    transfer_format: transferFormat(site, idg),
+    transfer_format: o.transfer_content ? stripDiacritics(o.transfer_content) : transferFormat(site, idg, { pkg, person, name: o.name }),
     newbie: needsHrLetter(data, pkg?.delegateType, o.position)
   };
 }

@@ -2,21 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, PLACEHOLDERS, sanitizeHtml, renderMail } from "../src/mail_template.js";
 import { SITE, packageById, resultMailVars } from "../src/catalog.js";
-import { mailFacts, packageContents, dmyOf } from "../src/mail_facts.js";
+import { mailFacts, packageContents, dmyOf, stripDiacritics, transferFormat } from "../src/mail_facts.js";
 import { HR_APPROVAL_TEMPLATE_URL } from "../src/hr-approval.js";
 
 /* Synthetic data only: example.com links, made-up names and amounts. */
 const BASE = {
   name: "Sample Delegate", code: "ILDSAMPLE01", amount: "2,500,000 VND", memo: "ILEAD 2027 Full Sample Delegate", bank: "BANK", account: "000111", holder: "SAMPLE HOLDER",
   due_date: "2026-12-24", late_fine: "500,000 VND", fee_policy_url: "https://example.com/policy", contact_url: "https://example.com/contacts",
-  group_url: "https://example.com/group", hr_folder_url: "https://example.com/hr-folder", oc_representative: "Sample Representative", oc_phone: "+84 000 000 000",
+  group_url: "https://example.com/group", hr_folder_url: "https://example.com/hr-folder", oc_phone: "+84 000 000 000",
   fee_north: "1.000.000 VND", fee_south: "900.000 VND"
 };
+const SAMPLE_NOW = Date.parse("2026-12-25T10:00:00+07:00");
 const facts = (pkgId, over = {}, form = { entity: "Sample LC", role: "Member" }) => {
   const pkg = packageById(pkgId);
   return { ...mailFacts({ o: { package_id: pkgId, created_at: Date.parse("2026-12-20T05:00:00Z"), half_choice: over.half, ...over.o }, pkg, form, site: SITE }), ...over.vars };
 };
-const render = (key, vars, siteUrl = "https://ilead.test") => renderMail(DEFAULTS[key], { ...BASE, ...vars }, { qr: Buffer.from("GIF89a"), siteUrl, templateKey: key });
+const render = (key, vars, siteUrl = "https://ilead.test", now = () => SAMPLE_NOW) => renderMail(DEFAULTS[key], { ...BASE, ...vars }, { qr: Buffer.from("GIF89a"), siteUrl, templateKey: key, now });
 const left = (html) => html.match(/\{[a-z_]+\}/g);
 
 test("every default renders with no raw placeholder left, in every package shape", () => {
@@ -33,11 +34,13 @@ test("every default renders with no raw placeholder left, in every package shape
 
 test("pass mail follows the reference sections in order", () => {
   const html = render("result_pass", { ...facts("full"), hr_letter: false }).html;
-  const order = ["CONGRATULATIONS", "Delegation Fee", "What's included", "What's not included", "CALL-TO-ACTIONS", "BANK ACCOUNT INFORMATION", "Transfer content", "For example", "CRITICAL NOTICE", "late payment fine"];
+  const order = ["CONGRATULATIONS", "Delegation Fee", "What's included", "What's not included", "CALL-TO-ACTIONS", "BANK ACCOUNT INFORMATION", "Transfer content", "CRITICAL NOTICE", "late payment fine"];
   let at = -1;
   for (const part of order) { const i = html.indexOf(part, at + 1); assert.ok(i > at, `${part} after ${order[order.indexOf(part) - 1]}`); at = i; }
+  assert.ok(!html.includes("For example:"), "default result_pass drops the separate For example line");
+  assert.match(html, /write the transaction content in the exact format above/);
   assert.match(html, /before 23h59’ 24\/12\/2026/);
-  assert.match(html, /Sample Representative/);
+  assert.doesNotMatch(html, /My name is|representative from|\{oc_representative\}/i);
 });
 
 test("package contents come from the package definition", () => {
@@ -91,7 +94,6 @@ test("a half package prints only the half the delegate chose", () => {
     "New friends and unforgettable memories"
   ]);
   assert.deepEqual(h1.not_included, [
-    "ILEAD 2027 T Shirt",
     "Other personal services at the venue",
     "Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)",
     "Other damages in your room or at the venue"
@@ -103,7 +105,6 @@ test("a half package prints only the half the delegate chose", () => {
     "New friends and unforgettable memories"
   ]);
   assert.deepEqual(h2.not_included, [
-    "ILEAD 2027 T Shirt",
     "Other personal services at the venue",
     "Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)",
     "Other damages in your room or at the venue"
@@ -116,21 +117,22 @@ test("a half package prints only the half the delegate chose", () => {
 test("a half package with no known half prints a neutral list", () => {
   const f = facts("half", {});
   assert.match(f.included.join("|"), /2 days 2 nights/);
-  assert.ok(f.not_included.includes("ILEAD 2027 T Shirt"));
+  assert.ok(!f.not_included.some((x) => /t-?shirt/i.test(x)), "no T-shirt line in half not_included");
   assert.ok(!f.included.join("|").includes("Day 3"), "no half-specific day in the neutral list");
 });
 
-test("newbie line only for a newbie, with the HR deadline only when the round has one", () => {
+test("newbie line only for a newbie, with deadline = send date + 2 calendar days in Vietnam time", () => {
   const non = render("result_pass", { ...facts("full"), hr_letter: false }).html;
   assert.ok(!/HR Approval Letter/.test(non), "non-newbie has no HR letter line");
-  const newbie = render("result_pass", { ...facts("full"), hr_letter: true, hr_deadline: "27/12/2026" }).html;
+  const newbie = render("result_pass", { ...facts("full"), hr_letter: true }).html;
   assert.match(newbie, /HR Approval Letter/);
-  assert.match(newbie, /by <strong[^>]*>27\/12\/2026/);
+  assert.match(newbie, /by <strong[^>]*>27\/12\/2026<\/strong>/);
   assert.ok(newbie.includes(HR_APPROVAL_TEMPLATE_URL));
   assert.match(newbie, /example\.com\/hr-folder/);
-  const noDeadline = render("result_pass", { ...facts("full"), hr_letter: true, hr_deadline: "" }).html;
-  assert.match(noDeadline, /HR Approval Letter/);
-  assert.ok(!/ by <strong[^>]*>\d/.test(noDeadline), "no date without a configured deadline");
+  const fallback = render("result_pass", { ...facts("full"), hr_letter: true, hr_folder_url: "" }).html;
+  assert.match(fallback, /reply to this e-mail with the letter attached by <strong[^>]*>27\/12\/2026<\/strong>/);
+  assert.ok(fallback.includes(HR_APPROVAL_TEMPLATE_URL));
+  assert.equal("hr_deadline" in facts("full"), false);
   assert.equal(newbie.match(/HR Approval Letter/g).length, 1, "the generic HR block is not added a second time");
 });
 
@@ -220,7 +222,7 @@ test("result subject shows the round and package name in capitals", () => {
 });
 
 test("critical notice is a real numbered list in the body font with the reference wording", () => {
-  const html = render("result_pass", { ...facts("full"), hr_letter: true, hr_deadline: "27/12/2026", late_fine: "500.000 VND" }).html;
+  const html = render("result_pass", { ...facts("full"), hr_letter: true, late_fine: "500.000 VND" }).html;
   const notice = html.slice(html.indexOf("CRITICAL NOTICE"), html.indexOf("Once again"));
   assert.equal((notice.match(/<ol /g) || []).length, 1);
   assert.equal((notice.match(/<li /g) || []).length, 3);
@@ -236,4 +238,62 @@ test("critical notice is a real numbered list in the body font with the referenc
   assert.ok(items.every((i) => /^<li style="[^"]*color:#000000/.test(i)));
   const plain = render("result_pass", { ...facts("full"), hr_letter: false }).html;
   assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<li /g) || []).length, 2, "newbie item only for newbies");
+});
+
+test("stripDiacritics normalises Vietnamese names and keeps case, digits, space and hyphen", () => {
+  assert.equal(stripDiacritics("Trần Việt Hưng"), "Tran Viet Hung");
+  assert.equal(stripDiacritics("Đỗ Thị Ánh"), "Do Thi Anh");
+  assert.equal(stripDiacritics("  Nguyễn  Đức-Anh! (K20) "), "Nguyen Duc-Anh K20");
+  assert.equal(stripDiacritics("oGV"), "oGV");
+  assert.equal(stripDiacritics(""), "");
+});
+
+test("transfer_format fills the delegate's own bank text without diacritics (VN, IDG, Combo 3, missing function, fallback)", () => {
+  const vn = facts("half", { half: "half1", o: { name: "Trần Việt Hưng" } }, { full_name: "Trần Việt Hưng", entity: "Hanoi", function: "oGV" });
+  assert.equal(vn.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV");
+
+  const vnNoFn = facts("half", { half: "half1", o: { name: "Trần Việt Hưng" } }, { full_name: "Trần Việt Hưng", entity: "Hanoi" });
+  assert.equal(vnNoFn.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi");
+
+  const idg = facts("idg", { o: { name: "Somsack Phommavong" } }, { first_name: "Somsack", surname: "Phommavong", aiesec_country: "Laos" });
+  assert.equal(idg.transfer_format, "ILEAD 2027 Standard IDG Somsack Phommavong Laos");
+
+  const comboForm = {
+    full_name: "Nguyễn Minh Quân", entity: "Hanoi", function: "oGV",
+    members: [
+      { full_name: "Đỗ Thị Ánh", entity: "HCMC", function: "iGV" },
+      { full_name: "Lê Quốc Bảo", entity: "Danang", function: "TM" }
+    ]
+  };
+  assert.equal(facts("group3", { o: { position: 1 } }, comboForm).transfer_format, "ILEAD 2027 Combo 3 Nguyen Minh Quan Hanoi oGV");
+  assert.equal(facts("group3", { o: { position: 2 } }, comboForm).transfer_format, "ILEAD 2027 Combo 3 Do Thi Anh HCMC iGV");
+  assert.equal(facts("group3", { o: { position: 3 } }, comboForm).transfer_format, "ILEAD 2027 Combo 3 Le Quoc Bao Danang TM");
+
+  const missingName = facts("half", { half: "half1" }, { entity: "Hanoi", function: "oGV" });
+  assert.equal(missingName.transfer_format, "ILEAD 2027 Half Delegate [Full Name] Hanoi oGV");
+  assert.equal(transferFormat(SITE, false), "ILEAD 2027 [Package] [Full Name] [LC] [Function]");
+  assert.equal(transferFormat(SITE, true), "ILEAD 2027 [Package] [Full Name] [Nation]");
+
+  const stored = facts("half", { half: "half1", o: { transfer_content: "ILEAD 2027 Half Delegate North Trần Việt Hưng Hanoi oGV VAT" } }, { full_name: "Trần Việt Hưng", entity: "Hanoi", function: "oGV" });
+  assert.equal(stored.transfer_format, "ILEAD 2027 Half Delegate North Tran Viet Hung Hanoi oGV VAT");
+
+  const legacySite = { transfer: { ...SITE.transfer, labels: { ...SITE.transfer.labels, full: "Full Delegate South", half: "North Half Delegate" } } };
+  assert.equal(transferFormat(legacySite, false, { pkg: packageById("full-south"), person: { full_name: "Le Ngoc Anh", entity: "HCMC", function: "iGV" } }), "ILEAD 2027 Full Delegate Le Ngoc Anh HCMC iGV");
+  assert.equal(transferFormat(legacySite, false, { pkg: packageById("half"), person: { full_name: "Tran Minh Khang", entity: "Hanoi", function: "oGV" } }), "ILEAD 2027 Half Delegate Tran Minh Khang Hanoi oGV");
+});
+
+test("result_pass renders one filled Transfer content line; saved templates with both tokens render the same filled string", () => {
+  const vn = facts("half", { half: "half1", o: { name: "Trần Việt Hưng" } }, { full_name: "Trần Việt Hưng", entity: "Hanoi", function: "oGV" });
+  const mail = render("result_pass", { ...vn, hr_letter: false });
+  assert.ok(mail.html.includes("ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV"));
+  assert.ok(!mail.html.includes("For example:"));
+  assert.ok(!mail.html.includes("[Full Name]"));
+
+  const saved = {
+    subject: "Saved {code}",
+    body_html: "<p><strong>Transfer content:</strong> {transfer_format}</p><p><strong>For example:</strong> {transfer_example}</p>"
+  };
+  const both = renderMail(saved, { ...BASE, ...vn }, { templateKey: "result_pass" });
+  assert.equal(left(both.html), null);
+  assert.equal((both.text.match(/ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV/g) || []).length, 2);
 });

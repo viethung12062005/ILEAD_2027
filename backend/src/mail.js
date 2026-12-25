@@ -15,6 +15,14 @@ function headerValue(s) {
 const b64 = (buf) => Buffer.from(buf).toString("base64").replace(/(.{76})/g, "$1\r\n");
 const oneLine = (v) => String(v ?? "").replace(/[\r\n]+/g, " ").trim();
 const cidOf = (v) => String(v ?? "").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 60) || "img";
+const EXT_BY_TYPE = { "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif" };
+const imageType = (v) => (/^image\/(png|gif|jpeg)$/.test(v) ? v : "image/png");
+function filenameOf(i, type) {
+  const raw = String(i?.filename ?? "").replace(/[\r\n"\\/]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (raw) return raw;
+  const id = cidOf(i?.cid);
+  return /\.[A-Za-z0-9]+$/.test(id) ? id : `${id}.${EXT_BY_TYPE[type] || "png"}`;
+}
 
 /* RFC 2822 message, bodies as base64 so any language survives. Plain text only, or (with html) multipart/alternative; inline images
    (cid, type, data) wrap it in multipart/related so the HTML shows them with <img src="cid:...">. */
@@ -30,9 +38,10 @@ export function buildRawMessage({ from, to, subject, text, html, images }) {
   if (!imgs.length) return [...head, ...altBlock].join("\r\n");
   const out = [...head, `Content-Type: multipart/related; boundary="${rel}"`, "", `--${rel}`, ...altBlock];
   for (const i of imgs) {
-    const type = /^image\/(png|gif|jpeg)$/.test(i.type) ? i.type : "image/png";
+    const type = imageType(i.type);
     const id = cidOf(i.cid);
-    out.push(`--${rel}`, `Content-Type: ${type}; name="${id}"`, "Content-Transfer-Encoding: base64", `Content-ID: <${id}>`, `Content-Disposition: inline; filename="${id}"`, "", b64(i.data));
+    const name = headerValue(filenameOf(i, type));
+    out.push(`--${rel}`, `Content-Type: ${type}; name="${name}"`, "Content-Transfer-Encoding: base64", `Content-ID: <${id}>`, `Content-Disposition: inline; filename="${name}"`, "", b64(i.data));
   }
   out.push(`--${rel}--`);
   return out.join("\r\n");
@@ -118,13 +127,16 @@ export function createMailer({ file = null, log = false, resendApiKey = "", from
       if (msg.html) { rec.html = msg.html; rec.images = (msg.images || []).map((i) => cidOf(i.cid)); }
       sent.push(rec);
       if (smtpSender) {
-        const images = msg.html && msg.images?.length ? msg.images.filter((i) => i && i.data).map((i) => ({
-          filename: cidOf(i.cid),
-          content: Buffer.from(i.data),
-          contentType: /^image\/(png|gif|jpeg)$/.test(i.type) ? i.type : "image/png",
-          cid: cidOf(i.cid),
-          contentDisposition: "inline"
-        })) : [];
+        const images = msg.html && msg.images?.length ? msg.images.filter((i) => i && i.data).map((i) => {
+          const contentType = imageType(i.type);
+          return {
+            filename: filenameOf(i, contentType),
+            content: Buffer.from(i.data),
+            contentType,
+            cid: cidOf(i.cid),
+            contentDisposition: "inline"
+          };
+        }) : [];
         try {
           await smtpSender.sendMail({
             from, to: msg.to, subject: msg.subject, text: msg.text,
@@ -161,7 +173,12 @@ export function createMailer({ file = null, log = false, resendApiKey = "", from
           body: JSON.stringify({
             from, to: [msg.to], subject: msg.subject, text: msg.text,
             ...(msg.html ? { html: msg.html } : {}),
-            ...(msg.html && msg.images?.length ? { attachments: msg.images.map((i) => ({ filename: cidOf(i.cid), content: Buffer.from(i.data).toString("base64"), content_type: i.type, content_id: cidOf(i.cid) })) } : {})
+            ...(msg.html && msg.images?.length ? {
+              attachments: msg.images.filter((i) => i && i.data).map((i) => {
+                const content_type = imageType(i.type);
+                return { filename: filenameOf(i, content_type), content: Buffer.from(i.data).toString("base64"), content_type, content_id: cidOf(i.cid) };
+              })
+            } : {})
           })
         });
         if (!res.ok) throw new Error(`Mailer provider failed (${res.status}).`);

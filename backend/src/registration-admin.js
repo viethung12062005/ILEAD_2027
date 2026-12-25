@@ -132,13 +132,13 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const bank = cfg.bankId, account = cfg.accountNo;
     const tpl = await mailTemplates.get(templateKey);
     const stage = templateKey === "payment_request" ? {} : resultMailVars({ idg: Boolean(extra.idg) });
-    const mail = renderMail(tpl, { ...stage, ...(await factsOf(o)), name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, hr_letter: await hrLetter(o), ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey });
+    const mail = renderMail(tpl, { ...stage, ...(await factsOf(o)), name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, hr_letter: await hrLetter(o), ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey, now });
     return { mail, memo };
   }
   async function paidMail(o) {
     const tpl = await mailTemplates.get("payment_confirmed");
     const idg = Boolean(o.package_id && packageById(o.package_id)?.delegateType === "idg");
-    return renderMail(tpl, { ...resultMailVars({ idg }), ...(await factsOf(o)), name: o.name, code: o.code, amount: formatVnd(o.amount) }, { siteUrl, templateKey: "payment_confirmed" });
+    return renderMail(tpl, { ...resultMailVars({ idg }), ...(await factsOf(o)), name: o.name, code: o.code, amount: formatVnd(o.amount) }, { siteUrl, templateKey: "payment_confirmed", now });
   }
   const deliver = (to, mail) => mailer.send({ to, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
   const logMail = (q, code, at, by, kind, changes) => q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'${kind}',$4)`,
@@ -696,7 +696,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     } else {
       vars = { result: "fail", ...facts, name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl, ...(isIdg ? { idg: {} } : {}) };
     }
-    const mail = renderMail(tpl, { ...resultMailVars({ idg: Boolean(isIdg) }), ...vars, hr_letter: pass && await hrLetter(o), ...(pass && o.member ? { member_fee: formatVnd(o.amount) } : {}) }, { qr, siteUrl, templateKey });
+    const mail = renderMail(tpl, { ...resultMailVars({ idg: Boolean(isIdg) }), ...vars, hr_letter: pass && await hrLetter(o), ...(pass && o.member ? { member_fee: formatVnd(o.amount) } : {}) }, { qr, siteUrl, templateKey, now });
     return { templateKey, mail };
   }
   /* `only` (a Combo 3 position) sends or resends that one member's pass mail: unpaid members of an approved group, with a short pause between sends. */
