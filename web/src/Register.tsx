@@ -51,10 +51,10 @@ const DRAFT_KEY = 'ilead27.draft'
 const GROUP = 3
 /* The packages offered on the Introduction step (package ids full / ocip / half / night, each with a -south price variant). */
 const PACKAGE_CHOICES = [
-  { base: 'full', name: 'Individual Package (Full Delegate)', hint: '' },
-  { base: 'ocip', name: 'OCIP Discount Package', hint: 'The OC checks OCIP status during form review.' },
-  { base: 'half', name: 'Half Delegate', hint: 'Two days and two nights, no T-shirt. You choose the first or the second half on the Package step.' },
-  { base: 'night', name: 'Award Night', hint: 'The night only, without a delegate pass. No T-shirt.' },
+  { base: 'full', name: 'Individual Package (Full Delegate)' },
+  { base: 'ocip', name: 'OCIP Discount Package' },
+  { base: 'half', name: 'Half Delegate' },
+  { base: 'night', name: 'Award Night' },
 ]
 /* Packages that have one price for every entity (no -south variant). */
 const SINGLE_PRICE = ['night']
@@ -712,7 +712,7 @@ function RegisterVn() {
                   <input type="radio" name="package" checked={sh.base === c.base} disabled={!open} onChange={() => { setSh((p) => ({ ...p, base: c.base, mode: c.base === 'group3' ? 'group' : '', half: '' })); clearErr('package'); setCur(0) }} />
                   <span>
                     {c.name}
-                    {(c.hint || !open) && <span className="hint block">{open ? c.hint : 'Not open in the current round.'}</span>}
+                    {!open && <span className="hint block">Not open in the current round.</span>}
                   </span>
                 </label>
               )
