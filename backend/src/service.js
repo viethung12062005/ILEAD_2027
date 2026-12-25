@@ -231,7 +231,7 @@ export function createService({
       cleanReg.arrival_city = IDG_FORM.arrivalCity || "";
       cleanReg.arrive_at = `${cleanReg.arrive_date}T${cleanReg.arrive_time}`;
       cleanReg.leave_at = `${cleanReg.leave_date}T${cleanReg.leave_time}`;
-      if (!String(cleanReg.social_platform || "").split(",").map((x) => x.trim()).includes("Other")) delete cleanReg.social_platform_other;
+      cleanReg.social_platform = "Facebook"; delete cleanReg.social_platform_other; // Facebook profile link only (design/REGISTRATION.md)
       if (cleanReg.join_fully !== "other") delete cleanReg.join_fully_reason;
     }
     if (fullForm) {

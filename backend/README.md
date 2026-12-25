@@ -353,14 +353,15 @@ The website sends `registration.form = "v2"` with `POST /api/orders` (`kind: "re
 |---|---|---|---|
 | `customer.name` (full name), `customer.email` | required | required | e-mail is checked for format; only the members of one group must differ |
 | `phone` | required | required | `customer.phone` or `registration.phone` |
-| `date_of_birth`, `gender` (+ `gender_other` for "Other"), `id_number`, `social_link`, `function`, `role`, `expected_role` | required | required | IDG: `id_number` is the passport number |
+| `date_of_birth`, `gender` (+ `gender_other` for "Other"), `id_number`, `social_link`, `function`, `role`, `expected_role` | required | required | IDG: `id_number` is the passport number. `social_link` must be a Facebook profile link (facebook.com, www/m/web.facebook.com, fb.com, www.fb.com, fb.me); the IDG `social_platform` is stored as "Facebook" |
 | `entity` (Vietnam) / `nation` (IDG) | required | required | |
 | `tshirt_size` | required for Vietnam | required when the package has a T-shirt | not asked for IDG |
 | `why_attend`, `contribution`, `agenda_expectation`, `tribe_expectation` | required | required | |
 | `food_preference`, `medical` ("N/A" if none), `room_arrangement`, `emergency_contact`, `night_expectation` | required | required | |
 | `consent`, `ack_english` | required | required | `true` |
 | ID photos (front and back, or passport photo page and one more page for IDG) | required, per person | not enforced at registration time | uploaded after the registration exists (`id_front`, `id_back`, `id_front_2` ...) |
-| `organizing_expectation`, `night_suggestion`, `message` | optional | optional | |
+| `organizing_expectation`, `night_suggestion`, `message`, `logistics_needs`, `arrival_departure` | optional | optional | `logistics_needs` and `arrival_departure` are on the Vietnam and IDG forms |
+| `half_transport` | required for Half Delegate | required when the package has a half choice, max 2000; dropped for other packages | Deploy backend before web; added as the last Sheet column |
 | `id_issue_date` | required for Vietnam, per person | required, valid date not in the future | National ID issue date |
 | `vat_invoice`, `vat_information` | required once per Vietnam registration | `Yes` / `No`; details required for `Yes` | Individual invoice: name, address, e-mail; no tax code |
 | `half` | required for the Half package | same | |
