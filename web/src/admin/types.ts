@@ -218,7 +218,7 @@ export type DashData = {
   money?: FinanceMoney
 }
 
-export type View = 'dashboard' | 'mail' | 'orders' | 'analytics' | 'adjustments' | 'rounds' | 'settings' | 'team'
+export type View = 'dashboard' | 'mail' | 'orders' | 'merch' | 'analytics' | 'adjustments' | 'rounds' | 'settings' | 'team'
 
 /* ---------- registration rounds (GET /api/admin/rounds) ---------- */
 export type RoundMode = 'auto' | 'open' | 'closed'

@@ -37,3 +37,13 @@ npx wrangler pages dev dist --port 8788 --compatibility-date=2024-11-01
 - With `wrangler pages dev` (the built site): send the override as a header, for example `curl -H 'X-Dev-Region: vn' http://localhost:8788/api/registration/config`, or append `?as=vn` to an `/api` URL. The built site itself never sends it.
 - With `npm run dev` (Vite, development only): open `http://localhost:5173/register?as=vn` or `?as=intl`. The choice is kept in `sessionStorage` for the tab and sent as `X-Dev-Region` (the Function) and `X-Region` (a backend run directly with `NODE_ENV=development`). This code is guarded by `import.meta.env.DEV` and is not in production builds.
 - Registration forms show only when `VITE_REGISTRATION_OPEN=true` (see `.env.development.local`).
+
+## The shop
+
+`/store` shows a notice until the site is built with `VITE_STORE_OPEN=true` (GitHub Environment variable `STORE_OPEN`, set separately in the `staging` and `production` environments; the deploy workflows pass it to the build and it defaults to `false`). Before opening it, set the final items, prices, photos (`image`, a path under `public/`) and sizes in `backend/src/catalog.js`, and check that `SITE_URL`, the bank account and outgoing mail are configured on the backend.
+
+- Code: `src/Store.tsx`, `src/shop.ts`, `src/store.css`; the OC side is "Merchandise" in `/admin` (`src/admin/Merch.tsx`): orders for `orders.manage`, confirming a transfer for `payments.manage`, voucher rounds for `orders.manage`.
+- Ordering needs no account. A voucher does: the visitor gets a sign-in link by e-mail (`/#verify=<key>`), which works once for 15 minutes; the page takes the key out of the address before anything else runs. The session is kept in `localStorage` for up to 30 days.
+- The basket and the last five orders of the device are kept in `localStorage`, so a reload keeps the payment details on screen. While the shop is open, `/store` can be opened directly, unlike the other pages.
+- The page reads the voucher round every 30 seconds and at the moment a round opens or closes. Countdowns follow the server's clock.
+- An item without a photo shows a neutral drawing and the page says that it is not the final design.

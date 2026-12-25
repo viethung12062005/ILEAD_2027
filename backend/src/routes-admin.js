@@ -6,11 +6,18 @@ import { can, permissionsOf, ROLE_LABEL } from "./rbac.js";
 import { NOT_MAILED } from "./registration-admin.js";
 
 export function createAdminRoutes(deps) {
-  const { svc, merch, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker } = deps;
+  const { svc, merch, merchVouchers, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker } = deps;
   return [
     ["GET", /^\/api\/admin\/merch-orders$/, { limiter: limitAdmin }, async () => ({ ok: true, orders: await merch.list() })],
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.confirm(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.cancel(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
+    ["GET", /^\/api\/admin\/merch-campaigns$/, { limiter: limitAdmin }, async () => ({ ok: true, campaigns: await merchVouchers.adminList() })],
+    ["POST", /^\/api\/admin\/merch-campaigns$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => ({ ok: true, campaign: await merchVouchers.adminCreate(body, actorName(await requireAdmin(req)) || "admin") })],
+    ["PATCH", /^\/api\/admin\/merch-campaigns\/([A-Za-z0-9_]+)$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, campaign: await merchVouchers.adminEdit(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
+    ["POST", /^\/api\/admin\/merch-campaigns\/([A-Za-z0-9_]+)\/open$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => ({ ok: true, campaign: await merchVouchers.adminOpen(m[1], actorName(await requireAdmin(req)) || "admin") })],
+    ["POST", /^\/api\/admin\/merch-campaigns\/([A-Za-z0-9_]+)\/stop$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => ({ ok: true, campaign: await merchVouchers.adminStop(m[1], actorName(await requireAdmin(req)) || "admin") })],
+    ["POST", /^\/api\/admin\/merch-campaigns\/([A-Za-z0-9_]+)\/extend$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, campaign: await merchVouchers.adminExtend(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
+    ["POST", /^\/api\/admin\/merch-campaigns\/([A-Za-z0-9_]+)\/total$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, campaign: await merchVouchers.adminRaiseTotal(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
     ["GET", /^\/api\/admin\/orders$/, { limiter: limitAdmin }, async ({ req, url }) => {
       await requireAdmin(req);
       const overdue = url.searchParams.get("overdue") === "1", vat = url.searchParams.get("vat") || undefined;

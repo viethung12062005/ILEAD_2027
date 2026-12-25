@@ -205,6 +205,7 @@ jobs:
         env:
           VITE_API_URL: ""
           VITE_REGISTRATION_OPEN: "true"
+          VITE_STORE_OPEN: ${{ vars.STORE_OPEN || 'false' }}
         run: |
           npm ci
           npm run build
@@ -315,6 +316,7 @@ jobs:
         env:
           VITE_API_URL: ""
           VITE_REGISTRATION_OPEN: ${{ vars.REGISTRATION_OPEN || 'false' }}
+          VITE_STORE_OPEN: ${{ vars.STORE_OPEN || 'false' }}
         run: |
           npm ci
           npm run build

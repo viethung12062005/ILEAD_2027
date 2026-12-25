@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createDb } from "./db.js";
 import { createMerch } from "./merch.js";
+import { createMerchVouchers } from "./merch-vouchers.js";
 import { createMailer, mailTransportConfig } from "./mail.js";
 import { createAdminAuth } from "./admin_auth.js";
 import { createService, HttpError, isProdEnv } from "./service.js";
@@ -90,7 +91,8 @@ export function createApp(opts = {}) {
     now,
     siteUrl: env.SITE_URL || "http://localhost:5170"
   });
-  const merch = createMerch({ db, env, now });
+  const merch = createMerch({ db, env, now, orderTtlMin: Number(env.MERCH_ORDER_TTL_MIN) || undefined });
+  const merchVouchers = createMerchVouchers({ db, now, expireOrders: merch.expire });
   const origins = (env.ALLOWED_ORIGINS || (prod ? "" : "http://localhost:5170,http://127.0.0.1:5170"))
     .split(",")
     .map((s) => s.trim())
@@ -132,6 +134,8 @@ export function createApp(opts = {}) {
   const limitUpload = createRateLimiter(Number(env.UPLOAD_RATE_LIMIT || 30), 10 * 60 * 1000, now);
   const limitTrack = createRateLimiter(Number(env.TRACK_RATE_LIMIT || 240), 10 * 60 * 1000, now);
   const limitAuthIp = createRateLimiter(Number(env.AUTH_IP_RATE_LIMIT || 30), 10 * 60 * 1000, now);
+  const limitVoucherIp = createRateLimiter(Number(env.MERCH_VOUCHER_IP_RATE_LIMIT || 2000), 10 * 60 * 1000, now);
+  const limitVoucherUser = createRateLimiter(Number(env.MERCH_VOUCHER_USER_RATE_LIMIT || 30), 10 * 60 * 1000, now);
 
   const clientIp = (req) => {
     if (trustProxy) {
@@ -218,8 +222,8 @@ export function createApp(opts = {}) {
 
   /* Route entries: [method, regex, { auth, jsonOnly, limiter, rawBody (max bytes; body is not parsed) }, handler] */
   const routes = [
-    ...createPublicRoutes({ svc, merch, uploads, analytics, limitLookup, limitRegistration, limitCheck, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, requireRegion, env, now, clientIp, isTest, prod, bearer }),
-    ...createAdminRoutes({ svc, merch, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker })
+    ...createPublicRoutes({ svc, merch, merchVouchers, uploads, analytics, limitLookup, limitRegistration, limitCheck, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, limitVoucherIp, limitVoucherUser, requireRegion, env, now, clientIp, isTest, prod, bearer }),
+    ...createAdminRoutes({ svc, merch, merchVouchers, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker })
   ];
 
   const server = http.createServer(async (req, res) => {
