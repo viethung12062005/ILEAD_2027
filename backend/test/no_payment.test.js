@@ -44,12 +44,12 @@ const idgReg = (extra = {}) => ({
 
 test("the shipped open list is exactly IDG (edit openPackages in backend/site-config.js to change it)", () => {
   assert.deepEqual([...SITE.openPackages].sort(), ["idg"]);
-  for (const id of ["full", "half", "night"]) assert.ok(SITE.packageDefs.find((d) => d.id === id).rounds.includes("round2"));
-  assert.deepEqual([...SITE.openInRound.packages], ["full", "half", "night"]);
+  for (const id of ["full", "ocip", "half", "night"]) assert.ok(SITE.packageDefs.find((d) => d.id === id).rounds.includes("round2"));
+  assert.deepEqual([...SITE.openInRound.packages], ["full", "ocip", "half", "night"]);
 });
 
-test("Round 2 opens Full Delegate, Half Delegate and Award Night (Combo 3, OCIP and Early Bird stay closed) by server time, 25 to 29 December 2026 Vietnam time", async () => {
-  const timed = ["full", "full-south", "half", "half-south", "night"];
+test("Round 2 opens Full Delegate, OCIP, Half Delegate and Award Night (Combo 3 and Early Bird stay closed) by server time, 25 to 29 December 2026 Vietnam time", async () => {
+  const timed = ["full", "full-south", "half", "half-south", "night", "ocip", "ocip-south"];
   const closed = { full: "round_closed", half: "round_closed", group3: "round_closed", night: "round_closed", early: "round_closed", ocip: "round_closed" };
   const state = async (iso) => {
     rulesClock = Date.parse(iso);
@@ -68,7 +68,7 @@ test("Round 2 opens Full Delegate, Half Delegate and Award Night (Combo 3, OCIP 
   try {
     for (const iso of ["2026-12-24T23:59:59+07:00", "2026-12-30T00:00:00+07:00"]) assert.deepEqual(await state(iso), { open: [], quoted: closed, night: 409 }, iso);
     for (const iso of ["2026-12-25T00:00:00+07:00", "2026-12-29T23:59:59+07:00"]) {
-      assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", half: "open", night: "open" }, night: 200 }, iso);
+      assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", ocip: "open", half: "open", night: "open" }, night: 200 }, iso);
     }
   } finally { rulesClock = NOW; }
 });

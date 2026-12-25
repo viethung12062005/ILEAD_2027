@@ -218,7 +218,7 @@ window.SITE = {
   openPackages: ["idg"],
   /* Also open, by the server clock, from the first to the last day (Vietnam time) of one round above. No redeploy is needed.
      Combo 3 is closed; to reopen it add "group3" back to these packages. Registrations already made are not affected. */
-  openInRound: { round: "round2", packages: ["full", "half", "night"] },
+  openInRound: { round: "round2", packages: ["full", "ocip", "half", "night"] },
   packageDefs: [
     { id: "full",   name: "Individual Package (Full Delegate)",  group: "full",   prices: PRICES.full, tshirt: true,
       rounds: ["round1", "round2", "extra"],
@@ -230,7 +230,7 @@ window.SITE = {
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
     { id: "ocip",   name: "OCIP Discount Package", group: "ocip",   prices: PRICES.ocip, tshirt: true,
-      rounds: ["earlybird", "round1"],
+      rounds: ["earlybird", "round1", "round2"],
       note: "Full delegate programme for OCIP members" },
     { id: "group3", name: "Combo 3",        group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
       rounds: ["round1"],
