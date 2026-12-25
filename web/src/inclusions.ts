@@ -26,7 +26,6 @@ export const HALVES: HalfSheet[] = [
       'New friends and unforgettable memories',
     ],
     notIncluded: [
-      'ILEAD 2027 T Shirt',
       'Other personal services at the venue',
       'Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)',
       'Other damages in your room or at the venue',
@@ -42,7 +41,6 @@ export const HALVES: HalfSheet[] = [
       'New friends and unforgettable memories',
     ],
     notIncluded: [
-      'ILEAD 2027 T Shirt',
       'Other personal services at the venue',
       'Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)',
       'Other damages in your room or at the venue',

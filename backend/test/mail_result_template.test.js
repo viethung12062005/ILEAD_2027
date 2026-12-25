@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, sanitizeHtml, renderMail } from "../src/mail_template.js";
+import { DEFAULTS, PLACEHOLDERS, sanitizeHtml, renderMail, hrDeadlineDmy } from "../src/mail_template.js";
 import { resultMailVars, SITE } from "../src/catalog.js";
 
 const vars = {
@@ -135,4 +135,53 @@ test("group link: each audience reads its own key, IDG falls back to the Vietnam
 test("group link: the IDG mail renders the button with the IDG URL", () => {
   const mail = groupMail(GROUP_IDG, { idg: { fee: "100 USD" } });
   assert.ok(mail.html.includes('href="https://www.facebook.com/share/g/EXAMPLE-IDG/"'));
+});
+
+test("ocRepresentative is removed: default body has no sender line and saved templates drop the paragraph", () => {
+  assert.equal(SITE.ocRepresentative, undefined);
+  assert.equal("oc_representative" in resultMailVars(), false);
+  assert.equal(PLACEHOLDERS.includes("oc_representative"), false);
+  const def = renderMail(DEFAULTS.result_pass, { ...vars, oc_representative: "Should Not Appear" }, { qr, templateKey: "result_pass" });
+  assert.doesNotMatch(def.html, /My name is|Should Not Appear|\{oc_representative\}|\{hr_deadline\}/i);
+
+  const saved = {
+    subject: "Pass {code}",
+    body_html: [
+      "<p>Dear {name},</p>",
+      "<p>My name is {oc_representative}, representative from <strong>OC Delegation of ILEAD 2027</strong>.</p>",
+      "<p>Leftover {hr_deadline} check.</p>",
+      "<p>Congratulations!</p>"
+    ].join("\n")
+  };
+  const rendered = renderMail(saved, { ...vars, oc_representative: "Should Not Appear", hr_deadline: "99/99/9999" }, { templateKey: "result_pass" });
+  assert.doesNotMatch(rendered.html, /My name is|Should Not Appear|\{oc_representative\}|\{hr_deadline\}/i);
+  assert.match(rendered.text, /Dear Nguyen Van A[\s\S]*Congratulations!/);
+});
+
+test("HR letter deadline is send date + 2 calendar days in Vietnam time (folder, fallback, rollovers, UTC midnight)", () => {
+  const cases = [
+    ["2026-12-25T10:00:00+07:00", "27/12/2026", "normal Vietnam daytime"],
+    ["2026-12-30T10:00:00+07:00", "01/01/2027", "year rollover 30/12 -> 01/01"],
+    ["2027-02-27T10:00:00+07:00", "01/03/2027", "non-leap Feb rollover 27/02 -> 01/03"],
+    ["2026-12-25T17:30:00Z", "28/12/2026", "near midnight UTC already next day (26/12 00:30) in Vietnam"]
+  ];
+  for (const [iso, expected, label] of cases) {
+    const ms = Date.parse(iso);
+    assert.equal(hrDeadlineDmy(ms), expected, label);
+    const folderMail = renderMail(
+      DEFAULTS.result_pass,
+      { ...vars, hr_letter: true, hr_folder_url: "https://example.com/hr-folder" },
+      { qr, templateKey: "result_pass", now: () => ms }
+    );
+    assert.match(folderMail.html, new RegExp(`this designated folder</a></strong> by <strong[^>]*>${expected.replace(/\//g, "\\/")}</strong> from your LCVP/OEVP`), `${label} (folder)`);
+    assert.doesNotMatch(folderMail.html, /\{oc_representative\}|\{hr_deadline\}/, `${label} (folder no raw tokens)`);
+
+    const fallbackMail = renderMail(
+      DEFAULTS.result_pass,
+      { ...vars, hr_letter: true, hr_folder_url: "" },
+      { qr, templateKey: "result_pass", now: () => ms }
+    );
+    assert.match(fallbackMail.html, new RegExp(`reply to this e-mail with the letter attached by <strong[^>]*>${expected.replace(/\//g, "\\/")}</strong>`), `${label} (fallback)`);
+    assert.doesNotMatch(fallbackMail.html, /\{oc_representative\}|\{hr_deadline\}/, `${label} (fallback no raw tokens)`);
+  }
 });

@@ -1,5 +1,5 @@
 import { HR_APPROVAL_TEMPLATE_URL } from "./hr-approval.js";
-import { RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_BODY, REMINDER_SUBJECT, REMINDER_BODY, resultFrame, styleResultBody } from "./mail_result.js";
+import { INLINE_ASSET_NAMES, RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_BODY, REMINDER_SUBJECT, REMINDER_BODY, resultFrame, styleResultBody } from "./mail_result.js";
 
 /* E-mail templates the OC can edit: a fixed frame (branded here for the payment request, mail_result.js for the results)
    around a body the OC writes or pastes from Google Docs.
@@ -8,7 +8,7 @@ import { RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_
 export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail", "payment_reminder", "payment_confirmed"];
 /* Keys drawn in the OC's frame (header image, thick border, signature) instead of the plain branded one. */
 const OC_FRAME_KEYS = new Set(["result_pass", "result_fail", "payment_reminder", "payment_confirmed"]);
-export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "oc_representative", "group_url", "register_url", "stay_days"];
+export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "group_url", "register_url", "stay_days"];
 const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
@@ -137,17 +137,28 @@ function addHrLetter(body) {
   return `${body.slice(0, at)}${block}\n${body.slice(at)}`;
 }
 
-/* The late fine and newbie lines of the critical notice. Both come from data: a registration whose round has no deadline gets no late fine line,
-   and the newbie line carries a date only when the round has an HR letter deadline. The newbie line is for a newbie only (vars.hr_letter). */
+const VN_OFFSET_MS = 7 * 3600 * 1000;
+const DAY_MS = 24 * 3600 * 1000;
+
+/* HR Approval Letter deadline: send date + 2 calendar days in Vietnam time (Asia/Ho_Chi_Minh), DD/MM/YYYY. Pure: pass epoch ms in. */
+export function hrDeadlineDmy(nowMs) {
+  const t = Number(nowMs);
+  if (!Number.isFinite(t)) return "";
+  const d = new Date(t + VN_OFFSET_MS + 2 * DAY_MS).toISOString().slice(0, 10);
+  return `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+}
+
+/* The late fine and newbie lines of the critical notice. A registration whose round has no deadline gets no late fine line.
+   The newbie line is for a newbie only (vars.hr_letter); its deadline is the send date plus 2 calendar days in Vietnam time. */
 function lateFineItem(vars, feePolicyToken) {
   if (!vars.late_fine || !vars.due_date) return "";
   const policy = vars.idg ? "" : ` <span><em>If the deadline of the late payment fee is not met, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</em></span> <strong><a href="${feePolicyToken}">HERE</a></strong>.`;
   const fine = String(vars.late_fine).replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1,"); /* 500.000 VND is written 500,000 VND */
   return `<li><span><em>For delegates who submit the fee after the deadline, the late payment fine will be </em></span><strong><em>${esc(fine)}/delegate</em></strong><span><em> for the delegation fee.</em></span>${policy}</li>`;
 }
-function newbieItem(vars) {
+function newbieItem(vars, deadline) {
   if (!vars.hr_letter) return "";
-  const by = vars.hr_deadline ? ` by <strong>${esc(vars.hr_deadline)}</strong>` : "";
+  const by = deadline ? ` by <strong>${esc(deadline)}</strong>` : "";
   const template = `<strong><a href="${esc(HR_APPROVAL_TEMPLATE_URL)}" target="_blank" rel="noopener noreferrer">this template</a></strong>`;
   const folder = /^https:\/\/[^\s"'<>]+$/i.test(String(vars.hr_folder_url || "")) ? String(vars.hr_folder_url) : "";
   const how = folder
@@ -157,8 +168,8 @@ function newbieItem(vars) {
 }
 
 /* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the frame.
-   Returns { subject, html, text, images:[{cid,type,data}] }. qrGifBuffer may be null: {qr} then becomes the plain transfer note. */
-export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = "", templateKey = "" } = {}) {
+   Returns { subject, html, text, images:[{cid,filename,type,data}] }. qrGifBuffer may be null: {qr} then becomes the plain transfer note. */
+export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = "", templateKey = "", now = Date.now } = {}) {
   const v = {
     name: esc(vars.name),
     code: esc(vars.code),
@@ -193,20 +204,22 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   const bankExtra = vars.idg
     ? [["SWIFT/BIC code", vars.swift], ["Amount", vars.amount]].filter(([, x]) => x).map(([label, x]) => `<p><strong>${label}</strong>: <span>${esc(x)}</span></p>`).join("")
     : "";
-  const example = esc(vars.memo);
+  const filledTransfer = esc(vars.transfer_format || vars.memo || "");
   const items = (list) => (list || []).map((t) => `<li><span>${esc(t)}</span></li>`).join("");
   const ownsNewbieLine = body.includes("{newbie_notice}");
   const dueLine = vars.due_date ? `<li><span>Complete the payment </span><strong><em>before 23h59’ ${v.due_date_dmy}</em></strong><strong>.</strong></li>` : "";
+  const hrDeadline = hrDeadlineDmy(typeof now === "function" ? now() : now);
   const facts = {
     "{package_name}": esc(vars.package_name || "Delegate"), "{round_name}": esc(vars.round_name || ""), "{lc}": esc(vars.lc || ""), "{stay_days}": esc(vars.stay_days || "5"),
     "{included_lines}": items(vars.included), "{not_included_lines}": items(vars.not_included), "{per_person}": vars.per_person ? " (per person)" : "",
-    "{due_line}": dueLine, "{late_fine_notice}": lateFineItem(vars, "{fee_policy_url}"), "{newbie_notice}": newbieItem(vars),
-    "{transfer_format}": esc(vars.transfer_format || vars.memo || "")
+    "{due_line}": dueLine, "{late_fine_notice}": lateFineItem(vars, "{fee_policy_url}"), "{newbie_notice}": newbieItem(vars, hrDeadline),
+    "{transfer_format}": filledTransfer
   };
   for (const [token, value] of Object.entries(facts)) body = body.replaceAll(token, () => value);
-  /* A saved template without {oc_representative} is left as it is. Without a configured name the sender line is dropped. */
-  body = body.replace(/<p[^>]*>[^<]*\{oc_representative\}[\s\S]*?<\/p>/g, (all) => (vars.oc_representative ? all.replace("{oc_representative}", esc(vars.oc_representative)) : ""));
-  body = body.replaceAll("{fee_lines}", () => feeLines).replaceAll("{bank_extra}", () => bankExtra).replaceAll("{transfer_example}", () => example);
+  /* Saved templates in the DB may still contain a paragraph with {oc_representative}: always drop it so no raw token is ever sent. */
+  body = body.replace(/<p[^>]*>[^<]*\{oc_representative\}[\s\S]*?<\/p>/g, "");
+  body = body.replaceAll("{oc_representative}", "").replaceAll("{hr_deadline}", "");
+  body = body.replaceAll("{fee_lines}", () => feeLines).replaceAll("{bank_extra}", () => bankExtra).replaceAll("{transfer_example}", () => filledTransfer);
   if (vars.idg) body = body.replace(/<p><em><span>If the deadline of the late payment fee is not met,[\s\S]*?<\/p>/, "");
   if (vars.idg) body = body.replace(/<td class="m-col">\s*<p>\{qr_image\}<\/p>\s*<\/td>\s*/g, "");
   if (!v.oc_phone) body = body.replace(/<p[^>]*>(?:<em>)?Mobile: \{oc_phone\}(?:<\/em>)?<\/p>/g, "");
@@ -258,7 +271,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   body = body.replace(/\{signature\}/g, () =>
     `<strong>ILEAD 2027 Organising Committee</strong><br><span style="color:#52565e;font-size:13px">AIESEC in Vietnam</span>`
   );
-  const useQr = () => { if (qr && !images.some((image) => image.cid === "qr")) images.push({ cid: "qr", type: "image/gif", data: qr }); };
+  const useQr = () => { if (qr && !images.some((image) => image.cid === "qr")) images.push({ cid: "qr", filename: "Payment QR.gif", type: "image/gif", data: qr }); };
   body = body.replace(/\{qr_image\}/g, () => {
     if (!qr) return "";
     useQr();
@@ -270,10 +283,12 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     const details = `<table role="presentation" cellpadding="0" cellspacing="0">${row("Bank Name", v.bank || "—")}${row("Account Number", v.account || "—")}${v.holder ? row("Account Name", v.holder) : ""}${vars.swift ? row("SWIFT/BIC code", esc(vars.swift)) : ""}${row("Amount", `<strong>${v.amount}</strong>`)}${row("Transfer content", `<strong style="font-family:monospace">${v.memo}</strong>`)}${v.due_date ? row("Deadline", `23:59, ${v.due_date}`) : ""}</table><p style="margin:10px 0 0;font-size:12.5px;font-style:italic;color:#52565e">*Delegates <strong>MUST</strong> write the transfer content in the exact format above.</p>`;
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0;border:1px solid #cdd8e3;border-radius:8px;background:#ffffff"><tr><td style="padding:16px"><div align="center" style="font-size:13px;font-weight:bold;font-style:italic;letter-spacing:0.6px;color:#123f65;text-transform:uppercase;margin-bottom:12px">BANK ACCOUNT INFORMATION</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${qr ? '<td width="210" valign="top" style="padding:0 16px 8px 0"><img src="cid:qr" alt="Payment QR code" width="195" style="display:block;width:195px;max-width:100%;height:auto;border:1px solid #e1e8f0;border-radius:6px"></td>' : ""}<td valign="top">${details}</td></tr></table></td></tr></table>`;
   });
-  let n = 0;
-  body = body.replace(/<img src="data:image\/(png|jpeg|gif);base64,([A-Za-z0-9+/=]+)"/g, (_m, kind, data) => {
+  const EXT = { jpeg: "jpg", png: "png", gif: "gif" };
+  let n = 0, other = 0;
+  body = body.replace(/<img src="(data:image\/(png|jpeg|gif);base64,([A-Za-z0-9+/=]+))"/g, (_m, uri, kind, data) => {
     const cid = `pic${++n}`;
-    images.push({ cid, type: `image/${kind}`, data: Buffer.from(data, "base64") });
+    const filename = INLINE_ASSET_NAMES.get(uri) || `Image ${++other}.${EXT[kind]}`;
+    images.push({ cid, filename, type: `image/${kind}`, data: Buffer.from(data, "base64") });
     return `<img src="cid:${cid}"`;
   });
   const subj = String(subject || "").replace(/EARLY BIRD APPLICATION FORM/g, vars.package_name ? `${String(vars.package_name).toUpperCase()} APPLICATION FORM` : "APPLICATION FORM").replace(/\{round_name\}/g, () => String(vars.round_name || vars.package_name || "").toUpperCase()).replace(/\{(name|code|amount|memo|package_name)\}/g, (_m, k) => String(vars[k] ?? "")).replace(/[\r\n]+/g, " ").slice(0, MAX_SUBJECT);
