@@ -37,7 +37,7 @@ const upload = async (code, token, kind) => {
 };
 const answers = (over = {}) => ({
   form: "v2", package: "idg", first_name: "Anna", surname: "Meyer", date_of_birth: "2001-04-02", gender: "Female",
-  social_platform: "Instagram", social_link: "https://instagram.com/anna", aiesec_country: "Germany", citizenship: "German", lc_oe_ig: "Berlin",
+  social_link: "https://www.facebook.com/anna.meyer", aiesec_country: "Germany", citizenship: "German", lc_oe_ig: "Berlin",
   function: "iGV", role: "Team Leader", commission: "iGT", tshirt_size: "M", join_fully: "yes", transport_support: "N/A",
   why_attend: "To learn.", contribution: "Plan.", agenda_expectation: "Good sessions.",
   needs_visa: "Yes", needs_invitation_letter: "No", visa_apply_place: "Berlin", organizing_expectation: "Smooth.", food_preference: "Vegetarian",
@@ -75,7 +75,7 @@ test("a full IDG registration is accepted; name = first + surname; times stored 
 });
 
 test("every required IDG field is reported by name", async () => {
-  const req = ["first_name", "surname", "date_of_birth", "gender", "social_platform", "social_link", "aiesec_country", "citizenship", "lc_oe_ig", "function", "role",
+  const req = ["first_name", "surname", "date_of_birth", "gender", "social_link", "aiesec_country", "citizenship", "lc_oe_ig", "function", "role",
     "commission", "tshirt_size", "join_fully", "transport_support", "why_attend", "contribution", "agenda_expectation", "needs_visa", "needs_invitation_letter",
     "visa_apply_place", "organizing_expectation", "food_preference", "medical", "room_arrangement", "tribe_expectation", "accompany_preference", "emergency_contact",
     "arrive_date", "arrive_time", "leave_date", "leave_time", "night_expectation"];
@@ -89,13 +89,11 @@ test("every required IDG field is reported by name", async () => {
   assert.equal((await place({ night_suggestion: "" })).status, 200); // optional
 });
 
-test("conditional rules: Newbie HR Approval letter, join fully other, other platform, leave after arrive, Male/Female only", async () => {
+test("conditional rules: Newbie HR Approval letter, join fully other, leave after arrive, Male/Female only", async () => {
   assert.match((await place({ role: "Newbie" })).json.fields.newbie_letter, /HR Approval letter/);
   assert.equal((await place({ role: "Newbie", newbie_letter: "yes" })).status, 200);
   assert.ok((await place({ join_fully: "other", join_fully_reason: " " })).json.fields.join_fully_reason);
   assert.equal((await place({ join_fully: "other", join_fully_reason: "Arriving late" })).status, 200);
-  assert.ok((await place({ social_platform: "Other" })).json.fields.social_platform_other);
-  assert.equal((await place({ social_platform: "Other", social_platform_other: "Line" })).status, 200);
   assert.ok((await place({ leave_date: "2027-01-26", leave_time: "14:30" })).json.fields.leave_date);
   assert.ok((await place({ leave_date: "2027-01-20" })).json.fields.leave_date);
   assert.ok((await place({ gender: "Other" })).json.fields.gender);
@@ -192,13 +190,37 @@ test("discount application: details are required with Yes, dropped with No, and 
   assert.equal((await answersOf(old.json.order.code)).discount_apply, undefined);
 });
 
-test("several social media platforms are stored together and written to the CSV", async () => {
-  const r = await place({ social_platform: "Instagram, Facebook, Other", social_platform_other: "Line" }, { email: "multi-idg@example.org" });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal((await answersOf(r.json.order.code)).social_platform, "Instagram, Facebook, Other");
-  const csv = (await call("GET", "/api/admin/orders/export.csv", null, AUTH)).text;
-  assert.ok(csv.includes('"Instagram, Facebook, Other: Line"'), "the CSV cell lists every platform");
-  const bad = await place({ social_platform: "Instagram, MySpace" });
-  assert.ok(bad.json.fields.social_platform);
+test("IDG social media: a Facebook profile link only; the platform is stored as Facebook; old payloads still work", async () => {
+  const ok = await place({}, { email: "fb-idg@example.org" });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  const d = await answersOf(ok.json.order.code);
+  assert.equal(d.social_platform, "Facebook");
+  assert.equal(d.social_link, "https://www.facebook.com/anna.meyer");
+  // hosts that are accepted
+  for (const link of ["https://facebook.com/anna", "https://m.facebook.com/anna", "https://web.facebook.com/anna", "https://fb.com/anna", "https://www.fb.com/anna", "https://fb.me/anna", "https://www.facebook.com/profile.php?id=100000"]) {
+    assert.equal((await place({ social_link: link })).status, 200, link);
+  }
+  // other platforms, look-alike hosts, bare hosts and non-URLs are refused with a clear message
+  for (const link of ["https://instagram.com/anna", "https://notfacebook.com/anna", "https://facebook.com.evil.example/anna", "https://facebook.com/", "facebook.com/anna", "my facebook", "javascript:alert(1)"]) {
+    const r = await place({ social_link: link });
+    assert.equal(r.status, 400, link);
+    assert.equal(r.json.fields.social_link, "Please enter your Facebook profile link", link);
+  }
   assert.ok((await place({ social_link: "" })).json.fields.social_link);
+  // the platform answer is no longer asked: an old page that still sends it is accepted, and the server stores Facebook
+  const old = await place({ social_platform: "Instagram, Other", social_platform_other: "Line" }, { email: "old-idg@example.org" });
+  assert.equal(old.status, 200, JSON.stringify(old.json));
+  const od = await answersOf(old.json.order.code);
+  assert.equal(od.social_platform, "Facebook");
+  assert.equal(od.social_platform_other, undefined);
+});
+
+test("IDG: the two general logistics questions are optional, stored, and the half transport question is ignored", async () => {
+  const r = await place({ logistics_needs: "Wheelchair access", arrival_departure: "Arriving 05:00 by train", half_transport: "ignored" }, { email: "log-idg@example.org" });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const d = await answersOf(r.json.order.code);
+  assert.equal(d.logistics_needs, "Wheelchair access");
+  assert.equal(d.arrival_departure, "Arriving 05:00 by train");
+  assert.equal(d.half_transport, undefined);
+  assert.equal((await place({ logistics_needs: "", arrival_departure: "" }, { email: "log2-idg@example.org" })).status, 200);
 });

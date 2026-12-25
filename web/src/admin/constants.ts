@@ -32,14 +32,15 @@ export const ANSWER_LABELS: [string, string][] = [
   ['date_of_birth', 'Date of birth'], ['gender', 'Gender'], ['gender_other', 'Gender (own words)'], ['id_number', 'National ID number'], ['id_issue_date', 'Date of issue of your National ID No.'], ['vat_invoice', 'VAT invoice requested'], ['vat_information', 'VAT invoice details'], ['social_link', 'Facebook link'],
   ['function', 'Function'], ['role', 'Role'], ['expected_role', 'Expected role'], ['why_attend', 'Why attend'], ['contribution', 'Contribution'],
   ['agenda_expectation', 'Agenda expectations'], ['tribe_expectation', 'Tribe expectations'], ['food_preference', 'Food preference'], ['medical', 'Medical conditions'],
-  ['room_arrangement', 'Room arrangement'], ['emergency_contact', 'Emergency contact'], ['night_expectation', 'Night expectations'], ['night_suggestion', 'Night suggestion'],
+  ['room_arrangement', 'Room arrangement'], ['emergency_contact', 'Emergency contact'], ['night_expectation', 'Night activities expectations'], ['night_suggestion', 'Night activities suggestion'],
+  ['half_transport', 'Transport to or from the venue (Half Delegate)'], ['logistics_needs', 'Logistical needs'], ['arrival_departure', 'Arrival or departure arrangements'],
   ['message', 'Message to the OC'], ['consent_at', 'Consent recorded at'],
 ]
 
 /* The order window: everything about one order in one dialog. Facts, actions, files (with upload), answers (editable) and adjustments. */
 export const CORE_FIELDS = ['full_name', 'email', 'phone', 'entity', 'nation', 'role', 'tshirt_size', 'arrival', 'departure']
 
-export const LONG_FIELDS = new Set(['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'medical', 'emergency_contact', 'night_expectation', 'night_suggestion', 'join_fully_reason', 'newbie_letter', 'vat_information', 'message'])
+export const LONG_FIELDS = new Set(['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'medical', 'emergency_contact', 'night_expectation', 'night_suggestion', 'half_transport', 'logistics_needs', 'arrival_departure', 'join_fully_reason', 'newbie_letter', 'vat_information', 'message'])
 
 export const HIDE_FIELDS = new Set(['consent', 'members', 'arrive_at', 'leave_at', 'form', 'ack_english', 'package', 'voucher_code', 'half', 'group_code'])
 

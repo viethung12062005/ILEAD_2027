@@ -34,7 +34,7 @@ const upload = async (code, token, kind) => {
 };
 const idg = (over = {}) => ({
   form: "v2", package: "idg", first_name: "Anna", surname: "Meyer", date_of_birth: "2001-04-02", gender: "Female",
-  social_platform: "Instagram", social_link: "https://instagram.com/anna", aiesec_country: "Germany", citizenship: "German", lc_oe_ig: "Berlin",
+  social_link: "https://facebook.com/anna", aiesec_country: "Germany", citizenship: "German", lc_oe_ig: "Berlin",
   function: "iGV", role: "Team Leader", commission: "iGT", tshirt_size: "M", join_fully: "yes", transport_support: "N/A",
   why_attend: "To learn.", contribution: "Plan.", agenda_expectation: "Good sessions.",
   needs_visa: "Yes", needs_invitation_letter: "No", visa_apply_place: "Berlin", organizing_expectation: "Smooth.", food_preference: "Vegetarian",

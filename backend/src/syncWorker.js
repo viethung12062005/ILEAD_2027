@@ -22,9 +22,9 @@ const VN_ONLY_COLS = ["entity", "nation", "id_number", "id_issue_date", "vat_inv
 
 const ANSWER_KEYS = {
   vn: ["why_attend", "contribution", "agenda_expectation", "tribe_expectation", "night_expectation", "organizing_expectation",
-    "night_suggestion", "message"],
+    "night_suggestion", "message", "half_transport", "logistics_needs", "arrival_departure"],
   idg: ["transport_support", "why_attend", "contribution", "agenda_expectation", "tribe_expectation", "accompany_preference", "organizing_expectation",
-    "night_expectation", "night_suggestion", "message"]
+    "night_expectation", "night_suggestion", "message", "logistics_needs", "arrival_departure"]
 };
 
 /* RAW writes already keep a cell from being evaluated; the leading apostrophe matches the CSV export and keeps the text visibly plain. */

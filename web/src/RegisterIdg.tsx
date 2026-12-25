@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { ApiError, apiJson, apiUpload, preCheckPersonal } from './api'
 import { loadRegionConfig } from './region'
 import { SizeChart } from './SizeChart'
-import { fixLink, showFirstError } from './formHelp'
+import { FACEBOOK_HINT, facebookLinkError, fixLink, showFirstError } from './formHelp'
 import { Combobox } from './Combobox'
 import { PhoneInput } from './PhoneInput'
 import { COUNTRY_OPTIONS, dialFor } from './countries'
@@ -43,31 +43,31 @@ const PAY = 7
 const DONE = 8
 const DRAFT_KEY = 'ilead27.idg.draft3'
 /* Every typed answer is kept on this device while typing, date of birth, phone and medical notes included, together with the step and the two ticks. Files are never kept. */
-const DRAFT_FIELDS = ['first_name', 'surname', 'date_of_birth', 'phone', 'medical', 'emergency_contact', 'gender', 'social_platform', 'social_platform_other', 'social_link', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size', 'join_fully', 'join_fully_reason', 'transport_support', 'why_attend', 'contribution', 'agenda_expectation', 'needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'night_expectation', 'night_suggestion', 'message', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time', 'discount_apply', 'discount_reason', 'discount_support', 'discount_learning', 'discount_contribution', 'discount_regular_fee']
+const DRAFT_FIELDS = ['first_name', 'surname', 'date_of_birth', 'phone', 'medical', 'emergency_contact', 'gender', 'social_platform', 'social_platform_other', 'social_link', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size', 'join_fully', 'join_fully_reason', 'transport_support', 'why_attend', 'contribution', 'agenda_expectation', 'needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'night_expectation', 'night_suggestion', 'logistics_needs', 'arrival_departure', 'message', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time', 'discount_apply', 'discount_reason', 'discount_support', 'discount_learning', 'discount_contribution', 'discount_regular_fee']
 
 const LABELS: Record<string, string> = {
-  first_name: 'First name', surname: 'Surname', date_of_birth: 'Date of birth', gender: 'Gender', social_platform: 'Most used social media', social_platform_other: 'Social platform name', social_link: 'Social account link',
+  first_name: 'First name', surname: 'Surname', date_of_birth: 'Date of birth', gender: 'Gender', social_link: 'Facebook profile link',
   phone: 'Phone number', email: 'Email', aiesec_country: 'AIESEC Home Entity', citizenship: 'Country of citizenship', lc_oe_ig: 'LC / OE / IG', function: 'Function', role: 'Role', commission: 'Commission',
   tshirt_size: 'T-shirt size', newbie_letter: 'HR Approval letter', file_id_front: 'Identity card photo', file_passport: 'Passport 1', file_passport2: 'Passport 2', file_passport3: 'Passport 3', file_hr_approval: 'HR Approval letter', file_portrait: 'Portrait photo', file_newbie_letter: 'HR Approval letter',
   join_fully: 'Joining the whole conference', join_fully_reason: 'Reason', transport_support: 'Transport support', why_attend: 'Why you attend', contribution: 'Contribution', agenda_expectation: 'Agenda expectations',
   needs_visa: 'Visa', needs_invitation_letter: 'Invitation letter', visa_apply_place: 'Where you apply for the visa', organizing_expectation: 'Organizing expectations', food_preference: 'Food preference',
   medical: 'Medical conditions', room_arrangement: 'Room arrangement', tribe_expectation: 'Tribe activities', accompany_preference: 'Who you travel with', emergency_contact: 'Emergency contact',
-  arrive_date: 'Arrival date', arrive_time: 'Arrival time', leave_date: 'Departure date', leave_time: 'Departure time', night_expectation: 'Night activities', consent: 'Consent', ack_english: 'English acknowledgement', package: 'Package',
+  arrive_date: 'Arrival date', arrive_time: 'Arrival time', leave_date: 'Departure date', leave_time: 'Departure time', night_expectation: 'Night activities', logistics_needs: 'Logistical needs', arrival_departure: 'Arrival or departure arrangements', consent: 'Consent', ack_english: 'English acknowledgement', package: 'Package',
   discount_apply: 'Discount application', discount_reason: 'Why you are interested', discount_support: 'How the discount would support you', discount_learning: 'Your biggest learning', discount_contribution: 'Your contribution or project', discount_regular_fee: 'Joining at the regular fee',
 }
 /* Asked only of those who apply for the 15% discount; all required then. */
 const DISCOUNT_DETAILS = ['discount_reason', 'discount_support', 'discount_learning', 'discount_contribution', 'discount_regular_fee']
 const STEP_OF: Record<string, number> = {
   ack_english: 0, consent: 0,
-  first_name: 1, surname: 1, date_of_birth: 1, gender: 1, social_platform: 1, social_platform_other: 1, social_link: 1, phone: 1, email: 1, aiesec_country: 1, citizenship: 1, lc_oe_ig: 1, function: 1, role: 1, commission: 1, tshirt_size: 1, newbie_letter: 1, file_id_front: 1, file_passport: 1, file_portrait: 1, file_newbie_letter: 1, file_hr_approval: 1, name: 1,
+  first_name: 1, surname: 1, date_of_birth: 1, gender: 1, social_link: 1, phone: 1, email: 1, aiesec_country: 1, citizenship: 1, lc_oe_ig: 1, function: 1, role: 1, commission: 1, tshirt_size: 1, newbie_letter: 1, file_id_front: 1, file_passport: 1, file_portrait: 1, file_newbie_letter: 1, file_hr_approval: 1, name: 1,
   join_fully: 2, join_fully_reason: 2, transport_support: 2,
   why_attend: 3, contribution: 3, agenda_expectation: 3,
-  needs_visa: 4, needs_invitation_letter: 4, visa_apply_place: 4, organizing_expectation: 4, food_preference: 4, medical: 4, room_arrangement: 4, tribe_expectation: 4, accompany_preference: 4, emergency_contact: 4, arrive_date: 4, arrive_time: 4, leave_date: 4, leave_time: 4, night_expectation: 4, night_suggestion: 4,
+  needs_visa: 4, needs_invitation_letter: 4, visa_apply_place: 4, organizing_expectation: 4, food_preference: 4, medical: 4, room_arrangement: 4, tribe_expectation: 4, accompany_preference: 4, emergency_contact: 4, arrive_date: 4, arrive_time: 4, leave_date: 4, leave_time: 4, night_expectation: 4, night_suggestion: 4, logistics_needs: 4, arrival_departure: 4,
   discount_apply: 5, discount_reason: 5, discount_support: 5, discount_learning: 5, discount_contribution: 5, discount_regular_fee: 5,
   message: 6, package: 6,
 }
 const REQUIRED: Record<number, string[]> = {
-  1: ['first_name', 'surname', 'date_of_birth', 'gender', 'social_platform', 'social_link', 'phone', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size'],
+  1: ['first_name', 'surname', 'date_of_birth', 'gender', 'social_link', 'phone', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size'],
   2: ['join_fully', 'transport_support'],
   3: ['why_attend', 'contribution', 'agenda_expectation'],
   4: ['needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'medical', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'emergency_contact', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time', 'night_expectation'],
@@ -85,17 +85,6 @@ const ERR_BY_CODE: Record<string, string> = {
 
 const REQUIRED_MSG = 'This field is required.'
 const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
-const socialDomains: Record<string, string[]> = { Facebook: ['facebook.com', 'fb.com'], Instagram: ['instagram.com'], Whatsapp: ['whatsapp.com', 'wa.me'], LinkedIn: ['linkedin.com', 'lnkd.in'], TikTok: ['tiktok.com'], 'X/Twitter': ['x.com', 'twitter.com'] }
-function validSocialLink(platform: string, value: string) {
-  try {
-    const url = new URL(value.trim())
-    if (url.protocol !== 'https:') return false
-    return platform.split(',').map((x) => x.trim()).some((selected) => {
-      const domains = socialDomains[selected]
-      return !domains || domains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))
-    })
-  } catch { return false }
-}
 const todayIso = () => new Date().toISOString().slice(0, 10)
 
 function loadDraft(): { v: F; step: number; ack: boolean; consent: boolean; share: boolean } {
@@ -220,8 +209,7 @@ export function RegisterIdg() {
       if (val('email') && !isEmail(val('email').trim())) e.email = 'Enter a valid email address.'
       if (val('phone') && !/^\+?[0-9 ().-]{7,20}$/.test(val('phone'))) e.phone = 'Enter a valid phone number, for example 777 573 024.'
       else if (val('phone') && !val('phone').startsWith('+')) e.phone = 'Choose your country code.'
-      if (val('social_platform').split(', ').includes('Other') && !val('social_platform_other').trim()) e.social_platform_other = 'Tell us which platform you use.'
-      if (val('social_link') && !validSocialLink(val('social_platform'), fixLink(val('social_link'), val('social_platform').split(', ').includes('Whatsapp') ? 'Whatsapp' : val('social_platform')))) e.social_link = 'Enter an https:// link for your selected platform.'
+      if (val('social_link').trim()) { const m = facebookLinkError(fixLink(val('social_link'))); if (m) e.social_link = m }
       if (val('date_of_birth')) {
         const age = (Date.now() - new Date(val('date_of_birth')).getTime()) / 31557600000
         if (!(age >= 14 && age <= 100)) e.date_of_birth = 'Enter your real date of birth.'
@@ -274,8 +262,9 @@ export function RegisterIdg() {
     for (const k of ['night_suggestion', 'message']) if (val(k).trim()) registration[k] = val(k).trim()
     registration.discount_apply = val('discount_apply') === 'Yes' ? 'Yes' : 'No'
     if (registration.discount_apply === 'Yes') for (const k of DISCOUNT_DETAILS) registration[k] = val(k).trim()
-    registration.social_link = fixLink(val('social_link'), val('social_platform').split(', ').includes('Whatsapp') ? 'Whatsapp' : val('social_platform'))
-    if (val('social_platform').split(', ').includes('Other')) registration.social_platform_other = val('social_platform_other').trim()
+    /* Facebook only. The platform is still sent as "Facebook" so a server that has not been updated yet keeps accepting the form. */
+    registration.social_link = fixLink(val('social_link'))
+    registration.social_platform = 'Facebook'
     if (val('join_fully') === 'other') registration.join_fully_reason = val('join_fully_reason').trim()
     if (needsHr && picked.hr_approval) registration.newbie_letter = 'yes'
     return { customer: { name: `${val('first_name').trim()} ${val('surname').trim()}`, email: val('email').trim(), phone: val('phone').trim() }, registration }
@@ -524,13 +513,7 @@ export function RegisterIdg() {
         {text('surname', { auto: 'family-name', hint: 'For example: Nguyen' })}
         {text('date_of_birth', { type: 'date', auto: 'bday', min: '1920-01-01', max: todayIso() })}
         {pick('gender', f.genders, { hint: 'Used for room allocation.' })}
-        <fieldset className="full" aria-describedby={errors.social_platform ? 'e-social_platform' : undefined}>
-          <legend>Most used social media<Req /></legend>
-          {f.socialPlatforms.map((platform, i) => <label className="check-row" key={platform}><input id={i === 0 ? 'f-social_platform' : undefined} aria-invalid={errors.social_platform ? true : undefined} type="checkbox" checked={val('social_platform').split(', ').includes(platform)} onChange={(e) => { const selected = val('social_platform').split(', ').filter(Boolean).filter((x) => x !== platform); if (e.target.checked) selected.push(platform); set('social_platform', selected.join(', ')) }} /> {platform}</label>)}
-          {errMsg('social_platform')}
-        </fieldset>
-        {val('social_platform').split(', ').includes('Other') && text('social_platform_other')}
-        {text('social_link', { full: true, hint: 'Paste the link to your profile, for example facebook.com/yourname.', onBlur: () => { if (val('social_link')) set('social_link', fixLink(val('social_link'), val('social_platform').split(', ').includes('Whatsapp') ? 'Whatsapp' : val('social_platform'))) } })}
+        {text('social_link', { full: true, hint: FACEBOOK_HINT, onBlur: () => { if (val('social_link')) set('social_link', fixLink(val('social_link'))) } })}
         {file('id_front', FILE_KINDS[0].label, FILE_KINDS[0].hint)}
         {file('passport', 'Passport 1', FILE_KINDS[1].hint)}
         {file('passport2', 'Passport 2', 'Additional passport page.', true)}
@@ -600,6 +583,8 @@ export function RegisterIdg() {
         </fieldset>
         {long('night_expectation', { label: 'What are your expectations towards the night activities?', hint: 'About agenda, organizing, content and welcome mood, especially what you expect from the organizing team.' })}
         {long('night_suggestion', { label: 'Do you have any suggestions for the organizing team about the night activities?', optional: true })}
+        {long('logistics_needs', { label: 'Do you have any specific logistical needs or arrangements that OC team should know about?', optional: true })}
+        {long('arrival_departure', { label: 'Do you have any specific arrival or departure arrangements that may fall outside the OC\'s scheduled transportation plan?', hint: '(If yes, please specify your expected arrival/departure time and transportation arrangements so that we can take them into consideration.)', optional: true })}
       </div>
     )
   if (step === 5)

@@ -203,7 +203,7 @@ test("T-shirt size: required for Full and for each Group of 3 member, not stored
     assert.ok(bad.json.fields.tshirt_size, JSON.stringify(bad.json));
   }
   const stored = async (o) => (await call("GET", `/api/admin/orders/${o.json.order.code}/registration`, null, AUTH)).json.registration;
-  for (const [pkg, over] of [["half", { half: SITE.halves[0].id }], ["night", {}]]) {
+  for (const [pkg, over] of [["half", { half: SITE.halves[0].id, half_transport: "Bus." }], ["night", {}]]) {
     const none = await place({ package: pkg, tshirt_size: undefined, ...over });
     assert.equal(none.status, 200, JSON.stringify(none.json));
     const sent = await place({ package: pkg, ...over });
@@ -251,4 +251,57 @@ test("Vietnam issue dates and VAT answers are validated for registrations and gr
   assert.ok(plain.text.includes("Name, address, person@example.org"));
   const full = await call("GET", "/api/admin/orders/export.csv?full=1", null, AUTH);
   assert.ok(full.text.split("\r\n")[0].includes("id_issue_date"));
+});
+
+const storedForm = async (o) => (await call("GET", `/api/admin/orders/${o.json.order.code}/registration`, null, AUTH)).json.registration;
+
+test("Half Delegate: half_transport is required for a half, not asked for other packages, and one field serves both halves", async () => {
+  for (const half of SITE.halves.map((h) => h.id)) {
+    const missing = await place({ package: "half", half, tshirt_size: undefined });
+    assert.equal(missing.status, 400, half);
+    assert.equal(missing.json.fields.half_transport, "This field is required.", half);
+    assert.equal((await place({ package: "half", half, tshirt_size: undefined, half_transport: "   " })).status, 400);
+    const ok = await place({ package: "half", half, tshirt_size: undefined, half_transport: "  Our own bus.  " });
+    assert.equal(ok.status, 200, JSON.stringify(ok.json));
+    assert.equal((await storedForm(ok)).half_transport, "Our own bus.");
+  }
+  const long = await place({ package: "half", half: SITE.halves[0].id, tshirt_size: undefined, half_transport: "x".repeat(2500) });
+  assert.equal((await storedForm(long)).half_transport.length, 2000);
+  // other packages: the answer is not required, and a stale one (a person who flipped the package) is not kept
+  assert.equal((await place()).status, 200);
+  const full = await place({ half_transport: "left over" });
+  assert.equal(full.status, 200, JSON.stringify(full.json));
+  assert.equal((await storedForm(full)).half_transport, undefined);
+  const night = await place({ package: "night", tshirt_size: undefined, half_transport: "left over" });
+  assert.equal((await storedForm(night)).half_transport, undefined);
+  // the old minimal payload (no form marker) is untouched
+  const old = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Legacy", email: "legacy-half@example.org" }, registration: { package: "half", half: SITE.halves[0].id, entity: "Hanoi", role: "Member" } });
+  assert.equal(old.status, 200, JSON.stringify(old.json));
+});
+
+test("logistics_needs and arrival_departure are optional on every package and stored; group members carry them too", async () => {
+  const o = await place({ logistics_needs: "Vegan meals, step-free access", arrival_departure: "Arriving 06:00 by train on Day 1" });
+  assert.equal(o.status, 200, JSON.stringify(o.json));
+  const d = await storedForm(o);
+  assert.equal(d.logistics_needs, "Vegan meals, step-free access");
+  assert.equal(d.arrival_departure, "Arriving 06:00 by train on Day 1");
+  const empty = await place({ logistics_needs: "", arrival_departure: "" });
+  assert.equal(empty.status, 200);
+  assert.ok(!(await storedForm(empty)).logistics_needs);
+  const member = (i) => answers({ full_name: `Member ${i}`, email: `log${n}@example.org`, phone: "0900000000", logistics_needs: "Shared", half_transport: "no" });
+  const g = await place({ package: "group3", tshirt_size: "S", logistics_needs: "Shared", members: [member(2), member(3)] });
+  assert.equal(g.status, 200, JSON.stringify(g.json));
+  const gd = await storedForm(g);
+  assert.deepEqual(gd.members.map((m) => [m.logistics_needs, m.half_transport]), [["Shared", undefined], ["Shared", undefined]]);
+});
+
+test("Vietnam form: the social link must be a Facebook profile link", async () => {
+  for (const link of ["https://facebook.com/someone", "https://m.facebook.com/someone", "https://fb.me/someone", "https://www.facebook.com/profile.php?id=100"]) {
+    assert.equal((await place({ social_link: link })).status, 200, link);
+  }
+  for (const link of ["https://instagram.com/someone", "https://facebook.com.evil.example/x", "https://facebook.com/", "my facebook"]) {
+    const r = await place({ social_link: link });
+    assert.equal(r.status, 400, link);
+    assert.equal(r.json.fields.social_link, "Please enter your Facebook profile link", link);
+  }
 });

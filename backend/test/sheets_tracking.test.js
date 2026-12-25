@@ -66,7 +66,7 @@ const placeGroup = async () => {
 };
 const placeIdg = async (name) => {
   const r = await call("POST", "/api/orders", { kind: "registration", paymentMethod: "bank", customer: { name: "ignored", email: `trackidg${++n}@example.org`, phone: "+49 170 0000000" }, registration: {
-    form: "v2", package: "idg", first_name: name, surname: "Meyer", date_of_birth: "2001-04-02", gender: "Female", social_platform: "Instagram,Other", social_platform_other: "Line", social_link: "https://instagram.com/anna",
+    form: "v2", package: "idg", first_name: name, surname: "Meyer", date_of_birth: "2001-04-02", gender: "Female", social_link: "https://facebook.com/anna",
     aiesec_country: "Germany", citizenship: "German", lc_oe_ig: "Berlin", function: "iGV", role: "Team Leader", commission: "iGT", tshirt_size: "M", join_fully: "yes", transport_support: "N/A",
     why_attend: "To learn.", contribution: "Plan.", agenda_expectation: "Good sessions.", needs_visa: "Yes", needs_invitation_letter: "No", visa_apply_place: "Berlin", organizing_expectation: "Smooth.",
     food_preference: "Vegetarian", medical: "N/A", room_arrangement: "I don't have any preference", tribe_expectation: "Fun.", accompany_preference: "Anyone",
@@ -266,7 +266,7 @@ test("Form Grading and Form Grading IDG show the admin status, reason and decide
   assert.equal(idg.length, 1);
   assert.equal(idg[0].Status, "Pass");
   assert.equal(idg[0].Nation, "Germany");
-  assert.equal(idg[0]["Social link"], "https://instagram.com/anna");
+  assert.equal(idg[0]["Social link"], "https://facebook.com/anna");
   assert.equal(idg[0]["Date of birth"], "2001-04-02");
   assert.equal(idg[0].Phone, "'+49 170 0000000", "a leading + is shown as text");
   assert.ok(Object.keys(idg[0]).includes(headerLabel("idg", "discount_apply")));
@@ -295,8 +295,8 @@ test("one tab per round holds that round's registrations with the questions of t
   assert.ok(Object.keys(idg[0]).includes("Country of citizenship") && Object.keys(idg[0]).includes("File: Passport"));
   assert.ok(!Object.keys(idg[0]).includes("National ID number"));
   assert.ok(Object.keys(idg[0]).includes("File: HR Approval letter") && !Object.keys(idg[0]).includes("File: Newbie letter"), "one column for the letter");
-  /* The "Other" platform carries the typed name, as in the CSV export. */
-  for (const name of ["IDG Orders", "IDG Registration"]) assert.equal(table(name)[0][headerLabel("idg", "social_platform")], "Instagram, Other: Line", name);
+  /* The platform is always Facebook now (the form asks for a Facebook profile link only). */
+  for (const name of ["IDG Orders", "IDG Registration"]) assert.equal(table(name)[0][headerLabel("idg", "social_platform")], "Facebook", name);
   /* A stored file shows as a stable admin link, never a signed URL. */
   const up = await fetch(`${base}/api/orders/${ids.b.code}/files/id_front`, { method: "POST", headers: { "Content-Type": "image/jpeg", "X-Order-Token": ids.b.token }, body: JPEG });
   assert.equal(up.status, 200);
