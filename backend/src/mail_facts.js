@@ -27,14 +27,22 @@ export function roundOf(createdAt, pkg, site) {
   return { round, fee };
 }
 
-/* "5 days, 4 nights" (event.nights) as "5 days and 4 nights". */
+/* "5 days, 4 nights" (event.nights) as "5 days and 4 nights" (international delegates keep this wording). */
 function stay(site, nights) {
   if (nights) return `${nights} days and ${nights} nights`;
   const m = /(\d+)\s*days?\D+(\d+)\s*nights?/i.exec(String(site.event?.nights || ""));
   return m ? `${m[1]} days and ${m[2]} nights` : String(site.event?.nights || "the conference days");
 }
 
-/* What the package includes and does not include, from its definition (T-shirt flag, half choice, stand-alone Award Night, group size). */
+/* The Vietnam wording of the Domestic Delegation Fee Policy: "5 days 4 nights". */
+function stayVn(site) {
+  const m = /(\d+)\s*days?\D+(\d+)\s*nights?/i.exec(String(site.event?.nights || ""));
+  return m ? `${m[1]} days ${m[2]} nights` : String(site.event?.nights || "the conference days");
+}
+
+/* What the package includes and does not include, from its definition (T-shirt flag, half choice, stand-alone Award Night, group size).
+   Vietnam packages follow the Domestic Delegation Fee Policy; the international list keeps its own wording. A half package prints the
+   lines of the half the delegate chose (site.halves[].included / notIncluded); with no known half it prints a neutral list. */
 export function packageContents(pkg, site, halfId) {
   const idg = pkg?.delegateType === "idg";
   const tshirt = idg || pkg?.tshirt !== false;
@@ -45,23 +53,26 @@ export function packageContents(pkg, site, halfId) {
   }
   if (pkg?.halfChoice) {
     const half = (site.halves || []).find((h) => h.id === halfId);
-    const sentences = String(half?.transport || "").split(/(?<=\.)\s+/).map((s) => s.trim()).filter(Boolean);
-    const out = sentences.filter((s) => /not included/i.test(s)).map((s) => s.replace(/\s+is not included\.?$/i, "").replace(/\.$/, ""));
-    const into = sentences.filter((s) => !/not included/i.test(s)).map((s) => `Transportation: ${s.replace(/\.$/, "")}`);
+    if (half?.included && half?.notIncluded) return { included: [...half.included], notIncluded: [...half.notIncluded] };
     return {
       included: [
         "Delegate Welcome Kit",
-        `Meals & Accommodation for ${stay(site, half?.nights || 2)} on-site${half?.dates ? ` (${half.dates})` : ""}`,
-        ...into,
+        "Meals & Accommodation for 2 days 2 nights during the conference on-site",
+        "Transportation in one direction between Hanoi and the venue: from Hanoi to the venue on Day 1 (First Half Delegates) or from the venue back to Hanoi on Day 5 (Second Half Delegates)",
         memories
       ],
-      notIncluded: [...out.map((s) => `Transportation: ${s}`), ...notIncluded]
+      notIncluded: [
+        "ILEAD 2027 T Shirt",
+        notIncluded[0],
+        "Transportation in the other direction: back from the venue to Hanoi on Day 3 (First Half Delegates) or from Hanoi to the venue on Day 3 (Second Half Delegates)",
+        notIncluded[1]
+      ]
     };
   }
   return {
     included: [
       tshirt ? "A T-shirt of ILEAD 2027 & Delegate Welcome Kit" : "Delegate Welcome Kit",
-      `Meals & Accommodation for ${stay(site)} during the conference on-site (${MEAL_PLAN})`,
+      `Meals & Accommodation for ${idg ? stay(site) : stayVn(site)} during the conference on-site (${MEAL_PLAN})`,
       "Transportation from Hanoi to the venue (Day 1) and from the venue back to Hanoi (Day 5)",
       memories
     ],

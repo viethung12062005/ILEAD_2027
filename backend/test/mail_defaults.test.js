@@ -45,7 +45,7 @@ test("package contents come from the package definition", () => {
   assert.match(full, /T-shirt/);
   const half = facts("half", { half: "half1" });
   assert.ok(!half.included.join("|").includes("T-shirt"), "a half package has no T-shirt");
-  assert.match(half.included.join("|"), /2 days and 2 nights/);
+  assert.match(half.included.join("|"), /2 days 2 nights/);
   const night = packageById("night") ? facts("night") : null;
   if (night) {
     assert.match(night.included.join("|"), /Award Night/);
@@ -57,6 +57,67 @@ test("package contents come from the package definition", () => {
     assert.match(g, /\(per person\)/);
   }
   assert.ok(!render("result_pass", { ...facts("full"), hr_letter: false }).html.includes("(per person)"));
+});
+
+test("Vietnam packages follow the Domestic Delegation Fee Policy wording", () => {
+  const FULL = [
+    "A T-shirt of ILEAD 2027 & Delegate Welcome Kit",
+    "Meals & Accommodation for 5 days 4 nights during the conference on-site (lunch & dinner for day 1, full 3 meals per day from day 2 to day 4, and breakfast & lunch for day 5)",
+    "Transportation from Hanoi to the venue (Day 1) and from the venue back to Hanoi (Day 5)",
+    "New friends and unforgettable memories"
+  ];
+  for (const id of ["full", "early", "ocip", "group3"]) {
+    if (!packageById(id)) continue;
+    const f = facts(id);
+    assert.deepEqual(f.included, FULL, id);
+    assert.deepEqual(f.not_included, ["Other personal services at the venue", "Other damages in your room or at the venue"], id);
+    assert.ok(!f.included.join("|").includes("Exclusive"), `${id}: no Early Bird extra line`);
+  }
+});
+
+test("the international package keeps its own wording", () => {
+  const idg = facts("idg");
+  assert.match(idg.included[1], /5 days and 4 nights/);
+  assert.equal(idg.included.length, 4);
+});
+
+test("a half package prints only the half the delegate chose", () => {
+  const h1 = facts("half", { half: "half1" });
+  const h2 = facts("half", { half: "half2" });
+  assert.deepEqual(h1.included, [
+    "Delegate Welcome Kit",
+    "Meals & Accommodation for 2 days 2 nights during the conference on-site (lunch and dinner for day 1, three meals for day 2, breakfast and lunch for day 3)",
+    "Transportation from Hanoi to the venue on Day 1",
+    "New friends and unforgettable memories"
+  ]);
+  assert.deepEqual(h1.not_included, [
+    "ILEAD 2027 T Shirt",
+    "Other personal services at the venue",
+    "Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)",
+    "Other damages in your room or at the venue"
+  ]);
+  assert.deepEqual(h2.included, [
+    "Delegate Welcome Kit",
+    "Meals & Accommodation for 2 days 2 nights during the conference on-site (dinner for day 3, three meals for day 4, breakfast and lunch for day 5)",
+    "Transportation from the venue back to Hanoi on Day 5",
+    "New friends and unforgettable memories"
+  ]);
+  assert.deepEqual(h2.not_included, [
+    "ILEAD 2027 T Shirt",
+    "Other personal services at the venue",
+    "Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)",
+    "Other damages in your room or at the venue"
+  ]);
+  const mail = render("result_pass", { ...h2, hr_letter: false }).html;
+  assert.match(mail, /Transportation from the venue back to Hanoi on Day 5/);
+  assert.ok(!/Second Half Delegates\)[^<]*<[^]*First Half Delegates/.test(mail) && !mail.includes("for First Half Delegates"));
+});
+
+test("a half package with no known half prints a neutral list", () => {
+  const f = facts("half", {});
+  assert.match(f.included.join("|"), /2 days 2 nights/);
+  assert.ok(f.not_included.includes("ILEAD 2027 T Shirt"));
+  assert.ok(!f.included.join("|").includes("Day 3"), "no half-specific day in the neutral list");
 });
 
 test("newbie line only for a newbie, with the HR deadline only when the round has one", () => {
