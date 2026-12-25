@@ -1,0 +1,25 @@
+{
+  "name": "ilead-app-api",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "NODE_ENV=development node --watch src/main.ts",
+    "seed": "NODE_ENV=development node scripts/seed.ts",
+    "sync": "node scripts/sync.ts",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "nodemailer": "^10.6.7",
+    "pg": "8.23.1",
+    "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8",
+    "@types/web-push": "^3.6.4"
+  }
+}

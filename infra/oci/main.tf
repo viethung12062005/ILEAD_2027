@@ -27,6 +27,18 @@ locals {
         service  = "http://proxy:8081"
       }
     ] : [],
+    var.app_enabled ? [
+      {
+        hostname = var.prod_app_hostname
+        service  = "http://app-prod-proxy:8080"
+      }
+    ] : [],
+    var.app_enabled && var.staging_enabled ? [
+      {
+        hostname = var.staging_app_hostname
+        service  = "http://app-staging-proxy:8080"
+      }
+    ] : [],
     [
       {
         service = "http_status:404"
@@ -178,6 +190,26 @@ resource "cloudflare_dns_record" "staging_api" {
   count   = var.staging_enabled ? 1 : 0
   zone_id = var.cloudflare_zone_id
   name    = var.staging_api_hostname
+  type    = "CNAME"
+  content = local.tunnel_cname
+  proxied = true
+  ttl     = 1
+}
+
+resource "cloudflare_dns_record" "prod_app" {
+  count   = var.app_enabled ? 1 : 0
+  zone_id = var.cloudflare_zone_id
+  name    = var.prod_app_hostname
+  type    = "CNAME"
+  content = local.tunnel_cname
+  proxied = true
+  ttl     = 1
+}
+
+resource "cloudflare_dns_record" "staging_app" {
+  count   = var.app_enabled && var.staging_enabled ? 1 : 0
+  zone_id = var.cloudflare_zone_id
+  name    = var.staging_app_hostname
   type    = "CNAME"
   content = local.tunnel_cname
   proxied = true

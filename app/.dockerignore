@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+web/dist
+api/test
+api/scripts
+scripts
+.git
+.env
+.env.*
+*.log
+.DS_Store

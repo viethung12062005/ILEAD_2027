@@ -82,6 +82,24 @@ variable "staging_api_hostname" {
   default     = "api-staging.aivconference.com"
 }
 
+variable "app_enabled" {
+  description = "Expose the onsite app (prod and, if staging_enabled, staging) through the Cloudflare Tunnel."
+  type        = bool
+  default     = false
+}
+
+variable "prod_app_hostname" {
+  description = "Public hostname routed through the Cloudflare Tunnel to the production onsite app proxy."
+  type        = string
+  default     = "app.aivconference.com"
+}
+
+variable "staging_app_hostname" {
+  description = "Public hostname routed through the Cloudflare Tunnel to the staging onsite app proxy."
+  type        = string
+  default     = "app-staging.aivconference.com"
+}
+
 variable "tfstate_bucket_name" {
   description = "Private versioned OCI Object Storage bucket for remote Terraform state (S3-compatible API)."
   type        = string
