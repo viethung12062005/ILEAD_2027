@@ -23,7 +23,17 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
   const targets = group.filter((m) => (dlg === 'paid-mail' ? m.paid && !m.paidMailAt : dlg === 'result-mail' && st !== 'rejected' ? !m.paid && !m.paymentMailAt : true))
   const billed = dlg === 'paid-mail' ? targets : group
   const groupFee = billed.every((m) => m.amount === billed[0]?.amount) && billed.length > 0 ? `${vnd(billed[0].amount)} per member (${billed.length} ${billed.length === 1 ? 'member' : 'members'})` : billed.map((m) => vnd(m.amount)).join(', ')
-  const title = (act: Act) => (act === 'result-mail' ? `Send ${resultName}` : ACT_TITLE[act])
+  const title = (act: Act) => (act === 'result-mail' ? `Send ${resultName}` : act === 'mark-result' ? `Mark ${resultName} as sent manually` : ACT_TITLE[act])
+  /* "Mark as sent manually": the mail kind of each dialog, and what is already known about it (a system send or an earlier mark). */
+  const markKind = (act: Act) => (act === 'mark-result' ? (st === 'rejected' ? 'result_fail' : 'result_pass') : act === 'mark-paid' ? 'payment_confirmed' : act === 'mark-request' ? 'payment_request' : null)
+  const alreadySent = (act: Act): string => {
+    const kind = markKind(act)
+    if (!kind) return ''
+    const mark = (order.mailMarks ?? []).filter((m) => m.kind === kind).sort((a, b) => b.lastAt.localeCompare(a.lastAt))[0]
+    const system = kind === 'payment_confirmed' ? order.paidMailAt : kind === 'result_fail' ? order.resultMailAt : kind === 'payment_request' || kind === 'result_pass' ? order.paymentMailAt : null
+    const date = system || mark?.lastAt
+    return date ? when(date) : ''
+  }
 
   const close = () => {
     setDlg(null)
@@ -46,6 +56,7 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
       else if (dlg === 'send-reminder') sentTo = (await api<{ to: string }>('POST', `${base}/payment-reminder`, { confirm: true })).to
       else if (dlg === 'result-mail') sentTo = (await api<{ to: string }>('POST', `${base}/result-mail`, { confirm: true })).to
       else if (dlg === 'paid-mail') sentTo = (await api<{ to: string }>('POST', `${base}/paid-mail`, { confirm: true })).to
+      else if (markKind(dlg)) await api('POST', `${base}/mail-sent`, { kind: markKind(dlg), confirm: true, ...(note.trim() ? { note: note.trim() } : {}) })
       else if (dlg === 'unapprove') await api('POST', `${base}/unapprove`, {})
       else if (dlg === 'unconfirm') {
         if (!note.trim()) {
@@ -85,6 +96,9 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         'send-reminder': `payment reminder sent to ${sentTo}`,
         'result-mail': `${resultName} sent to ${sentTo}`,
         'paid-mail': `payment confirmed mail sent to ${sentTo}`,
+        'mark-result': `${resultName} marked as sent manually (nothing was sent)`,
+        'mark-paid': 'payment confirmed mail marked as sent manually (nothing was sent)',
+        'mark-request': 'payment mail marked as sent manually (nothing was sent)',
         unapprove: 'sent back to review',
         confirm: 'confirmed as paid (no mail sent yet: use Send payment confirmed mail)',
         cancel: 'cancelled (no mail sent)',
@@ -125,6 +139,9 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
           <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('result-mail')}>
             Send fail mail
           </button>
+          <button type="button" className="adm-btn" onClick={() => setDlg('mark-result')}>
+            Mark as sent manually
+          </button>
           <button type="button" className="adm-btn" onClick={() => setDlg('unreject')}>
             Re-open to review
           </button>
@@ -134,6 +151,9 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         <>
           <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('result-mail')}>
             Send pass mail
+          </button>
+          <button type="button" className="adm-btn" onClick={() => setDlg('mark-result')}>
+            Mark as sent manually
           </button>
           {!anyPaid && (
             <button type="button" className="adm-btn" onClick={() => setDlg('unapprove')}>
@@ -159,6 +179,9 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
                   Send reminder
                 </button>
               )}
+              <button type="button" className="adm-btn" onClick={() => setDlg('mark-request')}>
+                Mark as sent manually
+              </button>
             </>
           )}
         </>
@@ -166,6 +189,11 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
       {unmailed > 0 && may('payments.manage') && (
         <button type="button" className="adm-btn adm-primary" onClick={() => setDlg('paid-mail')}>
           {group.length ? `Send payment confirmed mail to all paid (${unmailed})` : 'Send payment confirmed mail'}
+        </button>
+      )}
+      {unmailed > 0 && may('payments.manage') && (
+        <button type="button" className="adm-btn" onClick={() => setDlg('mark-paid')}>
+          Mark as sent manually
         </button>
       )}
       {st === 'paid' && !group.length && may('payments.manage') && (
@@ -229,6 +257,13 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
               <input id="adm-act-note" value={note} maxLength={500} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
               <label htmlFor="adm-act-amt">{isPaid ? 'Refund amount in VND (leave blank for policy suggestion)' : 'Cancellation fee in VND (optional, 0 if free)'}</label>
               <input id="adm-act-amt" inputMode="numeric" value={amountInput} autoComplete="off" onChange={(e) => setAmountInput(e.target.value)} />
+            </>
+          )}
+          {markKind(dlg) && (
+            <>
+              {alreadySent(dlg) && <Status kind="info">This mail was already sent on {alreadySent(dlg)}. Marking it again only adds a line to the history.</Status>}
+              <label htmlFor="adm-act-note">Note (optional, for example where you sent it from)</label>
+              <input id="adm-act-note" value={note} maxLength={500} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
             </>
           )}
           {dlg === 'send-mail' && mailCount(order) > 0 && (

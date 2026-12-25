@@ -9,7 +9,7 @@ const HEADER = asset("result-header.jpg", "jpeg");
 const LOGO = asset("sig-logo.png", "png");
 const PARTNERS = asset("sig-partners.gif", "gif");
 
-export const RESULT_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || {package_name} APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT";
+export const RESULT_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || {round_name} APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT";
 
 const block = (cls, ...lines) => [`<table class="${cls}"><tbody><tr><td>`, ...lines, "</td></tr></tbody></table>"].join("\n");
 const header = `<p class="m-header"><img class="m-banner" src="${HEADER}" alt="ILEAD 2027: Pave the Way" width="586"></p>`;
@@ -31,17 +31,46 @@ const signature = block("m-signature",
   `<p class="m-sig"><img src="${PARTNERS}" alt="Our National Partners" width="420"></p>`
 );
 
-const intro = "<p>My name is Quynh Chi, representative from <strong>OC Delegation of ILEAD 2027</strong>.</p>";
+/* The sender line is dropped at send time when no representative name is configured (PRIVATE.vn.ocRepresentative). */
+const intro = "<p>My name is {oc_representative}, representative from <strong>OC Delegation of ILEAD 2027</strong>.</p>";
+const greeting = "<p>Warmest greetings from <strong>OC Delegation of ILEAD 2027</strong>!</p>";
 const contact = "please contact your LC/OE’s OCP OCIP or our OC Delegate at";
 
 /* Stage mails with no OC original: the same frame, header and signature, with short text the OC can rewrite. */
 const stageBody = (...lines) => [header, block("m-sec", "<h4><strong>Dear {name},</strong></h4>", ...lines, "<p><strong><em>AIESECly yours.</em></strong></p>"), signature].join("\n");
 
-export const PAID_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || Payment confirmed for {code}";
-export const PAID_BODY = () => stageBody(
-  "<p>We have received your payment for registration <strong>{code}</strong>. You are now an <strong>Official Delegate of ILEAD 2027</strong>.</p>",
-  '<p>You can follow your registration in <a href="{account_url}">your account</a>.</p>',
-  "<p>We can't wait to welcome you home at ILEAD 2027!</p>");
+export const PAID_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || OFFICIAL DELEGATES ANNOUNCEMENT";
+/* The official delegate announcement: payment received, the delegates group, the departure plan and the LC/OE's OCIP team. */
+export const PAID_BODY = () => [
+  header,
+  block("m-sec",
+    "<h4><strong>Dear {name},</strong></h4>",
+    "<p>We're writing to confirm that your payment for your ILEAD 2027 registration <strong>{code}</strong> ({package_name}) has been <strong>successfully</strong> received.</p>",
+    "<p>We're really glad to have you joining us! Whether you have been looking forward to this for a while or are just beginning to picture what these upcoming 5 days might look like, we're excited to have you be part of it.</p>",
+    "<p>We hope you're just as excited as we are for what's coming. There are still so many things waiting for us in the days ahead, and we can't wait for you to meet the people, experience the moments, and be part of everything we've been preparing for.</p>",
+    "<p>With your registration confirmed and participation fee successfully received, we're excited to officially welcome you as:</p>"),
+  block("m-mid", '<p class="m-center m-big"><strong>✨ AN OFFICIAL DELEGATE OF ILEAD 2027 ✨</strong></p>'),
+  block("m-sec",
+    "<p>To ensure you are well-prepared for what comes next, here are a few things we'd like you to take note of:</p>",
+    "<p><strong>1. Join the Official Delegate's Group</strong></p>",
+    "<p>This is where we'll keep you posted on everything leading up to ILEAD 2027, from important announcements to updates and other things you'll need to know before the conference. Make sure to join the group as soon as you receive this email so you won't miss out on anything important!</p>"),
+  block("m-btn", '<p><a href="{group_url}">Official Delegate\'s Group ⛵✨</a></p>'),
+  block("m-sec",
+    "<p><strong>2. Arrange your departure plan carefully</strong></p>",
+    "<p>The conference agenda is expected to end between 5:30 and 6:00 PM on the final day.</p>",
+    "<p>To allow sufficient time for your journey from the conference venue to Noi Bai International Airport or the train station in Hanoi, we recommend booking your return flights or train tickets for departures after <strong>11:30 PM on 31 January 2027</strong> to ensure a comfortable journey without rushing.</p>",
+    "<p>Should you have any specific travel arrangements or additional transportation needs, a dedicated travel guide, complete with contact details for recommended transport providers, will be shared ahead of the conference to help you plan your journey with ease and make the arrangements best suited to your schedule.</p>",
+    "<p><strong>3. Stay connected with your LC/OE's OCIP Team</strong></p>",
+    "<p>At ILEAD 2027, we want to make sure you never feel alone throughout this journey. Together with your LC/OE's OCIP team, we are here to ensure you feel well-informed, supported, and fully prepared for the conference ahead.</p>",
+    "<p>We've included their contact details below, so if there's anything you're unsure about or simply need a little help with, please feel free to reach out at any time. It is our pleasure to assist you and make your experience as seamless and enjoyable as possible.</p>"),
+  "<hr>",
+  block("m-sec",
+    "<p>As we get closer to <strong>ILEAD 2027</strong>, we hope you feel at ease knowing that everything is being prepared with you in mind. Whether you are joining us from a familiar place or travelling from somewhere new, we want <strong>ILEAD</strong> to be a place where you feel comfortable, included, and genuinely welcomed.</p>",
+    `<p>Should you have any questions or concerns regarding your participation, please feel free to reach out to your LC/OE's OCIP Team at <strong><a href="{contact_url}"><em>HERE</em></a></strong><strong>.</strong></p>`,
+    "<p>Can't wait to welcome you home at ILEAD 2027!</p>",
+    "<p><strong><em>AIESECly yours.</em></strong></p>"),
+  signature
+].join("\n");
 
 export const REMINDER_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || Payment reminder for {code}";
 export const REMINDER_BODY = () => stageBody(
@@ -62,28 +91,24 @@ export const RESULT_PASS_BODY = [
     '<p class="m-center m-big"><strong>✨ CONGRATULATIONS ✨</strong><br><strong>YOU HAVE PASSED THE APPLICATION ROUND</strong></p>'),
   block("m-sec",
     "<p>To help you better prepare for ILEAD 2027, here is an overview of the delegate fee, what it covers, and what you can expect throughout your five-day experience with us.</p>",
-    "<p><strong><em>Delegate fee:</em></strong></p>",
+    "<p><strong><em>{package_name} Delegation Fee:</em></strong></p>",
     "<ul>",
     "{fee_lines}",
     "</ul>",
-    "<p><strong>What's included in your Delegate Fee:</strong></p>",
+    "<p><strong>What's included in your Delegate Fee{per_person}:</strong></p>",
     "<ul>",
-    "<li><span>A T-shirt of ILEAD 2027 &amp; Delegate Welcome Kit</span></li>",
-    "<li><span>Meals &amp; Accommodation for 5 days and 4 nights during the conference on-site (lunch &amp; dinner for day 1, full 3 meals per day from day 2 to day 4, and breakfast &amp; lunch for day 5)</span></li>",
-    "<li><span>Transportation from Hanoi to the venue (Day 1) and from the venue back to Hanoi (Day 5)</span></li>",
-    "<li><span>New friends and unforgettable memories</span></li>",
+    "{included_lines}",
     "</ul>",
-    "<p><strong>What's not included in your Delegate Fee:</strong></p>",
+    "<p><strong>What's not included in your Delegate Fee{per_person}:</strong></p>",
     "<ul>",
-    "<li><span>Other personal services at the venue</span></li>",
-    "<li><span>Other damages in your room or at the venue</span></li>",
+    "{not_included_lines}",
     "</ul>"),
   block("m-btn", '<p><a href="{fee_policy_url}">🔥 CALL-TO-ACTIONS 🔥</a></p>'),
   block("m-sec",
     "<p>To be officially recognized as an Official Delegate, please complete the payment of the participation fee for ILEAD 2027 as follows:</p>",
     "<ul>",
     '<li><span>Carefully review the ILEAD 2027 Fee Policy:</span> <strong><a href="{fee_policy_url}">HERE</a></strong></li>',
-    "<li><span>Complete the payment </span><strong><em>before 23h59’ {due_date_dmy}</em></strong><strong>.</strong></li>",
+    "{due_line}",
     "</ul>",
     '<p class="m-center"><strong><em>BANK ACCOUNT INFORMATION</em></strong></p>'),
   [
@@ -97,7 +122,7 @@ export const RESULT_PASS_BODY = [
     "<p><strong>Account Number</strong>: <span>{account}</span></p>",
     "<p><strong>Account Name</strong>: <span>{holder}</span></p>",
     "{bank_extra}",
-    "<p><strong>Transfer content:</strong> <span>{memo}</span></p>",
+    "<p><strong>Transfer content:</strong> <span>{transfer_format}</span></p>",
     "<p><strong>For example:</strong> <span>{transfer_example}</span></p>",
     "<p><br></p>",
     "<p><em>*<span>Delegates</span> <strong>MUST</strong> <span>write the transaction content in the exact format above</span>.</em></p>",
@@ -106,8 +131,11 @@ export const RESULT_PASS_BODY = [
   ].join("\n"),
   block("m-sec",
     '<p class="m-center"><strong><em>CRITICAL NOTICE</em></strong></p>',
-    "<p><span><em>For delegates who submit the fee after the deadline, the late payment fine will be </em></span><strong><em>{late_fine}/delegate</em></strong><span><em> for the delegation fee.</em></span></p>",
-    '<p><em><span>If the deadline of the late payment fee is not met, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</span> <strong><a href="{fee_policy_url}">HERE</a></strong>.</em></p>'),
+    "<ol>",
+    "{late_fine_notice}",
+    "<li><span>The final session of the conference agenda is expected to end around 5:30 - 6:00 PM on 31 January 2027. Therefore, we highly recommend booking your return flights or train tickets for departures after </span><strong>11:30 PM on 31 January 2027</strong><span> to allow sufficient travel time and ensure a comfortable journey.</span></li>",
+    "{newbie_notice}",
+    "</ol>"),
   "<hr>",
   block("m-sec",
     "<p>Once again, congratulations on making it through this round! We are truly happy to have you one step closer to being part of ILEAD 2027. </p>",
@@ -122,20 +150,28 @@ export const RESULT_FAIL_BODY = [
   header,
   block("m-sec",
     "<h4><strong>Dear {name},</strong></h4>",
-    intro,
-    "<p>First and foremost, thank you for choosing to be part of ILEAD 2027. Regardless of the outcome, we truly appreciate the time and effort you have put into your application. We know that applying for an opportunity also means putting yourself out there, and we are genuinely grateful that you considered spending part of your journey with us. Sparing some moments to send you the biggest SO PROUD OF YOU for this courageous decision!</p>",
-    "<p>After carefully reviewing all registrations, we are sorry to inform you that:</p>"),
-  block("m-mid", "<p class=\"m-center m-big\"><strong>UNFORTUNATELY, YOU HAVE NOT PASSED THE APPLICATION ROUND THIS TIME.</strong></p>"),
+    greeting,
+    "<p>First and foremost, thank you for choosing to be part of ILEAD 2027. Regardless of the outcome, we truly appreciate the time and effort you have put into your application.</p>",
+    "<p>We know that applying for an opportunity also means putting yourself out there, and we are genuinely grateful that you considered spending part of your journey with us. Sparing some moments to send you the biggest <strong>SO PROUD OF YOU</strong> for this courageous decision!</p>",
+    "<p>After carefully reviewing all applications, we are sorry to inform you that:</p>"),
+  block("m-mid", '<p class="m-center m-big"><strong>UNFORTUNATELY,<br>YOUR SPOT HASN\'T BEEN SECURED THIS TIME.</strong></p>'),
   block("m-sec",
     "<p>We understand that this might not be the news you were hoping for. However, we hope this will not discourage you from being part of ILEAD 2027! </p>",
-    "<p>We will be opening the next registration rounds soon, and there will be more opportunities for you to join us. If ILEAD 2027 is still something you would love to be part of, we sincerely hope you will give it another try.</p>",
-    "<p>In the meantime, keep an eye on our official communication channels for the upcoming <strong>Round 1</strong> and <strong>Round 2</strong> registration announcements and important updates. We would love to have you with us!</p>"),
+    "<p>There are still more opportunities ahead, with <strong>upcoming registration rounds</strong> giving you another chance to join us. If ILEAD 2027 is still something you would love to be part of, we encourage you to visit our website to explore the available registration opportunities and find your next chance to apply.</p>",
+    "<p>To help you better prepare for your next application, we would also like to share a few tips for your consideration:</p>",
+    "<ul>",
+    "<li><strong>Explain your motivation in detail:</strong> <span>Explain why you want to join ILEAD 2027 and how it relates to your personal interests and goals, rather than relying on generic statements.</span></li>",
+    "<li><strong>Set specific expectations:</strong> <span>Clearly state what you hope to gain from ILEAD 2027 and what you wish to achieve through this experience.</span></li>",
+    "<li><strong>Be authentic:</strong> <span>Support your answers with relevant personal experiences and make sure your answers genuinely reflect your own thoughts.</span></li>",
+    "</ul>",
+    "<p>We hope these suggestions will be helpful as you prepare for your next application. In the meantime, please keep an eye on our official communication channels for the latest announcements and updates:</p>"),
+  block("m-btn", '<p><a href="{register_url}">EXPLORE REGISTRATION OPPORTUNITIES HERE✨</a></p>'),
   "<hr>",
   block("m-sec",
-    '<p class="m-tight">Thank you once again for applying to become a part of ILEAD 2027. Whether you join us in this round or a later one, we sincerely hope to have the chance to welcome you and make you feel at home with us.</p>',
-    `<p class="m-tight">If you have any questions or concerns regarding your application result or upcoming registration rounds, ${contact} <strong><em><a href="{contact_url}">HERE</a></em></strong><strong>.</strong></p>`,
-    '<p class="m-tight">Hope to see you soon!</p>',
-    '<p class="m-tight"><em><strong>AIESECly yours.</strong></em></p>'),
+    "<p>Thank you once again for your interest in ILEAD 2027. If you decide to submit your application again, we hope the suggestions shared above will help you express yourself more clearly and confidently. Most importantly, remember that your aspirations are worth pursuing, and never hesitate to take another step towards an experience you truly wish to be part of. We would be delighted to welcome you home to ILEAD 2027!</p>",
+    `<p>If you have any questions or concerns regarding your application result or upcoming registration rounds, ${contact} <strong><a href="{contact_url}"><em>HERE</em></a></strong><strong>.</strong></p>`,
+    "<p>Hope to see you soon!</p>",
+    "<p><strong><em>AIESECly yours.</em></strong></p>"),
   signature
 ].join("\n");
 

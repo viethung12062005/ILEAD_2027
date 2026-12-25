@@ -422,6 +422,28 @@ The mail is a fixed branded frame in code plus an OC-editable subject and body (
 | POST | `/api/admin/mail-templates/:key/test` | Sends a test mail to the signed-in admin, 2 MB limit |
 | POST | `/api/admin/orders/:code/payment-mail` | Sends or resends the payment mail with `{ "confirm": true }` |
 
+### Result and payment confirmed mail defaults (follow the OC's reference mails)
+
+The built-in `result_pass`, `result_fail` and `payment_confirmed` bodies follow the OC's reference mails section by section. Every order-specific fact is filled from the registration and the (private) config, never typed per round or person. A round name only appears through `{round_name}` (the subject uses it), so Round 2, Extra and later rounds use the same defaults. Extra placeholders, all shown in the admin editor help:
+
+| Placeholder | Source |
+|---|---|
+| `{package_name}`, `{lc}`, `{round_name}` | the registration's package, LC/OE answer and the round it was placed in (`SITE.rounds`) |
+| `{included_lines}`, `{not_included_lines}`, `{per_person}` | the package definition: T-shirt only when the package has one, Half Delegate two days and two nights, Award Night entry without a delegate pass, Combo 3 "(per person)" |
+| `{due_line}`, `{late_fine_notice}` | the registration's due date and the late fine; both lines are dropped when the round has no deadline or no fine, and the MC bank sentence is dropped for international delegates |
+| `{newbie_notice}` | newbies only. A date appears only when the round's `feeDeadlines.rounds[]` entry has `hrLetterDeadline`; the folder link comes from `vn.hrLetterFolderUrl`, otherwise the line asks to reply with the letter attached |
+| `{transfer_format}` | the transfer content pattern from `SITE.transfer` ("ILEAD 2027 [Package] [Full Name] [LC] [Function]") |
+| `{oc_representative}` | `vn.ocRepresentative` (private config). The whole sender sentence is dropped when it is empty |
+| `{group_url}`, `{register_url}` | `vn.delegateGroupUrl` (private config) and `SITE_URL` + `/register` |
+
+Phone numbers, e-mail addresses, bank details and fees are never in the defaults: they come from the private config, the bank env variables or text the OC edits. Default wording changes never touch a saved template (a saved row always wins); a template without `{newbie_notice}` keeps the older generic HR letter block. **To get a new default on production, open Settings, Mail, pick the template and press Reset** (`POST /api/admin/mail-templates/:key/reset`); a key with no saved row already uses the new default. Reset removes the OC's own edits of that template, so copy them first (the history table keeps earlier saves).
+
+### Mark a mail as sent manually (migration 042)
+
+`POST /api/admin/orders/:code/mail-sent` with `{ "kind": "result_pass" | "result_fail" | "payment_confirmed" | "payment_request", "confirm": true, "note"?: string (max 500), "member"?: 1 | 2 | 3 }`. It records who and when in `registration_mail_marks` (`via = manual`), writes a `mail_marked` line in `registration_edits`, and **sends nothing**. Permission is the one of sending that mail: `orders.manage` for the result mails, `payments.manage` for the payment mails (403 `forbidden` otherwise; the route has no other access rule). `confirm` must be `true` (400 `confirmation_required`). The status must fit the mail (409 `mail_not_applicable`): pass needs a passed or paid registration, fail needs a failed one, payment confirmed needs a paid one. A Combo 3 is marked per member (all members the mail applies to when `member` is omitted). A second mark adds a log line and `marks + 1` but does not count as a second sent mail. The mark never touches `payment_mail_count`, `paid_mail_at` or `result_mail_sent_at`, so a real send later is never blocked. Admin rows carry `mailMarks: [{ kind, position, via, marks, firstAt, firstBy, lastAt, lastBy, note }]` and `resultMailAt`; the admin web counts a mark as "sent" in the Pass mail chip and the "Confirmed mail not sent" chip and shows "Marked as sent manually by <admin>, date" next to "Sent by system".
+
+Runbook, "the mail was already sent by hand": open the registration, press **Mark as sent manually** next to the send button, add an optional note (where it was sent from) and confirm. Nothing is mailed. If the delegate needs another copy later, the normal send button still works and its dialog says when the mail was already sent. The admin list has no bulk selection, so marks are per registration.
+
 The admin website currently hides the payment request and payment reminder (their template tabs and send buttons; `SHOW_PAYMENT_MAILS` in `web/src/admin/constants.ts`). The endpoints are unchanged.
 
 Migration 026 backfills payment mail counts from previous send timestamps. The admin registration detail includes `paymentMail`, and list rows include `paymentMailCount` and `paymentMailAt`. Each successful send increments the count.

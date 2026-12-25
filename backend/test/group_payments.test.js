@@ -223,7 +223,7 @@ test("the payment confirmed mail of one paid member is sent once, while others a
   const both = await Promise.all([send(2), send(2)]);
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], "a double click sends once");
   assert.deepEqual(sent.map((m) => m.to), [g.emails[1]]);
-  assert.match(sent[0].subject, /Payment confirmed/);
+  assert.match(sent[0].subject, /OFFICIAL DELEGATES ANNOUNCEMENT/);
   assert.ok(mailText(sent[0]).includes(g.names[1]));
   assert.equal((await send(2)).json.code, "already_sent");
   assert.deepEqual((await row(g)).members.map((m) => m.paidMailAt != null), [false, true, false]);

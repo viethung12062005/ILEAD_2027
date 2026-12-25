@@ -48,7 +48,13 @@ export type Order = {
   paymentMailCount?: number
   paymentMailAt?: string | null
   paidMailAt?: string | null
+  resultMailAt?: string | null
+  /* Mails the OC sent by hand and recorded here (position 0 = the whole registration, 1 to 3 = a Combo 3 member). */
+  mailMarks?: MailMark[]
 }
+
+export type MailKind = 'result_pass' | 'result_fail' | 'payment_confirmed' | 'payment_request'
+export type MailMark = { kind: MailKind; position: number; via: 'manual'; marks: number; firstAt: string; firstBy: string; lastAt: string; lastBy: string; note: string | null }
 
 export type OrderFile = { id: string | number; kind: string; label?: string; contentType: string; size: number; url: string; expiresInSeconds: number; downloadName?: string }
 
@@ -110,7 +116,7 @@ export type EditChoices = {
 
 export type DiscountTierId = 'standard' | 'disc25' | 'disc15'
 
-export type Act = 'approve' | 'reject' | 'unreject' | 'send-mail' | 'send-reminder' | 'result-mail' | 'unapprove' | 'confirm' | 'paid-mail' | 'cancel' | 'unconfirm'
+export type Act = 'approve' | 'reject' | 'unreject' | 'send-mail' | 'send-reminder' | 'result-mail' | 'unapprove' | 'confirm' | 'paid-mail' | 'cancel' | 'unconfirm' | 'mark-result' | 'mark-paid' | 'mark-request'
 
 /* ---------- e-mail template editor ---------- */
 export type MailTpl = { key: string; subject: string; body_html: string; updatedAt: string | null; updatedBy: string | null; isDefault?: boolean }

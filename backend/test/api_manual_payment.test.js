@@ -87,7 +87,7 @@ test("admin: disabled without ADMIN_TOKEN, refuses a wrong token, lists and conf
     const pm = await aApi("POST", `/api/admin/orders/${code}/paid-mail`, { confirm: true }, adminH);
     assert.equal(pm.status, 200, JSON.stringify(pm.json));
     assert.equal(aMailer.sent.length, 1);
-    assert.match(aMailer.sent[0].subject, /Payment confirmed/); assert.doesNotMatch(aMailer.sent[0].text, /ILEAD27:|check-in/i);
+    assert.match(aMailer.sent[0].subject, /OFFICIAL DELEGATES ANNOUNCEMENT/); assert.doesNotMatch(aMailer.sent[0].text, /ILEAD27:|check-in/i);
     const look = (await aApi("GET", `/api/orders/${code}?email=bank5@example.org`)).json.order;
     assert.equal(look.status, "PAID"); assert.equal(look.stage, "paid");
     assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).json.code, "already_paid");
@@ -185,7 +185,7 @@ test("manual mode: admin confirms domestic and IDG registrations, sends no mail 
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/paid-mail`, {}, adminH)).json.code, "confirmation_required");
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/paid-mail`, { confirm: true }, adminH)).status, 200);
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/paid-mail`, { confirm: true }, adminH)).json.code, "already_sent");
-      assert.equal(aMailer.sent.length, 1); assert.equal(aMailer.sent[0].to, email); assert.match(aMailer.sent[0].subject, /Payment confirmed/);
+      assert.equal(aMailer.sent.length, 1); assert.equal(aMailer.sent[0].to, email); assert.match(aMailer.sent[0].subject, /OFFICIAL DELEGATES ANNOUNCEMENT/);
       assert.equal((await row(adminApp.db, "SELECT confirmed_by FROM registrations WHERE code=$1", [code])).confirmed_by, "OC F&L Minh");
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).status, 409);
       assert.equal((await aApi("POST", `/api/admin/orders/${code}/confirm`, {}, adminH)).json.code, "already_paid");
