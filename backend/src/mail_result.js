@@ -38,6 +38,8 @@ const signature = block("m-signature",
   `<p class="m-sig"><img src="${PARTNERS}" alt="Our National Partners" width="420"></p>`
 );
 
+/* The sender line is dropped at send time when no representative name is configured (PRIVATE.vn.ocRepresentative). */
+const intro = "<p>My name is <b>{oc_representative}</b>, representative from OC Delegation of ILEAD 2027.</p>";
 const greeting = "<p>Warmest greetings from <strong>OC Delegation of ILEAD 2027</strong>!</p>";
 const contact = "please contact your LC/OE’s OCP OCIP or our OC Delegate at";
 
@@ -89,6 +91,7 @@ export const RESULT_PASS_BODY = [
   header,
   block("m-sec",
     "<h4><strong>Dear {name},</strong></h4>",
+    intro,
     "<p>First and foremost, thank you for choosing to be part of ILEAD 2027. We truly appreciate the time and effort you have put into your application, and we are grateful for your interest in joining us on this journey.</p>",
     "<p>We truly hope that the days ahead will bring you new perspectives, genuine connections, and experiences that stay with you long after the conference comes to an end. And we are so happy to take this next step with you!</p>",
     "<p>Without further ado, we are pleased to announce the official result of your ILEAD 2027 application:</p>"),
@@ -114,6 +117,7 @@ export const RESULT_PASS_BODY = [
     "<ul>",
     '<li><span>Carefully review the ILEAD 2027 Fee Policy:</span> <strong><a href="{fee_policy_url}">HERE</a></strong></li>',
     "{due_line}",
+    "{proof_bullet}",
     "</ul>",
     '<p class="m-center"><strong><em>BANK ACCOUNT INFORMATION</em></strong></p>'),
   [

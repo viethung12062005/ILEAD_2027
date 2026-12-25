@@ -120,6 +120,9 @@ window.SITE = {
      falling back to the Vietnam link when it is not set (see resultMailVars in catalog.js). */
   delegateGroupUrlIdg: PI.delegateGroupUrl || "",
   hrLetterFolderUrlVn: PV.hrLetterFolderUrl || "",
+  /* Sender name of the pass mail (PRIVATE.vn.ocRepresentative) and the folder where delegates upload their payment proof (PRIVATE.vn.paymentProofFolderUrl, https only). Both private, empty when not set. */
+  ocRepresentative: PV.ocRepresentative || "",
+  paymentProofFolderUrlVn: PV.paymentProofFolderUrl || "",
 
   /* Suggestions for the OC admin page (late fines and cancellations are recorded BY HAND, nothing is charged or refunded automatically).
      Values come from the private config (PRIVATE.vn.lateFine, PRIVATE.*.cancellation, PRIVATE.cancellationKeepPercent). The OC can

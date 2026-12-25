@@ -43,7 +43,7 @@ export const SITE = ctx.window.SITE;
 export const resultMailVars = ({ idg = false } = {}) => {
   const vnd = (n) => (Number(n) > 0 ? `${Number(n).toLocaleString("en-US")} VND` : "");
   const early = (SITE.packageDefs || []).find((d) => d.id === "early")?.prices || {};
-  return { fee_north: vnd(early.north), fee_south: vnd(early.south), contact_url: SITE.contactUrlVn || "", oc_phone: SITE.ocPhone || "", group_url: (idg ? SITE.delegateGroupUrlIdg || SITE.delegateGroupUrlVn : SITE.delegateGroupUrlVn) || "", hr_folder_url: SITE.hrLetterFolderUrlVn || "" };
+  return { fee_north: vnd(early.north), fee_south: vnd(early.south), contact_url: SITE.contactUrlVn || "", oc_phone: SITE.ocPhone || "", group_url: (idg ? SITE.delegateGroupUrlIdg || SITE.delegateGroupUrlVn : SITE.delegateGroupUrlVn) || "", hr_folder_url: SITE.hrLetterFolderUrlVn || "", oc_representative: SITE.ocRepresentative || "", proof_folder_url: SITE.paymentProofFolderUrlVn || "" };
 };
 export const productById = (id) => SITE.products.find((p) => p.id === id);
 export const dealById = (id) => SITE.promo.deals.find((d) => d.id === id);
