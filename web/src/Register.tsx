@@ -10,6 +10,7 @@ import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 import { RegisterIdg } from './RegisterIdg'
 import { journeyToShare, resetSteps, trackStep } from './track'
+import { HALVES } from './inclusions'
 
 /* Public Register page. Options, packages and rounds come from GET /api/registration/config. Every price shown is the server's:
    POST /api/quote on the Package and Payment steps, and the order response after Register. The client never computes a price.
@@ -292,6 +293,8 @@ function RegisterVn() {
   const needsHalf = !!pkg?.halfChoice
   /* The first half is the first entry of config.halves (the server's order). */
   const firstHalf = !!half && cfg?.halves[0]?.id === half
+  /* What the chosen half includes (Domestic Delegation Fee Policy wording); nothing until a half is chosen. */
+  const chosenHalf = HALVES.find((h) => h.id === half)
   const quoteReady = !!pkgId && !!cfg && !(needsHalf && !half)
   useEffect(() => {
     if (phase !== 'form' || (step !== PKG_STEP && step !== PAY_STEP)) return
@@ -881,6 +884,14 @@ function RegisterVn() {
             )}
             {group && <p className="hint block">Each member pays their own share based on their LC / OE region.</p>}
             {pkg?.note && <p className="hint block">{pkg.note}</p>}
+            {pkg?.halfChoice && chosenHalf && (
+              <div className="hint block">
+                <p><strong>{chosenHalf.name}: included</strong></p>
+                <ul>{chosenHalf.included.map((t) => <li key={t}>{t}</li>)}</ul>
+                <p><strong>Not included</strong></p>
+                <ul>{chosenHalf.notIncluded.map((t) => <li key={t}>{t}</li>)}</ul>
+              </div>
+            )}
             {sh.base === 'ocip' && <p className="hint block">The OC will check OCIP status during form review.</p>}
             {!ppl[0].entity && <p className="hint">Choose the LC / OE{group ? ' of each member' : ''} on the Personal Information step so we can show the price for your region.</p>}
             <p className="hint">To change the package, go <button type="button" className="link-btn" onClick={() => go(0)}>back to the Introduction step</button>.</p>
