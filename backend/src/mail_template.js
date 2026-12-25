@@ -8,7 +8,7 @@ import { RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_
 export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail", "payment_reminder", "payment_confirmed"];
 /* Keys drawn in the OC's frame (header image, thick border, signature) instead of the plain branded one. */
 const OC_FRAME_KEYS = new Set(["result_pass", "result_fail", "payment_reminder", "payment_confirmed"]);
-export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example"];
+export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "oc_representative", "group_url", "register_url"];
 const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
@@ -39,7 +39,7 @@ const DROP_WITH_CONTENT = new Set(["script", "style", "iframe", "object", "embed
 /* The only classes that survive: the layout hooks of the result mails (see mail_result.js). */
 const CLASS_NAMES = new Set(["m-header", "m-banner", "m-sec", "m-mid", "m-btn", "m-cols", "m-col", "m-center", "m-big", "m-tight", "m-signature", "m-signame", "m-sig"]);
 /* Links filled in at send time. */
-const LINK_TOKENS = new Set(["{fee_policy_url}", "{contact_url}", "{account_url}"]);
+const LINK_TOKENS = new Set(["{fee_policy_url}", "{contact_url}", "{account_url}", "{group_url}", "{register_url}"]);
 
 function attr(tag, name) {
   const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
@@ -137,6 +137,24 @@ function addHrLetter(body) {
   return `${body.slice(0, at)}${block}\n${body.slice(at)}`;
 }
 
+/* The late fine and newbie lines of the critical notice. Both come from data: a registration whose round has no deadline gets no late fine line,
+   and the newbie line carries a date only when the round has an HR letter deadline. The newbie line is for a newbie only (vars.hr_letter). */
+function lateFineItem(vars, feePolicyToken) {
+  if (!vars.late_fine || !vars.due_date) return "";
+  const policy = vars.idg ? "" : ` <span><em>If the deadline of the late payment fee is not met, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</em></span> <strong><a href="${feePolicyToken}">HERE</a></strong>.`;
+  return `<li><span><em>For delegates who submit the fee after the deadline, the late payment fine will be </em></span><strong><em>${esc(vars.late_fine)}/delegate</em></strong><span><em> for the delegation fee.</em></span>${policy}</li>`;
+}
+function newbieItem(vars) {
+  if (!vars.hr_letter) return "";
+  const by = vars.hr_deadline ? ` by <strong>${esc(vars.hr_deadline)}</strong>` : "";
+  const template = `<a href="${esc(HR_APPROVAL_TEMPLATE_URL)}" target="_blank" rel="noopener noreferrer">this template</a>`;
+  const folder = /^https:\/\/[^\s"'<>]+$/i.test(String(vars.hr_folder_url || "")) ? String(vars.hr_folder_url) : "";
+  const how = folder
+    ? `please upload your HR Approval Letter to <a href="${esc(folder)}" target="_blank" rel="noopener noreferrer">this designated folder</a>${by} from your LCVP/OEVP using ${template}`
+    : `please ask your LCVP/OEVP for an HR Approval Letter using ${template}, then reply to this e-mail with the letter attached${by}`;
+  return `<li><span>For newbies who have not yet received their official probation results, ${how} to ensure that your participation in ILEAD 2027 has been acknowledged and approved.</span></li>`;
+}
+
 /* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the frame.
    Returns { subject, html, text, images:[{cid,type,data}] }. qrGifBuffer may be null: {qr} then becomes the plain transfer note. */
 export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = "", templateKey = "" } = {}) {
@@ -175,6 +193,18 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     ? [["SWIFT/BIC code", vars.swift], ["Amount", vars.amount]].filter(([, x]) => x).map(([label, x]) => `<p><strong>${label}</strong>: <span>${esc(x)}</span></p>`).join("")
     : "";
   const example = esc(vars.memo);
+  const items = (list) => (list || []).map((t) => `<li><span>${esc(t)}</span></li>`).join("");
+  const ownsNewbieLine = body.includes("{newbie_notice}");
+  const dueLine = vars.due_date ? `<li><span>Complete the payment </span><strong><em>before 23h59’ ${v.due_date_dmy}</em></strong><strong>.</strong></li>` : "";
+  const facts = {
+    "{package_name}": esc(vars.package_name || "Delegate"), "{round_name}": esc(vars.round_name || ""), "{lc}": esc(vars.lc || ""),
+    "{included_lines}": items(vars.included), "{not_included_lines}": items(vars.not_included), "{per_person}": vars.per_person ? " (per person)" : "",
+    "{due_line}": dueLine, "{late_fine_notice}": lateFineItem(vars, "{fee_policy_url}"), "{newbie_notice}": newbieItem(vars),
+    "{transfer_format}": esc(vars.transfer_format || vars.memo || "")
+  };
+  for (const [token, value] of Object.entries(facts)) body = body.replaceAll(token, () => value);
+  /* A saved template without {oc_representative} is left as it is. Without a configured name the sender line is dropped. */
+  body = body.replace(/<p[^>]*>[^<]*\{oc_representative\}[\s\S]*?<\/p>/g, (all) => (vars.oc_representative ? all.replace("{oc_representative}", esc(vars.oc_representative)) : ""));
   body = body.replaceAll("{fee_lines}", () => feeLines).replaceAll("{bank_extra}", () => bankExtra).replaceAll("{transfer_example}", () => example);
   if (vars.idg) body = body.replace(/<p><em><span>If the deadline of the late payment fee is not met,[\s\S]*?<\/p>/, "");
   if (vars.idg) body = body.replace(/<td class="m-col">\s*<p>\{qr_image\}<\/p>\s*<\/td>\s*/g, "");
@@ -190,14 +220,16 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   const rawFeeUrl = String(vars.fee_policy_url || (!vars.idg && siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : "")).trim();
   const feePolicyUrl = /^(https?:\/\/)[^\s"'<>]+$/i.test(rawFeeUrl) ? rawFeeUrl : "";
   const contactUrl = /^https:\/\/[^\s"'<>]+$/i.test(String(vars.contact_url || "")) ? String(vars.contact_url) : "";
-  for (const [token, url] of [["{fee_policy_url}", feePolicyUrl], ["{contact_url}", contactUrl]]) {
+  const httpsOnly = (u) => (/^https:\/\/[^\s"'<>]+$/i.test(String(u || "")) ? String(u) : "");
+  const registerUrl = siteUrl ? `${siteUrl.replace(/\/+$/, "")}/register` : "";
+  for (const [token, url] of [["{fee_policy_url}", feePolicyUrl], ["{contact_url}", contactUrl], ["{group_url}", httpsOnly(vars.group_url)], ["{register_url}", httpsOnly(registerUrl)]]) {
     body = body.replaceAll(` href="${token}"`, () => (url ? ` href="${esc(url)}"` : ""));
     body = body.replaceAll(token, () => esc(url));
   }
   const policyHere = feePolicyUrl
     ? `<a href="${esc(feePolicyUrl)}" target="_blank" rel="noopener noreferrer" style="color:#123f65;font-weight:bold;text-decoration:underline">HERE</a>`
     : "<strong>HERE</strong>";
-  if (vars.hr_letter && HR_LETTER_KEYS.has(templateKey)) body = addHrLetter(body);
+  if (vars.hr_letter && HR_LETTER_KEYS.has(templateKey) && !ownsNewbieLine) body = addHrLetter(body);
   /* Layout and styling of the body first: the blocks inserted below bring their own inline styles. */
   if (result) body = styleResultBody(body);
   body = body.replace(/\{result_badge\}/g, () =>
@@ -241,7 +273,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     images.push({ cid, type: `image/${kind}`, data: Buffer.from(data, "base64") });
     return `<img src="cid:${cid}"`;
   });
-  const subj = String(subject || "").replace(/EARLY BIRD APPLICATION FORM/g, vars.package_name ? `${String(vars.package_name).toUpperCase()} APPLICATION FORM` : "APPLICATION FORM").replace(/\{(name|code|amount|memo|package_name)\}/g, (_m, k) => String(vars[k] ?? "")).replace(/[\r\n]+/g, " ").slice(0, MAX_SUBJECT);
+  const subj = String(subject || "").replace(/EARLY BIRD APPLICATION FORM/g, vars.package_name ? `${String(vars.package_name).toUpperCase()} APPLICATION FORM` : "APPLICATION FORM").replace(/\{round_name\}/g, () => String(vars.round_name || vars.package_name || "")).replace(/\{(name|code|amount|memo|package_name)\}/g, (_m, k) => String(vars[k] ?? "")).replace(/[\r\n]+/g, " ").slice(0, MAX_SUBJECT);
   const html = result ? resultFrame(body, esc(subj), templateKey) : frame(body, esc(subj), siteUrl);
   return { subject: subj, html, text: htmlToText(body), images };
 }

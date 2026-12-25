@@ -113,6 +113,11 @@ window.SITE = {
   /* OC contact list and OC phone number printed in the result mails (PRIVATE.vn.contactUrl, PRIVATE.vn.ocPhone). */
   contactUrlVn: PV.contactUrl || "",
   ocPhone: PV.ocPhone || "",
+  /* Also printed in the mails, all from the private config and empty when not set: the official delegates group (PRIVATE.vn.delegateGroupUrl),
+     the folder for the newbies' HR Approval letters (PRIVATE.vn.hrLetterFolderUrl) and the sender name of the pass mail (PRIVATE.vn.ocRepresentative). */
+  delegateGroupUrlVn: PV.delegateGroupUrl || "",
+  hrLetterFolderUrlVn: PV.hrLetterFolderUrl || "",
+  ocRepresentative: PV.ocRepresentative || "",
 
   /* Suggestions for the OC admin page (late fines and cancellations are recorded BY HAND, nothing is charged or refunded automatically).
      Values come from the private config (PRIVATE.vn.lateFine, PRIVATE.*.cancellation, PRIVATE.cancellationKeepPercent). The OC can

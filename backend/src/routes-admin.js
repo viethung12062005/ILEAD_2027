@@ -1,8 +1,10 @@
 import { HttpError } from "./service.js";
-import { SITE, resultMailVars } from "./catalog.js";
+import { SITE, packageById, resultMailVars } from "./catalog.js";
+import { mailFacts } from "./mail_facts.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import { can, permissionsOf, ROLE_LABEL } from "./rbac.js";
+import { MARK_KINDS } from "./mail_marks.js";
 import { NOT_MAILED } from "./registration-admin.js";
 
 export function createAdminRoutes(deps) {
@@ -177,6 +179,12 @@ export function createAdminRoutes(deps) {
       if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the result e-mail.", "confirmation_required");
       return { ok: true, ...(await svc.sendResultMail(m[1], actorName(admin))) };
     }],
+    /* Records a mail the OC sent by hand. Sends nothing; the permission is the one of sending that mail. */
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/mail-sent$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const rule = MARK_KINDS[body?.kind];
+      const admin = await requireCan(req, rule ? rule.permission : "orders.manage");
+      return { ok: true, ...(await svc.markMailSent(m[1], actorName(admin), body)) };
+    }],
     ["GET", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
       return { ok: true, template: await mailTemplates.get(m[1]) };
@@ -203,6 +211,8 @@ export function createAdminRoutes(deps) {
       };
       const sample = {
         ...resultMailVars(),
+        ...mailFacts({ o: { package_id: "full", created_at: Date.now() }, pkg: packageById("full"), form: { entity: "Sample LC" }, site: SITE }),
+        hr_letter: true,
         result: m[1] === "result_fail" ? "fail" : "pass",
         name: "Nguyen Van A",
         code: "ILDSAMPLE01",

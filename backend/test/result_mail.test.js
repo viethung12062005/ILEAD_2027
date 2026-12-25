@@ -110,8 +110,8 @@ test("result mails: no auto-mail on reject, confirm:true required, pass carries 
     assert.equal(sent.length, 2);
     const fm = sent[1];
     assert.equal(fm.to, failOrder.email);
-    assert.match(fm.html, /YOU HAVE NOT PASSED THE APPLICATION ROUND/);
-    assert.match(fm.html, /next registration rounds/i);
+    assert.match(fm.html, /YOUR SPOT HASN'T BEEN SECURED THIS TIME/);
+    assert.match(fm.html, /upcoming registration rounds/i);
     assert.doesNotMatch(fm.html, /Internal secret reason/);
     assert.doesNotMatch(fm.html, /cid:qr/);
     assert.ok(!fm.images.some((img) => img.cid === "qr"));
