@@ -49,12 +49,15 @@ const GROUP_PERSONAL = ['food_preference', 'medical', 'room_arrangement', 'emerg
 const GROUP_SHARED = ['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'night_expectation', 'night_suggestion', 'message']
 const DRAFT_KEY = 'ilead27.draft'
 const GROUP = 3
-/* The three packages offered on the Introduction step (package ids full / group3 / ocip, each with a -south price variant). */
+/* The packages offered on the Introduction step (package ids full / ocip / half / night, each with a -south price variant). */
 const PACKAGE_CHOICES = [
   { base: 'full', name: 'Individual Package (Full Delegate)', hint: '' },
-  { base: 'group3', name: 'Combo 3', hint: 'For three delegates (North or South, can be from different regions), registering together with one form.', closedHint: 'Group 3 registration is closed.' },
   { base: 'ocip', name: 'OCIP Discount Package', hint: 'The OC checks OCIP status during form review.' },
+  { base: 'half', name: 'Half Delegate', hint: 'Two days and two nights, no T-shirt. You choose the first or the second half on the Package step.' },
+  { base: 'night', name: 'Award Night', hint: 'The night only, without a delegate pass. No T-shirt.' },
 ]
+/* Packages that have one price for every entity (no -south variant). */
+const SINGLE_PRICE = ['night']
 /* Every typed answer is kept in the draft on this device, ID number and medical notes included, so a reload or a later visit loses nothing. Files are never kept. */
 const DRAFT_FIELDS = ['full_name', 'email', 'phone', 'date_of_birth', 'id_number', 'id_issue_date', 'medical', 'emergency_contact', 'social_link', 'gender', 'entity', 'nation', 'function', 'role', 'expected_role', 'tshirt_size', 'why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'food_preference', 'room_arrangement', 'night_expectation', 'night_suggestion', 'organizing_expectation', 'message']
 const SHARED_FIELDS = ['delegate', 'base', 'half', 'mode', 'vat_invoice', 'vat_information']
@@ -265,7 +268,7 @@ function RegisterVn() {
   const people = group ? GROUP : 1
   const regionOf = (entity: string) => !!cfg && cfg.form.southEntities.includes(entity)
   const south = !idg && regionOf(ppl[0].entity || '')
-  const pkgId = idg ? 'idg' : group ? (south ? 'group3-south' : 'group3') : sh.base ? sh.base + (south ? '-south' : '') : ''
+  const pkgId = idg ? 'idg' : group ? (south ? 'group3-south' : 'group3') : sh.base ? sh.base + (south && !SINGLE_PRICE.includes(sh.base) ? '-south' : '') : ''
   const pkg = cfg?.packages.find((p) => p.id === pkgId) ?? (sh.base && !group && !idg ? cfg?.packages.find((p) => p.id === sh.base) : undefined)
   /* The server decides what is open right now (site-config.js). The page only reads openPackages. */
   const openIds = new Set(cfg?.openPackages ?? [])
@@ -709,7 +712,7 @@ function RegisterVn() {
                   <input type="radio" name="package" checked={sh.base === c.base} disabled={!open} onChange={() => { setSh((p) => ({ ...p, base: c.base, mode: c.base === 'group3' ? 'group' : '', half: '' })); clearErr('package'); setCur(0) }} />
                   <span>
                     {c.name}
-                    {(c.hint || !open) && <span className="hint block">{open ? c.hint : c.closedHint ?? 'Not open in the current round.'}</span>}
+                    {(c.hint || !open) && <span className="hint block">{open ? c.hint : 'Not open in the current round.'}</span>}
                   </span>
                 </label>
               )
