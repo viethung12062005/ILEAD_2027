@@ -1,0 +1,98 @@
+/* Order-specific facts of the result and payment mails, taken from the registration and the site config at render time:
+   the package contents, the round and its dates, the LC/OE and the transfer content format. Nothing here is typed per round
+   or per person; a round with no entry in the (private) fee deadlines simply yields no date. Pure functions: the config is passed in. */
+import { needsHrLetter } from "./hr-approval.js";
+
+const VN_OFFSET_MS = 7 * 3600 * 1000;
+const MEAL_PLAN = "lunch & dinner for day 1, full 3 meals per day from day 2 to day 4, and breakfast & lunch for day 5";
+
+/* dd/mm/yyyy of an ISO instant or a plain date, in Vietnam time. "" when it is not a date. */
+export function dmyOf(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  const plain = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text);
+  if (plain) return `${plain[3]}/${plain[2]}/${plain[1]}`;
+  const t = Date.parse(text);
+  if (!Number.isFinite(t)) return "";
+  const d = new Date(t + VN_OFFSET_MS).toISOString().slice(0, 10);
+  return `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+}
+
+/* The round a Vietnam registration belongs to (the one that offers the package on the day it was placed), with its fee deadline entry. Same rule as dueAtFor. */
+export function roundOf(createdAt, pkg, site) {
+  if (!pkg || pkg.delegateType === "idg") return { round: null, fee: null };
+  const created = Number(createdAt);
+  const round = (site.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= site.dayStart(r.from) && created <= site.dayEnd(r.to)) || null;
+  const fee = round ? ((site.feeDeadlines || {}).rounds || []).find((f) => (f.roundIds || []).includes(round.id)) || null : null;
+  return { round, fee };
+}
+
+/* "5 days, 4 nights" (event.nights) as "5 days and 4 nights". */
+function stay(site, nights) {
+  if (nights) return `${nights} days and ${nights} nights`;
+  const m = /(\d+)\s*days?\D+(\d+)\s*nights?/i.exec(String(site.event?.nights || ""));
+  return m ? `${m[1]} days and ${m[2]} nights` : String(site.event?.nights || "the conference days");
+}
+
+/* What the package includes and does not include, from its definition (T-shirt flag, half choice, stand-alone Award Night, group size). */
+export function packageContents(pkg, site, halfId) {
+  const idg = pkg?.delegateType === "idg";
+  const tshirt = idg || pkg?.tshirt !== false;
+  const notIncluded = ["Other personal services at the venue", "Other damages in your room or at the venue"];
+  const memories = "New friends and unforgettable memories";
+  if (pkg?.standalone) {
+    return { included: ["Entry to the Award Night", memories], notIncluded: ["A delegate pass and the delegate programme", "Meals, accommodation and transportation", notIncluded[0]] };
+  }
+  if (pkg?.halfChoice) {
+    const half = (site.halves || []).find((h) => h.id === halfId);
+    const sentences = String(half?.transport || "").split(/(?<=\.)\s+/).map((s) => s.trim()).filter(Boolean);
+    const out = sentences.filter((s) => /not included/i.test(s)).map((s) => s.replace(/\s+is not included\.?$/i, "").replace(/\.$/, ""));
+    const into = sentences.filter((s) => !/not included/i.test(s)).map((s) => `Transportation: ${s.replace(/\.$/, "")}`);
+    return {
+      included: [
+        "Delegate Welcome Kit",
+        `Meals & Accommodation for ${stay(site, half?.nights || 2)} on-site${half?.dates ? ` (${half.dates})` : ""}`,
+        ...into,
+        memories
+      ],
+      notIncluded: [...out.map((s) => `Transportation: ${s}`), ...notIncluded]
+    };
+  }
+  return {
+    included: [
+      tshirt ? "A T-shirt of ILEAD 2027 & Delegate Welcome Kit" : "Delegate Welcome Kit",
+      `Meals & Accommodation for ${stay(site)} during the conference on-site (${MEAL_PLAN})`,
+      "Transportation from Hanoi to the venue (Day 1) and from the venue back to Hanoi (Day 5)",
+      memories
+    ],
+    notIncluded
+  };
+}
+
+/* The transfer content pattern the delegate must follow, from the fee policy format: "ILEAD 2027 [Package] [Full Name] [LC] [Function]". */
+export function transferFormat(site, idg) {
+  const T = site.transfer || {};
+  const tpl = (idg ? T.idg : T.vn) || "";
+  const parts = { prefix: T.prefix || "", label: "[Package]", name: "[Full Name]", lc: "[LC]", function: "[Function]", nation: "[Nation]" };
+  return tpl.replace(/\{(\w+)\}/g, (_m, k) => parts[k] ?? "").replace(/\s+/g, " ").trim();
+}
+
+/* o: { created_at (ms), package_id, half_choice, position? }; form: the stored registration form data (or {}). */
+export function mailFacts({ o, pkg, form, site }) {
+  const data = form || {};
+  const idg = pkg?.delegateType === "idg";
+  const person = o.position ? (o.position === 1 ? data : (Array.isArray(data.members) ? data.members[o.position - 2] : null) || {}) : data;
+  const { round, fee } = roundOf(o.created_at, pkg, site);
+  const contents = packageContents(pkg, site, o.half_choice);
+  return {
+    package_name: pkg?.name || "Registration",
+    round_name: round?.name || "",
+    hr_deadline: dmyOf(fee?.hrLetterDeadline),
+    lc: String(person?.entity || ""),
+    included: contents.included,
+    not_included: contents.notIncluded,
+    per_person: Number(pkg?.groupSize) > 1,
+    transfer_format: transferFormat(site, idg),
+    newbie: needsHrLetter(data, pkg?.delegateType, o.position)
+  };
+}

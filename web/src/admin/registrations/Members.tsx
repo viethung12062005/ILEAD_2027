@@ -1,13 +1,18 @@
 import { useState } from 'react'
 import { UNCONFIRM_HELP } from '../constants'
-import { vnd, when } from '../format'
+import { marksOf, vnd, when } from '../format'
 import { api, errText, may } from '../session'
-import { MemberPayment, Order } from '../types'
+import { MailKind, MemberPayment, Order } from '../types'
 import { CopyButton, Modal, Status } from '../ui'
 
 const at = (v: number | string) => when(Number(v))
 
 /* Combo 3: each member pays their own share, is confirmed on their own, and is mailed only when an admin sends it. */
+function ByHand({ order, kind, position }: { order: Order; kind: MailKind; position: number }) {
+  const m = marksOf(order, kind, position)
+  return m ? <span className="adm-sub"> Marked as sent manually by {m.lastBy}, {when(m.lastAt)}</span> : null
+}
+
 export function MemberPayments({ order, onChanged }: { order: Order; onChanged: (msg: string) => void }) {
   const [pick, setPick] = useState<MemberPayment | null>(null)
   const [mailTo, setMailTo] = useState<MemberPayment | null>(null)
@@ -140,9 +145,15 @@ export function MemberPayments({ order, onChanged }: { order: Order; onChanged: 
                 <CopyButton text={m.transferContent} label={`transfer content of ${m.name}`} />
               </dd>
               <dt>Pass mail</dt>
-              <dd>{m.paymentMailAt ? `Sent ${at(m.paymentMailAt)}` : 'Not sent'}</dd>
+              <dd>
+                {m.paymentMailAt ? `Sent by system, ${at(m.paymentMailAt)}` : marksOf(order, 'result_pass', m.position) ? '' : 'Not sent'}
+                <ByHand order={order} kind="result_pass" position={m.position} />
+              </dd>
               <dt>Payment confirmed mail</dt>
-              <dd>{m.paidMailAt ? `Sent ${at(m.paidMailAt)}` : m.paid ? <span className="adm-chip adm-chip-warn">Not sent</span> : 'After payment is confirmed'}</dd>
+              <dd>
+                {m.paidMailAt ? `Sent by system, ${at(m.paidMailAt)}` : m.paid && !marksOf(order, 'payment_confirmed', m.position) ? <span className="adm-chip adm-chip-warn">Not sent</span> : m.paid ? '' : 'After payment is confirmed'}
+                <ByHand order={order} kind="payment_confirmed" position={m.position} />
+              </dd>
               {m.confirmedBy && (
                 <>
                   <dt>Confirmed by</dt>

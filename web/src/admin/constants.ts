@@ -82,6 +82,9 @@ export const ACT_TITLE: Record<Act, string> = {
   unapprove: 'Send back to review',
   confirm: 'Confirm payment',
   'paid-mail': 'Send payment confirmed mail',
+  'mark-result': 'Mark the result mail as sent manually',
+  'mark-paid': 'Mark the payment confirmed mail as sent manually',
+  'mark-request': 'Mark the payment mail as sent manually',
   cancel: 'Cancel registration',
   unconfirm: 'Send back to awaiting payment',
 }
@@ -98,6 +101,9 @@ export const ACT_HELP: Record<Act, string> = {
   unapprove: 'Moves the registration back to review. The delegate can no longer pay until you pass it again.',
   confirm: 'Marks the registration paid and records your name, reference and note. No e-mail is sent: use “Send payment confirmed mail” afterwards.',
   'paid-mail': 'Sends the delegate a payment confirmation e-mail (Combo 3: paid members still waiting for it). Nothing is sent until you press the button below.',
+  'mark-result': 'Use this when you already sent this mail yourself, outside the system. It records who marked it and when. Nothing is sent, and you can still send the mail from here later.',
+  'mark-paid': 'Use this when you already sent this mail yourself, outside the system. It records who marked it and when. Nothing is sent, and you can still send the mail from here later.',
+  'mark-request': 'Use this when you already sent this mail yourself, outside the system. It records who marked it and when. Nothing is sent, and you can still send the mail from here later.',
   cancel: 'Moves the registration to Cancelled and frees its ID number and held slots. For a paid registration, a pending refund entry is added to Adjustments. No e-mail is sent.',
   unconfirm: UNCONFIRM_HELP,
 }
@@ -143,6 +149,19 @@ export const MAIL_TOKENS: [string, string][] = [
   ['{fee_policy_here}', 'Fee policy HERE link'],
   ['{critical_notice}', 'Critical notice block'],
   ['{signature}', 'OC signature'],
+  ['{package_name}', 'Package name (for example Full, Half)'],
+  ['{round_name}', 'Registration round name'],
+  ['{lc}', 'LC/OE of the delegate'],
+  ['{included_lines}', 'What the package includes (list items)'],
+  ['{not_included_lines}', 'What the package does not include (list items)'],
+  ['{per_person}', '" (per person)" for Combo 3, empty otherwise'],
+  ['{due_line}', 'Payment deadline line (empty without a deadline)'],
+  ['{late_fine_notice}', 'Late fine line of the critical notice (empty without fine or deadline)'],
+  ['{newbie_notice}', 'HR approval letter line (newbies only)'],
+  ['{transfer_format}', 'Transfer content format'],
+  ['{oc_representative}', 'Sender name line (removed when not set)'],
+  ['{group_url}', 'Official Delegates Group link'],
+  ['{register_url}', 'Registration page link'],
 ]
 
 export const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other', package_refund: 'Package change: refund', package_topup: 'Package change: extra payment', refund: 'Refund', package_diff: 'Package change: extra payment', cancellation_fee: 'Cancellation fee', package_change: 'Package change (log only)' }

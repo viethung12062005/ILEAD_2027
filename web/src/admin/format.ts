@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify'
 import { FIELD_LABEL, PKG_NAMES, VALUE_LABEL } from './constants'
 import { ApiError, NAME_KEY, errText } from './session'
-import { Order, Split } from './types'
+import { MailKind, MailMark, Order, Split } from './types'
 
 export const vnd = (n: number) => `${new Intl.NumberFormat('en-US').format(n)} VND`
 
@@ -51,6 +51,11 @@ export const pkgName = (id?: string | null): string => {
   if (PKG_NAMES[id]) return PKG_NAMES[id]
   const base = PKG_NAMES[id.replace(/-south$/, '')]
   return base ? `${base} (other regions)` : id
+}
+
+/* Marks of one mail kind: the registration's own (position 0) or one member's. */
+export function marksOf(o: Order, kind: MailKind, position = 0): MailMark | undefined {
+  return (o.mailMarks ?? []).find((m) => m.kind === kind && m.position === position)
 }
 
 export function mailCount(o: Order): number {

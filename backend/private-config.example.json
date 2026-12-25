@@ -3,6 +3,9 @@
     "feePolicyUrl": "https://example.com/vietnam-delegation-fee-policy",
     "contactUrl": "https://example.com/oc-delegate-contacts",
     "ocPhone": "+84 000 000 000",
+    "delegateGroupUrl": "https://example.com/official-delegates-group",
+    "hrLetterFolderUrl": "https://example.com/hr-approval-letters",
+    "ocRepresentative": "Sample Representative",
     "prices": {
       "full": {
         "north": 1000000,
@@ -38,6 +41,7 @@
             "round1"
           ],
           "deadline": "2026-12-24T23:59:00+07:00",
+          "hrLetterDeadline": "2026-12-27",
           "label": "before 23:59 on 24 December 2026"
         },
         {
