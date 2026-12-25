@@ -236,6 +236,10 @@ test("critical notice is a real numbered list in the body font with the referenc
   const items = notice.match(/<li [\s\S]*?<\/li>/g);
   assert.ok(items.every((i) => i.includes("<em>")), "every item is italic like the reference");
   assert.ok(items.every((i) => /^<li style="[^"]*color:#000000/.test(i)));
+  assert.match(notice, /<ol style="margin:0 0 10px;padding:0 0 0 20px">/);
+  assert.ok(items.every((i) => !i.includes("list-style-position:inside") && !i.includes("text-indent:")));
+  const feeSection = html.slice(0, html.indexOf("CRITICAL NOTICE"));
+  assert.match(feeSection, /<ul style="margin:0 0 10px;padding:0 0 0 40px">/);
   const plain = render("result_pass", { ...facts("full"), hr_letter: false }).html;
   assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<li /g) || []).length, 2, "newbie item only for newbies");
 });

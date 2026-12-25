@@ -74,10 +74,10 @@ test("the Early Bird fees of the pass mail come from the private config", () => 
 
 test("payment confirmed carries no check-in code, also from a saved template that still has the token", () => {
   const saved = { subject: "Paid {code}", body_html: "<p>Received {code}.</p><p>Your personal check-in code: <strong>{checkin_code}</strong></p><p>Bye</p>" };
-  for (const tpl of [DEFAULTS.payment_confirmed, saved]) {
+  for (const [tpl, hasCode] of [[DEFAULTS.payment_confirmed, false], [saved, true]]) {
     const mail = renderMail(tpl, { ...vars, checkin_code: "ILEAD27:X:abc" }, { templateKey: "payment_confirmed" });
     assert.doesNotMatch(mail.text, /check-in|ILEAD27:|\{checkin_code\}/i);
-    assert.ok(mail.text.includes(vars.code));
+    assert.equal(mail.text.includes(vars.code), hasCode);
   }
 });
 
