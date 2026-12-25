@@ -1,0 +1,74 @@
+/* Work that happens by the clock. One runner; an advisory lock keeps it to one copy of the server at a time. */
+import type { Db } from "../platform/db.ts";
+import type { Note, Push } from "../platform/push.ts";
+import { logError } from "../platform/log.ts";
+import { attendees, breakfastFor } from "./audience.ts";
+import { postMessage, sendDue } from "./messages.ts";
+import { syncParticipants } from "./participants.ts";
+import { deleteOldChat } from "./chat.ts";
+import { deleteOldPhotos } from "./photos.ts";
+import type { SheetSync } from "./sheets.ts";
+import { APP_CLOSES, dateLabel, timeOf } from "../../../shared/conference.ts";
+
+const MIN = 60_000, EVERY = 30_000;
+
+async function breakfastReminder(db: Db, push: Push, now: number) {
+  const notes = await db.tx(async (q) => {
+    /* Claiming the day first means one reminder, also after a restart. */
+    const days = (await q.query("UPDATE breakfast_days SET reminded_at=$1 WHERE reminded_at IS NULL AND opens_at <= $1 AND closes_at > $1 AND closes_at <= $2 RETURNING day, closes_at",
+      [new Date(now), new Date(now + 60 * MIN)])).rows;
+    const out: Note[] = [];
+    for (const d of days) {
+      const chosen = new Set((await q.query("SELECT participant_id FROM breakfast_orders WHERE day=$1", [d.day])).rows.map((o) => o.participant_id));
+      const audience = (await attendees(q)).filter((p) => breakfastFor(p).includes(d.day) && !chosen.has(p.id)).map((p) => `person:${p.id}`);
+      if (!audience.length) continue;
+      const sent = await postMessage(q, { title: "Choose your breakfast", body: `Ordering for ${dateLabel(Date.parse(`${d.day}T12:00:00+07:00`))} closes at ${timeOf(+d.closes_at)}.`, audience, link: `/breakfast/${d.day}`, author: "Organising committee" }, now, null);
+      if (sent.note) out.push(sent.note);
+    }
+    return out;
+  });
+  for (const n of notes) push.send(n);
+}
+
+async function shiftReminder(db: Db, push: Push, now: number) {
+  const due = (await db.query("UPDATE shifts SET reminded_at=$1 WHERE reminded_at IS NULL AND person_id IS NOT NULL AND starts_at > $1 AND starts_at <= $2 RETURNING station, place, starts_at, person_id",
+    [new Date(now), new Date(now + 10 * MIN)])).rows;
+  for (const s of due) push.send({ title: `Your shift starts at ${timeOf(+s.starts_at)}`, body: `${s.station}, ${s.place}`, audience: [`person:${s.person_id}`], link: "/shift" });
+}
+
+export async function runJobs(db: Db, push: Push, now: number, sheets: SheetSync | null = null): Promise<void> {
+  await db.tx(async (lock) => {
+    if (!(await lock.query("SELECT pg_try_advisory_xact_lock(hashtext('app:jobs:' || current_schema())) AS ok")).rows[0].ok) return;
+    const jobs: [string, number, () => Promise<unknown>][] = [
+      ["scheduled_messages", 0, () => sendDue(db, push, now)],
+      ["breakfast_reminder", 0, () => breakfastReminder(db, push, now)],
+      ["shift_reminder", 0, () => shiftReminder(db, push, now)],
+      ["participant_sync", 5 * MIN, async () => { if (now < APP_CLOSES) await syncParticipants(db); }],
+      ["photo_cleanup", 60 * MIN, () => deleteOldPhotos(db, now)],
+      ["chat_cleanup", 60 * MIN, () => deleteOldChat(db, now)],
+      /* Last, because it waits for Google: the reminders above are never late because of it. */
+      ["sheets", MIN - EVERY / 2, async () => { if (sheets && now < APP_CLOSES) await sheets.run(now); }]
+    ];
+    for (const [name, gap, run] of jobs) {
+      try {
+        const last = (await db.query("SELECT last_run_at FROM job_runs WHERE name=$1", [name])).rows[0];
+        if (gap && last && now - +last.last_run_at < gap) continue;
+        let error: string | null = null;
+        try { await run(); } catch (e) { error = String((e as Error).message).slice(0, 300); logError("job_failed", e, { job: name }); }
+        await db.query("INSERT INTO job_runs VALUES ($1,$2,$3) ON CONFLICT (name) DO UPDATE SET last_run_at=$2, last_error=$3", [name, new Date(now), error]);
+      } catch (e) { logError("job_failed", e, { job: name }); }
+    }
+  });
+}
+
+/* Returns a function that stops the runner. */
+export function startJobs(db: Db, push: Push, clock: () => number = Date.now, sheets: SheetSync | null = null): () => void {
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    void runJobs(db, push, clock(), sheets).catch((e) => logError("job_failed", e)).finally(() => { busy = false; });
+  }, EVERY);
+  timer.unref();
+  return () => clearInterval(timer);
+}

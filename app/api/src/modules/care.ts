@@ -1,0 +1,153 @@
+/* Help desk and incidents. Health comes first: it is pushed at once and never waits for quiet hours. */
+import type { Db, Row } from "../platform/db.ts";
+import type { Auth } from "../platform/auth.ts";
+import type { Push } from "../platform/push.ts";
+import { bad, HttpError, route, text, uuid, type Route } from "../platform/http.ts";
+import { brief } from "./audience.ts";
+import { audit } from "./oc.ts";
+import { clearMessage } from "./chat.ts";
+import type { HelpItem, HelpState, Incident } from "../../../shared/oc.ts";
+
+const DAY = 24 * 3600_000;
+/* First team for a new request (design/app/SCOPE.md section 5). */
+const TEAMS: Record<string, string> = {
+  health: "Safety", safety: "Safety", report: "Safety", room: "Desk", food: "Desk", bus: "Transport lead", session: "OC Content",
+  payment: "Finance", evening: "Event", "lost item": "Desk", app: "Desk", "my details": "Desk", other: "Desk"
+};
+export const teamOf = (r: Row): string => r.team ?? TEAMS[r.category] ?? "Desk";
+export const helpState = (r: Row): HelpState => (r.answer ? "answered" : r.taken_by ? "taken" : "open");
+const INCIDENT_KINDS = ["health", "safety", "missing", "conduct", "venue", "other"];
+
+export async function healthAlert(db: Db, push: Push): Promise<void> {
+  const ids = (await db.query("SELECT id FROM participants WHERE state NOT IN ('WITHDRAWN','LEFT','DEPARTED') AND duties && ARRAY['admin','care']")).rows;
+  if (ids.length) push.send({ title: "Health request", body: "Somebody needs care now. Open the help desk.", audience: ids.map((p) => `person:${p.id}`), link: "/oc/help" });
+}
+
+export function careRoutes(db: Db, auth: Auth): Route[] {
+  return [
+    route("GET", "/oc/help", async (r) => {
+      await auth.duty(r, "care");
+      const rows = (await db.query(`SELECT h.*, p.name, p.committee, p.kind, p.half, p.diet, p.state, p.away_reason,
+          EXISTS (SELECT 1 FROM chat_messages c WHERE c.id=h.chat_message AND c.deleted_at IS NULL) AS chat_there,
+          (SELECT g.name FROM group_members m JOIN groups g ON g.id=m.group_id WHERE m.participant_id=p.id AND g.kind='room' LIMIT 1) AS room
+        FROM help_requests h JOIN participants p ON p.id=h.participant_id
+        WHERE h.answer IS NULL OR coalesce(h.answered_at, h.at) > $1
+        ORDER BY (h.answer IS NOT NULL), (h.category = 'health') DESC, h.at, h.id LIMIT 500`, [new Date(r.now - DAY)])).rows;
+      const requests: HelpItem[] = rows.map((h) => ({
+        id: h.id, category: h.category, body: h.body, at: +h.at, person: brief({ ...h, id: h.participant_id }), room: h.room, state: helpState(h), team: teamOf(h),
+        takenBy: h.taken_by, answer: h.answer, answeredBy: h.answered_by, reopened: h.reopened,
+        chat: h.chat_message ? { id: h.chat_message, there: h.chat_there } : null
+      }));
+      return { body: { requests } };
+    }),
+    /* Only a message that a member showed to the OC. */
+    route("DELETE", "/oc/help/:id/chat-message", async (r) => {
+      const who = await auth.duty(r, "care"), id = uuid(r.params[0], "id");
+      await db.tx(async (q) => {
+        const h = (await q.query("SELECT chat_message FROM help_requests WHERE id=$1", [id])).rows[0];
+        if (!h?.chat_message) throw new HttpError(404, "This request shows no chat message.", "not_found");
+        if (await clearMessage(q, h.chat_message, r.now)) await audit(q, who.actor, "chat_remove", h.chat_message, r.now);
+      });
+      return { body: { ok: true } };
+    }),
+    route("POST", "/oc/help/:id", async (r) => {
+      const who = await auth.duty(r, "care"), id = uuid(r.params[0], "id"), action = r.body.action ?? "answer";
+      const said = action === "answer" ? text(r.body.text ?? r.body.answer, "answer", 600) : null;
+      const team = action === "route" ? text(r.body.team, "team", 40) : null;
+      if (!["take", "release", "answer", "route", "reopen"].includes(action as string)) throw bad("Unknown action.");
+      await db.tx(async (q) => {
+        /* The row lock makes two people taking the same request a matter of who came first. */
+        const h = (await q.query("SELECT * FROM help_requests WHERE id=$1 FOR UPDATE", [id])).rows[0];
+        if (!h) throw new HttpError(404, "Not found.", "not_found");
+        const held = h.taken_by && h.taken_by !== who.actor;
+        if (action === "take" || action === "answer") {
+          if (h.answer) {
+            if (action === "answer" && h.answer === said && h.answered_by === who.actor) return;
+            throw new HttpError(409, "Somebody already answered this.", "answered");
+          }
+          if (held) throw new HttpError(409, `${h.taken_by} is handling this.`, "taken");
+          if (action === "take" && h.taken_by) return;
+          if (action === "take") await q.query("UPDATE help_requests SET taken_by=$2, taken_at=$3 WHERE id=$1", [id, who.actor, new Date(r.now)]);
+          else await q.query("UPDATE help_requests SET answer=$2, answered_by=$3, answered_at=$4 WHERE id=$1", [id, said, who.actor, new Date(r.now)]);
+        } else if (action === "release") {
+          if (!h.taken_by) return;
+          /* Any care member may free a request, because the holder may be gone; the log says who held it. */
+          await q.query("UPDATE help_requests SET taken_by=NULL, taken_at=NULL WHERE id=$1", [id]);
+        } else if (action === "route") {
+          if (h.team === team) return;
+          await q.query("UPDATE help_requests SET team=$2, taken_by=NULL, taken_at=NULL WHERE id=$1", [id, team]);
+        } else {
+          if (!h.answer) return;
+          await q.query(`UPDATE help_requests SET history = history || jsonb_build_array(jsonb_build_object('answer', answer, 'by', answered_by)),
+            answer=NULL, answered_by=NULL, answered_at=NULL, taken_by=NULL, taken_at=NULL, reopened=reopened+1 WHERE id=$1`, [id]);
+        }
+        await audit(q, who.actor, `help_${action}`, id, r.now, team ? { team } : action === "release" ? { heldBy: h.taken_by } : {});
+      });
+      return { body: { ok: true } };
+    }),
+    route("POST", "/me/help/:id/reopen", async (r) => {
+      const me = await auth.participant(r), id = uuid(r.params[0], "id"), more = text(r.body.text, "text", 600, 3);
+      await db.tx(async (q) => {
+        const h = (await q.query("SELECT * FROM help_requests WHERE id=$1 AND participant_id=$2 FOR UPDATE", [id, me])).rows[0];
+        if (!h) throw new HttpError(404, "Not found.", "not_found");
+        if (!h.answer) return;
+        if (h.reopened >= 5) throw new HttpError(409, "Please talk to the OC desk about this one.", "limit");
+        await q.query(`UPDATE help_requests SET history = history || jsonb_build_array(jsonb_build_object('answer', answer, 'by', answered_by)),
+          body=body || $2, answer=NULL, answered_by=NULL, answered_at=NULL, taken_by=NULL, taken_at=NULL, reopened=reopened+1, at=$3 WHERE id=$1`,
+          [id, `\nReopened: ${more}`, new Date(r.now)]);
+      });
+      return { body: { ok: true } };
+    }),
+    route("POST", "/oc/replies", async (r) => {
+      const who = await auth.duty(r, "care");
+      await db.query("INSERT INTO feedback_replies (said, did, at) VALUES ($1,$2,$3)", [text(r.body.said, "said", 200), text(r.body.did, "did", 200), new Date(r.now)]);
+      await audit(db, who.actor, "feedback_reply", "", r.now);
+      return { body: { ok: true } };
+    }),
+
+    route("GET", "/oc/incidents", async (r) => {
+      await careOrAdmin(auth, r);
+      const rows = (await db.query(`SELECT i.*, p.id AS pid, p.name, p.committee, p.kind AS pkind, p.half, p.diet, p.state AS pstate, p.away_reason,
+          coalesce((SELECT json_agg(json_build_object('text', n.text, 'by', n.by, 'at', floor(extract(epoch FROM n.at)*1000)) ORDER BY n.seq) FROM incident_notes n WHERE n.incident_id=i.id), '[]') AS notes
+        FROM incidents i LEFT JOIN participants p ON p.id=i.person_id ORDER BY (i.state='closed'), (i.severity='high') DESC, i.opened_at DESC LIMIT 300`)).rows;
+      const incidents: Incident[] = rows.map((i) => ({
+        id: i.id, kind: i.kind, severity: i.severity, title: i.title, place: i.place,
+        person: i.pid ? brief({ ...i, id: i.pid, kind: i.pkind, state: i.pstate }) : null,
+        state: i.state, openedAt: +i.opened_at, openedBy: i.opened_by, notes: i.notes
+      }));
+      return { body: { incidents } };
+    }),
+    route("POST", "/oc/incidents", async (r) => {
+      const who = await careOrAdmin(auth, r), b = r.body, id = uuid(b.id, "id");
+      if (!INCIDENT_KINDS.includes(b.kind as string)) throw bad("Unknown kind of incident.");
+      if (b.severity !== "low" && b.severity !== "high") throw bad("Unknown severity.");
+      const person = b.personId ? uuid(b.personId, "personId") : null;
+      const v = [id, b.kind, b.severity, text(b.title, "title", 120), text(b.place, "place", 120), person, new Date(r.now), who.actor], note = text(b.note, "note", 2000);
+      await db.tx(async (q) => {
+        if (person && !(await q.query("SELECT 1 FROM participants WHERE id=$1", [person])).rowCount) throw bad("Unknown person.");
+        const added = await q.query("INSERT INTO incidents (id,kind,severity,title,place,person_id,opened_at,opened_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING", v);
+        if (!added.rowCount) return;
+        await q.query("INSERT INTO incident_notes (incident_id,text,by,at) VALUES ($1,$2,$3,$4)", [id, note, who.actor, new Date(r.now)]);
+        /* The audit log keeps no health detail. */
+        await audit(q, who.actor, "incident_open", id, r.now, { kind: b.kind, severity: b.severity });
+      });
+      return { body: { id } };
+    }),
+    route("POST", "/oc/incidents/:id/notes", async (r) => {
+      const who = await careOrAdmin(auth, r), id = uuid(r.params[0], "id"), note = text(r.body.text, "text", 2000), close = r.body.close === true;
+      await db.tx(async (q) => {
+        if (!(await q.query("SELECT 1 FROM incidents WHERE id=$1 FOR UPDATE", [id])).rowCount) throw new HttpError(404, "Not found.", "not_found");
+        const last = (await q.query("SELECT text, by FROM incident_notes WHERE incident_id=$1 ORDER BY seq DESC LIMIT 1", [id])).rows[0];
+        if (!last || last.text !== note || last.by !== who.actor) await q.query("INSERT INTO incident_notes (incident_id,text,by,at) VALUES ($1,$2,$3,$4)", [id, note, who.actor, new Date(r.now)]);
+        if (close && (await q.query("UPDATE incidents SET state='closed' WHERE id=$1 AND state='open'", [id])).rowCount) await audit(q, who.actor, "incident_close", id, r.now);
+      });
+      return { body: { ok: true } };
+    })
+  ];
+}
+
+async function careOrAdmin(auth: Auth, r: Parameters<Auth["who"]>[0]) {
+  const who = await auth.who(r);
+  if (!who.duties.includes("care") && !who.duties.includes("admin")) throw new HttpError(403, "You do not have this duty.", "forbidden");
+  return who;
+}

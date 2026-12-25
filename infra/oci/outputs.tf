@@ -43,6 +43,16 @@ output "staging_api_url" {
   value       = var.staging_enabled ? "https://${var.staging_api_hostname}" : null
 }
 
+output "prod_app_url" {
+  description = "Production onsite app URL when app_enabled is true."
+  value       = var.app_enabled ? "https://${var.prod_app_hostname}" : null
+}
+
+output "staging_app_url" {
+  description = "Staging onsite app URL when app_enabled and staging_enabled are true."
+  value       = var.app_enabled && var.staging_enabled ? "https://${var.staging_app_hostname}" : null
+}
+
 output "tunnel_token" {
   description = "TUNNEL_TOKEN for cloudflared (store in /opt/ilead/env/tunnel.env, mode 600)."
   sensitive   = true

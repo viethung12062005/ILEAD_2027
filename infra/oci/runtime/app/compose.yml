@@ -1,0 +1,85 @@
+# ILEAD 2027 Onsite App OCI Docker Compose stack (one project per environment:
+# ilead-app-prod, ilead-app-staging). Joins the existing external `ilead-net`
+# network, exposes zero host ports, and runs blue/green slots behind its own proxy.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-app-common: &app-common
+  env_file:
+    - ${APP_ENV_FILE:-./env/prod.env}
+  restart: unless-stopped
+  stop_grace_period: 20s
+  read_only: true
+  tmpfs:
+    - /tmp:size=32m,noexec,nosuid,nodev
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  mem_limit: ${APP_MEM_LIMIT:-384m}
+  cpus: ${APP_CPUS:-0.5}
+  logging: *default-logging
+
+services:
+  app-blue:
+    <<: *app-common
+    image: ${APP_BLUE_IMAGE:-ilead-app:placeholder}
+    container_name: ${APP_CONTAINER_PREFIX:-ilead-app}-${APP_ENV:-prod}-blue
+    networks:
+      ilead-net:
+        aliases:
+          - app-${APP_ENV:-prod}-blue
+    profiles: ["blue"]
+
+  app-green:
+    <<: *app-common
+    image: ${APP_GREEN_IMAGE:-ilead-app:placeholder}
+    container_name: ${APP_CONTAINER_PREFIX:-ilead-app}-${APP_ENV:-prod}-green
+    networks:
+      ilead-net:
+        aliases:
+          - app-${APP_ENV:-prod}-green
+    profiles: ["green"]
+
+  proxy:
+    image: nginx:1.27-alpine
+    container_name: ${APP_CONTAINER_PREFIX:-ilead-app}-${APP_ENV:-prod}-proxy
+    command: ["nginx", "-g", "daemon off;"]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${APP_STATE_DIR:-./state/prod}/nginx:/etc/nginx/app-state/nginx:ro
+      - ${APP_STATE_DIR:-./state/prod}/public:/etc/nginx/app-state/public:ro
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:size=16m,noexec,nosuid,nodev
+      - /tmp:size=8m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    mem_limit: 64m
+    cpus: 0.25
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8088/nginx-health >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      ilead-net:
+        aliases:
+          - ${APP_PROXY_ALIAS:-app-${APP_ENV:-prod}-proxy}
+
+networks:
+  ilead-net:
+    name: ${APP_NETWORK:-ilead-net}
+    external: true

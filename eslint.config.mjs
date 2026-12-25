@@ -29,7 +29,7 @@ export default [
   },
   ...tseslint.configs.recommended.map((config) => ({
     ...config,
-    files: ["web/src/**/*.{ts,tsx}"],
+    files: ["web/src/**/*.{ts,tsx}", "app/{api,shared,web}/**/*.{ts,tsx}"],
   })),
   {
     files: ["web/src/**/*.{ts,tsx}"],
@@ -40,5 +40,23 @@ export default [
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
     },
+  },
+  {
+    files: ["app/{api,shared,web}/**/*.{ts,tsx}", "app/{scripts,e2e}/**/*.mjs"],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+  },
+  {
+    files: ["app/{api,shared,web}/**/*.{ts,tsx}"],
+    rules: {
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+      ],
+    },
+  },
+  {
+    /* Database rows and foreign JSON enter here and are checked by hand; tests read answers loosely. */
+    files: ["app/api/**/*.ts"],
+    rules: { "@typescript-eslint/no-explicit-any": "off" },
   },
 ];

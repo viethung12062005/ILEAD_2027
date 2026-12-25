@@ -1,0 +1,14 @@
+{
+  "name": "ilead-app",
+  "private": true,
+  "type": "module",
+  "workspaces": ["api", "web"],
+  "scripts": {
+    "dev": "npm run dev -w api & npm run dev -w web",
+    "seed": "npm run seed -w api",
+    "test": "npm test -w api",
+    "typecheck": "tsc -p api && tsc -p web",
+    "build": "npm run build -w web"
+  },
+  "devDependencies": { "@types/node": "^24", "typescript": "~5.9.3" }
+}

@@ -1,0 +1,21 @@
+name: Temporary Cloudflare rights check
+on:
+  push:
+    branches: [feat/onsite-app]
+    paths: [.github/workflows/tmp-cf-probe.yml]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ACC: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Read-only checks, status only
+        run: |
+          get() { curl -sS -H "Authorization: Bearer $CF" "https://api.cloudflare.com/client/v4/$1"; }
+          echo "tunnel read: $(get "accounts/$ACC/cfd_tunnel?per_page=1" | jq -c '[.success, .errors[0].code]')"
+          Z="$(get 'zones?name=aivconference.com' | jq -r '.result[0].id // empty')"
+          echo "zone read: $([ -n "$Z" ] && echo yes || echo no)"
+          [ -z "$Z" ] || echo "dns read: $(get "zones/$Z/dns_records?per_page=1" | jq -c '[.success, .errors[0].code]')"

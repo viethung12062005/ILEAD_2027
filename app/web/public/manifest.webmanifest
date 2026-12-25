@@ -1,0 +1,10 @@
+{
+  "name": "ILEAD 2027", "short_name": "ILEAD 2027", "description": "Your agenda, pass and groups for ILEAD 2027.",
+  "id": "/", "start_url": "/", "scope": "/", "display": "standalone", "orientation": "portrait", "background_color": "#0B2A44", "theme_color": "#0B2A44",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [{ "name": "My pass", "url": "/pass" }, { "name": "Agenda", "url": "/agenda" }]
+}

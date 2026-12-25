@@ -1,0 +1,362 @@
+name: Deploy App
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - app/**
+      - backend/migrations/**
+      - infra/oci/runtime/app/**
+      - .github/workflows/deploy-app.yml
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Release action"
+        type: choice
+        default: deploy
+        options:
+          - deploy
+          - rollback
+          - abort
+          - promote
+      env:
+        description: "Target environment (for rollback, abort, promote)"
+        type: choice
+        default: prod
+        options:
+          - staging
+          - prod
+      reason:
+        description: "Optional reason (used by abort)"
+        type: string
+        default: ""
+      freeze_reason:
+        description: "Required written reason to deploy during code freeze (25-31 Jan 2027 Vietnam time)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  group: deploy-app
+  cancel-in-progress: false
+
+env:
+  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/ilead-app
+
+jobs:
+  freeze-check:
+    if: >-
+      vars.APP_DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'push' || inputs.action == 'deploy')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check conference code freeze (25-31 Jan 2027 Vietnam time)
+        env:
+          FREEZE_REASON: ${{ inputs.freeze_reason || '' }}
+        run: |
+          set -euo pipefail
+          VN_DATE="$(TZ=Asia/Ho_Chi_Minh date +%Y%m%d)"
+          if (( VN_DATE >= 20270125 && VN_DATE <= 20270131 )); then
+            if [[ -z "${FREEZE_REASON// }" ]]; then
+              echo "::error::Code freeze active (25-31 Jan 2027 Vietnam time, today=${VN_DATE}). Provide freeze_reason via workflow_dispatch for Sev 1 only."
+              exit 1
+            fi
+            echo "::warning::Code freeze override granted (${VN_DATE}): ${FREEZE_REASON}"
+          else
+            echo "Outside code freeze window (VN date: ${VN_DATE})."
+          fi
+
+  ci:
+    if: >-
+      vars.APP_DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'push' || inputs.action == 'deploy')
+    needs: [freeze-check]
+    uses: ./.github/workflows/app-ci.yml
+
+  build:
+    if: >-
+      vars.APP_DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'push' || inputs.action == 'deploy')
+    needs: [freeze-check, ci]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      image_digest: ${{ steps.digest.outputs.image_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compute image metadata
+        id: meta
+        env:
+          RAW_REPO: ${{ env.IMAGE_REPO }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          REPO_LOWER="$(printf '%s' "${RAW_REPO}" | tr '[:upper:]' '[:lower:]')"
+          VER="${SHA:0:12}"
+          CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "repo=${REPO_LOWER}"
+            echo "version=${VER}"
+            echo "tag=${REPO_LOWER}:${VER}"
+            echo "created=${CREATED}"
+          } >> "${GITHUB_OUTPUT}"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push linux/arm64 image
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./app
+          file: ./app/Dockerfile
+          platforms: linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tag }}
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
+            VCS_REF=${{ github.sha }}
+            CREATED=${{ steps.meta.outputs.created }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Record immutable digest
+        id: digest
+        env:
+          REPO: ${{ steps.meta.outputs.repo }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ -n "${DIGEST}" ]] || { echo "::error::Missing image digest"; exit 1; }
+          echo "image_digest=${REPO}@${DIGEST}" >> "${GITHUB_OUTPUT}"
+      - name: Scan image with Trivy (HIGH/CRITICAL, fixed only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.digest.outputs.image_digest }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  staging:
+    if: >-
+      vars.APP_DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'push' || inputs.action == 'deploy')
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: app-staging
+      url: ${{ vars.APP_STAGING_URL || 'https://app-staging.aivconference.com' }}
+    env:
+      IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
+      VERSION: ${{ needs.build.outputs.version }}
+      TARGET_URL: ${{ vars.APP_STAGING_URL || 'https://app-staging.aivconference.com' }}
+      OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+      OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+      OCI_CLI_REGION: ${{ vars.OCI_REGION || 'ap-singapore-1' }}
+      OCI_INSTANCE_ID: ${{ secrets.OCI_INSTANCE_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install OCI CLI
+        run: python3 -m pip install --quiet oci-cli
+      - name: Prepare staging on the VM
+        run: bash app/scripts/ci/oci-run.sh staging provision "${GITHUB_SHA}" "${IMAGE_DIGEST}"
+      - name: Start staging release
+        run: bash app/scripts/ci/oci-run.sh staging start "${IMAGE_DIGEST}" "${VERSION}"
+      - name: Poll /release.json until completion
+        env:
+          HELD_TIMEOUT_SEC: "300"
+          MAX_WAIT_SEC: "900"
+        run: |
+          set -euo pipefail
+          START_TS="$(date -u +%s)"
+          HELD_SINCE=""
+          while true; do
+            NOW="$(date -u +%s)"
+            if (( NOW - START_TS > MAX_WAIT_SEC )); then
+              echo "::error::Timed out waiting for staging release"
+              bash app/scripts/ci/oci-run.sh staging abort "workflow poll timeout" || true
+              exit 1
+            fi
+            JSON="$(curl -fsS --max-time 10 "${TARGET_URL}/release.json" || true)"
+            if [[ -z "${JSON}" ]]; then
+              sleep 5
+              continue
+            fi
+            STATE="$(jq -r '.state // ""' <<< "${JSON}")"
+            STABLE="$(jq -r '.stable // ""' <<< "${JSON}")"
+            PCT="$(jq -r '.percent // 0' <<< "${JSON}")"
+            REASON="$(jq -r '.reason // ""' <<< "${JSON}")"
+            UPDATED_AT="$(jq -r '.updatedAt // ""' <<< "${JSON}")"
+            echo "staging state=${STATE} percent=${PCT} stable=${STABLE} updatedAt=${UPDATED_AT} reason=${REASON}"
+
+            if [[ "${STATE}" == "done" && "${STABLE}" == "${VERSION}" ]]; then
+              break
+            fi
+            if [[ "${STATE}" == "aborted" || "${STATE}" == "rolled_back" ]]; then
+              echo "::error::Staging release failed: state=${STATE} reason=${REASON}"
+              exit 1
+            fi
+            if [[ "${STATE}" == "held" ]]; then
+              [[ -z "${HELD_SINCE}" ]] && HELD_SINCE="${NOW}"
+              if (( NOW - HELD_SINCE > HELD_TIMEOUT_SEC )); then
+                echo "::error::Staging release held longer than ${HELD_TIMEOUT_SEC}s"
+                exit 1
+              fi
+            else
+              HELD_SINCE=""
+            fi
+            if [[ "${STATE}" == "rolling" && -n "${UPDATED_AT}" ]]; then
+              UPD_TS="$(date -u -d "${UPDATED_AT}" +%s 2>/dev/null || echo 0)"
+              if (( UPD_TS > 0 && NOW - UPD_TS > 120 )); then
+                echo "::error::Staging controller stale (>120s); aborting release"
+                bash app/scripts/ci/oci-run.sh staging abort "stale controller heartbeat" || true
+                exit 1
+              fi
+            fi
+            sleep 10
+          done
+      - name: Smoke test staging
+        run: node app/scripts/smoke.mjs "${TARGET_URL}" --version "${VERSION}"
+
+  production:
+    if: >-
+      vars.APP_DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'push' || inputs.action == 'deploy')
+    needs: [freeze-check, build, staging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment:
+      name: production
+      url: ${{ vars.APP_PROD_URL || 'https://app.aivconference.com' }}
+    env:
+      IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
+      VERSION: ${{ needs.build.outputs.version }}
+      TARGET_URL: ${{ vars.APP_PROD_URL || 'https://app.aivconference.com' }}
+      OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+      OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+      OCI_CLI_REGION: ${{ vars.OCI_REGION || 'ap-singapore-1' }}
+      OCI_INSTANCE_ID: ${{ secrets.OCI_INSTANCE_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install OCI CLI
+        run: python3 -m pip install --quiet oci-cli
+      - name: Prepare production on the VM
+        run: bash app/scripts/ci/oci-run.sh prod provision "${GITHUB_SHA}" "${IMAGE_DIGEST}"
+      - name: Start production canary
+        run: bash app/scripts/ci/oci-run.sh prod start "${IMAGE_DIGEST}" "${VERSION}"
+      - name: Poll /release.json until completion
+        env:
+          HELD_TIMEOUT_SEC: "1800"
+          MAX_WAIT_SEC: "4800"
+        run: |
+          set -euo pipefail
+          START_TS="$(date -u +%s)"
+          HELD_SINCE=""
+          while true; do
+            NOW="$(date -u +%s)"
+            if (( NOW - START_TS > MAX_WAIT_SEC )); then
+              echo "::error::Timed out waiting for production canary"
+              bash app/scripts/ci/oci-run.sh prod abort "workflow poll timeout" || true
+              exit 1
+            fi
+            JSON="$(curl -fsS --max-time 10 "${TARGET_URL}/release.json" || true)"
+            if [[ -z "${JSON}" ]]; then
+              sleep 10
+              continue
+            fi
+            STATE="$(jq -r '.state // ""' <<< "${JSON}")"
+            STABLE="$(jq -r '.stable // ""' <<< "${JSON}")"
+            PCT="$(jq -r '.percent // 0' <<< "${JSON}")"
+            REASON="$(jq -r '.reason // ""' <<< "${JSON}")"
+            UPDATED_AT="$(jq -r '.updatedAt // ""' <<< "${JSON}")"
+            echo "prod state=${STATE} percent=${PCT} stable=${STABLE} updatedAt=${UPDATED_AT} reason=${REASON}"
+
+            if [[ "${STATE}" == "done" && "${STABLE}" == "${VERSION}" ]]; then
+              break
+            fi
+            if [[ "${STATE}" == "aborted" || "${STATE}" == "rolled_back" ]]; then
+              echo "::error::Production release failed: state=${STATE} reason=${REASON}"
+              exit 1
+            fi
+            if [[ "${STATE}" == "held" ]]; then
+              [[ -z "${HELD_SINCE}" ]] && HELD_SINCE="${NOW}"
+              if (( NOW - HELD_SINCE > HELD_TIMEOUT_SEC )); then
+                echo "::error::Production release held longer than ${HELD_TIMEOUT_SEC}s"
+                exit 1
+              fi
+            else
+              HELD_SINCE=""
+            fi
+            if [[ "${STATE}" == "rolling" && -n "${UPDATED_AT}" ]]; then
+              UPD_TS="$(date -u -d "${UPDATED_AT}" +%s 2>/dev/null || echo 0)"
+              if (( UPD_TS > 0 && NOW - UPD_TS > 120 )); then
+                echo "::error::Production controller stale (>120s); aborting release"
+                bash app/scripts/ci/oci-run.sh prod abort "stale controller heartbeat" || true
+                exit 1
+              fi
+            fi
+            sleep 15
+          done
+      - name: Smoke test production
+        run: node app/scripts/smoke.mjs "${TARGET_URL}" --version "${VERSION}"
+
+  control:
+    if: >-
+      vars.APP_DEPLOY_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.action != 'deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: ${{ inputs.env == 'prod' && 'production' || 'app-staging' }}
+    env:
+      TARGET_ENV: ${{ inputs.env }}
+      ACTION: ${{ inputs.action }}
+      REASON: ${{ inputs.reason }}
+      OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+      OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+      OCI_CLI_REGION: ${{ vars.OCI_REGION || 'ap-singapore-1' }}
+      OCI_INSTANCE_ID: ${{ secrets.OCI_INSTANCE_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install OCI CLI
+        run: python3 -m pip install --quiet oci-cli
+      - name: Execute release control command
+        run: |
+          set -euo pipefail
+          if [[ "${ACTION}" == "abort" && -n "${REASON}" ]]; then
+            bash app/scripts/ci/oci-run.sh "${TARGET_ENV}" abort "${REASON}"
+          else
+            bash app/scripts/ci/oci-run.sh "${TARGET_ENV}" "${ACTION}"
+          fi

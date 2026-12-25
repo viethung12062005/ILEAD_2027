@@ -1,0 +1,188 @@
+name: App CI
+
+on:
+  pull_request:
+    paths:
+      - app/**
+      - eslint.config.mjs
+      - backend/migrations/**
+      - infra/oci/runtime/app/**
+      - .github/workflows/app-ci.yml
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ilead
+          POSTGRES_PASSWORD: ilead
+          POSTGRES_DB: ilead_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U ilead -d ilead_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+      - name: Lint
+        run: npm ci && npx eslint app
+      - name: Typecheck
+        working-directory: app
+        run: npm run typecheck
+      - name: Run API tests
+        working-directory: app
+        env:
+          TEST_DATABASE_URL: postgres://ilead:ilead@localhost:5433/ilead_test
+        run: npm test
+      - name: Test migration checker
+        run: node --test app/scripts/check-migrations.test.mjs
+      - name: Check migration rules
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: node app/scripts/check-migrations.mjs --dir app/api/migrations --base "${BASE_REF}"
+      - name: Build web bundle
+        working-directory: app
+        env:
+          VITE_APP_VERSION: ci
+        run: npm run build
+
+  n-minus-1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ilead
+          POSTGRES_PASSWORD: ilead
+          POSTGRES_DB: ilead_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U ilead -d ilead_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Run live (N-1) tests against new migrations
+        env:
+          PROD_URL: ${{ vars.APP_PROD_URL || 'https://app.aivconference.com' }}
+          TEST_DATABASE_URL: postgres://ilead:ilead@localhost:5433/ilead_test
+        run: |
+          set -euo pipefail
+          REL_JSON="$(curl -fsS --max-time 10 "${PROD_URL}/release.json" 2>/dev/null || true)"
+          if [[ -z "${REL_JSON}" ]]; then
+            echo "::notice::Production ${PROD_URL}/release.json is not live; skipping N-1 test."
+            exit 0
+          fi
+          LIVE_VER="$(jq -r '.stable // empty' <<< "${REL_JSON}" 2>/dev/null || true)"
+          if [[ -z "${LIVE_VER}" ]] || ! git cat-file -e "${LIVE_VER}^{commit}" 2>/dev/null; then
+            echo "::notice::Live version '${LIVE_VER}' not found in git history; skipping N-1 test."
+            exit 0
+          fi
+          WT_DIR="/tmp/n-minus-1"
+          trap 'git worktree remove --force "${WT_DIR}" 2>/dev/null || true' EXIT
+          git worktree add --detach "${WT_DIR}" "${LIVE_VER}"
+          if [[ ! -f "${WT_DIR}/app/package.json" ]]; then
+            echo "::notice::Live commit ${LIVE_VER} has no app/ directory; skipping N-1 test."
+            exit 0
+          fi
+          export MIGRATIONS_DIR="${GITHUB_WORKSPACE}/app/api/migrations"
+          (cd "${WT_DIR}/app" && npm ci && npm test)
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Shellcheck app release scripts
+        run: |
+          shellcheck \
+            infra/oci/runtime/app/scripts/*.sh \
+            infra/oci/runtime/app/test/*.sh \
+            app/scripts/ci/*.sh
+      - name: Hadolint app/Dockerfile
+        run: docker run --rm -i ghcr.io/hadolint/hadolint:v2.12.0 < app/Dockerfile
+
+  container-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Build and smoke test app container
+        run: |
+          set -euo pipefail
+          NET="app-smoke-net"
+          DB="app-smoke-db"
+          APP="app-smoke-ctr"
+          cleanup() {
+            docker rm -f "${APP}" "${DB}" >/dev/null 2>&1 || true
+            docker network rm "${NET}" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker network create "${NET}"
+          docker run -d --name "${DB}" --network "${NET}" \
+            -e POSTGRES_USER=ilead \
+            -e POSTGRES_PASSWORD=ilead \
+            -e POSTGRES_DB=ilead_test \
+            postgres:17-alpine
+          for _ in $(seq 1 30); do
+            docker exec "${DB}" pg_isready -U ilead -d ilead_test >/dev/null 2>&1 && break
+            sleep 1
+          done
+
+          docker build -f app/Dockerfile --build-arg APP_VERSION=ci-smoke -t ilead-app:ci-smoke app
+          docker run -d --name "${APP}" --network "${NET}" -p 127.0.0.1:8090:8090 \
+            -e APP_DATABASE_URL=postgres://ilead:ilead@${DB}:5432/ilead_test \
+            -e WEBSITE_API_URL=http://127.0.0.1:1 \
+            ilead-app:ci-smoke
+
+          HEALTHY=0
+          for _ in $(seq 1 30); do
+            ST="$(docker inspect -f '{{.State.Health.Status}}' "${APP}" 2>/dev/null || echo starting)"
+            if [[ "${ST}" == "healthy" ]]; then HEALTHY=1; break; fi
+            sleep 2
+          done
+          if [[ "${HEALTHY}" != "1" ]]; then
+            docker logs "${APP}" >&2 || true
+            exit 1
+          fi
+
+          node app/scripts/smoke.mjs http://127.0.0.1:8090 --version ci-smoke
+      - name: Rehearse the staging release
+        run: bash infra/oci/runtime/app/test/staging-rehearsal.sh ilead-app:ci-smoke ci-smoke

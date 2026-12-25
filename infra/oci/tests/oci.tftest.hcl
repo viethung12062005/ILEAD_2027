@@ -65,3 +65,76 @@ run "plan_prod_only_reused_compartment" {
     error_message = "Expected 2 ingress rules (prod + catch-all 404)."
   }
 }
+
+run "plan_app_enabled_prod_and_staging" {
+  command = plan
+
+  variables {
+    app_enabled     = true
+    staging_enabled = true
+  }
+
+  assert {
+    condition     = length(cloudflare_dns_record.prod_app) == 1
+    error_message = "Expected prod app DNS record when app_enabled is true."
+  }
+
+  assert {
+    condition     = length(cloudflare_dns_record.staging_app) == 1
+    error_message = "Expected staging app DNS record when app_enabled and staging_enabled are true."
+  }
+
+  assert {
+    condition     = length(local.tunnel_ingress) == 5
+    error_message = "Expected 5 ingress rules (prod API, staging API, prod app, staging app, catch-all 404)."
+  }
+
+  assert {
+    condition     = local.tunnel_ingress[2].hostname == "app.aivconference.com" && local.tunnel_ingress[2].service == "http://app-prod-proxy:8080"
+    error_message = "Expected prod app ingress rule to point to http://app-prod-proxy:8080."
+  }
+
+  assert {
+    condition     = local.tunnel_ingress[3].hostname == "app-staging.aivconference.com" && local.tunnel_ingress[3].service == "http://app-staging-proxy:8080"
+    error_message = "Expected staging app ingress rule to point to http://app-staging-proxy:8080."
+  }
+
+  assert {
+    condition     = local.tunnel_ingress[4].service == "http_status:404"
+    error_message = "Expected catch-all 404 to remain the last ingress rule."
+  }
+}
+
+run "plan_app_enabled_prod_only" {
+  command = plan
+
+  variables {
+    app_enabled     = true
+    staging_enabled = false
+  }
+
+  assert {
+    condition     = length(cloudflare_dns_record.prod_app) == 1
+    error_message = "Expected prod app DNS record when app_enabled is true."
+  }
+
+  assert {
+    condition     = length(cloudflare_dns_record.staging_app) == 0
+    error_message = "Expected no staging app DNS record when staging_enabled is false."
+  }
+
+  assert {
+    condition     = length(local.tunnel_ingress) == 3
+    error_message = "Expected 3 ingress rules (prod API, prod app, catch-all 404)."
+  }
+
+  assert {
+    condition     = local.tunnel_ingress[1].hostname == "app.aivconference.com" && local.tunnel_ingress[1].service == "http://app-prod-proxy:8080"
+    error_message = "Expected prod app ingress rule before catch-all 404."
+  }
+
+  assert {
+    condition     = local.tunnel_ingress[2].service == "http_status:404"
+    error_message = "Expected catch-all 404 to remain the last ingress rule."
+  }
+}

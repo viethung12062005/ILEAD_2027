@@ -164,3 +164,18 @@ To retire the legacy `infra/` Cloud Run stack completely while keeping Cloudflar
    ```
 3. Run `terraform plan` to confirm `No changes`, then remove those resources from the legacy `infra/` state (`terraform state rm ...`) before retiring `infra/`.
 
+---
+
+## Onsite App Runtime (`app.aivconference.com`)
+
+The onsite PWA + API runs as a separate Compose stack (`infra/oci/runtime/app/`) on the same `ilead-net` network with its own blue/green containers, canary Nginx proxy (`app-prod-proxy` / `app-staging-proxy`), and least-privilege PostgreSQL role `ilead_app` (see `design/app/RELEASE.md`).
+
+1. **Expose hostnames in Terraform**: set `app_enabled = true` in `infra/oci/terraform.tfvars` and apply to add Cloudflare Tunnel ingress and DNS for `app.aivconference.com` (and `app-staging.aivconference.com` when `staging_enabled = true`).
+2. **Prepare the VM**: nothing by hand. Before every release the workflow runs `provision.sh` of the released commit on the VM. It installs the runtime files, makes the database password and web push keys on first use (they never leave the VM), and refreshes the rights of `ilead_app`. Staging also gets invented people while its app database is empty. Mail, spreadsheet and bank account are added by hand to `/opt/ilead/app/env/{prod,staging}.env`; existing values are never replaced.
+3. **Canary releases & drills**:
+   ```bash
+   /opt/ilead/app/scripts/release.sh prod start <image@sha256:...> <version>
+   /opt/ilead/app/scripts/release.sh prod status | promote | abort [reason] | rollback
+   /opt/ilead/app/scripts/restore-drill.sh /opt/shp/ilead/backups/<file>.dump
+   ```
+   Automated deploys via `.github/workflows/deploy-app.yml` stay disabled until repository variable `APP_DEPLOY_ENABLED` is set to `true`. Production additionally waits for a reviewer of the `production` environment. Set `APP_PROD_LIVE` to `true` after the first production release to start the uptime check.
