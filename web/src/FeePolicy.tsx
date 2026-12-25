@@ -10,7 +10,7 @@ import { Art, Scene } from './ui'
 type Pkg = { id: string; base: string; name: string; region: string; price: number; currency: string; note: string }
 type Round = { id: string; name: string; from: string; to: string; label: string; open: boolean; packages: string[] }
 type Deadline = { id: string; name: string; label: string; roundIds?: string[] }
-type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineUsdApprox?: number; feeUsd?: number; feePolicyUrl?: string }
+type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineMerchVnd?: number; lateFineUsdApprox?: number; feeUsd?: number; feePolicyUrl?: string }
 type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment }
 
 const REGION_LABEL: Record<string, string> = { north: 'North Region', south: 'Other regions (Ho Chi Minh, Da Nang, Can Tho)', all: 'All regions', intl: 'International Delegate Fee' }
@@ -202,6 +202,7 @@ const Note = ({ title = 'Important note', children }: { title?: string; children
 /** The rules after the prices: payment, late payment, cancellation, substitution and attending without a fee. */
 function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
   const fine = pay.lateFineVnd ? `${money(pay.lateFineVnd, 'VND')}${!vn && pay.lateFineUsdApprox ? ` (about $${pay.lateFineUsdApprox})` : ''}` : null
+  const merchFine = vn && pay.lateFineMerchVnd ? money(pay.lateFineMerchVnd, 'VND') : null
   const days = pay.dueDaysAfterEmail ?? 7
   return (
     <>
@@ -223,8 +224,9 @@ function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
           steps={
             vn
               ? [
-                  { title: 'You miss the deadline', text: fine ? `A late payment fine of ${fine} per delegate applies to the delegation fee.` : 'A late payment fine applies to the delegation fee. The amount is in the full Fee Policy.' },
-                  { title: 'Pay within 24 hours', text: 'Transfer the fine within 24 hours after the deadline of your round and send the evidence to your Local Committee.' },
+                  { title: 'Tell us before you are late', text: 'From Round 2 onwards, if you are going to be late, tell the OCIP team of your Local Committee at least 24 hours before the payment deadline of your round. The late payment must be made within 3 days after that deadline.' },
+                  { title: 'You miss the deadline', text: `${fine ? `A late payment fine of ${fine} per delegate applies to the delegation fee.` : 'A late payment fine applies to the delegation fee. The amount is in the full Fee Policy.'}${merchFine ? ` A late fine of ${merchFine} per delegate also applies to the merchandise fee.` : ''}` },
+                  { title: 'Pay within 24 hours', text: "Transfer the fine to the organising committee's bank account within 24 hours after the deadline of your round." },
                   { title: 'If the fine is late too', text: 'Your Local Committee has to cover 100% of the late payment fine to the host Local Committee.' },
                 ]
               : [
@@ -235,6 +237,19 @@ function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
           }
         />
       </section>
+
+      {vn && (
+        <section className="fee-block">
+          <h2 className="fee-h">VAT invoice</h2>
+          <p className="fee-lead">If you need a VAT invoice, follow both steps. Without them, no invoice is issued.</p>
+          <Steps
+            steps={[
+              { title: 'Mark it on the form and in the transfer', text: "Tick the VAT invoice box on the registration form and write 'VAT' at the end of your bank transfer content. Without 'VAT' in the transfer content, no VAT invoice is issued." },
+              { title: 'Give correct details', text: 'Enter your exact home address (the address after the administrative merger), full name, phone number and e-mail on the form, in Vietnamese with full accents. If the name or address is missing or wrong, no VAT invoice is issued.' },
+            ]}
+          />
+        </section>
+      )}
 
       <section className="fee-block">
         <h2 className="fee-h">Cancellation policy</h2>
@@ -276,7 +291,7 @@ function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
       {(
         <section className="fee-block">
           <h2 className="fee-h">Delegate substitution</h2>
-          <p className="fee-lead">If you cannot come but you find someone to take your place, you pay no cancellation fee.</p>
+          <p className="fee-lead">If you cannot come but you find someone to take your place, you can ask the OC to change the delegate.</p>
           <Steps
             steps={[
               { title: 'Request the change', text: 'E-mail the OC Delegation with all the details of the person who replaces you, and copy that person in.' },
