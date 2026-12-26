@@ -1,7 +1,7 @@
 /* The gate. One look at the answer is enough: a color, a word and the name. It works without signal. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Checkpoint, Roster, RosterEntry, Verdict } from "../../../shared/types.ts";
-import { codeValue, judge, PASS_PREFIX } from "../../../shared/verdict.ts";
+import { codeValue, judge, passHash, PASS_PREFIX } from "../../../shared/verdict.ts";
 import { dayOf, timeOf } from "../../../shared/conference.ts";
 import { Camera } from "../camera.tsx";
 import { Button, Dialog, Icon, useAwake } from "../ui.tsx";
@@ -9,15 +9,10 @@ import { message, toast } from "../lib/store.ts";
 import { useHold } from "../lib/release.ts";
 import { now, send } from "../lib/api.ts";
 import { Entry, Field, matches, Screen, Search, Thread, useAsk, useId, when } from "./kit.tsx";
-import { device, doneHere, flush, hash, loadGates, loadRoster, record, savedGates, savedRoster, useScans } from "./scans.ts";
+import { device, doneHere, flush, loadGates, loadRoster, record, savedGates, savedRoster, useScans } from "./scans.ts";
+import { sound } from "./sound.ts";
 
 const SAY: Record<Verdict, string> = { ok: "Welcome", late: "Welcome, late", repeat: "Already here", wrong: "Not on this list", unknown: "Not a valid pass" };
-let audio: AudioContext | null = null;
-/* Two rising notes for yes, one low note for look again. */
-function sound(good: boolean) {
-  navigator.vibrate?.(good ? 60 : [120, 80, 120]);
-  try { audio ??= new AudioContext(); void audio.resume(); for (const [f, at, len] of good ? [[660, 0, .09], [990, .09, .13]] : [[196, 0, .34]]) { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at; o.frequency.value = f; o.type = good ? "sine" : "square"; g.gain.setValueAtTime(good ? .3 : .12, t); g.gain.exponentialRampToValueAtTime(.001, t + len); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len); } } catch { /* silent phone */ }
-}
 interface Seen { v: Verdict; person: RosterEntry | null; at: number; n: number }
 
 export function Scan() {
@@ -26,15 +21,16 @@ export function Scan() {
   const gate = gates.find((g) => g.id === id);
   return id && gate ? <Gate key={id} gate={gate} /> : <Gates gates={gates} />;
 }
-const dayFor = (g: Checkpoint) => (g.id.startsWith("breakfast:") ? g.id.slice(10) : g.lateAt ?? g.closesAt ? dayOf((g.lateAt ?? g.closesAt)!) : "");
+const moment = (g: Checkpoint) => g.lateAt ?? g.startsAt;
+const dayFor = (g: Checkpoint) => (g.id.startsWith("breakfast:") ? g.id.slice(10) : moment(g) ?? g.closesAt ? dayOf((moment(g) ?? g.closesAt)!) : "");
 /* The gate somebody needs now comes first, finished ones last. */
-const rank = (g: Checkpoint) => { const t = now(), at = g.lateAt ?? 0; return !at ? 1e15 : g.closesAt && g.closesAt < t ? 2e15 - at : Math.abs(at - t); };
+const rank = (g: Checkpoint) => { const t = now(), at = moment(g) ?? 0; return !at ? 1e15 : g.closesAt && g.closesAt < t ? 2e15 - at : Math.abs(at - t); };
 function Gates({ gates }: { gates: Checkpoint[] }) {
   const [q, setQ] = useState(""), today = dayOf(now()), hit = gates.filter((g) => matches(q, g.label)), near = hit.filter((g) => !dayFor(g) || dayFor(g) === today), rest = hit.filter((g) => !near.includes(g));
   near.sort((a, b) => rank(a) - rank(b));
-  /* The gate within 90 minutes of its late time is almost surely where the OC stands: mark it so one tap is enough. */
-  const nowGate = near.find((g) => g.lateAt && Math.abs(g.lateAt - now()) < 90 * 60_000 && !(g.closesAt && g.closesAt < now()));
-  const line = (g: Checkpoint) => <Entry key={g.id} to={`/oc/scan/${encodeURIComponent(g.id)}`} title={g.id === nowGate?.id ? `Now: ${g.label}` : g.label} sub={[g.place, g.lateAt && `Late from ${when(g.lateAt)}`].filter(Boolean).join(". ") || undefined} end={<Icon n="next" size={18} />} />;
+  /* The gate within 90 minutes of its start or late time is almost surely where the OC stands: mark it so one tap is enough. */
+  const nowGate = near.find((g) => moment(g) && Math.abs(moment(g)! - now()) < 90 * 60_000 && !(g.closesAt && g.closesAt < now()));
+  const line = (g: Checkpoint) => <Entry key={g.id} to={`/oc/scan/${encodeURIComponent(g.id)}`} title={g.id === nowGate?.id ? `Now: ${g.label}` : g.label} sub={[g.place, g.lateAt ? `Late from ${when(g.lateAt)}` : g.startsAt && `From ${when(g.startsAt)}`].filter(Boolean).join(". ") || undefined} end={<Icon n="next" size={18} />} />;
   return <Screen title="Scan"><p className="hint">Choose where you stand. The list is saved on this phone, so scanning works without signal.</p><Search value={q} onChange={setQ} label="Find a gate" />{near.map(line)}{rest.length > 0 && <section className="section"><div className="section-head"><h2>Other days</h2></div>{rest.map(line)}</section>}{!gates.length && <p className="hint">Loading the gates.</p>}</Screen>;
 }
 
@@ -65,7 +61,7 @@ function Gate({ gate, parent = "/oc/scan" }: { gate: Checkpoint; parent?: string
     if (raw === last.current.raw && Date.now() - last.current.at < 4000) { last.current.at = Date.now(); return; }
     last.current = { raw, at: Date.now() };
     const value = codeValue(raw, PASS_PREFIX);
-    decide(value && roster ? byHash.get(await hash(value)) ?? null : null);
+    decide(value && roster ? byHash.get(await passHash(value)) ?? null : null);
   };
   const shut = !!gate.strict && !gate.mayAdmit;
   const byHand = (p: RosterEntry) => !p.expected && shut ? ask({ title: `${p.name} is not on this list`, text: `${p.note ? `${p.note}. ` : ""}Do not let this person in yourself. Call the door lead.`, yes: "I am calling", run: () => true }) : ask({ title: p.name, text: p.expected ? `${p.committee}. Check the name card first.` : `${p.name} is not expected here. ${p.note ?? ""}`, yes: p.expected ? "Check in" : "Let in anyway", danger: !p.expected, reasons: ["Phone is empty", "No phone", "Pass does not scan", ...(p.expected ? [] : ["Change agreed with OC"])], run: (why) => { decide(p, why); setFind(false); setQ(""); } });

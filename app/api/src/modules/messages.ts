@@ -1,7 +1,7 @@
 /* Messages from the OC: now, later, or held until the venue wakes up. */
 import type { Db, Q, Row } from "../platform/db.ts";
 import type { Auth } from "../platform/auth.ts";
-import type { Note, Push } from "../platform/push.ts";
+import type { Note, Push, Topic } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, type Route } from "../platform/http.ts";
 import { attendees, readAudience, reaches, resolveStations } from "./audience.ts";
 import { audit } from "./oc.ts";
@@ -12,7 +12,9 @@ export { quietUntil };
 
 interface Draft { title: string; body: string; audience: string[]; exclude?: string[]; urgent?: boolean; ack?: boolean; link?: string | null; author: string; asked?: string[]; askedExclude?: string[] }
 const recipients = async (q: Q, audience: string[], exclude: string[]) => (await attendees(q)).filter((p) => reaches(audience, p.words) && !reaches(exclude, p.words));
-const noteOf = (m: Row): Note => ({ title: m.title, body: m.body, audience: m.audience, exclude: m.exclude, link: m.link || "/messages" });
+/* Urgent messages, messages to confirm and changes of the plan have no topic, so nobody can switch them off. */
+const topicOf = (m: Row): Topic | undefined => (m.urgent || m.ack || m.link?.startsWith("/agenda") ? undefined : m.link?.startsWith("/breakfast") ? "meal" : "news");
+const noteOf = (m: Row): Note => ({ title: m.title, body: m.body, audience: m.audience, exclude: m.exclude, link: m.link || "/messages", topic: topicOf(m) });
 
 /* Stores a message. With sendAt it waits (at = infinity, so nobody sees it) until the sender job releases it.
    Returns the note to push once the transaction is committed. */

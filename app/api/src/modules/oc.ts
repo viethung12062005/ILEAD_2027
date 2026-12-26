@@ -106,14 +106,18 @@ async function notify(q: Q, items: Row[], words: { title: string; body: string; 
 
 export function ocRoutes(db: Db, auth: Auth, push: Push): Route[] {
   async function checkpoints(): Promise<Checkpoint[]> {
-    const items = (await db.query("SELECT * FROM agenda_items WHERE late_after_min IS NOT NULL ORDER BY starts_at")).rows;
+    /* Meals and evenings have a gate too, but without a late limit nobody is late for them. */
+    const all = (await db.query("SELECT * FROM agenda_items WHERE late_after_min IS NOT NULL OR kind IN ('meal','evening') ORDER BY starts_at")).rows;
     const buses = (await db.query("SELECT g.id, g.name, s.place, s.departs_at FROM groups g LEFT JOIN bus_state s ON s.group_id=g.id WHERE g.kind = ANY($1) ORDER BY g.id", [BUS_KINDS])).rows;
     const days = (await db.query("SELECT day FROM breakfast_days ORDER BY day")).rows;
+    /* A morning meal on a day with breakfast orders uses the breakfast gate, which knows who ordered what. */
+    const morning = (i: Row) => i.kind === "meal" && timeOf(+i.starts_at) < "10:00" && days.some((d) => d.day === dayOf(+i.starts_at));
+    const items = all.filter((i) => !morning(i)), served = (day: string) => all.find((i) => morning(i) && dayOf(+i.starts_at) === day);
     return [
       { id: "arrival", label: "Arrival at the venue", place: null, startsAt: null, lateAt: null, closesAt: null, once: true },
-      ...items.map((i) => ({ id: `session:${i.id}`, label: `${i.title}, ${timeOf(+i.starts_at)}`, place: i.place, startsAt: +i.starts_at, lateAt: +i.starts_at + i.late_after_min * MIN, closesAt: +i.ends_at, once: true, ...(i.kind === "evening" ? { strict: true } : {}) })),
+      ...items.map((i) => ({ id: `session:${i.id}`, label: `${i.title}, ${timeOf(+i.starts_at)}`, place: i.place, startsAt: +i.starts_at, lateAt: i.late_after_min === null ? null : +i.starts_at + i.late_after_min * MIN, closesAt: +i.ends_at, once: true, ...(i.kind === "evening" ? { strict: true } : {}) })),
       ...buses.map((b) => ({ id: `bus:${b.id}`, label: `Boarding ${b.name}`, place: b.place, startsAt: b.departs_at ? +b.departs_at : null, lateAt: null, closesAt: null, once: true })),
-      ...days.map((d) => ({ id: `breakfast:${d.day}`, label: `Breakfast, day ${DAYS.findIndex((x) => x.date === d.day) + 1}`, place: null, startsAt: null, lateAt: null, closesAt: null, once: true }))
+      ...days.map((d) => { const m = served(d.day); return { id: `breakfast:${d.day}`, label: `Breakfast, day ${DAYS.findIndex((x) => x.date === d.day) + 1}`, place: m?.place ?? null, startsAt: m ? +m.starts_at : null, lateAt: null, closesAt: m ? +m.ends_at : null, once: true }; })
     ];
   }
   const find = async (id: string) => {
