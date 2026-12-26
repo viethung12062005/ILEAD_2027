@@ -194,7 +194,6 @@ const TAGS = {
   h4: "margin:0 0 10px;font-size:20px;line-height:1.2;font-weight:normal",
   ul: "margin:0 0 10px;padding:0 0 0 40px",
   li: "color:#000000;font-size:inherit;line-height:inherit",
-  ol: "margin:0 0 10px;padding:0 0 0 20px",
   span: "color:#000000",
   strong: `color:${BLUE}`,
   b: `color:${BLUE}`,
@@ -229,6 +228,11 @@ const BUTTON_LINK = "color:#ffffff;font-size:16px;font-weight:bold;text-decorati
 export function styleResultBody(html) {
   const tables = [], paras = [];
   let items = 0, links = 0, bold = 0;
+  /* A numbered list is sent as plain paragraphs "(1) ...", flush left like the text below (the reference mail). */
+  html = html.replace(/<ol\b[^>]*>([\s\S]*?)<\/ol>/g, (all, inner) => {
+    let n = 0;
+    return inner.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/g, (item, text) => `<p>(${++n}) ${text}</p>`);
+  });
   return html.replace(/<(\/?)(table|td|p|h2|h3|h4|ul|ol|li|span|strong|b|a|hr|img)\b([^>]*)>/g, (all, closing, tag, attrs) => {
     if (closing) {
       if (tag === "table") { const t = tables.pop(); if (t === "m-btn") return "</table></td></tr></table>"; }
