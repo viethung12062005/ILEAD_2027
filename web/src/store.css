@@ -280,5 +280,6 @@
 
 /* The welcome block sits in the middle of the shelf, its text still reading from the left. */
 .stall-head > div:first-child { max-width: 64em; margin-inline: auto; text-align: left; }
-.stall .stall-lead { margin-inline: 0; text-align: left; }
+.stall .stall-lead { margin-inline: 0; text-align: justify; text-wrap: wrap; hyphens: manual; }
+.stall .stall-lead p:first-child { text-align: left; }
  .sizing svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
