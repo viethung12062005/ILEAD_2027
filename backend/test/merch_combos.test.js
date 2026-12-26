@@ -24,7 +24,7 @@ test("no combo is listed until one is turned on", async () => {
   const [c] = (await catalog()).combos;
   assert.equal(c.id, made.json.combo.id);
   assert.equal(c.price, 180000);
-  assert.equal(c.listPrice, 150000 + 35000);
+  assert.equal(c.listPrice, 150000 + 45000);
   assert.equal(c.left, null);
   assert.equal((await api("POST", `/api/admin/merch-combos/${c.id}/off`, {}, auth)).status, 200);
   assert.deepEqual((await catalog()).combos, []);
@@ -37,7 +37,7 @@ test("an order takes the combo price, the sizes and a readable detail", async ()
   assert.equal(r.json.order.amount, 180000);
   const line = r.json.order.items[0];
   assert.equal(line.combo, true);
-  assert.equal(line.detail, "Standard T-shirt XL, Keychain");
+  assert.equal(line.detail, "Standard T-shirt XL, Clicker keychain");
   assert.deepEqual(line.picks.map((p) => p.size), ["XL", undefined]);
   assert.equal((await order([{ id: c.id, qty: 1 }], "c2@example.org")).status, 400, "size is required");
   assert.equal((await order([{ id: c.id, qty: 1, sizes: ["XXXXL"] }], "c2@example.org")).status, 400);
