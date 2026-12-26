@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 // The pages behind the About us and ILEAD 2027 menus. Each page is a full chapter; NextStep links on to the following one.
 import { Cards, Head } from './Pages'
 import { FeePolicy } from './FeePolicy'
+import { Agenda } from './Agenda'
 import { Backdrop, Rail, TAM_CHUC } from './scenery'
 import { CountUp, Waves, StatGrid, Symbols, TakeHome, type Stat } from './story'
 import { Art, Photo, Scene, asset } from './ui'
@@ -483,15 +484,6 @@ export function About() {
   )
 }
 
-/** Parts whose content is not decided yet: a title and "To be announced". */
-function Tba({ title, eyebrow = 'ILEAD 2027' }: { title: string; eyebrow?: string }) {
-  return (
-    <Head tone="water" eyebrow={eyebrow} title={title}>
-      <p>To be announced</p>
-    </Head>
-  )
-}
-
 export function Ilead() {
   return (
     <>
@@ -503,7 +495,7 @@ export function Ilead() {
           <Theme />
         </Part>
         <Part id="events">
-          <Tba title="Events & Agenda" />
+          <Agenda />
         </Part>
         <Part id="fees">
           <FeePolicy />
