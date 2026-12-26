@@ -260,7 +260,7 @@
 .cart-fab i { position: absolute; top: -3px; right: 6px; width: 14px; height: 14px; border-radius: 50%; background: #e0556f; border: 2px solid #0b1a28; }
 .cart-veil { position: fixed; inset: 0; z-index: 41; background: rgb(4 16 28 / 0.6); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 .cart-veil.is-open { opacity: 1; pointer-events: auto; }
-.cart-root .slip-side { position: fixed; top: 50%; left: 50%; z-index: 42; width: min(780px, 100% - 24px); max-height: calc(100vh - 32px); margin: 0; padding: 18px 22px 26px; overflow-y: auto; overscroll-behavior: contain; background: #0b1a28; border: 1.5px solid #c98e22; border-radius: 18px; box-shadow: 0 24px 60px rgb(4 16 28 / 0.6); transform: translate(-50%, -46%) scale(0.97); opacity: 0; visibility: hidden; transition: transform 0.2s, opacity 0.2s, visibility 0s 0.2s; }
+.cart-root .slip-side { position: fixed; top: 50%; left: 50%; z-index: 42; width: min(820px, 100% - 24px); max-height: calc(100vh - 32px); margin: 0; padding: 18px 22px 26px; overflow-y: auto; overscroll-behavior: contain; background: #0b1a28; border: 1.5px solid #c98e22; border-radius: 18px; box-shadow: 0 24px 60px rgb(4 16 28 / 0.6); transform: translate(-50%, -46%) scale(0.97); opacity: 0; visibility: hidden; transition: transform 0.2s, opacity 0.2s, visibility 0s 0.2s; }
 .cart-root .slip-side.is-open { transform: translate(-50%, -50%); opacity: 1; visibility: visible; transition: transform 0.2s, opacity 0.2s; }
 .cart-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .cart-top h2 { font-size: 28px; }
@@ -283,3 +283,21 @@
 .stall .stall-lead { margin-inline: 0; text-align: justify; text-wrap: wrap; hyphens: manual; }
 .stall .stall-lead p:first-child { text-align: left; }
  .sizing svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The cart window is wide with small type and tight rows, so it is short. */
+.cart-root .slip { padding: 14px 20px 22px; }
+.cart-root .slip h2 { font-size: 22px; margin: 0 0 4px; }
+.cart-root .slip-lines li { padding: 6px 0; font-size: 14px; }
+.cart-root .slip-lines small { font-size: 12px; }
+.cart-root .slip-sum { margin: 6px 0; font-size: 13px; }
+.cart-root .slip-total strong { font-size: 20px; }
+.cart-root .slip form { gap: 7px; margin-top: 8px; }
+.cart-root .slip label, .cart-root .slip .choice legend { gap: 2px; font-size: 12px; }
+.cart-root .slip form input:not([type=radio]):not([type=checkbox]), .cart-root .slip form select, .cart-root .slip form textarea { min-height: 0; padding: 6px 10px; font-size: 14px; }
+.cart-root .slip form input:not([type=radio]):not([type=checkbox]), .cart-root .slip form select { height: 34px; }
+.cart-root .slip .choice { margin: 0; gap: 2px 16px; }
+.cart-root .slip .choice legend { margin-bottom: 2px; }
+.cart-root .slip label.check { margin: 0; }
+.cart-root .slip label.check input, .cart-root .slip .choice input { flex: none; width: 16px; height: 16px; padding: 0; min-height: 0; }
+.cart-root .slip form small, .cart-root .slip-note { font-size: 11.5px; margin-top: 0; }
+.cart-root .slip .shop-btn-wide { min-height: 42px; }
