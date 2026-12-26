@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerE
 import qrcode from 'qrcode-generator'
 import { ApiError, apiJson } from './api'
 import { Art } from './ui'
-import { SizeChart, SizeTable } from './SizeChart'
+import { SizeTable } from './SizeChart'
 import {
   askForLink, basket, clearBasket, clock, dayClock, finishSignIn, forgetOrder, inBasket, keepOrder, mine, placed, preview, put, serverSaid, session, signOut, updateOrder, useSecond, vnd, worth,
   type Campaign, type Campaigns, type Line, type Placed, type Product,
@@ -418,7 +418,6 @@ export function Shop() {
             <h1>The night market</h1>
             <p className="stall-lead">Order here, pay by bank transfer and collect your items at Tam{'\u00a0'}Chúc.</p>
           </div>
-          <Art name="market" className="stall-row" style={{ position: 'relative' }} />
         </div>
         {notice && <p className="stall-notice" role="alert">{notice} Ask for a new link below.</p>}
         {offers && <Lantern data={offers} products={goods?.products ?? []} onChanged={() => void look()} onSignIn={() => setSignIn(true)} />}
@@ -429,7 +428,6 @@ export function Shop() {
             <div>
               <div className="wares">{goods.products.map((p) => <Ware key={p.id} p={p} sizes={goods.sizes} qty={lines.filter((l) => l.id === p.id).reduce((n, l) => n + l.qty, 0)} />)}</div>
               {goods.products.some((p) => !p.image) && <p className="stall-fine">The drawings hold the place of the photos. They are not the final designs.</p>}
-              {goods.products.some((p) => p.type === 'sizes') && <SizeChart />}
             </div>
             <div className="slip-side" ref={slip}>
               {(count > 0 || !orders.length) && <Order lines={lines} products={goods.products} campaign={own} onSignIn={() => setSignIn(true)} onChanged={() => void look()} onPlaced={setFresh} />}
@@ -438,6 +436,7 @@ export function Shop() {
           </div>
         )}
       </div>
+      <div className="wrap"><Art name="market" className="stall-row stall-foot" style={{ position: 'relative' }} /></div>
       {goods && (count > 0 || unpaid) && (
         <button type="button" className="slip-bar" onClick={() => slip.current?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })}>
           <span>{count ? `${count} ${count === 1 ? 'item' : 'items'}, ${vnd(total)}` : `To transfer: ${vnd(unpaid!.amount)}`}</span><strong>{count ? 'View order' : 'View details'}</strong>
