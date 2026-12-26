@@ -224,7 +224,8 @@
 .voucher-box label { margin: 0; }
 .voucher-box .shop-error { grid-column: 1 / -1; margin: 0; }
 
-.slip form select, .slip form textarea { width: 100%; font: inherit; }
+.slip form select, .slip form textarea { width: 100%; font: inherit; font-weight: 500; padding: 8px 14px; border: 1.5px solid rgb(18 63 101 / 0.45); border-radius: 8px; background-color: #fffaf1; color: inherit; }
+.slip form select { min-height: 48px; }
 .slip form small { display: block; opacity: .75; margin-top: .25rem; }
 .slip .choice { border: 0; padding: 0; margin: 0 0 .9rem; display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; }
 .slip .choice legend { padding: 0; margin-bottom: .4rem; }
