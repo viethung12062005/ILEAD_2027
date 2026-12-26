@@ -10,7 +10,7 @@ import { createDb, migrate, type Db } from "../src/platform/db.ts";
 import { sha } from "../src/platform/auth.ts";
 import { at } from "../../shared/conference.ts";
 
-const url = process.env.TEST_DATABASE_URL || "postgres://rehearsal:rehearsal@127.0.0.1:5433/ilead_test";
+const url = process.env.TEST_DATABASE_URL || "postgres://ilead:ilead@127.0.0.1:5433/ilead_test";
 const tag = crypto.randomBytes(4).toString("hex"), site = createDb(url, `locktest_site_${tag}`, "public", 2), db: Db = createDb(url, `locktest_${tag}`, site.schema);
 let base = "", server: ReturnType<typeof createApp>;
 const T = at("2027-01-28", "08:20");

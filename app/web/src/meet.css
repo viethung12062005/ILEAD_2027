@@ -1,0 +1,5 @@
+.meet .people li { display: block; padding: 0; border: 0; }
+.meet .card-invite { margin-top: 8px; padding: 20px; border-radius: 14px; background: var(--wash); } .card-invite h2 { font-family: Lourena, Georgia, serif; font-weight: 400; font-size: 22px; margin-bottom: 6px; }
+.people .why { color: var(--teal); font-weight: 600; } .card-facts { text-align: left; } .met .card-facts { margin-top: 16px; }
+.pick { margin-top: 24px; } .pick .hint { width: 100%; margin: -4px 0 2px; } .pick button:disabled { opacity: .45; }
+.check-line { display: flex; gap: 12px; align-items: flex-start; margin: 24px 0 8px; font-size: 14px; } .check-line input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--teal); }
