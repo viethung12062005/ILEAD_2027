@@ -12,6 +12,7 @@ const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const cols = `*, ${ms("created_at")} AS created_ms, ${ms("expires_at")} AS expires_ms, ${ms("paid_at")} AS paid_ms`;
 const one = async (q, sql, params) => (await q.query(sql, params)).rows[0];
+export const MERCH_FUNCTIONS = ["YE (Youth Engagement)", "iGV (incoming Global Volunteer)", "iGT (incoming Global Talent/Teacher)", "oGV (outgoing Global Volunteer)", "oGTa (outgoing Global Talent)", "F&L (Finance & Legality)", "TM (Talent Management)", "ER/BD/BrD/PD (External Relations)", "EwA (Engagement with AIESEC)", "LC/OE President", "Conference Team / MC Vietnam"];
 const COMBO_ID = /^combo_[a-z0-9]{6,20}$/;
 const comboItems = (c) => JSON.parse(c.items_json).map((i) => ({ ...i, p: productById(i.id) })).filter((i) => i.p);
 /* One entry per piece in the combo, in order; the shirt-like pieces take the sizes the customer chose. */
@@ -50,7 +51,7 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
   const view = (o, admin = false) => {
     const discount = Number(o.discount || 0);
     const subtotal = o.amount + discount;
-    return { code: o.code, kind: "merch", ...(admin ? { name: o.name, email: o.email, phone: o.phone, cancelled: !!o.cancelled_at, confirmedBy: o.confirmed_by, paidReference: o.paid_reference, paidNote: o.paid_note } : {}), items: JSON.parse(o.items_json), subtotal, discount, amount: o.amount, amountMinor: o.amount, voucherCode: o.voucher_code || null, orderCurrency: "VND", status: o.status, paymentMethod: o.payment_method, provider: o.provider, currency: o.provider_currency, chargeAmount: o.provider_amount ?? o.amount, transferContent: o.transfer_content || o.code, awaitingConfirmation: o.status === "PENDING", note: o.note, createdAt: o.created_ms, expiresAt: o.expires_ms, paidAt: o.paid_ms };
+    return { code: o.code, kind: "merch", ...(admin ? { name: o.name, email: o.email, phone: o.phone, lc: o.lc, aiesecFunction: o.aiesec_function, facebook: o.facebook, registered: o.registered, vatInvoice: !!o.vat_invoice, vatAddress: o.vat_address, vatCompany: o.vat_company, vatTaxCode: o.vat_tax_code, vatEmail: o.vat_email, remark: o.remark, cancelled: !!o.cancelled_at, confirmedBy: o.confirmed_by, paidReference: o.paid_reference, paidNote: o.paid_note } : {}), items: JSON.parse(o.items_json), subtotal, discount, amount: o.amount, amountMinor: o.amount, voucherCode: o.voucher_code || null, orderCurrency: "VND", status: o.status, paymentMethod: o.payment_method, provider: o.provider, currency: o.provider_currency, chargeAmount: o.provider_amount ?? o.amount, transferContent: o.transfer_content || o.code, awaitingConfirmation: o.status === "PENDING", note: o.note, createdAt: o.created_ms, expiresAt: o.expires_ms, paidAt: o.paid_ms };
   };
   const comboRows = async (q, ids) => ids.length ? (await q.query("SELECT * FROM merch_combos WHERE id = ANY($1::text[])", [ids])).rows : [];
   const price = async (items) => {
@@ -103,6 +104,20 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     const customer = body?.customer || {}, email = normEmail(customer.email), name = String(customer.name || "").trim().slice(0, 120);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad("A valid e-mail is required.");
     if (!name) throw bad("Name is required.");
+    /* The finance form's questions. A client that sends none of them still works; the store asks for all of them. */
+    const text = (v, n) => String(v ?? "").trim().slice(0, n);
+    const lcText = text(customer.lc, 60), facebook = text(customer.facebook, 200), fn = text(customer.function, 80), remark = text(customer.remark, 1000), vatAddress = text(customer.vatAddress, 300);
+    const vat = customer.vatInvoice === true;
+    if (fn && !MERCH_FUNCTIONS.includes(fn)) throw bad("Choose your function from the list.");
+    if (customer.registered !== undefined && typeof customer.registered !== "boolean") throw bad("Say whether you registered.");
+    /* A VAT invoice cannot be corrected later, so every detail it needs is required and checked here. */
+    const vatCompany = text(customer.vatCompany, 160), vatTaxCode = text(customer.vatTaxCode, 20).replace(/[\s.]/g, ""), vatEmail = normEmail(customer.vatEmail || customer.email);
+    if (vat) {
+      if (!vatCompany) throw bad("The company or buyer name is required for a VAT invoice.");
+      if (!/^\d{10}(-?\d{3})?$/.test(vatTaxCode)) throw bad("Enter the tax code: 10 digits, or 13 digits for a branch.");
+      if (!vatAddress) throw bad("An address is required for a VAT invoice.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vatEmail)) throw bad("A valid e-mail to send the VAT invoice to is required.");
+    }
     let voucherCode = null;
     if (body?.voucherCode !== undefined && body?.voucherCode !== null && body?.voucherCode !== "") {
       if (typeof body.voucherCode !== "string") throw bad("Invalid voucher code.");
@@ -147,10 +162,10 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
       let code; do { code = "ILM" + Array.from(crypto.randomBytes(8), (b) => alphabet[b % alphabet.length]).join(""); } while (await one(q, "SELECT 1 FROM merch_orders WHERE code=$1", [code]));
       /* The memo follows the finance policy ("ILEAD 2027 Merch <type> <name> <LC>"). The internal code stays the lookup key and is
          appended only when another open order already has the same content, so two payments can still be told apart. */
-      let content = buildMerchContent({ type: merchType(lines), name, lc: String(customer.lc || "").trim().slice(0, 60) }).content;
+      let content = buildMerchContent({ type: merchType(lines), name, lc: lcText }).content;
       const open = (await q.query("SELECT match_keys FROM merch_orders WHERE status='PENDING'")).rows.flatMap((r) => { try { return JSON.parse(r.match_keys); } catch { return []; } });
       if (open.includes(normalizeContent(content))) content = `${content} ${code}`;
-      await q.query(`INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys,voucher_code,discount) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11,$12,$13)`, [code,email,name,String(customer.phone || "").slice(0,30),JSON.stringify(lines),finalAmount,t,t+(deals.length ? Math.min(dealTtlMin, orderTtlMin) : orderTtlMin)*60000,hash(token),content,JSON.stringify([normalizeContent(content)]),appliedVoucher,discount]);
+      await q.query(`INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys,voucher_code,discount,lc,aiesec_function,facebook,registered,vat_invoice,vat_address,remark,vat_company,vat_tax_code,vat_email) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`, [code,email,name,String(customer.phone || "").slice(0,30),JSON.stringify(lines),finalAmount,t,t+(deals.length ? Math.min(dealTtlMin, orderTtlMin) : orderTtlMin)*60000,hash(token),content,JSON.stringify([normalizeContent(content)]),appliedVoucher,discount,lcText || null,fn || null,facebook || null,typeof customer.registered === "boolean" ? customer.registered : null,vat,vat ? vatAddress : null,remark || null,vat ? vatCompany : null,vat ? vatTaxCode : null,vat ? vatEmail : null]);
       if (appliedVoucher) await q.query("UPDATE merch_vouchers SET used_order=$1 WHERE code=$2", [code, appliedVoucher]);
       return one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [code]);
     });
