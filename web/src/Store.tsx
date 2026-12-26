@@ -121,6 +121,7 @@ function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
     <article ref={card} className={`${qty ? 'ware ware-in' : 'ware'} ${seen ? 'ware-up' : 'ware-wait'}`}>
       <span className="ware-peg" aria-hidden="true" />
       <Lens>{p.image ? <img className="ware-photo" src={p.image} alt="" loading="lazy" draggable={false} /> : <Drawing p={p} />}</Lens>
+      {p.tag && <span className="ware-flag">{p.tag}</span>}
       <h3>{p.name}</h3>
       {(sized || qty > 0) && <p className="ware-tags">
         {sized && <span>{`Sizes ${sizes[0]} to ${sizes[sizes.length - 1]}`}</span>}

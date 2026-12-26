@@ -317,3 +317,6 @@
 .pay-steps li[aria-current='step'] { font-weight: 700; }
 .pay-proof { margin: 14px 0; }
 .pay-proof label { display: inline-block; cursor: pointer; font-weight: 700; }
+
+.ware { position: relative; }
+.ware-flag { position: absolute; top: 10px; left: 10px; z-index: 2; padding: 4px 10px; border-radius: 999px; background: #123F65; color: #fffaf1; font-size: 11px; font-weight: 800; letter-spacing: .08em; }
