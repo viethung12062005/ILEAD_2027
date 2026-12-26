@@ -1,35 +1,92 @@
-# Screen review: delegate app
+# Screen review: onsite app
 
-First pass. Demo person `full@example.com`, demo clock 2027-01-28 09:10, theme auto.
-Captured with `app/e2e/shots.mjs` at 390 px (17 screens) and 768 px (6 screens).
+Every screen was photographed at 390 x 844 and 768 x 1024 and judged by eye. The capture script
+also looked for touch targets that are too small, sideways overflow, failed requests and console errors.
+The captures use the stacked app branches (#144 to #150 plus `fix/app-review-2`), demo data and a demo clock.
 
-## Scope and limits
+## Limits
 
-- Covered at 390 px: Today, Agenda, Pass, Mine, Guide, Messages, Feedback, Chat, Find, Locket, Photos, Weave, Live, Check-out, Merchandise, Sessions I lead, Help.
-- Covered at 768 px: Today, Agenda, Pass, Mine, Guide, Feedback.
-- Not yet covered: OC screens, camera and scan flows, evening theme, offline state. These come with the check-in review.
-- A bare path such as `/feedback` or `/chat` has no day or group id. The "not at the conference on this day" and "not in this group" pages on those captures are an artefact of the bare path, not a defect.
+- Chromium on a computer, not a real phone. The camera was a test picture, and the scan flow used a stubbed barcode reader.
+- Demo data only. Long real names, a full photo feed and a live vote with an open question were not judged here.
+- The notes describe what one reviewer saw. Nobody has tested the screens with delegates yet.
 
-## What works
+## Delegate screens
 
-- One calm column, one accent colour, clear hierarchy: "Now", "Next", "For you now".
-- The bottom tab bar is the same on every tab screen and the active tab is marked.
-- Empty states say what will appear and when (Live, Locket, Merchandise).
-- The Pass shows a large QR with the name and LC and says it works without signal.
-- Touch targets: `shots.mjs` reported no small targets and no horizontal overflow on any of the 23 captures.
+| Screen | Judgement | Change |
+| --- | --- | --- |
+| Sign in | One field, one button, and a clear way in for people with an OC code | None |
+| Today | Now, Next and For you now read in the right order. Offline shows the time of the saved copy | None |
+| Agenda, Session | Times line up, the own room is on the row, parallel sessions are short | None |
+| Pass | Large code, works without signal | Text ran over the carpet at 768 px: fixed |
+| Mine | Rows are grouped by need | Breakfast row announced a past date: fixed |
+| Room, Bus and other groups, Chat | Place, key and people first, chat one tap away, starter messages in an empty chat | None |
+| Breakfast | A closed form still shows the choice the kitchen has | None |
+| Messages | Topics are easy to tell apart, "New" clears after reading | None |
+| Feedback of the day, Rate sessions, Closing feedback | Short, labelled ends of each scale, says who sees the name | None |
+| Help | Topic first, urgent cases are told to call, allergy advice appears for food | None |
+| My card, People to meet, Say hello | Limits are shown ("2 of 3 chosen"), the code says that it opens no door | None |
+| Badges, My Weave | Progress is visible, nothing ranks people against each other | None |
+| Moments, Locket, camera | Large shutter, clear way out | None |
+| Merchandise, Live, Find, Guide | Plain lists, empty states say what appears and when | None |
+| Check-out | Steps count down | Feedback step is now ticked by the app itself: fixed |
+| Sessions I lead | Had no way forward for other people | Explains itself and opens the Agenda: fixed |
 
-## Defects and suggestions
+## OC screens
 
-| # | Screen | Finding | Severity | Action |
-| --- | --- | --- | --- | --- |
-| 1 | All, 768 px | Content stays a narrow centred column and the tab bar spreads across the full width. Works, but wastes the screen on a tablet. | Low | Cap the tab bar to the column width, or leave as is: delegates use phones. |
-| 2 | Moments | The Today tab is lit, while the same screen opened from Mine lights Mine. The screen has two entries, so this follows the entry. | Low | Accept; note in the guide. |
-| 3 | Sessions I lead | A person without a session duty sees one line, "This is for the organising committee", and no way forward. | Low | Link back to Mine, or hide the row for people without duties. |
-| 4 | Messages | Every message shows "New", including one from 20 Dec. Seed data may be the cause. | Low | Check with real read state before changing. |
-| 5 | Check-out | "Tell us how the conference was" has no checkbox state tied to the feedback that was really sent. | Low | Tick it when the final feedback is sent (comes with the feedback PR). |
-| 6 | Moments | The first photo fills most of the screen at 390 px, so the list needs a long scroll. | Low | Cap the photo height. |
-| 7 | Shift page | `GET /api/app/me/shift` answers 403 for people without a shift. The console shows it twice. | Low | Do not call it for people without duties. |
+| Screen | Judgement | Change |
+| --- | --- | --- |
+| Now | The work that waits is on top | None |
+| Scan: gate list | The current gate is first and there is a search. Parallel rooms make the middle of the list long | Accepted |
+| Scan: result | Full colour block, name and one sentence. Welcome, Already here, Not on this list and Not a valid pass differ in words, colour, sound and vibration | None |
+| People, Person, Arrivals, Rooms, Buses, Meals | Search first, status in words and not only in colour | None |
+| Help, Incidents | Waiting time and topic first, ready answers | None |
+| Merch | | Button touched the search field: fixed |
+| Feedback | | A session score had no scale, now "4 of 5": fixed |
+| Agenda, Run sheet, Roster, Stage, Messages, Photos | Dense but readable at 390 px | None |
+| Sheets, Settings, Changed registrations, More | Plain forms and lists | None |
 
-## Next in the review
+## Themes and states
 
-OC screens, the check-in scan flow, the evening theme and the offline state. Fixes for items 3, 5, 6 and 7 go in small PRs after that.
+- Evening theme: 12 delegate screens at both sizes. Text stays readable and the accent colour keeps its meaning.
+- Offline: Today says "Offline. Showing what was saved at 20:10". Every main screen opens from the saved files.
+- 768 px: one centred column. It leaves space at the sides, which is accepted because people use phones on site.
+
+## Defects
+
+| # | Screen | Finding | Status |
+| --- | --- | --- | --- |
+| 1 | OC Scan | Every real Pass was answered with "Not a valid pass", because the Pass and the gate list wrote the hash in different formats | Fixed in #151 |
+| 2 | OC Scan | Meals and evening activities had no gate | Fixed in `fix/app-review-2` |
+| 3 | OC Scan | A second scan right after sending could say "Welcome" again | Fixed in `fix/app-review-2` |
+| 4 | All | A screen that was never opened could fail to open offline | Fixed in `fix/app-review-2` |
+| 5 | Pass, 768 px | Text ran over the carpet | Fixed in `fix/app-review-2` |
+| 6 | Mine | Breakfast row announced a past date | Fixed in `fix/app-review-2` |
+| 7 | Sessions I lead | Dead end and a refused request for people without a duty | Fixed in `fix/app-review-2` |
+| 8 | Check-out | Feedback step did not know that the form was sent | Fixed in `fix/app-review-2` |
+| 9 | OC Merch, OC Feedback | Spacing, and a score without a scale | Fixed in `fix/app-review-2` |
+| 10 | Moments | The Today tab is lit when the screen is opened from Today | Accepted, it follows the way in |
+| 11 | OC Scan | Six or more parallel rooms push Dinner down the gate list | Accepted, the current gate is on top |
+
+## Speed
+
+Measured in Chromium with the processor slowed four times. The weak line is about 1 Mbit/s with delays and stalls.
+
+| Measure | Result |
+| --- | --- |
+| First JavaScript, compressed | 100 KB, plus 9.6 KB of styles |
+| Each screen loaded on demand | 1 to 6 KB. OC area 34.6 KB, scan decoder 45.1 KB |
+| First open, weak line | 2.5 to 6.2 s over several runs |
+| Open again, weak line | 0.25 s |
+| Open offline | 0.26 s, other screens 0.2 to 0.5 s |
+| Data for Agenda, Pass, Mine, Guide | None, they use the saved copy |
+| Data for Moments, first page | 308 KB, mostly photos |
+| Left open for 30 s | 1 request, 0.2 KB |
+
+Known limits: a screen opened for the first time on the weak line can show "Waiting for signal" for more
+than 2.5 s, and Messages reads the whole saved copy again (about 36 KB before compression) after it marks messages as read.
+
+## Still to do on a real phone
+
+1. Scan a printed and an on-screen Pass at a gate, in daylight and in the evening hall.
+2. Check sound and vibration. iPhones do not vibrate from a web app.
+3. Install the app on an iPhone and on Android and receive one notification.
