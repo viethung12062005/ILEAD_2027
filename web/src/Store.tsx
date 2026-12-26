@@ -72,15 +72,15 @@ function Modal({ title, onClose, className = '', children }: { title: string; on
   )
 }
 
-/* The picture, with a loupe that follows the pointer so every stitch and print can be checked up close.
-   Touch screens and keyboards have the "Look closer" button instead, which opens the picture large to pan. */
-function Lens({ children, name }: { children: ReactNode; name: string }) {
-  const glass = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), [closer, setCloser] = useState(false)
+/* The picture, with a loupe that follows the pointer so every stitch and print can be checked up close. */
+function Lens({ children }: { children: ReactNode }) {
+  const glass = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null)
   const move = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'touch' || !glass.current || !inner.current) return
     const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top
     glass.current.style.transform = `translate(${x - GLASS}px, ${y - GLASS}px)`
-    inner.current.style.cssText = `width:${r.width}px;height:${r.height}px;transform:translate(${GLASS - x * ZOOM}px,${GLASS - y * ZOOM}px) scale(${ZOOM})`
+    const nat = inner.current.querySelector('img')?.naturalWidth || 0, zoom = nat ? Math.max(1.5, Math.min(ZOOM, nat / r.width)) : ZOOM /* never magnify past the photo's own pixels */
+    inner.current.style.cssText = `width:${r.width}px;height:${r.height}px;transform:translate(${GLASS - x * zoom}px,${GLASS - y * zoom}px) scale(${zoom})`
     glass.current.dataset.on = '1'
   }
   const leave = () => { if (glass.current) delete glass.current.dataset.on }
@@ -90,25 +90,7 @@ function Lens({ children, name }: { children: ReactNode; name: string }) {
         <div className="lens-base">{children}</div>
         <div className="lens-glass" ref={glass} aria-hidden="true"><div className="lens-inner" ref={inner}>{children}</div></div>
       </div>
-      <button type="button" className="lens-open" aria-label={`Look closer at ${name}`} onClick={() => setCloser(true)}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5M10.5 7.5v6M7.5 10.5h6" /></svg>
-      </button>
-      {closer && <Closer name={name} onClose={() => setCloser(false)}>{children}</Closer>}
     </div>
-  )
-}
-
-function Closer({ name, onClose, children }: { name: string; onClose: () => void; children: ReactNode }) {
-  const pan = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = pan.current
-    if (el) { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2; el.scrollTop = (el.scrollHeight - el.clientHeight) / 2 }
-  }, [])
-  return (
-    <Modal title={name} onClose={onClose} className="closer">
-      <p className="closer-hint">{name}. Scroll or drag to look around.</p>
-      <div className="closer-pan" ref={pan} tabIndex={0} role="region" aria-label={`${name}, enlarged`}><div className="closer-sheet">{children}</div></div>
-    </Modal>
   )
 }
 
@@ -128,7 +110,7 @@ function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
   return (
     <article className={qty ? 'ware ware-in' : 'ware'}>
       <span className="ware-peg" aria-hidden="true" />
-      <Lens name={p.name}>{p.image ? <img className="ware-photo" src={p.image} alt="" loading="lazy" draggable={false} /> : <Drawing p={p} />}</Lens>
+      <Lens>{p.image ? <img className="ware-photo" src={p.image} alt="" loading="lazy" draggable={false} /> : <Drawing p={p} />}</Lens>
       <h3>{p.name}</h3>
       {(sized || qty > 0) && <p className="ware-tags">
         {sized && <span>{`Sizes ${sizes[0]} to ${sizes[sizes.length - 1]}`}</span>}
