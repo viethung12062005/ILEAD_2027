@@ -75,3 +75,18 @@ export function contentMatches(memoNorm, key) {
   // A truncated QR memo retains the VAT suffix after the initial content.
   return memoNorm.endsWith("VAT") && key.endsWith("VAT") && memoNorm.length >= 27 && key.startsWith(memoNorm.slice(0, -3));
 }
+
+/* Merchandise orders: "ILEAD 2027 Merch [Type] [Full Name] [LC]" (refund: "ILEAD 2027 Merch Refund [Full Name] [LC]").
+   A missing LC is left out, like the other formats. */
+export function buildMerchContent({ type, name, lc }, kind = "order") {
+  const T = SITE.transfer;
+  const tpl = kind === "refund" ? T.merchRefund : T.merch;
+  const content = fill(tpl, { prefix: T.prefix, type, name, lc });
+  return { content, keys: [normalizeContent(content)] };
+}
+
+/* The "[Type Of Merch]" part: the one item that was ordered (a combo by its name), or "Mixed" for several different ones. */
+export function merchType(lines) {
+  const names = [...new Set((lines || []).map((l) => clean(l.name)).filter(Boolean))];
+  return names.length === 1 ? names[0] : names.length ? "Mixed" : "";
+}

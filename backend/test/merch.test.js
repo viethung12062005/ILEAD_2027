@@ -92,3 +92,15 @@ test("merch is isolated and confirmed using admin permissions", async () => {
   assert.ok(!(await api("GET", "/api/admin/orders?stage=awaiting_confirmation", null, auth)).json.orders.some((o) => o.code === order.code));
   assert.equal((await api("POST", `/api/admin/merch-orders/${order.code}/confirm`, {}, auth)).json.order.status, "PAID");
 });
+
+test("the transfer content follows the finance template and hides the order code", async () => {
+  const one = await api("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Nguyễn Văn A", email: "tc1@example.org", lc: "Hà Nội" }, items: [{ id: "sticker", qty: 1 }] });
+  assert.equal(one.status, 200);
+  assert.equal(one.json.paymentInstructions.memo, "ILEAD 2027 Merch Sticker set Nguyen Van A Ha Noi");
+  const mixed = await api("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Binh", email: "tc2@example.org", lc: "HCMC" }, items: [{ id: "sticker", qty: 1 }, { id: "badge", qty: 1 }] });
+  assert.equal(mixed.json.paymentInstructions.memo, "ILEAD 2027 Merch Mixed Binh HCMC");
+  const nolc = await api("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Chi", email: "tc3@example.org" }, items: [{ id: "badge", qty: 1 }] });
+  assert.equal(nolc.json.paymentInstructions.memo, "ILEAD 2027 Merch Badge Chi");
+  const again = await api("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Chi", email: "tc4@example.org" }, items: [{ id: "badge", qty: 1 }] });
+  assert.equal(again.json.paymentInstructions.memo, `ILEAD 2027 Merch Badge Chi ${again.json.order.code}`);
+});
