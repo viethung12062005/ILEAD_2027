@@ -96,7 +96,7 @@ function Lens({ children }: { children: ReactNode }) {
 }
 
 /* Taken off the shelf for now. Add an id here to hide a product, remove it to bring it back. The catalog and the cart still know them. */
-const HIDDEN = ['tshirt', 'premium', 'badge']
+const HIDDEN = ['tshirt', 'premium']
 
 function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
   const [size, setSize] = useState(''), [ask, setAsk] = useState(false), [added, setAdded] = useState(''), [chart, setChart] = useState(false), sized = p.type === 'sizes'
