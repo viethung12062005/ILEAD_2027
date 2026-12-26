@@ -225,3 +225,9 @@ a.row:active, button.row:active { background: linear-gradient(var(--wash), var(-
 @media (min-width: 700px) { .lk-acts .btn { max-width: 340px; } .lk-pick { max-width: 440px; margin-inline: auto; } }
 /* Large text or zoom: the Moments button wraps instead of leaving the screen */
 .glimpse-text .take { max-width: 100%; white-space: normal; flex-wrap: wrap; }
+
+.topics { border: 0; padding: 0; margin: 12px 0 0; display: grid; gap: 4px; }
+.topics legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+.topics label { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.topics input { width: 22px; height: 22px; }
+html { touch-action: manipulation; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
