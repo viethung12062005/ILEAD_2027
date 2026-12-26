@@ -208,7 +208,7 @@ window.SITE = {
   products: [
     { id: "tshirt",   name: "Standard T-shirt", price: 150000, type: "sizes",  blurb: "Official conference tee." },
     { id: "premium",  name: "Premium T-shirt",  price: 210000, type: "sizes",  blurb: "Heavier cotton, embroidered logo." },
-    { id: "jersey",          name: "Jersey",             price: 199000, type: "sizes" },
+    { id: "jersey",          name: "Jersey",             price: 199000, type: "sizes", image: "/merch/jersey.webp" },
     { id: "lanyard-premium", name: "Lanyard Premium",    price: 49000,  type: "simple", blurb: "Cardholder and lanyard set.", image: "/merch/lanyard.webp" },
     { id: "wristband",       name: "Wristband",          price: 25000,  type: "simple" },
     { id: "keychain",        name: "Clicker keychain",   price: 45000,  type: "simple", image: "/merch/keychain.webp" },
