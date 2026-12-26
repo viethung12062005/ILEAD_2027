@@ -15,6 +15,7 @@ import { Breakfast, CheckOut, Group, Mine, MyMerchPage, ShiftPage } from "./scre
 import { Weave } from "./screens/weave.tsx";
 import { Guide, Help, Messages, Topic } from "./screens/guide.tsx";
 import { Feedback, LiveNow } from "./screens/moment.tsx";
+import { Closing, Rate } from "./screens/rate.tsx";
 import { Photos } from "./screens/photos.tsx";
 import { Chat } from "./screens/chat.tsx";
 import { Shoot } from "./screens/shoot.tsx";
@@ -42,6 +43,7 @@ function Screen({ path }: { path: string }) {
     case "group": return <Group id={x} />;
     case "breakfast": return <Breakfast key={x} day={x} />;
     case "weave": return flag("weave") ? <Weave /> : <Closed parent="/mine" />;
+    case "rate": return flag("feedback") ? (x === "closing" ? <Closing /> : <Rate />) : <Closed parent="/" />;
     case "check-out": return <CheckOut />;
     case "guide": return x ? <Topic id={x} /> : <Guide />;
     case "help": return <Help topic={x} />;

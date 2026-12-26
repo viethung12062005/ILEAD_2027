@@ -4,7 +4,7 @@ import type { Auth } from "../platform/auth.ts";
 import type { Push } from "../platform/push.ts";
 import { bad, HttpError, route, text, uuid, type Route } from "../platform/http.ts";
 import { brief } from "./audience.ts";
-import { audit } from "./oc.ts";
+import { anyDuty, audit } from "./oc.ts";
 import { clearMessage } from "./chat.ts";
 import { URGENT, type HelpItem, type HelpState, type Incident } from "../../../shared/oc.ts";
 
@@ -25,6 +25,20 @@ export async function careAlert(db: Db, push: Push, category: string): Promise<v
 
 export function careRoutes(db: Db, auth: Auth): Route[] {
   return [
+    /* What delegates said about each session and about the conference. Names never leave this query: an open answer shows its committee, an anonymous one shows nothing. */
+    route("GET", "/oc/feedback", async (r) => {
+      await anyDuty(auth, r, ["care", "admin"]);
+      const by = (a: Row) => (a.anonymous ? "Anonymous" : a.committee || "No committee");
+      const sessions = (await db.query(`SELECT i.id, i.title, i.starts_at, count(*)::int AS n, round(avg(s.stars), 1)::float AS stars FROM session_ratings s JOIN agenda_items i ON i.id=s.item_id GROUP BY i.id ORDER BY i.starts_at, i.id`)).rows;
+      const said = (await db.query(`SELECT s.item_id, s.stars, s.comment, s.anonymous, p.committee FROM session_ratings s JOIN participants p ON p.id=s.participant_id WHERE s.comment IS NOT NULL ORDER BY s.at DESC`)).rows;
+      const all = (await db.query(`SELECT count(*)::int AS n, round(avg(overall), 1)::float AS overall,
+        count(*) FILTER (WHERE recommend >= 9)::int AS promoters, count(*) FILTER (WHERE recommend <= 6)::int AS detractors FROM final_feedback`)).rows[0];
+      const notes = (await db.query(`SELECT f.best, f.change, f.anonymous, p.committee FROM final_feedback f JOIN participants p ON p.id=f.participant_id WHERE f.best IS NOT NULL OR f.change IS NOT NULL ORDER BY f.at DESC`)).rows;
+      return { body: {
+        sessions: sessions.map((x) => ({ id: x.id, title: x.title, at: +x.starts_at, n: x.n, stars: x.stars, comments: said.filter((c) => c.item_id === x.id).map((c) => ({ stars: c.stars, text: c.comment, by: by(c) })) })),
+        closing: { n: all.n, overall: all.overall, score: all.n ? Math.round(((all.promoters - all.detractors) / all.n) * 100) : null, notes: notes.map((c) => ({ best: c.best, change: c.change, by: by(c) })) }
+      } };
+    }),
     route("GET", "/oc/help", async (r) => {
       await auth.duty(r, "care");
       const rows = (await db.query(`SELECT h.*, p.name, p.committee, p.kind, p.half, p.diet, p.state, p.away_reason,
