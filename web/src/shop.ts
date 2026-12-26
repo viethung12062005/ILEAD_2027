@@ -6,7 +6,7 @@ import { apiJson } from './api'
 /** The shop is closed until the items, photos and prices are final: set VITE_STORE_OPEN=true at build time to open it. */
 export const STORE_OPEN = import.meta.env.VITE_STORE_OPEN === 'true'
 
-export type Product = { id: string; name: string; price: number; type: string; image: string | null; blurb?: string }
+export type Product = { id: string; name: string; price: number; type: string; image: string | null; blurb?: string; tag?: string }
 export type Line = { id: string; size?: string; sizes?: string[]; qty: number }
 /** A set of products sold together at one price. The shop shows none until an admin turns one on. */
 export type Combo = { id: string; name: string; blurb: string; image: string | null; price: number; listPrice: number; slots: number | null; left: number | null; items: { id: string; name: string; type: string; qty: number }[] }
