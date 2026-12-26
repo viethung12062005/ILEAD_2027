@@ -1,4 +1,4 @@
-import { lazy, StrictMode, Suspense, useEffect } from "react";
+import { type ComponentType, lazy, StrictMode, Suspense, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { flag, refresh, start, useApp } from "./lib/store.ts";
@@ -11,19 +11,24 @@ import { SignIn } from "./screens/signin.tsx";
 import { Chats, Today } from "./screens/today.tsx";
 import { Agenda, Session } from "./screens/agenda.tsx";
 import { Hello, Pass } from "./screens/pass.tsx";
-import { Breakfast, CheckOut, Group, Mine, MyMerchPage, ShiftPage } from "./screens/mine.tsx";
-import { Weave } from "./screens/weave.tsx";
-import { Guide, Help, Messages, Topic } from "./screens/guide.tsx";
-import { Feedback, LiveNow } from "./screens/moment.tsx";
-import { Photos } from "./screens/photos.tsx";
-import { Chat } from "./screens/chat.tsx";
-import { Shoot } from "./screens/shoot.tsx";
-import { LocketAdd, LocketBoard, LocketSend, LocketWith } from "./screens/locket.tsx";
-import { Find } from "./screens/find.tsx";
-import { CardEdit, Meet } from "./screens/meet.tsx";
 import { startPhotos } from "./lib/photos.ts";
 import { startChat } from "./lib/chat.ts";
 
+/* Behave like an installed app: no pinch zoom and no double-tap zoom. iOS Safari ignores user-scalable=no, so its gesture events are stopped too. Text stays at 16px or more, so focusing a field does not zoom either. */
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(type, (e) => e.preventDefault());
+document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
+/* Only Today, Agenda, Pass and sign-in are in the first download; the other screens load when opened. The service worker already holds every file for offline use, so after the first visit they open from the phone. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const pick = <M extends Record<string, ComponentType<any>>, K extends keyof M>(load: () => Promise<M>, k: K) => lazy(() => load().then((m) => ({ default: m[k] })));
+const mine = () => import("./screens/mine.tsx"), guide = () => import("./screens/guide.tsx"), moment = () => import("./screens/moment.tsx"), locket = () => import("./screens/locket.tsx");
+const Breakfast = pick(mine, "Breakfast"), CheckOut = pick(mine, "CheckOut"), Group = pick(mine, "Group"), Mine = pick(mine, "Mine"), MyMerchPage = pick(mine, "MyMerchPage"), ShiftPage = pick(mine, "ShiftPage");
+const Guide = pick(guide, "Guide"), Help = pick(guide, "Help"), Messages = pick(guide, "Messages"), Topic = pick(guide, "Topic");
+const Feedback = pick(moment, "Feedback"), LiveNow = pick(moment, "LiveNow");
+const rate = () => import("./screens/rate.tsx"), Closing = pick(rate, "Closing"), Rate = pick(rate, "Rate");
+const meet = () => import("./screens/meet.tsx"), CardEdit = pick(meet, "CardEdit"), Meet = pick(meet, "Meet");
+const LocketAdd = pick(locket, "LocketAdd"), LocketBoard = pick(locket, "LocketBoard"), LocketSend = pick(locket, "LocketSend"), LocketWith = pick(locket, "LocketWith");
+const Weave = pick(() => import("./screens/weave.tsx"), "Weave"), Photos = pick(() => import("./screens/photos.tsx"), "Photos"), Chat = pick(() => import("./screens/chat.tsx"), "Chat"), Shoot = pick(() => import("./screens/shoot.tsx"), "Shoot"), Find = pick(() => import("./screens/find.tsx"), "Find");
 const Oc = lazy(() => import("./oc/oc.tsx"));
 const BusScan = lazy(() => import("./oc/leader.tsx"));
 
@@ -43,6 +48,7 @@ function Screen({ path }: { path: string }) {
     case "group": return <Group id={x} />;
     case "breakfast": return <Breakfast key={x} day={x} />;
     case "weave": return flag("weave") ? <Weave /> : <Closed parent="/mine" />;
+    case "rate": return flag("feedback") ? (x === "closing" ? <Closing /> : <Rate />) : <Closed parent="/" />;
     case "check-out": return <CheckOut />;
     case "guide": return x ? <Topic id={x} /> : <Guide />;
     case "help": return <Help topic={x} />;
@@ -73,7 +79,7 @@ function App() {
   else if (closed(t)) body = <main className="page"><Empty title="The road goes on"><span>ILEAD 2027 has ended and this app is closed. Thank you for being part of it.</span></Empty><Button kind="quiet" onClick={() => void refresh()}>Try again</Button></main>;
   else if (oc && (phase === "oc" || (hasBoot && duties > 0))) body = <Suspense fallback={<main className="page"><p className="hint">Opening</p></main>}><Oc path={path} /></Suspense>;
   else if (path.startsWith("/bus-scan/")) body = <Suspense fallback={<main className="page"><p className="hint">Opening</p></main>}><BusScan id={part(path.split("/")[2] ?? "")} /></Suspense>;
-  else body = <>{path.startsWith("/chat/") && <ChatSide id={part(path.split("/")[2] ?? "")} />}<Guard key={path}><Screen path={path} /></Guard>{path !== "/photos/new" && path !== "/locket/send" && <Tabs />}</>;
+  else body = <>{path.startsWith("/chat/") && <ChatSide id={part(path.split("/")[2] ?? "")} />}<Guard key={path}><Suspense fallback={<main className="page" aria-busy="true" />}><Screen path={path} /></Suspense></Guard>{path !== "/photos/new" && path !== "/locket/send" && <Tabs />}</>;
   return <>{body}<Toast /></>;
 }
 

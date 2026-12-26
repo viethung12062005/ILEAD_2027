@@ -206,6 +206,24 @@ test("feedback: once per day, never for a day that has not come", async () => {
   assert.equal((await put("2027-01-28")).body.already, false); assert.equal((await put("2027-01-28")).body.already, true);
   assert.equal((await put("2027-01-30")).status, 409);
 });
+test("session ratings: a second answer replaces the first, and the OC sees no names", async () => {
+  const items = (await boot(full)).items, item = items.find((x) => x.id === "open")!, rate = (id: string, body: object) => call("PUT", `/feedback/session/${id}`, { cookie: full, now: at("2027-01-28", "12:00"), body });
+  assert.equal((await rate(item.id, { stars: 2, comment: "Too long" })).status, 200);
+  assert.equal((await rate(item.id, { stars: 4, comment: "Better at the end", anonymous: true })).status, 200);
+  assert.equal((await rate(item.id, { stars: 6 })).status, 400); assert.equal((await rate("nothing", { stars: 3 })).status, 404);
+  const later = items.find((x) => x.startsAt >= at("2027-01-30", "00:00")); if (later) assert.equal((await rate(later.id, { stars: 3 })).status, 409);
+  assert.deepEqual((await call("GET", "/feedback/mine", { cookie: full })).body, { rated: [{ item: "open", stars: 4, comment: "Better at the end", anonymous: true }], closing: false });
+  assert.equal((await call("GET", "/oc/feedback", { cookie: full })).status, 403);
+  const seen = (await call("GET", "/oc/feedback", { cookie: oc })).body;
+  assert.equal(seen.sessions[0].n, 1); assert.deepEqual(seen.sessions[0].comments, [{ stars: 4, text: "Better at the end", by: "Anonymous" }]);
+});
+test("closing feedback: opens on the person's last day, once", async () => {
+  const last = at("2027-01-31", "10:00"), body = { overall: 5, recommend: 9, best: "The people" }, put = (now?: number) => call("PUT", "/feedback/closing", { cookie: full, body, ...(now ? { now } : {}) });
+  assert.equal((await put()).status, 409);
+  assert.equal((await put(last)).body.already, false); assert.equal((await put(last)).body.already, true);
+  const c = (await call("GET", "/oc/feedback", { cookie: oc })).body.closing;
+  assert.equal(c.n, 1); assert.equal(c.score, 100); assert.equal(c.notes[0].best, "The people");
+});
 test("signing out ends the session", async () => {
   assert.equal((await call("POST", "/auth/out", { cookie: night })).status, 200);
   assert.equal((await call("GET", "/bootstrap", { cookie: night })).status, 401);
