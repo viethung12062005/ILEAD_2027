@@ -126,7 +126,7 @@ const ERASE = [
   "UPDATE merch_imports SET name='Erased person', email='', imported_by='OC'", "UPDATE merch_handovers SET receiver='Erased person', actor='OC', undone_by=NULL, undo_reason=NULL",
   "DELETE FROM merch_requests", "UPDATE merch_movements SET actor='OC', reason=NULL", "UPDATE merch_sales SET actor='OC', reference=NULL, confirmed_by=NULL, undone_by=NULL, undo_reason=NULL",
   "UPDATE merch_closes SET actor='OC', reason=NULL, confirmed_by=NULL", "UPDATE merch_cash SET actor='OC'",
-  "DELETE FROM chat_messages", "DELETE FROM chat_seen", "DELETE FROM photos", "DELETE FROM photo_seen", "DELETE FROM photo_gone", "DELETE FROM room_photos", "UPDATE day_albums SET updated_by='OC'",
+  "DELETE FROM chat_messages", "DELETE FROM chat_seen", "DELETE FROM photos", "DELETE FROM photo_seen", "DELETE FROM photo_gone", "DELETE FROM room_photos", "DELETE FROM lockets", "DELETE FROM locket_friends", "DELETE FROM cards", "UPDATE day_albums SET updated_by='OC'",
   "UPDATE audit SET actor='OC', detail='{}'"
 ];
 

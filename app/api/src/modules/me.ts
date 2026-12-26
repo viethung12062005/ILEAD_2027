@@ -6,6 +6,7 @@ import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/
 import { attends, breakfastFor, exceptionsOf, reaches, running, wordsOf } from "./audience.ts";
 import { careAlert, helpState } from "./care.ts";
 import { flagsFor } from "./flags.ts";
+import { cardOf } from "./cards.ts";
 import { chatBriefs } from "./chat.ts";
 import { albums, photoNews } from "./photos.ts";
 import { experimentsFor } from "./experiments.ts";
@@ -145,11 +146,11 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
     /* Only the hello code works here; a pass code is refused so nobody shares it by habit. */
     route("POST", "/hello", async (r) => {
       const id = await auth.participant(r), token = codeValue(text(r.body.code, "code", 80), HELLO_PREFIX);
-      const other = token && (await db.query("SELECT id, name, committee FROM participants WHERE hello_token=$1 AND state<>'WITHDRAWN'", [token])).rows[0];
+      const other = token && (await db.query("SELECT id, name, committee, c.role, c.seeks, c.helps FROM participants LEFT JOIN cards c ON c.participant_id=id WHERE hello_token=$1 AND state<>'WITHDRAWN'", [token])).rows[0];
       if (!other) throw new HttpError(404, "This is not a hello code.", "not_hello");
       if (other.id === id) throw new HttpError(409, "That is your own code.", "self");
       const done = await db.query("INSERT INTO meetings (a, b, at) VALUES (least($1::uuid,$2::uuid), greatest($1::uuid,$2::uuid), $3) ON CONFLICT DO NOTHING", [id, other.id, new Date(r.now)]);
-      return { body: { name: other.name, committee: other.committee, already: !done.rowCount } };
+      return { body: { name: other.name, committee: other.committee, already: !done.rowCount, card: cardOf(other) } };
     }),
 
     route("PUT", "/messages/read", async (r) => {
