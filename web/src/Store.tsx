@@ -426,6 +426,7 @@ export function Shop() {
         {goods && (
           <div className="stall-grid">
             <div>
+              <h2 className="ware-group">Individual items</h2>
               <div className="wares">{goods.products.map((p) => <Ware key={p.id} p={p} sizes={goods.sizes} qty={lines.filter((l) => l.id === p.id).reduce((n, l) => n + l.qty, 0)} />)}</div>
               {goods.products.some((p) => !p.image) && <p className="stall-fine">The drawings hold the place of the photos. They are not the final designs.</p>}
             </div>
