@@ -310,13 +310,13 @@ test("service worker: full precache, no takeover until asked, old cache removed 
   const source = (await fs.readFile(new URL("../../web/public/sw.js", import.meta.url), "utf8")).replace('const BUILD = { id: "dev", files: [] };', 'const BUILD = { id: "v2", files: ["/assets/a.js", "/assets/lazy.js"] };');
   const handlers: Record<string, (e: any) => void> = {}, order: string[] = [], stored: string[] = [];
   const caches = {
-    open: async () => ({ addAll: async (list: { url: string }[]) => void stored.push(...list.map((r) => r.url)), put: async (k: string) => void stored.push(k) }),
+    open: async () => ({ match: async () => undefined, put: async (k: string) => void stored.push(k) }),
     keys: async () => ["il27-v1", "il27-v2", "unrelated"], delete: async (n: string) => void order.push(`delete ${n}`)
   };
   const self = { addEventListener: (n: string, f: (e: any) => void) => { handlers[n] = f; }, skipWaiting: async () => void order.push("skip"), clients: { claim: async () => void order.push("claim") } };
   vm.runInNewContext(source, {
     self, caches, URL, location: { origin: "http://app" }, Request: class { url: string; constructor(u: string) { this.url = u; } },
-    fetch: async () => ({ ok: true, clone: () => ({ text: async () => '<script src="/assets/a.js"></script>' }) })
+    fetch: async () => ({ ok: true, headers: new Headers(), clone: () => ({ text: async () => '<script src="/assets/a.js"></script>' }) })
   });
   const run = async (name: string, data?: unknown) => { let work: Promise<unknown> | undefined; handlers[name]({ data, waitUntil: (p: Promise<unknown>) => { work = p; } }); await work; };
   await run("install");

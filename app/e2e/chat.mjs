@@ -27,7 +27,11 @@ const send = async (p, t) => { await p.page.fill(box, t); await p.page.click(".c
 const count = (p, sel) => p.page.locator(sel).count();
 try {
   await b.open("/"); const row = b.page.locator(".talk-row", { hasText: "Room 401" }); await row.scrollIntoViewIfNeeded(); await b.shot("today");
+  /* Without this the slow way, asking every few seconds, would hide a broken line. */
+  const lines = []; for (const p of [a, b]) p.page.on("response", (r) => { if (r.url().includes("/api/app/stream")) lines.push(r.status()); });
   await a.open(ROOM); await b.open(ROOM);
+  check("both phones have an open line", lines.length > 1 && lines.every((x) => x === 200), String(lines));
+  { await a.page.waitForTimeout(1500); const t = Date.now(); await send(a, `Quick ${(+tag).toString(36)}x`); await has(b, `Quick ${(+tag).toString(36)}x`); const ms = Date.now() - t; check(`a message is on the other phone within a second (${ms} ms)`, ms < 1000); }
   await send(a, `Tối nay mấy giờ về phòng? ${tag}`);
   check("mine is on the screen at once", await a.page.locator(".mine .words", { hasText: tag }).count() === 1);
   check("the field is empty and keeps the focus", await a.page.evaluate(() => { const e = document.activeElement; return e.tagName === "TEXTAREA" && e.value === ""; }));

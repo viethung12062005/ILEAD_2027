@@ -111,7 +111,7 @@ export function ocRoutes(db: Db, auth: Auth, push: Push): Route[] {
     const days = (await db.query("SELECT day FROM breakfast_days ORDER BY day")).rows;
     return [
       { id: "arrival", label: "Arrival at the venue", place: null, startsAt: null, lateAt: null, closesAt: null, once: true },
-      ...items.map((i) => ({ id: `session:${i.id}`, label: `${i.title}, ${timeOf(+i.starts_at)}`, place: i.place, startsAt: +i.starts_at, lateAt: +i.starts_at + i.late_after_min * MIN, closesAt: +i.ends_at, once: true })),
+      ...items.map((i) => ({ id: `session:${i.id}`, label: `${i.title}, ${timeOf(+i.starts_at)}`, place: i.place, startsAt: +i.starts_at, lateAt: +i.starts_at + i.late_after_min * MIN, closesAt: +i.ends_at, once: true, ...(i.kind === "evening" ? { strict: true } : {}) })),
       ...buses.map((b) => ({ id: `bus:${b.id}`, label: `Boarding ${b.name}`, place: b.place, startsAt: b.departs_at ? +b.departs_at : null, lateAt: null, closesAt: null, once: true })),
       ...days.map((d) => ({ id: `breakfast:${d.day}`, label: `Breakfast, day ${DAYS.findIndex((x) => x.date === d.day) + 1}`, place: null, startsAt: null, lateAt: null, closesAt: null, once: true }))
     ];
@@ -207,8 +207,8 @@ export function ocRoutes(db: Db, auth: Auth, push: Push): Route[] {
     }),
 
     route("GET", "/oc/checkpoints", async (r) => {
-      const { only } = await scanner(db, auth, r);
-      return { body: { checkpoints: (await checkpoints()).filter((c) => !only || only.includes(c.id)) } };
+      const { who, only } = await scanner(db, auth, r), decides = who.duties.includes("people") || who.duties.includes("admin");
+      return { body: { checkpoints: (await checkpoints()).filter((c) => !only || only.includes(c.id)).map((c) => (c.strict ? { ...c, mayAdmit: decides } : c)) } };
     }),
     /* The scanner keeps this list for offline use, so it holds hashes instead of pass codes. */
     route("GET", "/oc/roster/:checkpoint", async (r) => {

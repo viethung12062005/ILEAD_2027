@@ -1,4 +1,4 @@
-/* Help desk and incidents. Health comes first: it is pushed at once and never waits for quiet hours. */
+/* Help desk and incidents. Health and safety come first: they are pushed at once and never wait for quiet hours. */
 import type { Db, Row } from "../platform/db.ts";
 import type { Auth } from "../platform/auth.ts";
 import type { Push } from "../platform/push.ts";
@@ -6,21 +6,21 @@ import { bad, HttpError, route, text, uuid, type Route } from "../platform/http.
 import { brief } from "./audience.ts";
 import { audit } from "./oc.ts";
 import { clearMessage } from "./chat.ts";
-import type { HelpItem, HelpState, Incident } from "../../../shared/oc.ts";
+import { URGENT, type HelpItem, type HelpState, type Incident } from "../../../shared/oc.ts";
 
 const DAY = 24 * 3600_000;
 /* First team for a new request (design/app/SCOPE.md section 5). */
 const TEAMS: Record<string, string> = {
-  health: "Safety", safety: "Safety", report: "Safety", room: "Desk", food: "Desk", bus: "Transport lead", session: "OC Content",
-  payment: "Finance", evening: "Event", "lost item": "Desk", app: "Desk", "my details": "Desk", other: "Desk"
+  health: "health", safety: "safety", report: "safety", food: "food", bus: "transport", session: "content", payment: "finance"
 };
-export const teamOf = (r: Row): string => r.team ?? TEAMS[r.category] ?? "Desk";
+export const teamOf = (r: Row): string => r.team ?? TEAMS[r.category] ?? "desk";
 export const helpState = (r: Row): HelpState => (r.answer ? "answered" : r.taken_by ? "taken" : "open");
 const INCIDENT_KINDS = ["health", "safety", "missing", "conduct", "venue", "other"];
 
-export async function healthAlert(db: Db, push: Push): Promise<void> {
+/* The notice says nothing about the person: it can be read on a locked phone. */
+export async function careAlert(db: Db, push: Push, category: string): Promise<void> {
   const ids = (await db.query("SELECT id FROM participants WHERE state NOT IN ('WITHDRAWN','LEFT','DEPARTED') AND duties && ARRAY['admin','care']")).rows;
-  if (ids.length) push.send({ title: "Health request", body: "Somebody needs care now. Open the help desk.", audience: ids.map((p) => `person:${p.id}`), link: "/oc/help" });
+  if (ids.length) push.send({ title: category === "health" ? "Health request" : "Safety request", body: "Somebody needs care now. Open the help desk.", audience: ids.map((p) => `person:${p.id}`), link: "/oc/help" });
 }
 
 export function careRoutes(db: Db, auth: Auth): Route[] {
@@ -32,7 +32,7 @@ export function careRoutes(db: Db, auth: Auth): Route[] {
           (SELECT g.name FROM group_members m JOIN groups g ON g.id=m.group_id WHERE m.participant_id=p.id AND g.kind='room' LIMIT 1) AS room
         FROM help_requests h JOIN participants p ON p.id=h.participant_id
         WHERE h.answer IS NULL OR coalesce(h.answered_at, h.at) > $1
-        ORDER BY (h.answer IS NOT NULL), (h.category = 'health') DESC, h.at, h.id LIMIT 500`, [new Date(r.now - DAY)])).rows;
+        ORDER BY (h.answer IS NOT NULL), (h.category = ANY($2)) DESC, h.at, h.id LIMIT 500`, [new Date(r.now - DAY), URGENT])).rows;
       const requests: HelpItem[] = rows.map((h) => ({
         id: h.id, category: h.category, body: h.body, at: +h.at, person: brief({ ...h, id: h.participant_id }), room: h.room, state: helpState(h), team: teamOf(h),
         takenBy: h.taken_by, answer: h.answer, answeredBy: h.answered_by, reopened: h.reopened,

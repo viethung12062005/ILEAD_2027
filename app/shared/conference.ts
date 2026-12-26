@@ -11,18 +11,25 @@ export const DAYS = [
 ] as const;
 
 export const at = (date: string, time: string): number => Date.parse(`${date}T${time}:00+07:00`);
-const dayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: ZONE });
+/* Vietnam is UTC+7 all year, so a sum is enough. Lists ask these hundreds of times; Intl is many times slower. A test compares both. */
+const venue = (ms: number): Date => new Date(ms + 7 * 3600_000);
+const WEEK = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"];
 /* "2027-01-28" of an instant, at the venue. */
-export const dayOf = (ms: number): string => dayFmt.format(ms);
-const timeFmt = new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, hour: "2-digit", minute: "2-digit" });
-export const timeOf = (ms: number): string => timeFmt.format(ms);
-const labelFmt = new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, weekday: "short", day: "numeric", month: "short" });
-export const dateLabel = (ms: number): string => labelFmt.format(ms).replace(",", "");
+export const dayOf = (ms: number): string => venue(ms).toISOString().slice(0, 10);
+export const timeOf = (ms: number): string => venue(ms).toISOString().slice(11, 16);
+export const dateLabel = (ms: number): string => { const d = venue(ms); return `${WEEK[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };
 export const dayNumber = (date: string): number => DAYS.findIndex((d) => d.date === date) + 1;
 
 export const APP_CLOSES = at("2027-02-14", "00:00");
 /* Thirty days after the conference the photos are deleted from the server. */
 export const PHOTOS_DELETED = at("2027-03-02", "00:00");
+
+/* Quiet hours at the venue, for everything that can wait: 22:30 to 06:30. Returns when they end, or null outside them. */
+export function quietUntil(now: number): number | null {
+  const t = timeOf(now);
+  if (t >= "22:30") return at(dayOf(now + 86_400_000), "06:30");
+  return t < "06:30" ? at(dayOf(now), "06:30") : null;
+}
 
 /* When a person is at the conference. The Day 3 handover hours follow the draft plan and are expected to change. */
 export function presence(p: { kind: Kind; half: Half }): [number, number] {

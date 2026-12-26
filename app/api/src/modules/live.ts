@@ -9,6 +9,8 @@ import { flagOpen } from "./flags.ts";
 import { APP_CLOSES } from "../../../shared/conference.ts";
 import type { Live, LiveAdmin, LiveQuestion } from "../../../shared/types.ts";
 
+/* The newest first. */
+export const liveNow = (db: Db): Promise<Row[]> => db.shared("live", ["live_moments"], async () => (await db.query("SELECT * FROM live_moments WHERE state='live' ORDER BY started_at DESC, id DESC")).rows);
 const momentId = (v: string) => int(Number(v), "id", 1, 1e9);
 
 export function liveRoutes(db: Db, auth: Auth, push: Push): Route[] {
@@ -34,16 +36,14 @@ export function liveRoutes(db: Db, auth: Auth, push: Push): Route[] {
 
   return [
     route("GET", "/live", async (r) => {
-      const me = await auth.participant(r), mine = await words(me);
-      const lanterns = await flagOpen(db, "lanterns", me);
-      const moments = (await db.query("SELECT * FROM live_moments WHERE state='live' ORDER BY started_at, id")).rows
-        .filter((x) => running(x, r.now) && reaches(x.audience, mine) && (lanterns || x.kind !== "lanterns"));
-      const live: (Live & { ballot: string | null; closesAt: number | null })[] = [];
-      for (const m of moments) {
-        const vote = (await db.query("SELECT option FROM live_votes WHERE moment_id=$1 AND participant_id=$2", [m.id, me])).rows[0];
-        live.push({ id: m.id, kind: m.kind, title: m.title, options: m.options, myVote: vote?.option ?? null, results: m.show_results ? await results(m) : null,
-          questions: m.kind === "questions" ? await questions(m.id, me, false) : [], startedAt: +m.started_at, now: r.now, ballot: m.ballot, closesAt: m.closes_at ? +m.closes_at : null });
-      }
+      const me = await auth.participant(r), [mine, lanterns, all] = await Promise.all([words(me), flagOpen(db, "lanterns", me), liveNow(db)]);
+      const moments = all.toReversed().filter((x) => running(x, r.now) && reaches(x.audience, mine) && (lanterns || x.kind !== "lanterns"));
+      if (!moments.length) return { body: { live: [] } };
+      const votes = new Map((await db.query("SELECT moment_id, option FROM live_votes WHERE moment_id = ANY($1) AND participant_id=$2", [moments.map((m) => m.id), me])).rows.map((v) => [v.moment_id, v.option]));
+      const live = await Promise.all(moments.map(async (m): Promise<Live & { ballot: string | null; closesAt: number | null }> => {
+        const [counts, asked] = await Promise.all([m.show_results ? db.shared(`votes ${m.id}`, ["live_votes"], () => results(m)) : null, m.kind === "questions" ? questions(m.id, me, false) : []]);
+        return { id: m.id, kind: m.kind, title: m.title, options: m.options, myVote: votes.get(m.id) ?? null, results: counts, questions: asked, startedAt: +m.started_at, now: r.now, ballot: m.ballot, closesAt: m.closes_at ? +m.closes_at : null };
+      }));
       return { body: { live } };
     }),
     route("PUT", "/live/:id/vote", async (r) => {

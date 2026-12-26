@@ -5,16 +5,10 @@ import type { Note, Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, type Route } from "../platform/http.ts";
 import { attendees, readAudience, reaches, resolveStations } from "./audience.ts";
 import { audit } from "./oc.ts";
-import { APP_CLOSES, at, dayOf, timeOf } from "../../../shared/conference.ts";
+import { APP_CLOSES, quietUntil } from "../../../shared/conference.ts";
 import type { SentMessage } from "../../../shared/oc.ts";
 
-const DAY = 24 * 3600_000;
-/* Quiet hours at the venue: 22:30 to 06:30. Returns when they end, or null outside them. */
-export function quietUntil(now: number): number | null {
-  const t = timeOf(now);
-  if (t >= "22:30") return at(dayOf(now + DAY), "06:30");
-  return t < "06:30" ? at(dayOf(now), "06:30") : null;
-}
+export { quietUntil };
 
 interface Draft { title: string; body: string; audience: string[]; exclude?: string[]; urgent?: boolean; ack?: boolean; link?: string | null; author: string; asked?: string[]; askedExclude?: string[] }
 const recipients = async (q: Q, audience: string[], exclude: string[]) => (await attendees(q)).filter((p) => reaches(audience, p.words) && !reaches(exclude, p.words));

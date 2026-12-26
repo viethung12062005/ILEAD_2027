@@ -25,7 +25,7 @@ export async function flush() {
   try {
     while (waiting.length) {
       const part = waiting.slice(0, 100), r = await send<{ results: { id: string; status: string; reason?: string }[] }>("POST", "/oc/scans", { scans: part });
-      refused = [...refused, ...r.results.filter((x) => x.status === "refused").map((x) => ({ id: x.id, reason: x.reason ?? "" }))].slice(-20); failed = false;
+      refused = [...refused, ...r.results.filter((x) => x.status === "refused" || x.status === "not_admitted").map((x) => ({ id: x.id, reason: x.reason ?? "Not on the list. The door lead decides." }))].slice(-20); failed = false;
       set(waiting.filter((w) => !part.some((p) => p.id === w.id)));
     }
   } catch { failed = true; tell(); } finally { busy = false; }

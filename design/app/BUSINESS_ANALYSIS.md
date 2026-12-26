@@ -177,7 +177,7 @@ Recap, slides and photos within 24 hours as requested in the journey research [S
 | BR-22 | Phone numbers are never shown to other delegates. Support contacts are listed after they agree. | [P], D3 |
 | BR-23 | Health notes are visible only to named OC members, and every view is logged. | [P] |
 | BR-24 | Public content is in English. Vietnamese may be added; it never replaces English. | [P] |
-| BR-25 | Quiet hours are 23:00 to 6:00. Only urgent safety and transport messages pass. | [P] |
+| BR-25 | Quiet hours are 22:30 to 6:30. Only urgent safety and transport messages pass. | [P] |
 | BR-26 | Celebration Night entry is one scan per person. Re-entry is an operator action. | [S], re-entry [P] |
 | BR-27 | Contest photos and results of MISS and Culture Night may be released only when the OC opens them; IGNITE banned reposting until the end. | [S] |
 | BR-28 | A vote counts once per eligible person per contest, and contestants cannot see running totals. | [P] |

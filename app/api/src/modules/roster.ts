@@ -1,10 +1,11 @@
 /* Buses, moving people between groups, and the OC roster of shifts. */
 import type { Db, Q, Row } from "../platform/db.ts";
 import type { Auth } from "../platform/auth.ts";
+import type { Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/http.ts";
 import { attendees, attends, GONE, presenceOf } from "./audience.ts";
 import { audit, BUS_KINDS, leads, ocMember } from "./oc.ts";
-import { APP_CLOSES, dayOf, timeOf } from "../../../shared/conference.ts";
+import { APP_CLOSES, dayOf, quietUntil, timeOf } from "../../../shared/conference.ts";
 import type { Bus, BusState, MyShift, Shift } from "../../../shared/oc.ts";
 
 const STATES: BusState[] = ["planned", "boarding", "departed", "arrived", "cancelled"];
@@ -22,7 +23,8 @@ export async function buses(q: Q): Promise<Bus[]> {
       leaders: own.filter((m) => m.leader || m.kind === "faci").map((m) => ({ id: m.id, name: m.name })),
       expected: own.length, boarded: own.filter((m) => m.boarded).length,
       report: g.report_at ? { count: g.report_count, note: g.report_note, by: g.report_by, at: +g.report_at } : null,
-      missing: own.filter((m) => !m.boarded && presenceOf(m) !== "away").map((m) => ({ id: m.id, name: m.name, committee: m.committee }))
+      missing: own.filter((m) => !m.boarded && presenceOf(m) !== "away").map((m) => ({ id: m.id, name: m.name, committee: m.committee })),
+      people: own.map((m) => ({ id: m.id, name: m.name, committee: m.committee }))
     };
   });
 }
@@ -61,7 +63,7 @@ export const save = (q: Q, id: string, s: ShiftRow) => q.query(`INSERT INTO shif
 const SHIFTS = `SELECT s.*, p.name AS person, b.name AS backup FROM shifts s LEFT JOIN participants p ON p.id=s.person_id LEFT JOIN participants b ON b.id=s.backup_id`;
 const toShift = (s: Row): Shift => ({ id: s.id, station: s.station, place: s.place, role: s.role, startsAt: +s.starts_at, endsAt: +s.ends_at, brief: s.brief, personId: s.person_id, person: s.person, backupId: s.backup_id, backup: s.backup });
 
-export function rosterRoutes(db: Db, auth: Auth): Route[] {
+export function rosterRoutes(db: Db, auth: Auth, push: Push): Route[] {
   return [
     route("GET", "/oc/buses", async (r) => {
       const who = await auth.who(r);
@@ -75,16 +77,21 @@ export function rosterRoutes(db: Db, auth: Auth): Route[] {
       if (b.departsAt !== undefined) set.push(["departs_at", b.departsAt === null ? null : new Date(int(b.departsAt, "departsAt", 0, APP_CLOSES))]);
       for (const [key, max] of [["place", 120], ["plate", 20], ["note", 300]] as const) if (b[key] !== undefined) set.push([key, b[key] ? text(b[key], key, max) : null]);
       if (!set.length) throw bad("Nothing to change.");
-      await db.tx(async (q) => {
+      const before = await db.tx(async (q) => {
         const g = await group(q, id);
         if (!BUS_KINDS.includes(g.kind)) throw bad("This is not a bus.");
         await q.query("INSERT INTO bus_state (group_id) VALUES ($1) ON CONFLICT DO NOTHING", [id]);
-        const row = (await q.query("SELECT note FROM bus_state WHERE group_id=$1 FOR UPDATE", [id])).rows[0];
+        const row = (await q.query("SELECT * FROM bus_state WHERE group_id=$1 FOR UPDATE", [id])).rows[0];
         if (b.state === "cancelled" && !(b.note ? String(b.note).trim() : row.note)) throw bad("Say why the bus is cancelled.");
         await q.query(`UPDATE bus_state SET ${set.map(([c], i) => `${c}=$${i + 2}`).join(", ")} WHERE group_id=$1`, [id, ...set.map(([, v]) => v)]);
         await audit(q, who.actor, "bus", id, r.now, Object.fromEntries(set));
+        return row;
       });
       const bus = (await buses(db)).find((x) => x.id === id)!;
+      /* The card in the app always shows the newest time. Close to the trip a phone also rings, except when it can wait for the morning. */
+      const moved = ms(before.departs_at) !== bus.departsAt || (before.place ?? null) !== bus.place, soon = (at: number | null) => at !== null && at > r.now && at - r.now < 24 * 3600_000, morning = quietUntil(r.now);
+      if (moved && bus.departsAt && (bus.state === "planned" || bus.state === "boarding") && (soon(bus.departsAt) || soon(ms(before.departs_at))) && (morning === null || bus.departsAt < morning + 3 * 3600_000))
+        push.send({ title: `${bus.name}: new time or place`, body: `Leaves at ${timeOf(bus.departsAt)}${bus.place ? `, from ${bus.place}` : ""}.`, audience: [id], link: `/group/${encodeURIComponent(id)}` });
       /* A cancellation is only drafted here; a person reads it and sends it from the messages screen. */
       return { body: { ok: true, ...(b.state === "departed" ? { missing: bus.missing } : {}),
         ...(b.state === "cancelled" ? { draft: { title: `${bus.name} is cancelled`, body: `${bus.note}. Ask your bus leader which bus to take.`, audience: [id], ack: true } } : {}) } };

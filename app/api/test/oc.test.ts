@@ -9,7 +9,7 @@ import { createDb, migrate, type Db } from "../src/platform/db.ts";
 import { sha } from "../src/platform/auth.ts";
 import { COOKIE } from "../src/platform/http.ts";
 import type { Note, Push } from "../src/platform/push.ts";
-import { healthAlert } from "../src/modules/care.ts";
+import { careAlert } from "../src/modules/care.ts";
 import { runJobs } from "../src/modules/jobs.ts";
 import { csv } from "../src/modules/records.ts";
 import { at } from "../../shared/conference.ts";
@@ -309,7 +309,17 @@ test("10. help: one person takes it, anyone in care can free it, health alerts a
   assert.equal((await call("POST", `/me/help/${id}/reopen`, other.cookie, { text: "Not mine" })).status, 404);
   assert.equal((await call("GET", "/oc/help", care.cookie)).body.requests.find((h: any) => h.id === id).reopened, 1);
   const { notes, push } = fakePush();
-  await healthAlert(db, push);
+  await careAlert(db, push, "health");
+  /* Fear and a reported message stand with health, above an older question about a room. */
+  await call("PUT", `/requests/${uid()}`, delegate.cookie, { category: "other", text: "No towel" });
+  await call("PUT", `/requests/${uid()}`, delegate.cookie, { category: "safety", text: "I do not feel safe" });
+  const queueNow = (await call("GET", "/oc/help", care.cookie)).body.requests;
+  /* The clock stands still, so the two urgent requests have the same time and either may come first. */
+  const safety = queueNow.find((h: any) => h.category === "safety"), towel = queueNow.findIndex((h: any) => h.body === "No towel");
+  assert.equal(safety.team, "safety");
+  for (const urgent of [safety.id, id]) { const place = queueNow.findIndex((h: any) => h.id === urgent); assert.ok(place >= 0 && place < towel, "urgent stands above the towel"); }
+  assert.equal((await call("POST", `/oc/help/${safety.id}`, care.cookie, { action: "take" })).status, 200);
+  assert.equal((await call("GET", "/bootstrap", delegate.cookie)).body.requests.find((h: any) => h.id === safety.id).state, "taken");
   assert.ok(notes[0].audience.includes(`person:${care.id}`) && notes[0].audience.includes(`person:${admin.id}`));
   const inc = { id: uid(), kind: "health", severity: "low", title: "Dizzy", place: "Hall", personId: delegate.id, note: "Resting" };
   for (let i = 0; i < 2; i++) assert.equal((await call("POST", "/oc/incidents", care.cookie, inc)).status, 200);

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { at, dateLabel, DAYS, dayOf, timeOf } from "../../../shared/conference.ts";
+import { at, dateLabel, DAYS, dayOf, presence, timeOf } from "../../../shared/conference.ts";
 import type { Group as Place, GroupKind } from "../../../shared/types.ts";
 import type { MyMerch, MyShift } from "../../../shared/oc.ts";
 import { useNow } from "../lib/time.ts";
+import { detailsOf, newsOf } from "../lib/places.ts";
 import { get } from "../lib/api.ts";
-import { unreadOf, useChats } from "../lib/chat.ts";
+import { useChats } from "../lib/chat.ts";
 import { dataUrl } from "../lib/photos.ts";
 import { open, whole } from "../lib/picture.ts";
 import { useHold } from "../lib/release.ts";
@@ -26,7 +27,7 @@ export function Mine() {
       <div className="me"><h2>{b.person.name}</h2><p>{b.person.committee}, {PACKAGE(b.person)}</p>{b.person.diet && <p>Food: {b.person.diet}</p>}<Link to="/help/my-details" className="text-link">Something is wrong</Link></div>
       {duties && <Section title="My shift"><Row to="/oc" title="Open the OC side" sub="Scan, tasks and people" /></Section>}
       {(b.groups.length > 0 || b.person.kind !== "night") && <Section title="My places">
-        {KINDS.map(([k, name, later]) => { const g = b.groups.filter((x) => x.kind === k); return g.length ? g.map((x) => <Row key={x.id} to={`/group/${x.id}`} title={x.name} sub={`${name}${x.isLeader ? ", you lead" : ""}${headline(x.meta)}`} end={<ChatCount id={x.id} />} />) : expected(k) ? <Row key={k} title={name} sub={later} /> : null; })}
+        {KINDS.map(([k, name, later]) => { const g = b.groups.filter((x) => x.kind === k); return g.length ? g.map((x) => <Row key={x.id} to={`/group/${x.id}`} title={x.name} sub={`${name}${x.isLeader ? ", you lead" : ""}${newsOf(x, t) ? `. ${newsOf(x, t)}` : headline(x.meta)}`} end={<ChatCount id={x.id} />} />) : expected(k) ? <Row key={k} title={name} sub={later} /> : null; })}
       </Section>}
       <Section title="My days">
         {nextMeal && <Row to={`/breakfast/${nextMeal.day}`} title="Breakfast" sub={nextMeal.state === "open" ? (nextMeal.choice || waiting(s, `breakfast:${nextMeal.day}`) ? `Chosen for ${dateLabel(at(nextMeal.day, "07:00"))}` : `Choose until ${timeOf(nextMeal.closesAt)}`) : `Next form opens ${dateLabel(nextMeal.opensAt)}, ${timeOf(nextMeal.opensAt)}`} />}
@@ -34,27 +35,29 @@ export function Mine() {
         <Row to={flag("photos") ? "/photos/mine" : "/photos/albums"} title={flag("photos") ? "My moments" : "Photo albums"} sub={flag("photos") ? "Your photos and the albums of each day" : "Pictures of each day"} />
         {b.person.kind === "faci" && <Row to="/shift" title="Sessions I lead" sub="Where, when and how many people" />}
         {flag("merch") && <Row to="/merch" title="Merchandise" sub="Your orders and what the desk sells" />}
-        {b.person.kind !== "night" && <Row to="/check-out" title="Check-out" sub="Steps for your last day" />}
+        {b.person.kind !== "night" && <Row to="/check-out" title="Check-out" sub={`Steps for your last day, ${dateLabel(presence(b.person)[1])}`} />}
       </Section>
     </Page>
   );
 }
 /* How many messages wait in the chat of this group. */
 function ChatCount({ id }: { id: string }) {
-  const c = useChats(), b = useApp().boot!.chats?.find((x) => x.group === id), n = b && flag("chat") ? unreadOf(c, b) : 0;
+  const seen = useChats((c) => c.seen[id] ?? 0), b = useApp((s) => s.boot?.chats?.find((x) => x.group === id)), on = useApp(() => flag("chat"));
+  const n = b && on ? (b.last && seen >= b.last.n ? 0 : b.unread) : 0;
   return n ? <><b className="badge" aria-hidden="true">{n > 99 ? "99+" : n}</b><span className="sr">{n} new in the chat</span></> : null;
 }
 const headline = (m: Record<string, string>) => { const v = m.State ?? m.Leaves ?? m["Meeting point"]; return v ? `. ${v}` : ""; };
 
 export function Group({ id }: { id: string }) {
-  const { groups, person } = useApp().boot!, g = groups.find((x) => x.id === id);
+  const { groups, person } = useApp().boot!, t = useNow(), g = groups.find((x) => x.id === id);
   if (!g) return <Page title="Group" parent="/mine"><Empty title="You are not in this group any more">Your current places are under Mine.</Empty></Page>;
   return (
     <Page title={g.name} parent="/mine">
+      {newsOf(g, t) && <p className="lead place-news" role="status">{newsOf(g, t)}.</p>}
       {flag("chat") && (g.kind === "room" || g.kind === "tribe") && <Link to={`/chat/${encodeURIComponent(g.id)}`} className="btn quiet chat-link"><Icon n="chat" />Open the chat<ChatCount id={g.id} /></Link>}
       {g.isLeader && g.kind.startsWith("bus") && <BusLead g={g} />}
       {(g.isLeader || person.kind === "faci") && g.kind === "room" && <RoomCheck g={g} />}
-      {Object.keys(g.meta).length > 0 && <dl className="pairs">{Object.entries(g.meta).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+      {detailsOf(g).length > 0 && <dl className="pairs">{detailsOf(g).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
       <Section title={`${g.members.length} ${g.members.length === 1 ? "person" : "people"}`}><ul className="people">{g.members.map((m, i) => <li key={i}><span>{m.name}</span><small>{m.committee}{m.leader && ", leader"}</small></li>)}</ul></Section>
     </Page>
   );
@@ -118,14 +121,14 @@ export function Breakfast({ day }: { day: string }) {
       <p className="lead">{d.state === "collected" ? "You already collected this breakfast. Enjoy." : open ? `Choose until ${timeOf(d.closesAt)} on ${dateLabel(d.closesAt)}. You can change it until then.` : t < d.opensAt ? `The form opens on ${dateLabel(d.opensAt)} at ${timeOf(d.opensAt)}.` : choice ? "The form is closed. This is what the kitchen has for you." : "The form is closed and we have no choice from you. Please talk to the OC desk."}</p>
       <div className="options" role="radiogroup" aria-label="Breakfast">{[...d.options, "skip"].map((o) => <button key={o} role="radio" aria-checked={choice === o} disabled={!open} onClick={() => pick(o)}><i />{o === "skip" ? "No breakfast for me" : o}</button>)}</div>
       <p className="saved" role="status">{wait ? "Not sent yet. It goes as soon as there is signal." : choice && open ? "Saved. The kitchen will see it." : ""}</p>
-      {b.person.diet ? <p className="hint">We have this about your food: {b.person.diet}.</p> : <p className="hint">Do you have an allergy? <Link to="/help/health" className="text-link">Tell the OC</Link></p>}
+      {b.person.diet ? <p className="hint">We have this about your food: {b.person.diet}.</p> : <p className="hint">Do you have an allergy? <Link to="/help/food" className="text-link">Tell the OC</Link></p>}
     </Page>
   );
 }
 
 /* Ticks stay on this phone: they are the person's own list. */
 export function CheckOut() {
-  const { groups, person } = useApp().boot!, lead = groups.some((g) => g.kind === "room" && g.isLeader), KEY = "il27.checkout";
+  const { groups, person } = useApp().boot!, lead = groups.some((g) => g.kind === "room" && g.isLeader), KEY = "il27.checkout", t = useNow(), home = groups.find((g) => g.kind === "bus_return");
   const [done, setDone] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; } });
   useEffect(() => localStorage.setItem(KEY, JSON.stringify(done)), [done]);
   const steps = [["look", "Look under the bed, in the bathroom and at the sockets"], ["bag", "Bring your bags to the luggage area"], ["room", "Leave the room with the lights and heater off"], ...(lead ? [["count", "You lead the room: check that everybody is out"], ["key", "You lead the room: give the key back to the OC desk"]] : []), ["feedback", "Tell us how the conference was"], ["bus", person.kind === "idg" ? "Check your transfer with the International desk" : "Check your bus and its time"]];
@@ -133,7 +136,7 @@ export function CheckOut() {
     <Page title="Check-out" parent="/mine">
       <p className="lead">{done.length >= steps.length ? "All done. Travel safely, and see you on the road." : `${steps.length - steps.filter((x) => done.includes(x[0])).length} steps left.`}</p>
       <ul className="ticks">{steps.map(([k, l]) => <li key={k}><label><input type="checkbox" checked={done.includes(k)} onChange={(e) => setDone(e.target.checked ? [...done, k] : done.filter((x) => x !== k))} /><span>{l}</span></label></li>)}</ul>
-      <Section><Row to={`/feedback/${DAYS[4].date}`} title="Give feedback" /><Row to="/mine" title="See my bus" /></Section>
+      <Section><Row to={`/feedback/${dayOf(presence(person)[1])}`} title="Give feedback" /><Row to={home ? `/group/${home.id}` : "/mine"} title="See my bus" sub={home ? newsOf(home, t) : undefined} /></Section>
     </Page>
   );
 }

@@ -1,16 +1,17 @@
 /* Everything a delegate reads and writes. All queries are bound to the signed-in participant. */
 import type { Db, Row } from "../platform/db.ts";
-import type { Auth } from "../platform/auth.ts";
+import { limiter, type Auth } from "../platform/auth.ts";
 import { pushHost, type Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/http.ts";
 import { attends, breakfastFor, exceptionsOf, reaches, running, wordsOf } from "./audience.ts";
-import { healthAlert } from "./care.ts";
+import { careAlert, helpState } from "./care.ts";
 import { flagsFor } from "./flags.ts";
 import { chatBriefs } from "./chat.ts";
 import { albums, photoNews } from "./photos.ts";
 import { experimentsFor } from "./experiments.ts";
+import { liveNow } from "./live.ts";
 import { dayOf, presence } from "../../../shared/conference.ts";
-import type { LiveBrief } from "../../../shared/oc.ts";
+import { URGENT, type LiveBrief } from "../../../shared/oc.ts";
 import { codeValue, HELLO_PREFIX, PASS_PREFIX } from "../../../shared/verdict.ts";
 import type { Bootstrap, BreakfastDay, Group, Item, Thread } from "../../../shared/types.ts";
 
@@ -28,52 +29,59 @@ export const toItem = (r: Row, mine: boolean): Item => ({
 
 export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route[] {
   const load = async (id: string) => {
-    const p = (await db.query("SELECT * FROM participants WHERE id=$1", [id])).rows[0];
-    const groups = (await db.query("SELECT group_id FROM group_members WHERE participant_id=$1", [id])).rows.map((g) => g.group_id as string);
-    const ex = (await exceptionsOf(db, [id])).get(id) ?? { stay: {}, breakfast: {} };
-    return { ...p, ex, words: wordsOf({ id: p.id, kind: p.kind, half: p.half, committee: p.committee, groups }) } as Row;
+    const [person, exceptions] = await Promise.all([db.query("SELECT p.*, ARRAY(SELECT group_id FROM group_members WHERE participant_id=p.id) AS in_groups FROM participants p WHERE id=$1", [id]), exceptionsOf(db, [id])]);
+    const p = person.rows[0];
+    return { ...p, ex: exceptions.get(id) ?? { stay: {}, breakfast: {} }, words: wordsOf({ id: p.id, kind: p.kind, half: p.half, committee: p.committee, groups: p.in_groups }) } as Row;
   };
 
   async function bootstrap(id: string, now: number): Promise<Bootstrap & { lives: LiveBrief[] }> {
-    const p = await load(id);
-    const [groups, items, version, days, orders, collected, messages, checkins, notes, met, sent, requests, changes, contacts, live] = (await Promise.all([
-      db.query(`SELECT g.*, me.leader AS mine, coalesce((SELECT json_agg(json_build_object('name', o.name, 'committee', o.committee, 'leader', m.leader) ORDER BY m.leader DESC, o.name)
+    const loading = load(id), rows = async (text: string, params: unknown[]) => (await db.query(text, params)).rows;
+    const same = (name: string, tables: string[], text: string) => db.shared(name, tables, async () => (await db.query(text)).rows);
+    /* What depends on the person waits for the person; everything else is asked at the same time. */
+    const [p, groups, orders, checkins, notes, met, sent, requests, messages, own, items, version, days, changes, contacts, live, links] = await Promise.all([
+      loading,
+      rows(`SELECT g.*, me.leader AS mine, coalesce((SELECT json_agg(json_build_object('name', o.name, 'committee', o.committee, 'leader', m.leader) ORDER BY m.leader DESC, o.name)
           FROM group_members m JOIN participants o ON o.id = m.participant_id AND o.state <> 'WITHDRAWN'
-          WHERE m.group_id = g.id AND (g.kind <> 'room' OR o.id = $1 OR (o.kind <> 'night' AND $2 <> 'night' AND ($3::text IS NULL OR o.half IS NULL OR o.half = $3::text)))), '[]'::json) AS members,
-          rs.check_status, rs.check_at, bs.report_count, bs.report_at
-        FROM groups g LEFT JOIN room_state rs ON rs.group_id=g.id LEFT JOIN bus_state bs ON bs.group_id=g.id JOIN group_members me ON me.group_id = g.id AND me.participant_id = $1 ORDER BY g.id`, [id, p.kind, p.half]),
-      db.query("SELECT * FROM agenda_items ORDER BY starts_at, id"),
-      db.query("SELECT coalesce(max(version),0) AS v FROM agenda_versions"),
-      db.query("SELECT * FROM breakfast_days ORDER BY day"),
-      db.query("SELECT day, choice FROM breakfast_orders WHERE participant_id=$1", [id]),
-      db.query("SELECT checkpoint FROM checkins WHERE participant_id=$1 AND checkpoint LIKE 'breakfast:%'", [id]),
-      db.query(`SELECT m.*, s.at AS seen_at FROM messages m LEFT JOIN message_seen s ON s.message_id=m.id AND s.participant_id=$3
-        WHERE m.at <= $1 AND m.audience && $2::text[] AND NOT m.exclude && $2::text[] ORDER BY m.at DESC, m.id DESC LIMIT 40`, [new Date(now), p.words, id]),
-      db.query("SELECT c.checkpoint, c.at, a.title, a.place FROM checkins c JOIN agenda_items a ON c.checkpoint = 'session:' || a.id WHERE c.participant_id=$1", [id]),
-      db.query("SELECT * FROM notes WHERE participant_id=$1", [id]),
-      db.query("SELECT o.id, o.name, o.committee, t.at FROM meetings t JOIN participants o ON o.id = CASE WHEN t.a=$1 THEN t.b ELSE t.a END WHERE $1 IN (t.a, t.b)", [id]),
-      db.query("SELECT day FROM feedback WHERE participant_id=$1", [id]),
-      db.query("SELECT * FROM help_requests WHERE participant_id=$1 ORDER BY at DESC", [id]),
-      db.query("SELECT said, did, at FROM feedback_replies ORDER BY at DESC LIMIT 5"),
-      db.query("SELECT name, role, phone FROM contacts ORDER BY position"),
-      db.query("SELECT * FROM live_moments WHERE state='live' ORDER BY started_at DESC, id DESC")
-    ])).map((r) => r.rows);
-    const eligible = breakfastFor(p as any), choice = new Map(orders.map((o) => [o.day, o.choice])), taken = new Set(collected.map((c) => c.checkpoint));
+          WHERE m.group_id = g.id AND (g.kind <> 'room' OR o.id = p.id OR (o.kind <> 'night' AND p.kind <> 'night' AND (p.half IS NULL OR o.half IS NULL OR o.half = p.half)))), '[]'::json) AS members,
+          rs.check_status, rs.check_at, rs.ready, rs.key_state, rs.next_update_at, rs.floor, bs.report_count, bs.report_at, bs.state AS bus_state, bs.departs_at, bs.place, bs.plate, bs.note
+        FROM groups g JOIN participants p ON p.id = $1 LEFT JOIN room_state rs ON rs.group_id=g.id LEFT JOIN bus_state bs ON bs.group_id=g.id JOIN group_members me ON me.group_id = g.id AND me.participant_id = $1 WHERE g.kind <> 'dm' ORDER BY g.id`, [id]),
+      rows("SELECT day, choice FROM breakfast_orders WHERE participant_id=$1", [id]),
+      rows("SELECT c.checkpoint, c.at, a.id, a.title, a.place FROM checkins c LEFT JOIN agenda_items a ON c.checkpoint = 'session:' || a.id WHERE c.participant_id=$1 AND (a.id IS NOT NULL OR c.checkpoint LIKE 'breakfast:%')", [id]),
+      rows("SELECT * FROM notes WHERE participant_id=$1", [id]),
+      rows("SELECT o.id, o.name, o.committee, t.at FROM meetings t JOIN participants o ON o.id = CASE WHEN t.a=$1 THEN t.b ELSE t.a END WHERE $1 IN (t.a, t.b)", [id]),
+      rows("SELECT day FROM feedback WHERE participant_id=$1", [id]),
+      rows("SELECT * FROM help_requests WHERE participant_id=$1 ORDER BY at DESC", [id]),
+      loading.then((p) => rows(`SELECT m.*, s.at AS seen_at FROM messages m LEFT JOIN message_seen s ON s.message_id=m.id AND s.participant_id=$3
+        WHERE m.at <= $1 AND m.audience && $2::text[] AND NOT m.exclude && $2::text[] ORDER BY m.at DESC, m.id DESC LIMIT 40`, [new Date(now), p.words, id])),
+      loading.then(async (p) => {
+        const flags = await flagsFor(db, { kind: p.kind, duties: p.duties, groups: p.in_groups });
+        const [pictures, chats] = await Promise.all([flags.photos ? photoNews(db, id) : undefined, flags.chat ? chatBriefs(db, id) : undefined]);
+        return { flags, pictures, chats };
+      }),
+      same("agenda", ["agenda_items"], "SELECT * FROM agenda_items ORDER BY starts_at, id"),
+      same("agenda version", ["agenda_versions"], "SELECT coalesce(max(version),0) AS v FROM agenda_versions"),
+      same("breakfast", ["breakfast_days"], "SELECT * FROM breakfast_days ORDER BY day"),
+      same("changes", ["feedback_replies"], "SELECT said, did, at FROM feedback_replies ORDER BY at DESC LIMIT 5"),
+      same("contacts", ["contacts"], "SELECT name, role, phone FROM contacts ORDER BY position"),
+      liveNow(db), albums(db)
+    ]), { flags, pictures, chats } = own;
+    const eligible = breakfastFor(p as any), choice = new Map(orders.map((o) => [o.day, o.choice])), taken = new Set(checkins.map((c) => c.checkpoint));
     const threads: Thread[] = [
-      ...checkins.map((c) => ({ kind: "session" as const, label: c.title, detail: c.place, at: +c.at, id: c.checkpoint })),
+      ...checkins.filter((c) => c.id).map((c) => ({ kind: "session" as const, label: c.title, detail: c.place, at: +c.at, id: c.checkpoint })),
       ...met.map((m) => ({ kind: "person" as const, label: m.name, detail: m.committee, at: +m.at, id: m.id })),
       ...notes.map((n) => ({ kind: n.kind, label: n.body, detail: null, at: +n.at, id: n.id }))
     ].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
-    const flags = await flagsFor(db, { kind: p.kind, duties: p.duties, groups: groups.map((g) => g.id) });
     const experiments = await experimentsFor(db, { id: p.id, kind: p.kind, room: groups.find((g) => g.kind === "room")?.id ?? null }, now);
     const moments = live.filter((l) => running(l, now) && reaches(l.audience, p.words) && flags.live && (l.kind !== "lanterns" || flags.lanterns));
-    const moment = moments[0], pictures = flags.photos ? await photoNews(db, id) : undefined;
+    const moment = moments[0];
     return {
       flags, experiments, minVersion: minVersion || null,
       person: { id: p.id, name: p.name, committee: p.committee, country: p.country, kind: p.kind, half: p.half, diet: p.diet, duties: p.duties },
       passCode: PASS_PREFIX + p.pass_token, helloCode: HELLO_PREFIX + p.hello_token, version: version[0].v,
       items: items.map((i) => toItem(i, attends(i, p as any))),
       groups: groups.map((g): Group => ({ id: g.id, kind: g.kind, name: g.name, meta: g.meta, isLeader: g.mine, members: g.members,
+        ...(g.kind === "room" ? { room: { ready: !!g.ready, key: g.key_state ?? "desk", nextUpdateAt: ms(g.next_update_at), floor: g.floor } } : {}),
+        ...(g.kind.startsWith("bus") ? { bus: { state: g.bus_state ?? "planned", departsAt: ms(g.departs_at), place: g.place, plate: g.plate, note: g.note } } : {}),
         /* What this leader already told the OC, so the question is not asked twice. */
         ...((g.mine || p.kind === "faci") && g.kind === "room" ? { check: g.check_at ? { status: g.check_status, at: +g.check_at } : null } : {}),
         ...(g.mine && g.kind.startsWith("bus") ? { report: g.report_at ? { count: g.report_count, at: +g.report_at } : null } : {}) })),
@@ -84,14 +92,15 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
       messages: messages
         .map((m) => ({ id: m.id, title: m.title, body: m.body, at: +m.at, urgent: m.urgent, link: m.link, ack: m.ack, seen: !!m.seen_at, unread: !p.read_messages_at || m.at > p.read_messages_at })),
       threads, feedbackSent: sent.map((f) => f.day),
-      requests: requests.map((h) => ({ id: h.id, category: h.category, text: h.body, state: h.answer ? "answered" : "open", answer: h.answer, at: +h.at })),
+      requests: requests.map((h) => ({ id: h.id, category: h.category, text: h.body, state: helpState(h), answer: h.answer, at: +h.at })),
       changes: changes.map((c) => ({ said: c.said, did: c.did, at: +c.at })), contacts: contacts as any,
       live: moment ? { id: moment.id, kind: moment.kind, title: moment.title } : null, pushKey: push.publicKey,
       lives: moments.slice().reverse().map((m) => ({ id: m.id, kind: m.kind, title: m.title, ballot: m.ballot, closesAt: ms(m.closes_at) })),
-      ...(pictures ? { photos: pictures } : {}), albums: await albums(db), ...(flags.chat ? { chats: await chatBriefs(db, id) } : {})
+      ...(pictures ? { photos: pictures } : {}), albums: links, ...(chats ? { chats } : {})
     };
   }
 
+  const asking = limiter(20, 10 * 60_000);
   return [
     route("GET", "/bootstrap", async (r) => ({ body: await bootstrap(await auth.participant(r), r.now) })),
 
@@ -164,9 +173,10 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
     route("PUT", "/requests/:id", async (r) => {
       const id = await auth.participant(r), category = text(r.body.category, "category", 30);
       if (!CATEGORIES.includes(category)) throw bad("Unknown category.");
+      asking(id);
       const added = await db.query("INSERT INTO help_requests (id, participant_id, category, body, at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING",
         [uuid(r.params[0], "id"), id, category, text(r.body.text, "text", 1000, 3), new Date(r.now)]);
-      if (added.rowCount && category === "health") await healthAlert(db, push);
+      if (added.rowCount && URGENT.includes(category)) await careAlert(db, push, category);
       return { body: { ok: true } };
     })
   ];

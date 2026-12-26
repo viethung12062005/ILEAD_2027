@@ -6,7 +6,7 @@ import { get, send } from "../lib/api.ts";
 import { useHold } from "../lib/release.ts";
 import { message, queue, toast, useApp, waiting } from "../lib/store.ts";
 import { useNow } from "../lib/time.ts";
-import { Button, Empty, Page, useAwake } from "../ui.tsx";
+import { Button, Empty, Icon, Link, Page, useAwake } from "../ui.tsx";
 
 const ASK = [["energy", "How is your energy?", "Empty", "Full"], ["clarity", "Did you know where to be and what to do?", "Lost", "Clear"], ["value", "Was the day worth it for you?", "Not yet", "Very much"]] as const;
 export function Feedback({ day }: { day: string }) {
@@ -27,28 +27,30 @@ export function Feedback({ day }: { day: string }) {
 }
 
 export function LiveNow() {
-  const [lives, setLives] = useState<Live[] | undefined>(), [error, setError] = useState(""), alive = useRef(true);
-  const load = async () => { try { const r = await get<{ live: Live[] }>("/live"); if (alive.current) { setLives(r.live); setError(""); } } catch (e) { if (alive.current) setError(message(e)); } };
-  useEffect(() => { alive.current = true; void load(); const id = setInterval(() => { if (document.visibilityState === "visible") void load(); }, 3000); return () => { alive.current = false; clearInterval(id); }; }, []);
-  const act = async (path: string, body: unknown) => { try { await send("PUT", path, body); await load(); return true; } catch (e) { toast(message(e), true); void load(); return false; } };
+  const [lives, setLives] = useState<Live[] | undefined>(), [error, setError] = useState(""), alive = useRef(true), sending = useRef(0), busyAt = useRef(0);
+  /* An answer read while a vote was on its way is older than the vote. */
+  const load = async () => { const n = sending.current; try { const r = await get<{ live: Live[] }>("/live"); if (alive.current && n === sending.current) { setLives(r.live); setError(""); } } catch (e) { if (alive.current) setError(message(e)); } };
+  useEffect(() => { alive.current = true; void load(); let id = 0; const again = () => { id = window.setTimeout(() => { if (document.visibilityState === "visible" && !busyAt.current) void load(); again(); }, 4000 + Math.random() * 2000); }; again(); return () => { alive.current = false; clearTimeout(id); }; }, []);
+  const act = async (path: string, body: unknown) => { sending.current++; busyAt.current++; let ok = true; try { await send("PUT", path, body); } catch (e) { toast(message(e), true); ok = false; } busyAt.current--; void load(); return ok; };
+  const vote = async (l: Live, i: number) => { const put = (v: number | null) => setLives((all) => all?.map((x) => (x.id === l.id ? { ...x, myVote: v } : x))); put(i); if (!(await act(`/live/${l.id}/vote`, { option: i }))) put(l.myVote); };
   if (!lives) return <Page title="Live" parent="/">{error ? <Empty title="No connection">{error}</Empty> : <p className="hint">Opening</p>}</Page>;
   if (!lives.length) return <Page title="Live" parent="/"><Empty title="Nothing is live right now">When the stage opens a vote or questions, it appears on Today.</Empty></Page>;
   if (lives[0].kind === "lanterns") return <Lantern title={lives[0].title} />;
   const polls = lives.filter((l) => l.kind === "poll"), left = polls.filter((l) => l.myVote === null).length;
   return (
     <Page title={polls.length ? lives[0].ballot || "Vote" : "Ask the stage"} parent="/">
-      {error && <p className="notice">No signal. Your answers are sent only when it is back.</p>}
+      {error && <p className="notice">No signal. Answers are not kept here, so please try again when it is back.</p>}
       {polls.length > 1 && <p className="lead" role="status">{left ? `${left} of ${polls.length} votes to go.` : "All your votes are in."}</p>}
-      {polls.map((l) => <Poll key={l.id} live={l} act={act} pick={(i) => setLives(lives.map((x) => (x.id === l.id ? { ...x, myVote: i } : x)))} />)}
+      {polls.map((l) => <Poll key={l.id} live={l} vote={vote} />)}
       {lives.filter((l) => l.kind === "questions").map((l) => <Questions key={l.id} live={l} act={act} />)}
     </Page>
   );
 }
 type Act = (path: string, body: unknown) => Promise<boolean>;
-function Poll({ live, act, pick }: { live: Live; act: Act; pick: (i: number) => void }) {
-  const t = useNow(1000), total = live.results?.reduce((a, b) => a + b, 0) ?? 0, over = !!live.closesAt && live.closesAt <= t, left = live.closesAt ? Math.ceil((live.closesAt - t) / 1000) : 0;
+function Poll({ live, vote }: { live: Live; vote: (l: Live, i: number) => Promise<void> }) {
+  const [busy, setBusy] = useState(false), t = useNow(1000), total = live.results?.reduce((a, b) => a + b, 0) ?? 0, over = !!live.closesAt && live.closesAt <= t, left = live.closesAt ? Math.ceil((live.closesAt - t) / 1000) : 0;
   return <section className="poll-one"><h2 className="session-title">{live.title}</h2>
-    <div className="options poll" role="radiogroup" aria-label={live.title}>{live.options.map((o, i) => <button key={i} role="radio" aria-checked={live.myVote === i} disabled={over} onClick={() => { pick(i); void act(`/live/${live.id}/vote`, { option: i }); }}>
+    <div className="options poll" role="radiogroup" aria-label={live.title}>{live.options.map((o, i) => <button key={i} role="radio" aria-checked={live.myVote === i} disabled={over} aria-busy={busy} onClick={async () => { if (busy || live.myVote === i) return; setBusy(true); await vote(live, i); setBusy(false); }}>
       {live.results && <i className="bar-fill" style={{ transform: `scaleX(${total ? live.results[i] / total : 0})` }} />}<i />{o}{live.results && <b>{live.results[i]}</b>}</button>)}</div>
     <p className="hint">{over ? live.myVote === null ? "Voting has closed." : "Voting has closed. Your vote counts." : `${live.myVote === null ? "One vote each. You can change it while the vote is open." : "Your vote is in. You can still change it."}${live.closesAt ? ` ${left > 90 ? `Open until ${timeOf(live.closesAt)}.` : `${left} seconds left.`}` : ""}`}</p></section>;
 }
@@ -65,5 +67,5 @@ function Questions({ live, act }: { live: Live; act: Act }) {
 function Lantern({ title }: { title: string }) {
   useAwake();
   const tribe = useApp().boot!.groups.find((g) => g.kind === "tribe")?.name ?? "", hue = { Saffron: "#F2B544", Indigo: "#7FA8F0", Jade: "#5FC9A8", Coral: "#FF8F87" }[tribe] ?? "#F2B544";
-  return <main className="page lantern" style={{ "--glow": hue } as React.CSSProperties}><div className="lantern-light" aria-hidden="true" /><h1>{title}</h1><p>Turn your screen up and hold it high.</p></main>;
+  return <main className="page lantern" style={{ "--glow": hue } as React.CSSProperties}><Link to="/" replace className="icon-btn lantern-back"><Icon n="close" /><span className="sr">Back to Today</span></Link><div className="lantern-light" aria-hidden="true" /><h1>{title}</h1><p>Turn your screen up and hold it high.</p></main>;
 }

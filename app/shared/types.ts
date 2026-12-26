@@ -16,7 +16,10 @@ export interface Person {
 }
 export interface Member { name: string; committee: string; leader: boolean }
 export interface Group { id: string; kind: GroupKind; name: string; meta: Record<string, string>; isLeader: boolean; members: Member[];
-  check?: { status: "fine" | "problem"; at: number } | null; report?: { count: number; at: number } | null }
+  check?: { status: "fine" | "problem"; at: number } | null; report?: { count: number; at: number } | null;
+  /* What the desk knows right now. */
+  room?: { ready: boolean; key: "desk" | "out" | "back"; nextUpdateAt: number | null; floor: string | null };
+  bus?: { state: "planned" | "boarding" | "departed" | "arrived" | "cancelled"; departsAt: number | null; place: string | null; plate: string | null; note: string | null } }
 export interface Item {
   id: string; startsAt: number; endsAt: number; title: string; about: string | null; place: string; kind: ItemKind; mine: boolean;
   wear: string | null; bring: string | null; gate: boolean;
@@ -26,7 +29,7 @@ export type BreakfastState = "open" | "closed" | "collected" | "upcoming";
 export interface BreakfastDay { day: string; opensAt: number; closesAt: number; options: string[]; choice: string | null; state: BreakfastState }
 export interface Message { id: number; title: string; body: string; at: number; urgent: boolean; link: string | null; unread: boolean; ack?: boolean; seen?: boolean }
 export interface Thread { kind: "session" | "person" | "reflection" | "commitment"; label: string; detail: string | null; at: number; id: string }
-export interface HelpRequest { id: string; category: string; text: string; state: "open" | "answered"; answer: string | null; at: number }
+export interface HelpRequest { id: string; category: string; text: string; state: "open" | "taken" | "answered"; answer: string | null; at: number }
 export interface Contact { name: string; role: string; phone: string }
 export interface Bootstrap {
   person: Person; passCode: string; helloCode: string; version: number;
@@ -40,7 +43,9 @@ export interface Bootstrap {
 
 export interface RosterEntry { id: string; name: string; committee: string; passHash: string; expected: boolean; note: string | null; doneAt: number | null }
 export interface Roster { checkpoint: Checkpoint; people: RosterEntry[]; at: number }
-export interface Checkpoint { id: string; label: string; place: string | null; startsAt: number | null; lateAt: number | null; closesAt: number | null; once: boolean }
+export interface Checkpoint { id: string; label: string; place: string | null; startsAt: number | null; lateAt: number | null; closesAt: number | null; once: boolean;
+  /* Only people on the list come in. mayAdmit: this operator may decide otherwise. */
+  strict?: boolean; mayAdmit?: boolean }
 export interface ScanInput { id: string; checkpoint: string; personId: string; at: number; device: string; reason?: string }
 export type Verdict = "ok" | "late" | "repeat" | "wrong" | "unknown";
 

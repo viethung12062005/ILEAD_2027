@@ -109,6 +109,10 @@ a.row:active, button.row:active { background: linear-gradient(var(--wash), var(-
 
 /* Roles, confirmations and merchandise */
 .notice .btn { margin-top: 12px; } .notice .text-link { display: flex; } .btn-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .notice a.btn { gap: 10px; }
+.calls { display: grid; gap: 10px; } .calls .btn { gap: 10px; }
+.guide-find { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; background: var(--surface); border: 1.5px solid var(--line); border-radius: 10px; margin: 4px 0 10px; color: var(--ink-soft); } .guide-find:focus-within { border-color: var(--teal); } .guide-find input { flex: 1; min-width: 0; min-height: 48px; border: 0; background: none; color: var(--ink); font: inherit; outline: none; }
+.brief { list-style: none; margin: 0; padding: 0; } .brief a { display: grid; grid-template-columns: 56px 1fr; gap: 12px; min-height: 48px; padding: 10px 0; border-bottom: 1px solid var(--line); } .brief time { font-weight: 700; font-variant-numeric: tabular-nums; } .brief small { display: block; font-size: 14px; color: var(--ink-soft); }
+.place-news { color: var(--teal); font-weight: 600; } .lantern-back { position: absolute; top: calc(env(safe-area-inset-top) + 10px); left: 10px; color: inherit; }
 .headcount { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-weight: 600; } .headcount small { display: block; font-weight: 400; font-size: 14px; color: var(--ink-soft); }
 .number { width: 88px; height: 56px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); text-align: center; font: 400 28px/1 Lourena, Georgia, serif; }
 .confirmed { display: flex; align-items: center; gap: 8px; color: var(--teal); font-weight: 600; margin-top: 8px; } .messages .btn { margin-top: 12px; }
@@ -180,3 +184,44 @@ a.row:active, button.row:active { background: linear-gradient(var(--wash), var(-
 .badge { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--coral); color: var(--page); font-size: 13px; font-weight: 700; } .badge.calm { background: var(--wash); color: var(--ink); }
 .talk-sign { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 10px; background: var(--wash); color: var(--teal); } .talk-row .row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .talk-row.waits-me .row-sub { color: var(--ink); font-weight: 600; }
 .talk-end { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; align-self: flex-start; font-size: 13px; color: var(--ink-soft); } .tab-dot { position: absolute; top: 6px; left: calc(50% + 9px); margin: 0; }
+
+/* A computer: the tabs stand at the left, pages are wider, the chat list stays beside the chat. */
+.chat-side { display: none; } .tabs.in-chat { display: none; }
+@media (min-width: 960px) {
+  :root { --side: 32px; --rail: 208px; }
+  .tabs, .tabs.in-chat { display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; inset: 0 auto 0 0; width: var(--rail); padding: 32px 16px; border-top: 0; border-right: 1px solid var(--line); }
+  .tab { flex: none; width: 100%; max-width: none; min-height: 48px; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 12px; font-size: 16px; }
+  .tab.on::before { top: 10px; bottom: 10px; left: -16px; width: 3px; height: auto; } .tab-dot { position: static; margin-left: auto; }
+  body:has(.tabs) .page { max-width: 744px; margin-left: calc(var(--rail) + max(0px, (100vw - var(--rail) - 1080px) / 2)); margin-right: auto; padding-bottom: 48px; }
+  body:has(.tabs) .page.today { max-width: 1080px; columns: 2; column-gap: 48px; }
+  body:has(.tabs) .page.pass { max-width: 484px; } body:has(.tabs) .page.moments { max-width: 624px; }
+  .today > .scene, .today > .offline, .today > .urgent, .today > .update { column-span: all; } .today > .nows, .today > .section { break-inside: avoid; } .today > .section { margin-top: 0; padding-top: 28px; }
+  .chat-side { display: block; position: fixed; inset: 0 auto 0 var(--rail); width: 320px; padding: 0 20px; border-right: 1px solid var(--line); overflow-y: auto; } .chat-side .row[aria-current] { box-shadow: inset 3px 0 var(--gold); padding-left: 12px; }
+  .chat { left: calc(var(--rail) + 320px); right: 0; max-width: none; margin: 0; } .chat .talk, .chat .composer-in { max-width: 760px; margin-left: auto; margin-right: auto; } .words { max-width: 520px; }
+  .toast-area { left: var(--rail); bottom: 32px; } .sheet { margin: auto; border-radius: 18px; }
+}
+
+/* Direct chats and the person finder */
+.talk-sign.dm { background: var(--teal); color: #fff; font-weight: 700; font-size: 15px; letter-spacing: .02em; } .talk-sign.new { background: transparent; border: 1.5px dashed var(--line); }
+.find-box { margin-top: 4px; } .people { list-style: none; margin: 8px 0 0; padding: 0; } .people .row { border-top: 0; width: 100%; text-align: left; min-height: 64px; } .people .row:disabled { opacity: .6; }
+.talk-blocked { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 10px var(--side); font-size: 14px; background: var(--wash); border-top: 1px solid var(--line); }
+
+/* Locket */
+.lk-acts { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+.lk-acts .btn { display: inline-flex; align-items: center; gap: 8px; }
+.lk-face { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; }
+.btn.small { min-height: 36px; padding: 6px 14px; font-size: 14px; }
+.lk-prev { aspect-ratio: 1; }
+.lk-prev img { width: 100%; height: 100%; object-fit: cover; }
+.lk-pick { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 4px; max-height: 28vh; overflow: auto; }
+.lk-pick label { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.lk-thread { padding-bottom: 8px; }
+.msg .words.pic { display: block; padding: 4px; max-width: 240px; }
+.msg .words.pic img { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 12px; object-fit: cover; background: #0001; }
+.msg .words.pic span { display: block; padding: 6px 6px 2px; }
+/* Locket on tablets and short screens: the picture never pushes the Send button out of reach */
+.lk-prev { width: min(100%, 44vh, 440px); margin-inline: auto; }
+.msg .words.pic { max-width: min(240px, 46vh); }
+@media (min-width: 700px) { .lk-acts .btn { max-width: 340px; } .lk-pick { max-width: 440px; margin-inline: auto; } }
+/* Large text or zoom: the Moments button wraps instead of leaving the screen */
+.glimpse-text .take { max-width: 100%; white-space: normal; flex-wrap: wrap; }

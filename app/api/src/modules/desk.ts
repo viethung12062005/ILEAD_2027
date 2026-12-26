@@ -1,12 +1,13 @@
 /* The venue desk: arrivals, undoing a check-in, rooms and keys, people who are not on any list, scanner devices. */
 import type { Db, Q, Row } from "../platform/db.ts";
 import type { Auth } from "../platform/auth.ts";
+import type { Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/http.ts";
 import { attendees, presenceOf } from "./audience.ts";
 import { cleanJpeg } from "../platform/jpeg.ts";
 import { anyDuty, audit, scanner } from "./oc.ts";
 import { setPresence } from "./people.ts";
-import { APP_CLOSES } from "../../../shared/conference.ts";
+import { APP_CLOSES, dateLabel, presence, timeOf } from "../../../shared/conference.ts";
 import type { DeskBoard, Room, Unlisted } from "../../../shared/oc.ts";
 
 const ROOM_PHOTO = 700_000;
@@ -23,18 +24,18 @@ export async function rooms(q: Q): Promise<Room[]> {
     (await q.query(`SELECT g.id, g.name, g.meta, g.capacity, s.*, k.name AS key_name, f.at AS photo_at FROM groups g LEFT JOIN room_state s ON s.group_id=g.id LEFT JOIN room_photos f ON f.group_id=g.id
       LEFT JOIN participants k ON k.id=s.key_person WHERE g.kind='room' ORDER BY g.name, g.id`)).rows,
     /* People who left stay on the list with presence "left", so the desk sees who has checked out. */
-    (await q.query(`SELECT m.group_id, m.leader, p.id, p.name, p.committee, p.kind, p.state, p.away_reason FROM group_members m JOIN participants p ON p.id=m.participant_id
+    (await q.query(`SELECT m.group_id, m.leader, p.id, p.name, p.committee, p.kind, p.half, p.state, p.away_reason FROM group_members m JOIN participants p ON p.id=m.participant_id
       JOIN groups g ON g.id=m.group_id WHERE g.kind='room' AND p.state<>'WITHDRAWN' ORDER BY m.leader DESC, p.name`)).rows
   ];
   return list.map((g): Room => ({
     id: g.id, name: g.name, floor: g.floor ?? g.meta?.Floor ?? null, capacity: g.capacity, ready: !!g.ready, nextUpdateAt: ms(g.next_update_at), luggage: g.luggage,
     key: { state: g.key_state ?? "desk", person: g.key_name, at: ms(g.key_at) },
     check: { status: g.check_status ?? "none", note: g.check_note, at: ms(g.check_at), photoAt: ms(g.photo_at) },
-    people: people.filter((p) => p.group_id === g.id).map((p) => ({ id: p.id, name: p.name, committee: p.committee, leader: p.leader || p.kind === "faci", presence: presenceOf(p) }))
+    people: people.filter((p) => p.group_id === g.id).map((p) => ({ id: p.id, name: p.name, committee: p.committee, leader: p.leader || p.kind === "faci", presence: presenceOf(p), comesAt: presence(p as any)[0], leavesAt: presence(p as any)[1] }))
   }));
 }
 
-export function deskRoutes(db: Db, auth: Auth): Route[] {
+export function deskRoutes(db: Db, auth: Auth, push: Push): Route[] {
   return [
     route("GET", "/oc/desk", async (r) => {
       await anyDuty(auth, r, ["people", "scan"]);
@@ -82,11 +83,17 @@ export function deskRoutes(db: Db, auth: Auth): Route[] {
       if (b.luggage !== undefined) set.push(["luggage", b.luggage ? text(b.luggage, "luggage", 160) : null]);
       if (b.floor !== undefined) set.push(["floor", b.floor ? text(b.floor, "floor", 30) : null]);
       if (!set.length) throw bad("Nothing to change.");
-      await db.tx(async (q) => {
-        await isRoom(q, id);
+      const opened = await db.tx(async (q) => {
+        const before = await isRoom(q, id);
         await q.query(`UPDATE room_state SET ${set.map(([c], i) => `${c}=$${i + 2}`).join(", ")} WHERE group_id=$1`, [id, ...set.map(([, v]) => v)]);
         await audit(q, who.actor, "room", id, r.now, Object.fromEntries(set));
+        if (b.ready !== true || before.ready) return null;
+        /* Those who wait for this room now: not the ones who left it this morning or come tomorrow. */
+        const wait = (await q.query("SELECT p.id, p.kind, p.half, g.name FROM group_members m JOIN participants p ON p.id=m.participant_id JOIN groups g ON g.id=m.group_id WHERE m.group_id=$1 AND p.state NOT IN ('WITHDRAWN','LEFT','DEPARTED')", [id])).rows
+          .filter((p) => { const [from, to] = presence(p as any); return r.now >= from && r.now < to; });
+        return wait.length ? { name: wait[0].name as string, audience: wait.map((p) => `person:${p.id}`) } : null;
       });
+      if (opened) push.send({ title: `${opened.name} is ready`, body: "Come to the OC desk for the key.", audience: opened.audience, link: `/group/${encodeURIComponent(id)}` });
       return { body: { ok: true } };
     }),
     route("POST", "/oc/rooms/:id/key", async (r) => {
@@ -111,9 +118,14 @@ export function deskRoutes(db: Db, auth: Auth): Route[] {
         await isRoom(q, id);
         const members = (await q.query("SELECT p.* FROM group_members m JOIN participants p ON p.id=m.participant_id WHERE m.group_id=$1 AND p.id = ANY($2::uuid[]) FOR UPDATE OF p", [id, ids])).rows;
         if (members.length !== new Set(ids).size) throw bad("One of these people does not sleep in this room.");
+        /* On Day 3 two people share one bed after each other. The one who comes in the afternoon must not be sent home. */
+        const early = members.find((p) => r.now < presence(p as any)[0]);
+        if (early) throw new HttpError(409, `${early.name} arrives on ${dateLabel(presence(early as any)[0])}, ${timeOf(presence(early as any)[0])}. Take this person off the check-out.`, "not_started");
         let changed = 0;
         for (const p of members) if (p.state !== "WITHDRAWN" && (await setPresence(q, p, "left", null, who.actor, r.now))) changed++;
         if (keyBack) await q.query("UPDATE room_state SET key_state='back', key_person=NULL, key_at=$2 WHERE group_id=$1 AND key_state<>'back'", [id, new Date(r.now)]);
+        /* Somebody still sleeps here, so the room is cleaned and opened again. */
+        if (keyBack) await q.query("UPDATE room_state SET ready=false, next_update_at=NULL WHERE group_id=$1 AND EXISTS (SELECT 1 FROM group_members m JOIN participants p ON p.id=m.participant_id WHERE m.group_id=$1 AND p.state NOT IN ('WITHDRAWN','LEFT','DEPARTED'))", [id]);
         if (luggage) await q.query("UPDATE room_state SET luggage='Taken' WHERE group_id=$1", [id]);
         if (changed) await audit(q, who.actor, "room_checkout", id, r.now, { people: changed, keyBack, luggageTaken: luggage });
       });

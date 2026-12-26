@@ -44,7 +44,7 @@ export interface Room {
   id: string; name: string; floor: string | null; capacity: number | null; ready: boolean; nextUpdateAt: number | null; luggage: string | null;
   key: { state: "desk" | "out" | "back"; person: string | null; at: number | null };
   check: { status: "none" | "fine" | "problem"; note: string | null; at: number | null; /* When the room leader added a photo: GET /oc/rooms/:id/photo */ photoAt?: number | null };
-  people: { id: string; name: string; committee: string; leader: boolean; presence: Presence }[];
+  people: { id: string; name: string; committee: string; leader: boolean; presence: Presence; /* The hours of the package. */ comesAt: number; leavesAt: number }[];
 }
 export interface Unlisted { id: string; checkpoint: string; name: string; committee: string; note: string | null; at: number; operator: string; outcome: string | null }
 
@@ -61,6 +61,7 @@ export interface Bus {
   id: string; kind: "bus_out" | "bus_return" | "bus_visit"; name: string; capacity: number | null; departsAt: number | null; place: string | null; plate: string | null;
   state: BusState; note: string | null; leaders: { id: string; name: string }[]; expected: number; boarded: number;
   report: { count: number; note: string | null; by: string; at: number } | null; missing: { id: string; name: string; committee: string }[];
+  people: { id: string; name: string; committee: string }[];
 }
 
 /* ---- Roster of the OC ----
@@ -94,6 +95,9 @@ export interface SentMessage {
    POST /me/help/:id/reopen        the person who asked { text } */
 export type HelpState = "open" | "taken" | "answered";
 /* chat: the request shows a chat message, and whether it is still in the chat. */
+/* These alert the care team at once and stand above everything else. */
+export const URGENT = ["health", "safety", "report"];
+export const urgentFirst = (a: { category: string; at: number }, b: { category: string; at: number }): number => +URGENT.includes(b.category) - +URGENT.includes(a.category) || a.at - b.at;
 export interface HelpItem {
   chat?: { id: string; there: boolean } | null;
   id: string; category: string; body: string; at: number; person: PersonBrief; room: string | null; state: HelpState; team: string;

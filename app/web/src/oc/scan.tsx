@@ -65,14 +65,15 @@ function Gate({ gate, parent = "/oc/scan" }: { gate: Checkpoint; parent?: string
     const value = codeValue(raw, PASS_PREFIX);
     decide(value && roster ? byHash.get(await hash(value)) ?? null : null);
   };
-  const byHand = (p: RosterEntry) => ask({ title: p.name, text: p.expected ? `${p.committee}. Check the name card first.` : `${p.name} is not expected here. ${p.note ?? ""}`, yes: p.expected ? "Check in" : "Let in anyway", danger: !p.expected, reasons: ["Phone is empty", "No phone", "Pass does not scan", ...(p.expected ? [] : ["Change agreed with OC"])], run: (why) => { decide(p, why); setFind(false); setQ(""); } });
+  const shut = !!gate.strict && !gate.mayAdmit;
+  const byHand = (p: RosterEntry) => !p.expected && shut ? ask({ title: `${p.name} is not on this list`, text: `${p.note ? `${p.note}. ` : ""}Do not let this person in yourself. Call the door lead.`, yes: "I am calling", run: () => true }) : ask({ title: p.name, text: p.expected ? `${p.committee}. Check the name card first.` : `${p.name} is not expected here. ${p.note ?? ""}`, yes: p.expected ? "Check in" : "Let in anyway", danger: !p.expected, reasons: ["Phone is empty", "No phone", "Pass does not scan", ...(p.expected ? [] : ["Change agreed with OC"])], run: (why) => { decide(p, why); setFind(false); setQ(""); } });
   const name = seen?.person?.name;
   return <Screen title={gate.label} parent={parent} className="oc-scan">
     <div className="gate"><span><strong>{inside} of {expected.length}</strong><small>{gate.lateAt ? `Late from ${timeOf(gate.lateAt)}` : roster ? `List of ${timeOf(roster.at)}` : "The list is loading"}</small></span><button className="text-link" onClick={() => { void load(); void flush(); }}>Refresh</button></div>
     <Thread n={inside} of={expected.length} label={`${inside} of ${expected.length} are in`} />
     <div className="scan-cols"><div>{roster ? <Camera onCode={(r) => void code(r)} hint="Hold the pass inside the frame" paused={find || guest} /> : <div className="camera wait"><p>The list must be loaded once before you can scan.</p></div>}</div><div>
       <div className={`verdict ${seen ? `${seen.v} pop` : ""}`} key={seen?.n ?? 0} role="status" aria-live="assertive">{seen ? <><Icon n={seen.v === "ok" || seen.v === "late" ? "check" : "close"} size={44} /><span><strong>{name ?? SAY[seen.v]}</strong>{name && <span>{SAY[seen.v]}{seen.v === "repeat" && `, since ${timeOf(seen.at)}`}</span>}<small>{seen.person ? [seen.person.committee, seen.person.note].filter(Boolean).join(". ") : "Ask for the name and use Find by name."}</small></span></> : <span><strong>Ready</strong><small>The answer appears here with a sound.</small></span>}</div>
-      {seen?.v === "wrong" && seen.person && <Button kind="quiet" onClick={() => byHand(seen.person!)}>Let in anyway</Button>}
+      {seen?.v === "wrong" && seen.person && <Button kind="quiet" onClick={() => byHand(seen.person!)}>{shut ? "What do I do now?" : "Let in anyway"}</Button>}
       <div className="scan-foot"><Button kind="quiet" onClick={() => setFind(true)}>Find by name</Button><Button kind="quiet" onClick={() => setGuest(true)}>Not on the list</Button></div>
       {s.waiting.length > 0 ? <p className={`unsent ${s.failed ? "bad" : ""}`}>{s.waiting.length} {s.waiting.length === 1 ? "scan waits" : "scans wait"} for signal. Keep this phone and do not sign out.</p> : <p className="unsent">Everything is sent. {device()}</p>}
       {s.refused.length > 0 && <p className="unsent bad">{s.refused.length} not accepted: {s.refused.at(-1)!.reason}</p>}
@@ -84,7 +85,7 @@ function Gate({ gate, parent = "/oc/scan" }: { gate: Checkpoint; parent?: string
   </Screen>;
 }
 function Guest({ open: on, close, gate }: { open: boolean; close: () => void; gate: Checkpoint }) {
-  const [name, setName] = useState(""), [from, setFrom] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false), evening = gate.closesAt !== null && /night/i.test(gate.label);
+  const [name, setName] = useState(""), [from, setFrom] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false), evening = !!gate.strict;
   return <Dialog open={on} title="Not on the list" onClose={close}><p className="lead">{evening ? "Do not let this person in yourself. Call the door lead, then write the name here." : "Let the person in and write down who it is. The desk follows up."}</p>
     <Field label="Full name" value={name} onChange={setName} max={80} /><Field label="Committee" value={from} onChange={setFrom} max={80} /><Field label="Note (optional)" value={note} onChange={setNote} />
     <Button busy={busy} disabled={name.trim().length < 2 || !from.trim()} onClick={async () => { setBusy(true); try { await send("POST", "/oc/unlisted", { id: crypto.randomUUID(), checkpoint: gate.id, name: name.trim(), committee: from.trim(), note: note.trim() || null, at: now() }); toast("Written down. The desk sees it now."); setName(""); setFrom(""); setNote(""); close(); } catch (e) { toast(message(e), true); } setBusy(false); }}>Write down</Button></Dialog>;
