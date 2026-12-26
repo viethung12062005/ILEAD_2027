@@ -10,14 +10,9 @@ import { useHold } from "../lib/release.ts";
 import { now, send } from "../lib/api.ts";
 import { Entry, Field, matches, Screen, Search, Thread, useAsk, useId, when } from "./kit.tsx";
 import { device, doneHere, flush, loadGates, loadRoster, record, savedGates, savedRoster, useScans } from "./scans.ts";
+import { sound } from "./sound.ts";
 
 const SAY: Record<Verdict, string> = { ok: "Welcome", late: "Welcome, late", repeat: "Already here", wrong: "Not on this list", unknown: "Not a valid pass" };
-let audio: AudioContext | null = null;
-/* Two rising notes for yes, one low note for look again. */
-function sound(good: boolean) {
-  navigator.vibrate?.(good ? 60 : [120, 80, 120]);
-  try { audio ??= new AudioContext(); void audio.resume(); for (const [f, at, len] of good ? [[660, 0, .09], [990, .09, .13]] : [[196, 0, .34]]) { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at; o.frequency.value = f; o.type = good ? "sine" : "square"; g.gain.setValueAtTime(good ? .3 : .12, t); g.gain.exponentialRampToValueAtTime(.001, t + len); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len); } } catch { /* silent phone */ }
-}
 interface Seen { v: Verdict; person: RosterEntry | null; at: number; n: number }
 
 export function Scan() {

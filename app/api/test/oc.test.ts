@@ -2,6 +2,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { registerHooks } from "node:module";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import webpush from "web-push";
@@ -15,7 +16,8 @@ import { runJobs } from "../src/modules/jobs.ts";
 import { postMessage } from "../src/modules/messages.ts";
 import { csv } from "../src/modules/records.ts";
 import { at } from "../../shared/conference.ts";
-import type { Checkpoint, RosterEntry } from "../../shared/types.ts";
+import { judge } from "../../shared/verdict.ts";
+import type { Checkpoint, Roster, RosterEntry } from "../../shared/types.ts";
 
 const url = process.env.TEST_DATABASE_URL || "postgres://ilead:ilead@127.0.0.1:5433/ilead_test";
 const tag = crypto.randomBytes(4).toString("hex"), site = createDb(url, `octest_site_${tag}`, "public", 2), db: Db = createDb(url, `octest_${tag}`, site.schema);
@@ -537,4 +539,75 @@ test("18. a whole venue behind one address can sign in", async () => {
     assert.equal((await call("POST", "/auth/verify", "", { email, code: codes.get(email) })).status, 200, `verify ${i}`);
   }
   for (let i = 0; i < 10; i++) assert.equal((await call("POST", "/auth/oc", "", { user: `oc${i}`, password: "right" })).status, 200, `oc ${i}`);
+});
+
+/* What the tests below replace on the global object to stand in for a phone. */
+interface PhoneGlobal { fetch: typeof fetch; setInterval: unknown; addEventListener: unknown; AudioContext: unknown; localStorage?: unknown }
+const phoneGlobal = globalThis as unknown as PhoneGlobal;
+interface ScanFile { loadGates(): Promise<Checkpoint[]>; loadRoster(id: string): Promise<Roster>; savedGates(): Checkpoint[]; savedRoster(id: string): Roster | null; record(s: { checkpoint: string; personId: string }): boolean; unsent(): number; doneHere(id: string): Map<string, number> }
+
+test("19. the phone at the gate: scans without signal, says Already here, keeps them after a restart and sends them once", async () => {
+  const door = await oc("scan"), p = await add("delegate", { groups: ["track-a", "bus-1"] }), gates = ["session:morning", "session:lunch", "session:party", "bus:bus-1"];
+  /* The real files of the web app, in a pretend phone: storage, signal, timers and the "online" event belong to the test. */
+  const store = new Map<string, string>(), online: (() => void)[] = [], g = phoneGlobal, realFetch = g.fetch, realTimer = g.setInterval, realListen = g.addEventListener, realStore = Object.getOwnPropertyDescriptor(g, "localStorage");
+  let signal = true, lost = false, posts = 0;
+  const hooks = registerHooks({ load(u, c, next) { const r = next(u, c); return u.includes("/web/src/lib/api.ts") ? { ...r, source: String(r.source).replaceAll("import.meta.env.DEV", "false") } : r; } });
+  const start = async (k: number) => {
+    const api: { setDemo(ms: number): void } = await import(new URL("../../web/src/lib/api.ts", import.meta.url).href), phone: ScanFile = await import(new URL(`../../web/src/oc/scans.ts?start=${k}`, import.meta.url).href);
+    if (k === 1) api.setDemo(T); /* The clock keeps running over a restart. */
+    return phone;
+  };
+  const settle = async (done: () => boolean) => { for (let i = 0; i < 300 && !done(); i++) await new Promise((r) => setTimeout(r, 10)); };
+  const doneAt = async (gate: string) => (await call("GET", `/oc/roster/${encodeURIComponent(gate)}`, door.cookie)).body.people.find((x: RosterEntry) => x.id === p.id).doneAt;
+  try {
+    Object.defineProperty(g, "localStorage", { configurable: true, value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) } });
+    g.setInterval = () => 0; g.addEventListener = (kind: string, fn: () => void) => { if (kind === "online") online.push(fn); };
+    g.fetch = async (u, o = {}) => {
+      if (!String(u).startsWith("/")) return realFetch(u, o);
+      if (!signal) throw new TypeError("Failed to fetch");
+      const r = await realFetch(base + u, { method: o.method, body: o.body, headers: { ...(o.headers as Record<string, string>), Cookie: door.cookie } });
+      if (o.method === "POST") { posts++; if (lost) { lost = false; await r.arrayBuffer(); throw new TypeError("The answer was lost"); } }
+      return r;
+    };
+    const a = await start(1), list: Checkpoint[] = await a.loadGates();
+    for (const id of gates) await a.loadRoster(id);
+
+    signal = false;
+    /* The same decision as the gate screen: the saved list, plus what this phone has scanned. */
+    const look = (phone: ScanFile, id: string) => { const e = phone.savedRoster(id)!.people.find((x) => x.id === p.id)!; return judge(list.find((c) => c.id === id)!, { expected: e.expected, doneAt: e.doneAt ?? phone.doneHere(id).get(p.id) ?? null }, T); };
+    for (const id of gates) {
+      assert.equal(look(a, id), "ok", id); assert.equal(a.record({ checkpoint: id, personId: p.id }), true);
+      assert.equal(look(a, id), "repeat", id); assert.equal(await doneAt(id), null, id);
+    }
+    await settle(() => false); assert.equal(a.unsent(), 4);
+
+    const b = await start(2), first = new Map(gates.map((id) => [id, b.doneHere(id).get(p.id)]));
+    assert.equal(b.unsent(), 4); assert.deepEqual(b.savedGates(), list);
+    for (const id of gates) assert.equal(look(b, id), "repeat", id);
+
+    /* Signal returns, the server stores the scans, but its first answer gets lost: the phone sends again and nothing doubles. */
+    signal = true; lost = true; online.at(-1)!(); await settle(() => posts === 1 && !lost); await new Promise((r) => setTimeout(r, 50));
+    assert.equal(b.unsent(), 4);
+    online.at(-1)!(); await settle(() => b.unsent() === 0);
+    assert.equal(b.unsent(), 0); assert.equal(posts, 2);
+    for (const id of gates) { assert.equal(await doneAt(id), first.get(id), id); assert.equal(look(b, id), "repeat", id); }
+    assert.equal(await count("checkins WHERE participant_id=$1", [p.id]), 4); assert.equal(await count("scans WHERE participant_id=$1", [p.id]), 4);
+  } finally {
+    hooks.deregister(); g.fetch = realFetch; g.setInterval = realTimer; g.addEventListener = realListen;
+    if (realStore) Object.defineProperty(g, "localStorage", realStore); else Reflect.deleteProperty(g, "localStorage");
+  }
+});
+
+test("20. the gate sound: two rising notes and a short buzz for yes, one low note and a long buzz for look again", async () => {
+  const felt: unknown[] = [], heard: number[] = [], g = phoneGlobal, nav = Object.getOwnPropertyDescriptor(g, "navigator"), real = g.AudioContext;
+  const link = { connect: (x: unknown) => x };
+  try {
+    Object.defineProperty(g, "navigator", { configurable: true, value: { vibrate: (x: unknown) => felt.push(x) } });
+    g.AudioContext = class { currentTime = 0; destination = {}; resume = async () => undefined; createGain = () => ({ ...link, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} } }); createOscillator = () => { const o = { ...link, frequency: { value: 0 }, type: "", start: () => void heard.push(o.frequency.value), stop() {} }; return o; }; };
+    const { sound } = await import(new URL("../../web/src/oc/sound.ts", import.meta.url).href);
+    sound(true); assert.deepEqual([heard.splice(0), felt.splice(0)], [[660, 990], [60]]);
+    sound(false); assert.deepEqual([heard.splice(0), felt.splice(0)], [[196], [[120, 80, 120]]]);
+    /* A phone without vibration or sound must not stop the gate. */
+    Object.defineProperty(g, "navigator", { configurable: true, value: {} }); assert.doesNotThrow(() => sound(true));
+  } finally { if (nav) Object.defineProperty(g, "navigator", nav); g.AudioContext = real; }
 });
