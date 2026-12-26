@@ -159,10 +159,10 @@ function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
       </div>
       <span className="sr-only" role="status">{added && `${p.name}. ${added}.`}</span>
       {chart && (
-        <Modal title="Sizing" onClose={() => setChart(false)} className="wide">
+        <Modal title="Size Guide" onClose={() => setChart(false)} className="drawer">
           <div className="size-chart sizing-sheet">
-            <h2>Sizing</h2>
-            <p>{size ? `Size ${size} is marked.` : 'Compare your height and weight with the table.'} Measurements are of the shirt, in cm.</p>
+            <h2>Size Guide</h2>
+            <p>{size ? `Your size ${size} is marked.` : 'Find your size by height and weight.'} Shirt measurements in cm.</p>
             <SizeTable mark={size} />
           </div>
         </Modal>

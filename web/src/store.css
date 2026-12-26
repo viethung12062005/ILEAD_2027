@@ -164,3 +164,25 @@
   .wares { gap: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { .shop-btn, .ware, .ware-peg, .lens-glass, .lens-open { transition: none; } .ware:hover { transform: none !important; } }
+
+/* Products first: a slim heading, so the first row of items is on the first screen. */
+.stall { padding-top: clamp(84px, 8vw, 108px); }
+.stall-head { grid-template-columns: minmax(0, 1fr) minmax(0, 0.62fr); }
+.stall-head > div:first-child { padding-bottom: 10px; }
+.stall h1 { font-size: clamp(34px, 4vw, 54px); margin-bottom: 6px; }
+.stall .stall-row { width: 100%; }
+.stall-grid { margin-top: 18px; }
+@media (max-width: 760px) { .stall-head { grid-template-columns: 1fr; } .stall .stall-row { display: none; } .stall-grid { margin-top: 12px; } }
+
+/* Size guide: a panel that slides in from the right, over the page */
+.shop-dialog.drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(560px, 100%); max-width: 100%; height: 100dvh; max-height: none; border-radius: 0; animation: drawer-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.shop-dialog.drawer::backdrop { background: rgb(8 16 30 / 0.55); }
+.drawer .sizing-sheet { padding: 22px 20px 28px; }
+.drawer .sizing-sheet h2 { font-size: 20px; font-family: inherit; font-weight: 700; margin: 0 48px 14px 0; }
+.drawer .sizing-sheet p { font-size: 14px; margin-bottom: 16px; }
+@keyframes drawer-in { from { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .shop-dialog.drawer { animation: none; } }
+.scene.stall { padding-top: clamp(96px, 9vw, 130px) !important; }
+.shop-dialog.drawer { width: min(680px, 100%); }
+.drawer caption { display: none; }
+.drawer .size-chart-scroll th, .drawer .size-chart-scroll td { padding: 8px 8px; font-size: 13px; }
