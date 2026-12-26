@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
 import qrcode from 'qrcode-generator'
 import { ApiError, apiJson } from './api'
@@ -155,7 +156,7 @@ function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
       )}
       <div className="ware-foot">
         <strong>{vnd(p.price)}</strong>
-        <button type="button" className={added ? 'shop-btn is-added' : 'shop-btn'} onClick={add} aria-label={`Add ${p.name} to your order`}>{added || (qty ? `Add another` : 'Add')}</button>
+        <button type="button" className={added ? 'shop-btn is-added' : 'shop-btn'} onClick={add} aria-label={`Add ${p.name} to your cart`}>{added || (qty ? 'Add another' : 'Add to cart')}</button>
       </div>
       <span className="sr-only" role="status">{added && `${p.name}. ${added}.`}</span>
       {chart && (
@@ -211,7 +212,7 @@ function ComboCard({ c, products, sizes, taken }: { c: Combo; products: Product[
       {ask && <p className="ware-ask" role="alert">Choose a size for each shirt first.</p>}
       <div className="ware-foot">
         <span className="combo-price"><strong>{vnd(c.price)}</strong>{off > 0 && <s>{vnd(c.listPrice)}</s>}</span>
-        <button type="button" className={added ? 'shop-btn is-added' : 'shop-btn'} disabled={gone} onClick={add} aria-label={`Add ${c.name} to your order`}>{gone ? 'Sold out' : added ? 'Added' : taken ? 'Change' : 'Add to cart'}</button>
+        <button type="button" className={added ? 'shop-btn is-added' : 'shop-btn'} disabled={gone} onClick={add} aria-label={`Add ${c.name} to your cart`}>{gone ? 'Sold out' : added ? 'Added' : taken ? 'Change' : 'Add to cart'}</button>
       </div>
       <span className="sr-only" role="status">{added && `${c.name} added.`}</span>
     </article>
@@ -484,7 +485,7 @@ export function Shop() {
   const [goods, setGoods] = useState<{ sizes: string[]; products: Product[]; combos?: Combo[] } | null>(null), [failed, setFailed] = useState('')
   const [offers, setOffers] = useState<Campaigns | null>(null)
   const [signIn, setSignIn] = useState(false), [notice, setNotice] = useState('')
-  const lines = basket.use(), orders = placed.use(), [fresh, setFresh] = useState(''), me = session.use(), slip = useRef<HTMLDivElement>(null)
+  const lines = basket.use(), orders = placed.use(), [fresh, setFresh] = useState(''), me = session.use(), [panel, setPanel] = useState<'' | 'cart' | 'orders'>(''), cart = panel !== ''
 
   const load = useCallback(() => {
     setFailed('')
@@ -513,9 +514,15 @@ export function Shop() {
     const gone = basket.get().filter((l) => isCombo(l.id) && !goods.combos?.some((c) => c.id === l.id))
     if (gone.length) basket.set(basket.get().filter((l) => !gone.includes(l)))
   }, [goods, lines])
-  const count = lines.reduce((n, l) => n + l.qty, 0), total = lines.reduce((n, l) => n + l.qty * ((goods?.products.find((p) => p.id === l.id) ?? goods?.combos?.find((c) => c.id === l.id))?.price ?? 0), 0)
+  const count = lines.reduce((n, l) => n + l.qty, 0)
   const v = offers?.myVoucher, own = v && !v.used && !v.expired ? { rule: v.campaign, code: v.code } : null, unpaid = orders.find((o) => o.status === 'PENDING')
   const close = useCallback(() => setSignIn(false), [])
+  useEffect(() => {
+    if (!cart) return
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setPanel('') }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [cart])
   return (
     <section className="scene scene-market stall">
       <div className="wrap">
@@ -546,26 +553,33 @@ export function Shop() {
               <h2 className="ware-group">Individual items</h2>
               <div className="wares">{goods.products.map((p) => <Ware key={p.id} p={p} sizes={goods.sizes} qty={lines.filter((l) => l.id === p.id).reduce((n, l) => n + l.qty, 0)} />)}</div>
             </div>
-            <div className="slip-side" ref={slip}>
-              {(count > 0 || !orders.length) && <Order lines={lines} products={goods.products} combos={goods.combos ?? []} campaign={own} onSignIn={() => setSignIn(true)} onChanged={() => void look()} onPlaced={setFresh} />}
-              {orders.length > 0 && count === 0 && <p className="slip-note">Pick items to place a new order. Your earlier orders stay below.</p>}
-              {orders.length > 0 && <h2 className="slip-list-title">Your orders</h2>}
-              {orders.map((o) => (
+          </div>
+        )}
+      </div>
+      <Art name="market" className="stall-row stall-foot" style={{}} />
+      {goods && createPortal(<div className="cart-root">
+        <div className={cart ? 'cart-veil is-open' : 'cart-veil'} onClick={() => setPanel('')} />
+        <div className="cart-dock">
+          <button type="button" className="cart-fab" aria-expanded={panel === 'orders'} aria-controls="cart-drawer" onClick={() => setPanel(panel === 'orders' ? '' : 'orders')}>
+            <span>Orders</span><b>{orders.length}</b>{unpaid && <i aria-label="An order waits for payment" />}
+          </button>
+          <button type="button" className="cart-fab" aria-expanded={panel === 'cart'} aria-controls="cart-drawer" onClick={() => setPanel(panel === 'cart' ? '' : 'cart')}>
+            <span>Cart</span><b>{count}</b>
+          </button>
+        </div>
+        <aside id="cart-drawer" className={cart ? 'slip-side is-open' : 'slip-side'} aria-label={panel === 'orders' ? 'Your orders' : 'Your cart'} aria-hidden={!cart} inert={!cart}>
+              <div className="cart-top"><h2>{panel === 'orders' ? 'Orders' : 'Cart'}</h2><button type="button" className="shop-link" onClick={() => setPanel('')}>Close</button></div>
+              {panel === 'cart' && (count > 0 || !orders.length) && <Order lines={lines} products={goods.products} combos={goods.combos ?? []} campaign={own} onSignIn={() => setSignIn(true)} onChanged={() => void look()} onPlaced={(c) => { setFresh(c); setPanel('orders') }} />}
+              {panel === 'cart' && count === 0 && orders.length > 0 && <p className="slip-note">Your cart is empty. Pick items on the shelf, then come back here.</p>}
+              {panel === 'orders' && !orders.length && <p className="slip-note">No orders yet. Once you place one, it appears here with its transfer details.</p>}
+              {panel === 'orders' && orders.map((o) => (
                 <details key={o.code} className="mine" open={o.status === 'PENDING' || o.code === fresh}>
                   <summary><span>{mineName(o)}</span><span className="mine-end"><b>{vnd(o.amount)}</b><i className={`mine-chip mine-${o.status.toLowerCase()}`}>{STATUS[o.status] ?? o.status}</i></span></summary>
                   <Pay o={o} fresh={o.code === fresh} />
                 </details>
               ))}
-            </div>
-          </div>
-        )}
-      </div>
-      <Art name="market" className="stall-row stall-foot" style={{}} />
-      {goods && (count > 0 || unpaid) && (
-        <button type="button" className="slip-bar" onClick={() => slip.current?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })}>
-          <span>{count ? `${count} ${count === 1 ? 'item' : 'items'}, ${vnd(total)}` : `To transfer: ${vnd(unpaid!.amount)}`}</span><strong>{count ? 'View order' : 'View details'}</strong>
-        </button>
-      )}
+            </aside>
+      </div>, document.body)}
       {signIn && <SignIn onClose={close} />}
     </section>
   )
