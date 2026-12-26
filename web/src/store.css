@@ -186,3 +186,9 @@
 .shop-dialog.drawer { width: min(680px, 100%); }
 .drawer caption { display: none; }
 .drawer .size-chart-scroll th, .drawer .size-chart-scroll td { padding: 8px 8px; font-size: 13px; }
+
+/* The market row closes the page, under the products. */
+.stall .stall-row.stall-foot { display: block; width: 100%; aspect-ratio: 850 / 300; margin-top: 40px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); }
+@media (max-width: 760px) { .stall .stall-row.stall-foot { display: block; aspect-ratio: 850 / 360; } }
+
+.stall .ware-group { font-size: 1rem; letter-spacing: .12em; text-transform: uppercase; margin: 0 0 16px; }

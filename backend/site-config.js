@@ -204,7 +204,7 @@ window.SITE = {
     }
   },
 
-  sizes: ["S", "M", "L", "XL", "2XL"],
+  sizes: ["S", "M", "L", "XL", "2XL", "3XL"],
   products: [
     { id: "tshirt",   name: "Standard T-shirt", price: 150000, type: "sizes",  blurb: "Official conference tee." },
     { id: "premium",  name: "Premium T-shirt",  price: 210000, type: "sizes",  blurb: "Heavier cotton, embroidered logo." },
