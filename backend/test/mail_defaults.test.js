@@ -230,24 +230,26 @@ test("result subject shows the round and package name in capitals", () => {
 test("critical notice is a real numbered list in the body font with the reference wording", () => {
   const html = render("result_pass", { ...facts("full"), hr_letter: true, late_fine: "500.000 VND" }).html;
   const notice = html.slice(html.indexOf("CRITICAL NOTICE"), html.indexOf("Once again"));
-  assert.equal((notice.match(/<ol /g) || []).length, 1);
-  assert.equal((notice.match(/<li /g) || []).length, 3);
-  assert.doesNotMatch(notice, /\(\d\)/);
+  assert.equal((notice.match(/<ol|<li /g) || []).length, 0, "sent as paragraphs, not a list");
+  assert.equal((notice.match(/<p style="[^"]*">\(\d\) /g) || []).length, 3);
+  assert.match(notice, /\(1\) [\s\S]*\(2\) [\s\S]*\(3\) /);
   assert.match(notice, /500,000 VND\/delegate/);
   assert.ok(!notice.includes("500.000"));
   assert.match(notice, /<strong[^>]*><a [^>]*>HERE<\/a><\/strong>/);
   assert.match(notice, /<strong[^>]*><a [^>]*>this designated folder<\/a><\/strong>/);
   assert.match(notice, /<strong[^>]*><a [^>]*>this template<\/a><\/strong>/);
   assert.doesNotMatch(notice, /background/);
-  const items = notice.match(/<li [\s\S]*?<\/li>/g);
+  const items = notice.match(/<p [^>]*>\(\d\) [\s\S]*?<\/p>/g);
   assert.ok(items.every((i) => i.includes("<em>")), "every item is italic like the reference");
-  assert.ok(items.every((i) => /^<li style="[^"]*color:#000000/.test(i)));
-  assert.match(notice, /<ol style="margin:0 0 10px;padding:0 0 0 20px">/);
-  assert.ok(items.every((i) => !i.includes("list-style-position:inside") && !i.includes("text-indent:")));
+  assert.ok(items.every((i) => /^<p style="[^"]*color:#000000/.test(i)));
+  assert.ok(items.every((i) => !/padding-left|margin-left|text-indent/.test(i)), "flush left like the paragraphs below");
+  assert.match(items[0], /^<p [^>]*>\(1\) /);
+  assert.match(items[2], /^<p [^>]*>\(3\) /);
+  assert.ok(notice.indexOf("(1) ") < notice.indexOf("(2) ") && notice.indexOf("(2) ") < notice.indexOf("(3) "), "numbered in order");
   const feeSection = html.slice(0, html.indexOf("CRITICAL NOTICE"));
   assert.match(feeSection, /<ul style="margin:0 0 10px;padding:0 0 0 40px">/);
   const plain = render("result_pass", { ...facts("full"), hr_letter: false }).html;
-  assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<li /g) || []).length, 2, "newbie item only for newbies");
+  assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<p [^>]*>\(\d\) /g) || []).length, 2, "newbie item only for newbies");
 });
 
 test("stripDiacritics normalises Vietnamese names and keeps case, digits, space and hyphen", () => {
