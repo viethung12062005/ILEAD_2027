@@ -4,8 +4,8 @@ import { ApiError, apiJson } from './api'
 import { Art } from './ui'
 import { SizeTable } from './SizeChart'
 import {
-  askForLink, basket, clearBasket, clock, dayClock, finishSignIn, forgetOrder, inBasket, keepOrder, mine, placed, preview, put, serverSaid, session, signOut, updateOrder, useSecond, vnd, worth,
-  type Campaign, type Campaigns, type Line, type Placed, type Product,
+  askForLink, basket, clearBasket, clock, dayClock, finishSignIn, forgetOrder, inBasket, isCombo, keepOrder, mine, placed, preview, put, serverSaid, session, signOut, updateOrder, useSecond, vnd, worth,
+  type Campaign, type Campaigns, type Combo, type Line, type Placed, type Product,
 } from './shop'
 import './store.css'
 
@@ -171,6 +171,53 @@ function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
   )
 }
 
+/* ---------- combos ---------- */
+/* A set of items at one price. It stays out of the page until an admin has turned one on. */
+function ComboCard({ c, products, sizes, taken }: { c: Combo; products: Product[]; sizes: string[]; taken: boolean }) {
+  const pieces = c.items.flatMap((i) => Array.from({ length: i.qty }, () => i)), shirts = pieces.filter((i) => i.type === 'sizes')
+  const [picked, setPicked] = useState<string[]>(() => shirts.map(() => '')), [ask, setAsk] = useState(false), [added, setAdded] = useState(false)
+  useEffect(() => {
+    if (!added) return
+    const t = window.setTimeout(() => setAdded(false), 2200)
+    return () => window.clearTimeout(t)
+  }, [added])
+  const gone = c.left === 0, off = c.listPrice > c.price ? Math.round((1 - c.price / c.listPrice) * 100) : 0
+  const add = () => {
+    if (picked.some((x) => !x)) return setAsk(true)
+    basket.set([...basket.get().filter((l) => l.id !== c.id), { id: c.id, sizes: picked, qty: 1 }])
+    setAdded(true)
+  }
+  const shown = c.items.map((i) => products.find((p) => p.id === i.id)).filter((p): p is Product => !!p)
+  return (
+    <article className={taken ? 'ware ware-in combo' : 'ware combo'}>
+      <span className="ware-peg" aria-hidden="true" />
+      <p className="combo-tags"><span className="combo-chip">Combo{c.left != null ? ` · ${c.left} ${c.left === 1 ? 'slot' : 'slots'} left` : ''}</span>{off > 0 && <span className="combo-chip combo-off">{off}% off</span>}</p>
+      <div className="combo-pic">
+        {c.image ? <img className="ware-photo" src={c.image} alt="" loading="lazy" draggable={false} /> : shown.slice(0, 4).map((p) => <span key={p.id}>{p.image ? <img className="ware-photo" src={p.image} alt="" loading="lazy" draggable={false} /> : <Drawing p={p} />}</span>)}
+      </div>
+      <h3>{c.name}</h3>
+      {c.blurb && <p className="ware-blurb">{c.blurb}</p>}
+      <ul className="combo-list">{c.items.map((i) => <li key={i.id}>{i.qty > 1 ? `${i.qty} × ` : ''}{i.name}</li>)}</ul>
+      {shirts.map((s, n) => (
+        <div className="sizes" key={n}>
+          <div className="sizes-head"><span id={`cs-${c.id}-${n}`}>{shirts.length > 1 ? `${s.name} ${n + 1}, size` : `${s.name}, size`}{picked[n] && <>: <b>{picked[n]}</b></>}</span></div>
+          <div role="radiogroup" aria-labelledby={`cs-${c.id}-${n}`} className="size-tiles">
+            {sizes.map((z) => (
+              <label key={z}><input type="radio" name={`cs-${c.id}-${n}`} checked={picked[n] === z} onChange={() => { setPicked(picked.map((x, k) => (k === n ? z : x))); setAsk(false) }} /><span>{z}</span></label>
+            ))}
+          </div>
+        </div>
+      ))}
+      {ask && <p className="ware-ask" role="alert">Choose a size for each shirt first.</p>}
+      <div className="ware-foot">
+        <span className="combo-price"><strong>{vnd(c.price)}</strong>{off > 0 && <s>{vnd(c.listPrice)}</s>}</span>
+        <button type="button" className={added ? 'shop-btn is-added' : 'shop-btn'} disabled={gone} onClick={add} aria-label={`Add ${c.name} to your order`}>{gone ? 'Sold out' : added ? 'Added' : taken ? 'Change' : 'Add to cart'}</button>
+      </div>
+      <span className="sr-only" role="status">{added && `${c.name} added.`}</span>
+    </article>
+  )
+}
+
 /* ---------- vouchers ---------- */
 function Until({ to }: { to: number }) {
   const left = Math.max(0, to - useSecond(true)), s = Math.floor(left / 1000), two = (n: number) => String(n).padStart(2, '0')
@@ -319,18 +366,19 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
       ) : <p>Your order {o.code} is saved. Write to <a href={`mailto:${HELP}?subject=${o.code}`}>{HELP}</a> for the payment details.</p>)}
       <details className="slip-items">
         <summary>Order {o.code}</summary>
-        <ul>{o.items.map((l, i) => <li key={i}><span>{l.qty} × {l.name}{l.size && `, ${l.size}`}</span><span>{vnd(l.price * l.qty)}</span></li>)}{o.discount > 0 && <li><span>Voucher</span><span>−{vnd(o.discount)}</span></li>}</ul>
+        <ul>{o.items.map((l, i) => <li key={i}><span>{l.qty} × {l.name}{l.size && `, ${l.size}`}{l.detail && <small>{l.detail}</small>}</span><span>{vnd(l.price * l.qty)}</span></li>)}{o.discount > 0 && <li><span>Voucher</span><span>−{vnd(o.discount)}</span></li>}</ul>
       </details>
       <button type="button" className="shop-link" onClick={() => { if (!waiting || window.confirm(`Order ${o.code} stays valid, but this page stops showing its payment details. Note the code first.`)) forgetOrder(o.code) }}>Hide this order</button>
     </section>
   )
 }
 
-function Order({ lines, products, campaign, onSignIn, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {
+function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; combos: Combo[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {
   const me = session.use()
   const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const full = lines.flatMap((l) => { const p = products.find((x) => x.id === l.id); return p ? [{ ...l, name: p.name, price: p.price }] : [] })
-  const sum = full.reduce((n, l) => n + l.price * l.qty, 0), cut = campaign && full.length ? preview(campaign.rule, full) : null
+  const full = lines.flatMap((l) => { const p = products.find((x) => x.id === l.id) ?? combos.find((x) => x.id === l.id); return p ? [{ ...l, name: p.name, price: p.price }] : [] })
+  const hasCombo = full.some((l) => isCombo(l.id))
+  const sum = full.reduce((n, l) => n + l.price * l.qty, 0), cut = campaign && full.length && !hasCombo ? preview(campaign.rule, full) : null
   const order = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
@@ -338,7 +386,7 @@ function Order({ lines, products, campaign, onSignIn, onChanged, onPlaced }: { o
     try {
       const r = await apiJson<{ order: Omit<Placed, 'token' | 'bank'>; pollToken: string; paymentInstructions: Placed['bank'] }>('POST', '/api/merch/orders', {
         customer: { name: name.trim(), email: me?.email ?? email.trim(), phone: phone.trim() },
-        items: full.map(({ id, size, qty }) => ({ id, size, qty })),
+        items: full.map(({ id, size, sizes, qty }) => ({ id, size, sizes, qty })),
         ...(cut?.off ? { voucherCode: campaign!.code } : {}),
       }, mine())
       const { code, amount, subtotal, discount, status, expiresAt, items } = r.order
@@ -359,10 +407,11 @@ function Order({ lines, products, campaign, onSignIn, onChanged, onPlaced }: { o
     <section className="slip" aria-labelledby="order-title">
       <h2 id="order-title">Your order</h2>
       <ul className="slip-lines">
-        {full.map((l) => <li key={l.id + (l.size ?? '')}><span>{l.name}{l.size && <small>Size {l.size}</small>}</span><Count line={{ id: l.id, ...(l.size ? { size: l.size } : {}), qty: l.qty }} name={l.name} /><span className="slip-price">{vnd(l.price * l.qty)}</span></li>)}
+        {full.map((l) => <li key={l.id + (l.size ?? '') + (l.sizes ?? []).join()}><span>{l.name}{l.size && <small>Size {l.size}</small>}{l.sizes && l.sizes.length > 0 && <small>Sizes {l.sizes.join(', ')}</small>}</span>{isCombo(l.id) ? <button type="button" className="shop-link" aria-label={`Remove ${l.name}`} onClick={() => put(l, 0)}>Remove</button> : <Count line={{ id: l.id, ...(l.size ? { size: l.size } : {}), qty: l.qty }} name={l.name} />}<span className="slip-price">{vnd(l.price * l.qty)}</span></li>)}
       </ul>
       {cut && cut.off > 0 && <p className="slip-sum"><span>Voucher, {worth(campaign!.rule)}</span><span>−{vnd(cut.off)}</span></p>}
       {cut?.why && <p className="slip-note">{cut.why}</p>}
+      {hasCombo && campaign && <p className="slip-note">A voucher does not apply to a combo. Take the combo out to use it.</p>}
       <p className="slip-sum slip-total"><span>Total</span><strong>{vnd(sum - (cut?.off ?? 0))}</strong></p>
       <form onSubmit={order}>
         <label>Full name<input required maxLength={120} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /></label>
@@ -380,14 +429,14 @@ function Order({ lines, products, campaign, onSignIn, onChanged, onPlaced }: { o
 
 /* ---------- the page ---------- */
 export function Shop() {
-  const [goods, setGoods] = useState<{ sizes: string[]; products: Product[] } | null>(null), [failed, setFailed] = useState('')
+  const [goods, setGoods] = useState<{ sizes: string[]; products: Product[]; combos?: Combo[] } | null>(null), [failed, setFailed] = useState('')
   const [offers, setOffers] = useState<Campaigns | null>(null)
   const [signIn, setSignIn] = useState(false), [notice, setNotice] = useState('')
   const lines = basket.use(), orders = placed.use(), [fresh, setFresh] = useState(''), me = session.use(), slip = useRef<HTMLDivElement>(null)
 
   const load = useCallback(() => {
     setFailed('')
-    apiJson<{ sizes: string[]; products: Product[] }>('GET', '/api/merch/catalog').then(setGoods).catch((e) => setFailed(said(e)))
+    apiJson<{ sizes: string[]; products: Product[]; combos?: Combo[] }>('GET', '/api/merch/catalog').then(setGoods).catch((e) => setFailed(said(e)))
   }, [])
   const look = useCallback(() => apiJson<Campaigns>('GET', '/api/merch/campaigns', undefined, mine()).then((r) => {
     serverSaid(r.serverTime)
@@ -406,7 +455,13 @@ export function Shop() {
     return () => { window.clearInterval(i); window.clearTimeout(once); document.removeEventListener('visibilitychange', visible) }
   }, [edge, offers, look])
 
-  const count = lines.reduce((n, l) => n + l.qty, 0), total = lines.reduce((n, l) => n + l.qty * (goods?.products.find((p) => p.id === l.id)?.price ?? 0), 0)
+  /* A combo that an admin turned off while it sat in the basket leaves the basket. */
+  useEffect(() => {
+    if (!goods) return
+    const gone = basket.get().filter((l) => isCombo(l.id) && !goods.combos?.some((c) => c.id === l.id))
+    if (gone.length) basket.set(basket.get().filter((l) => !gone.includes(l)))
+  }, [goods, lines])
+  const count = lines.reduce((n, l) => n + l.qty, 0), total = lines.reduce((n, l) => n + l.qty * ((goods?.products.find((p) => p.id === l.id) ?? goods?.combos?.find((c) => c.id === l.id))?.price ?? 0), 0)
   const v = offers?.myVoucher, own = v && !v.used && !v.expired ? { rule: v.campaign, code: v.code } : null, unpaid = orders.find((o) => o.status === 'PENDING')
   const close = useCallback(() => setSignIn(false), [])
   return (
@@ -426,12 +481,16 @@ export function Shop() {
         {goods && (
           <div className="stall-grid">
             <div>
+              {!!goods.combos?.length && <>
+                <h2 className="ware-group">Combo items</h2>
+                <div className="wares">{goods.combos.map((c) => <ComboCard key={c.id} c={c} products={goods.products} sizes={goods.sizes} taken={lines.some((l) => l.id === c.id)} />)}</div>
+              </>}
               <h2 className="ware-group">Individual items</h2>
               <div className="wares">{goods.products.map((p) => <Ware key={p.id} p={p} sizes={goods.sizes} qty={lines.filter((l) => l.id === p.id).reduce((n, l) => n + l.qty, 0)} />)}</div>
               {goods.products.some((p) => !p.image) && <p className="stall-fine">The drawings hold the place of the photos. They are not the final designs.</p>}
             </div>
             <div className="slip-side" ref={slip}>
-              {(count > 0 || !orders.length) && <Order lines={lines} products={goods.products} campaign={own} onSignIn={() => setSignIn(true)} onChanged={() => void look()} onPlaced={setFresh} />}
+              {(count > 0 || !orders.length) && <Order lines={lines} products={goods.products} combos={goods.combos ?? []} campaign={own} onSignIn={() => setSignIn(true)} onChanged={() => void look()} onPlaced={setFresh} />}
               {orders.map((o) => <Pay key={o.code} o={o} fresh={o.code === fresh} />)}
             </div>
           </div>

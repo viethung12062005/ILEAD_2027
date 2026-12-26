@@ -168,6 +168,7 @@ Registrations are paid by bank transfer after the OC emails the VietQR. The OC c
 | GET | `/api/merch/campaigns` | Public: the voucher round that is on, the next one, and the server time. With a signed-in customer also `myVoucher` with the terms of its round. |
 | POST | `/api/merch/campaigns/:id/claim` | Signed-in customer. One voucher per person and round; repeating it returns the same voucher. 409 `not_started`, `ended`, `stopped` or `sold_out`. |
 | GET, POST, PATCH | `/api/admin/merch-campaigns...` | `orders.manage`; list, create, edit a draft, open, stop, add vouchers or time. |
+| GET, POST, PATCH | `/api/admin/merch-combos`, `.../:id`, `.../:id/on` or `/off` | `orders.manage`; a combo is several products at one price, with optional slots. A new one is a draft. `GET /api/merch/catalog` lists only combos that are on, so the shop shows no Combo section until one is. Vouchers do not apply to a combo. |
 | GET | `/api/merch/orders/:code/status` | `X-Order-Token` required; returns `{ok, order}` with status and payment amounts, without customer details. |
 | GET | `/api/admin/merch-orders` | `orders.manage`; returns `{ok, orders}`. |
 | POST | `/api/admin/merch-orders/:code/confirm` | `payments.manage`; JSON `{reference?, note?}`. Confirms a pending bank transfer and returns `{ok, order}`. An order that ran out can still be confirmed when the transfer came late; not after a cancellation, not with a promotion deal (409 `not_pending`), and not when its voucher was used elsewhere since (409 `voucher_used`). |
