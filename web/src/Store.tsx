@@ -95,6 +95,9 @@ function Lens({ children }: { children: ReactNode }) {
   )
 }
 
+/* Taken off the shelf for now. Add an id here to hide a product, remove it to bring it back. The catalog and the cart still know them. */
+const HIDDEN = ['tshirt', 'premium', 'badge']
+
 function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
   const [size, setSize] = useState(''), [ask, setAsk] = useState(false), [added, setAdded] = useState(''), [chart, setChart] = useState(false), sized = p.type === 'sizes'
   useEffect(() => {
@@ -581,7 +584,7 @@ export function Shop() {
                 <div className="wares">{goods.combos.map((c) => <ComboCard key={c.id} c={c} products={goods.products} sizes={goods.sizes} taken={lines.some((l) => l.id === c.id)} />)}</div>
               </>}
               <h2 className="ware-group">Individual items</h2>
-              <div className="wares">{goods.products.map((p) => <Ware key={p.id} p={p} sizes={goods.sizes} qty={lines.filter((l) => l.id === p.id).reduce((n, l) => n + l.qty, 0)} />)}</div>
+              <div className="wares">{goods.products.filter((p) => !HIDDEN.includes(p.id)).map((p) => <Ware key={p.id} p={p} sizes={goods.sizes} qty={lines.filter((l) => l.id === p.id).reduce((n, l) => n + l.qty, 0)} />)}</div>
             </div>
           </div>
         )}
