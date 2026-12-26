@@ -25,7 +25,7 @@ export function createPublicRoutes(deps) {
     /* The onsite app sells and hands over by this list. It says what exists, not whether the shop is open. */
     ["GET", /^\/api\/merch\/catalog$/, { limiter: limitLookup }, async () => ({
       /* Combos are the store's own section: no active combo, or a read that fails, means an empty list and the store hides the section. */
-      ok: true, sizes: SITE.sizes, combos: await merch.combos(false).catch(() => []), products: SITE.products.map(({ id, name, price, type, image, blurb, tag }) => ({ id, name, price, type, image: image ?? null, blurb: blurb ?? "", tag: tag ?? "" }))
+      ok: true, sizes: SITE.sizes, combos: await merch.combos(false).catch(() => []), products: SITE.products.map(({ id, name, price, type, sizes, image, blurb, tag }) => ({ id, name, price, type, sizes: type === "sizes" ? (sizes ?? SITE.sizes) : undefined, image: image ?? null, blurb: blurb ?? "", tag: tag ?? "" }))
     })],
     ["POST", /^\/api\/merch\/orders$/, { auth: true, jsonOnly: true, limiter: limitRegistration }, async ({ body, user }) => {
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) throw new HttpError(403, "E-mail does not match your account.", "forbidden");

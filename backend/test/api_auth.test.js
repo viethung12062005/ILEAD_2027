@@ -84,7 +84,7 @@ test("the merch catalogue is public and carries only what the onsite app needs",
   assert.equal(r.status, 200);
   assert.deepEqual(r.json.sizes, [...SITE.sizes]);
   assert.deepEqual(r.json.products.map((p) => [p.id, p.price]), [...SITE.products].map((p) => [p.id, p.price]));
-  assert.deepEqual(Object.keys(r.json.products[0]).sort(), ["blurb", "id", "image", "name", "price", "tag", "type"]);
+  assert.deepEqual(Object.keys(r.json.products[0]).sort(), ["blurb", "id", "image", "name", "price", "sizes", "tag", "type"]);
 });
 
 test("sign-in requests are rate limited", async () => {
