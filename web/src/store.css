@@ -283,3 +283,10 @@
 @media (max-width: 420px) { .cart-fab { padding-left: 16px; gap: 8px; font-size: 13px; } }
 @media (max-width: 900px) { .cart-root .slip-side { position: fixed; } }
 @media (prefers-reduced-motion: reduce) { .cart-fab, .cart-veil, .cart-root .slip-side { transition: none; } .cart-fab:hover { transform: none; } }
+
+/* The welcome text runs wider, and the heading starts well below the roof. */
+.scene.stall { padding-top: clamp(170px, 13.5vw, 240px) !important; }
+.stall-head { grid-template-columns: minmax(0, 1fr); }
+.stall-lead { max-width: 64em; }
+@media (max-width: 760px) { .scene.stall { padding-top: clamp(120px, 26vw, 170px) !important; } }
+.stall .ware-group { font-size: clamp(1.9rem, 2.6vw, 2.6rem); margin-bottom: 22px; }
