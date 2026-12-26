@@ -2,7 +2,7 @@
 export const FLAG_LEVELS = ["off", "oc", "groups", "on"] as const;
 export type FlagLevel = (typeof FLAG_LEVELS)[number];
 
-export const FLAG_NAMES = ["weave", "hello", "live", "lanterns", "feedback", "merch", "photos", "chat", "connect"] as const;
+export const FLAG_NAMES = ["weave", "hello", "live", "lanterns", "feedback", "merch", "photos", "chat", "connect", "play"] as const;
 export type FlagName = (typeof FLAG_NAMES)[number];
 
 export interface FlagDef {
@@ -21,7 +21,8 @@ export const FLAGS: Record<FlagName, FlagDef> = {
   merch: { name: "merch", defaultLevel: "on", removeBy: "2027-02-15", description: "Merchandise details" },
   photos: { name: "photos", defaultLevel: "on", removeBy: "2027-02-15", description: "Moments: photos everybody shares" },
   chat: { name: "chat", defaultLevel: "on", removeBy: "2027-02-15", description: "Chat of a room and of a tribe" },
-  connect: { name: "connect", defaultLevel: "on", removeBy: "2027-02-15", description: "Cards and people to meet" }
+  connect: { name: "connect", defaultLevel: "on", removeBy: "2027-02-15", description: "Cards and people to meet" },
+  play: { name: "play", defaultLevel: "on", removeBy: "2027-02-15", description: "Badges, missions of the day and the committee board" }
 };
 
 export const isFlagName = (v: string): v is FlagName => (FLAG_NAMES as readonly string[]).includes(v);

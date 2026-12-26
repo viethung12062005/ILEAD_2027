@@ -21,6 +21,7 @@ import { Shoot } from "./screens/shoot.tsx";
 import { LocketAdd, LocketBoard, LocketSend, LocketWith } from "./screens/locket.tsx";
 import { Find } from "./screens/find.tsx";
 import { CardEdit, Meet } from "./screens/meet.tsx";
+import { Play } from "./screens/play.tsx";
 import { startPhotos } from "./lib/photos.ts";
 import { startChat } from "./lib/chat.ts";
 
@@ -55,6 +56,7 @@ function Screen({ path }: { path: string }) {
     case "locket": return !flag("photos") ? <Closed parent="/" /> : !x ? <LocketBoard /> : x === "add" ? <LocketAdd /> : x === "send" ? <LocketSend /> : <LocketWith key={x} id={x} />;
     case "find": return flag("chat") ? <Find /> : <Closed parent="/" />;
     case "meet": return !flag("connect") ? <Closed parent="/mine" /> : x === "card" ? <CardEdit /> : <Meet />;
+    case "play": return flag("play") ? <Play /> : <Closed parent="/mine" />;
     case "live": return flag("live") ? <LiveNow /> : <Closed parent="/" />;
     default: return <Page title="Not here" parent="/"><Empty title="This page does not exist"><Link to="/" className="text-link">Go to Today</Link></Empty></Page>;
   }
