@@ -411,7 +411,13 @@ Tables `track_daily` (counts per day, hour, path, link, country, UTM words), `tr
 
 ## Payment mail templates (migration 021)
 
-The mail is a fixed branded frame in code plus an OC-editable subject and body (stored in `mail_templates`, every save kept in a history table). Placeholders: `{name}` `{code}` `{amount}` `{memo}` `{bank}` `{account}` `{holder}` `{qr}`. The result pass default also uses `{fee_lines}`, `{bank_extra}` and `{transfer_example}`, which change for international delegates. Set optional `BANK_ACCOUNT_NAME` to show the account holder. The `{qr}` card includes the transfer details even if a QR cannot be built. Saved templates are unchanged, except `result_pass` and `payment_confirmed`: migration 043 removes their saved copies on this deploy, so both return to the shipped defaults (like the admin Reset). Earlier OC edits of these two remain only in the history table (the migration copies an unsaved one there first); other templates keep their saved text, and can be reset or edited in the admin Mail tab. Admin routes (all behind the admin session and `limitAdmin`):
+The mail is a fixed branded frame in code plus an OC-editable subject and body (stored in `mail_templates`, every save kept in a history table). Placeholders: `{name}` `{code}` `{amount}` `{memo}` `{bank}` `{account}` `{holder}` `{qr}`. The result pass default also uses `{fee_lines}`, `{bank_extra}` and `{transfer_example}`, which change for international delegates. Set optional `BANK_ACCOUNT_NAME` to show the account holder. The `{qr}` card includes the transfer details even if a QR cannot be built. Saved templates are unchanged, except `result_pass` and `payment_confirmed`: migration 043 removes their saved copies on this deploy, so both return to the shipped defaults (like the admin Reset). Earlier OC edits of these two remain only in the history table (the migration copies an unsaved one there first); other templates keep their saved text, and can be reset or edited in the admin Mail tab.
+
+When `SITE_URL` uses HTTPS, mail links the banner (`PAVE THE WAY.jpg`) and partner strip (`Our National Partners.gif`) at `/mail/pave-the-way.jpg` and `/mail/our-national-partners.gif` on that origin. **Deploy the web before the backend** so both URLs are live before mail goes out. **Never rename or delete either file in `web/public/mail/`** because previously sent messages depend on those URLs.
+
+Without an HTTPS `SITE_URL`, both images fall back to inline `cid:` attachments. The payment QR (`Payment QR.gif`) and signature logo (`AIESEC.png`) stay inline whenever included.
+
+Admin routes (all behind the admin session and `limitAdmin`):
 
 | Method | Path | Notes |
 |---|---|---|
