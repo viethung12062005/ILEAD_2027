@@ -107,8 +107,17 @@ function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
     put(line, inBasket(line) + 1)
     setAdded(sized ? `Size ${size} added` : 'Added')
   }
+  /* Each card rises into place the first time it scrolls into view, like the other pages. */
+  const card = useRef<HTMLElement>(null), [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  useEffect(() => {
+    const el = card.current
+    if (seen || !el) return
+    const o = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setSeen(true); o.disconnect() } }, { threshold: 0.12 })
+    o.observe(el)
+    return () => o.disconnect()
+  }, [seen])
   return (
-    <article className={qty ? 'ware ware-in' : 'ware'}>
+    <article ref={card} className={`${qty ? 'ware ware-in' : 'ware'} ${seen ? 'ware-up' : 'ware-wait'}`}>
       <span className="ware-peg" aria-hidden="true" />
       <Lens>{p.image ? <img className="ware-photo" src={p.image} alt="" loading="lazy" draggable={false} /> : <Drawing p={p} />}</Lens>
       <h3>{p.name}</h3>
