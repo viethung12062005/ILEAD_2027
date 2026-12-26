@@ -84,6 +84,7 @@ export function Today() {
   const askFrom = (d: string) => Math.max(at(d, "17:00"), ...b.items.filter((x) => x.mine && (x.kind === "plenary" || x.kind === "track") && dayOf(x.startsAt) === d).map((x) => x.endsAt));
   const late = variant("X1") === "b" ? 45 * 60_000 : 0;
   if (flag("feedback")) for (const d of [...attended].reverse()) if (t >= askFrom(d.date) + (d.date === dayOf(t) ? late : 0) && t < at(d.date, "17:00") + 2 * 86_400_000 && !b.feedbackSent.includes(d.date) && !waiting(s, `feedback:${d.date}`)) todo.push({ to: `/feedback/${d.date}`, title: `How was ${d.date === dayOf(t) ? "today" : dateLabel(at(d.date, "12:00"))}?`, sub: "Three taps, seen by the OC without your name" });
+  if (flag("feedback") && dayOf(t) === dayOf(to) && !waiting(s, "feedback:closing") && !localStorage.getItem("il27.closing")) todo.push({ to: "/rate/closing", title: "How was ILEAD 2027?", sub: "Closing feedback, about one minute" });
   if (phase === "live" && dayOf(t) === dayOf(to) && b.person.kind !== "night") todo.unshift({ to: "/check-out", title: "Leave nothing behind", sub: "Your check-out steps" });
 
   /* Both versions count from the moment the question could appear, or the later one would lose the people who closed the app. */

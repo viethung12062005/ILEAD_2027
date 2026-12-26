@@ -1,9 +1,9 @@
 /* Everything a delegate reads and writes. All queries are bound to the signed-in participant. */
 import type { Db, Row } from "../platform/db.ts";
 import { limiter, type Auth } from "../platform/auth.ts";
-import { pushHost, type Push } from "../platform/push.ts";
+import { pushHost, TOPICS, type Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/http.ts";
-import { attends, breakfastFor, exceptionsOf, reaches, running, wordsOf } from "./audience.ts";
+import { attends, breakfastFor, exceptionsOf, reaches, running, wordsOf, type Attendee } from "./audience.ts";
 import { careAlert, helpState } from "./care.ts";
 import { flagsFor } from "./flags.ts";
 import { chatBriefs } from "./chat.ts";
@@ -118,6 +118,34 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
       return { body: { ok: true } };
     }),
 
+    /* A rating for one session, kept per person so a second answer replaces the first. */
+    route("PUT", "/feedback/session/:item", async (r) => {
+      const id = await auth.participant(r), item = r.params[0];
+      const row = (await db.query("SELECT * FROM agenda_items WHERE id=$1", [item])).rows[0];
+      if (!row) throw new HttpError(404, "This session does not exist.", "not_found");
+      if (+row.starts_at > r.now) throw new HttpError(409, "This session has not started yet.", "not_open");
+      if (!attends(row, (await load(id)) as unknown as Attendee)) throw new HttpError(403, "This session is for another group.", "not_eligible");
+      const comment = r.body.comment ? text(r.body.comment, "comment", 600) : null;
+      await db.query(`INSERT INTO session_ratings (item_id, participant_id, stars, comment, anonymous, at) VALUES ($1,$2,$3,$4,$5,$6)
+        ON CONFLICT (item_id, participant_id) DO UPDATE SET stars=$3, comment=$4, anonymous=$5, at=$6`,
+        [item, id, int(r.body.stars, "stars", 1, 5), comment, r.body.anonymous === true, new Date(r.now)]);
+      return { body: { ok: true } };
+    }),
+    /* Closing feedback opens on the last day of each person and can be sent once. */
+    route("PUT", "/feedback/closing", async (r) => {
+      const id = await auth.participant(r);
+      if (dayOf(r.now) < dayOf(presence((await load(id)) as unknown as Attendee)[1])) throw new HttpError(409, "The closing feedback opens on your last day.", "not_open");
+      const done = await db.query(`INSERT INTO final_feedback (participant_id, overall, recommend, best, change, anonymous, at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+        [id, int(r.body.overall, "overall", 1, 5), int(r.body.recommend, "recommend", 0, 10), r.body.best ? text(r.body.best, "best", 1000) : null, r.body.change ? text(r.body.change, "change", 1000) : null, r.body.anonymous === true, new Date(r.now)]);
+      return { body: { ok: true, already: !done.rowCount } };
+    }),
+    route("GET", "/feedback/mine", async (r) => {
+      const id = await auth.participant(r);
+      const rated = (await db.query("SELECT item_id, stars, comment, anonymous FROM session_ratings WHERE participant_id=$1", [id])).rows;
+      const closing = (await db.query("SELECT 1 FROM final_feedback WHERE participant_id=$1", [id])).rowCount === 1;
+      return { body: { rated: rated.map((x) => ({ item: x.item_id, stars: x.stars, comment: x.comment, anonymous: x.anonymous })), closing } };
+    }),
+
     route("PUT", "/feedback/:day", async (r) => {
       const id = await auth.participant(r), day = r.params[0];
       if (!isDay(day) || day > dayOf(r.now)) throw new HttpError(409, "This feedback form is not open.", "not_open");
@@ -163,6 +191,17 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
       await db.query(`INSERT INTO push_subscriptions (endpoint, participant_id, p256dh, auth) VALUES ($1,$2,$3,$4)
         ON CONFLICT (endpoint) DO UPDATE SET participant_id=$2, p256dh=$3, auth=$4`, [endpoint, id, text(r.body.p256dh, "p256dh", 200), text(r.body.auth, "auth", 100)]);
       return { body: { ok: true } };
+    }),
+    /* Which push topics a person wants. Anything not listed is on. */
+    route("GET", "/notify", async (r) => {
+      const id = await auth.participant(r);
+      return { body: { off: (await db.query("SELECT notify_off FROM participants WHERE id=$1", [id])).rows[0].notify_off } };
+    }),
+    route("PUT", "/notify", async (r) => {
+      const id = await auth.participant(r), off = Array.isArray(r.body.off) ? r.body.off : null;
+      if (!off || off.some((t: unknown) => typeof t !== "string" || !(TOPICS as readonly string[]).includes(t))) throw bad("Unknown topic.");
+      await db.query("UPDATE participants SET notify_off=$2 WHERE id=$1", [id, [...new Set(off)]]);
+      return { body: { off: [...new Set(off)] } };
     }),
     route("DELETE", "/push", async (r) => {
       const endpoint = text(r.body.endpoint, "endpoint", 1000), id = await auth.participant(r);
