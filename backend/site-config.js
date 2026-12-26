@@ -208,7 +208,7 @@ window.SITE = {
   products: [
     { id: "tshirt",   name: "Standard T-shirt", price: 150000, type: "sizes",  blurb: "Official conference tee." },
     { id: "premium",  name: "Premium T-shirt",  price: 210000, type: "sizes",  blurb: "Heavier cotton, embroidered logo." },
-    { id: "keychain", name: "Keychain",         price: 35000,  type: "simple", blurb: "Acrylic keychain." },
+    { id: "keychain", name: "Keychain",         price: 35000,  type: "simple", blurb: "Acrylic keychain.", image: "/merch/keychain.webp" },
     { id: "sticker",  name: "Sticker pack",     price: 25000,  type: "simple", blurb: "Six waterproof stickers." }
   ],
 
