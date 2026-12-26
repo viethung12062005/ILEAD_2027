@@ -502,7 +502,7 @@ export function Shop() {
           </div>
         )}
       </div>
-      <div className="wrap"><Art name="market" className="stall-row stall-foot" style={{ position: 'relative' }} /></div>
+      <Art name="market" className="stall-row stall-foot" style={{}} />
       {goods && (count > 0 || unpaid) && (
         <button type="button" className="slip-bar" onClick={() => slip.current?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })}>
           <span>{count ? `${count} ${count === 1 ? 'item' : 'items'}, ${vnd(total)}` : `To transfer: ${vnd(unpaid!.amount)}`}</span><strong>{count ? 'View order' : 'View details'}</strong>
