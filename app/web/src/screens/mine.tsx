@@ -6,6 +6,7 @@ import { useNow } from "../lib/time.ts";
 import { detailsOf, newsOf } from "../lib/places.ts";
 import { get } from "../lib/api.ts";
 import { useChats } from "../lib/chat.ts";
+import { useMine } from "../lib/feedback.ts";
 import { dataUrl } from "../lib/photos.ts";
 import { open, whole } from "../lib/picture.ts";
 import { useHold } from "../lib/release.ts";
@@ -30,7 +31,7 @@ export function Mine() {
         {KINDS.map(([k, name, later]) => { const g = b.groups.filter((x) => x.kind === k); return g.length ? g.map((x) => <Row key={x.id} to={`/group/${x.id}`} title={x.name} sub={`${name}${x.isLeader ? ", you lead" : ""}${newsOf(x, t) ? `. ${newsOf(x, t)}` : headline(x.meta)}`} end={<ChatCount id={x.id} />} />) : expected(k) ? <Row key={k} title={name} sub={later} /> : null; })}
       </Section>}
       <Section title="My days">
-        {nextMeal && <Row to={`/breakfast/${nextMeal.day}`} title="Breakfast" sub={nextMeal.state === "open" ? (nextMeal.choice || waiting(s, `breakfast:${nextMeal.day}`) ? `Chosen for ${dateLabel(at(nextMeal.day, "07:00"))}` : `Choose until ${timeOf(nextMeal.closesAt)}`) : `Next form opens ${dateLabel(nextMeal.opensAt)}, ${timeOf(nextMeal.opensAt)}`} />}
+        {nextMeal && <Row to={`/breakfast/${nextMeal.day}`} title="Breakfast" sub={nextMeal.state === "open" ? (nextMeal.choice || waiting(s, `breakfast:${nextMeal.day}`) ? `Chosen for ${dateLabel(at(nextMeal.day, "07:00"))}` : `Choose until ${timeOf(nextMeal.closesAt)}`) : t < nextMeal.opensAt ? `Next form opens ${dateLabel(nextMeal.opensAt)}, ${timeOf(nextMeal.opensAt)}` : `${nextMeal.choice === "skip" ? "No breakfast" : nextMeal.choice || "No choice"} for ${dateLabel(at(nextMeal.day, "07:00"))}. The form is closed`} />}
         {flag("connect") && <Row to="/meet" title="People to meet" sub="Your card, suggestions and people you met" />}
         {flag("play") && <Row to="/play" title="Badges and missions" sub="Three small missions every day" />}
         {flag("weave") && <Row to="/weave" title="My Weave" sub={`${b.threads.length} ${b.threads.length === 1 ? "thread" : "threads"} so far`} />}
@@ -104,9 +105,10 @@ export function MyMerchPage() {
 
 /* For facilitators: every session of their groups, with the number of people to expect. */
 export function ShiftPage() {
-  const [m, setM] = useState<MyShift | null>(null), [error, setError] = useState(""), t = useNow();
-  useEffect(() => { get<MyShift>("/me/shift").then(setM).catch((e) => setError(message(e))); }, []);
+  const faci = useApp((s) => s.boot!.person.kind === "faci"), [m, setM] = useState<MyShift | null>(null), [error, setError] = useState(""), t = useNow();
+  useEffect(() => { if (faci) get<MyShift>("/me/shift").then(setM).catch((e) => setError(message(e))); }, [faci]);
   const days = DAYS.map((d) => ({ d, list: (m?.sessions ?? []).filter((x) => dayOf(x.startsAt) === d.date && x.endsAt > t) })).filter((x) => x.list.length);
+  if (!faci) return <Page title="Sessions I lead" parent="/mine"><Empty title="This page is for facilitators">Your own sessions are in the Agenda.</Empty><Link to="/agenda" className="btn main">Open the Agenda</Link></Page>;
   return <Page title="Sessions I lead" parent="/mine">{!m && <p className="hint">{error || "Opening"}</p>}
     {days.map(({ d, list }) => <Section key={d.date} title={dateLabel(at(d.date, "12:00"))}>{list.map((x) => <Row key={x.itemId} to={`/session/${x.itemId}`} title={x.title} sub={`${timeOf(x.startsAt)} to ${timeOf(x.endsAt)}, ${x.place}`} end={`${x.expected} people`} />)}</Section>)}
     {m && !days.length && <Empty title="Nothing left to lead">Your groups have no more sessions.</Empty>}</Page>;
@@ -130,15 +132,17 @@ export function Breakfast({ day }: { day: string }) {
 
 /* Ticks stay on this phone: they are the person's own list. */
 export function CheckOut() {
-  const { groups, person } = useApp().boot!, lead = groups.some((g) => g.kind === "room" && g.isLeader), KEY = "il27.checkout", t = useNow(), home = groups.find((g) => g.kind === "bus_return");
+  const s = useApp(), { groups, person } = s.boot!, [mine] = useMine(), lead = groups.some((g) => g.kind === "room" && g.isLeader), KEY = "il27.checkout", t = useNow(), home = groups.find((g) => g.kind === "bus_return");
   const [done, setDone] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; } });
   useEffect(() => localStorage.setItem(KEY, JSON.stringify(done)), [done]);
   const steps = [["look", "Look under the bed, in the bathroom and at the sockets"], ["bag", "Bring your bags to the luggage area"], ["room", "Leave the room with the lights and heater off"], ...(lead ? [["count", "You lead the room: check that everybody is out"], ["key", "You lead the room: give the key back to the OC desk"]] : []), ["feedback", "Tell us how the conference was"], ["bus", person.kind === "idg" ? "Check your transfer with the International desk" : "Check your bus and its time"]];
+  /* The feedback step ticks itself once the closing feedback is sent. */
+  const sent = !!mine?.closing || !!waiting(s, "feedback:closing"), last = dayOf(t) >= dayOf(presence(person)[1]), isDone = (k: string) => done.includes(k) || (k === "feedback" && sent), left = steps.filter((x) => !isDone(x[0])).length;
   return (
     <Page title="Check-out" parent="/mine">
-      <p className="lead">{done.length >= steps.length ? "All done. Travel safely, and see you on the road." : `${steps.length - steps.filter((x) => done.includes(x[0])).length} steps left.`}</p>
-      <ul className="ticks">{steps.map(([k, l]) => <li key={k}><label><input type="checkbox" checked={done.includes(k)} onChange={(e) => setDone(e.target.checked ? [...done, k] : done.filter((x) => x !== k))} /><span>{l}</span></label></li>)}</ul>
-      <Section><Row to={`/feedback/${dayOf(presence(person)[1])}`} title="Give feedback" /><Row to={home ? `/group/${home.id}` : "/mine"} title="See my bus" sub={home ? newsOf(home, t) : undefined} /></Section>
+      <p className="lead">{!left ? "All done. Travel safely, and see you on the road." : `${left} ${left === 1 ? "step" : "steps"} left.`}</p>
+      <ul className="ticks">{steps.map(([k, l]) => <li key={k}><label><input type="checkbox" checked={isDone(k)} disabled={k === "feedback" && sent} onChange={(e) => setDone(e.target.checked ? [...done, k] : done.filter((x) => x !== k))} /><span>{l}</span></label></li>)}</ul>
+      <Section>{flag("feedback") && !sent && <Row to="/rate/closing" title="Give feedback" sub={last ? "Two minutes, seen without your name" : `Opens ${dateLabel(presence(person)[1])}`} />}<Row to={home ? `/group/${home.id}` : "/mine"} title="See my bus" sub={home ? newsOf(home, t) : undefined} /></Section>
     </Page>
   );
 }
