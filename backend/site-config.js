@@ -302,6 +302,8 @@ window.SITE = {
     lateVn: "{prefix} Late {label} {name} {lc} {function}",
     refundVn: "{prefix} {label} Refund {name} {lc} {function}",
     refundIdg: "{prefix} {label} Refund {name} {nation} {lc}",
+    merch: "{prefix} Merch {type} {name} {lc}",
+    merchRefund: "{prefix} Merch Refund {name} {lc}",
     labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate", half: "Half Delegate", idg: "Standard IDG" }, PI.transferLabels || {}),
     labelAliases: { idg: ["Standard IDG Package"] },
     regionNames: { north: "North", south: "South" },

@@ -328,6 +328,10 @@ function Qr({ data }: { data: string }) {
   return <svg className="pay-qr" viewBox={`-4 -4 ${n + 8} ${n + 8}`} role="img" aria-label="VietQR code for this transfer" shapeRendering="crispEdges"><path d={`M-4-4h${n + 8}v${n + 8}h-${n + 8}z`} fill="#fff" /><path d={d} fill="#081F33" /></svg>
 }
 
+const STATUS: Record<string, string> = { PENDING: 'Waiting for payment', PAID: 'Paid', EXPIRED: 'Ran out', CANCELLED: 'Cancelled' }
+/** An order is named by what is in it, so no one has to remember a code. */
+const mineName = (o: Placed) => { const n = o.items.map((l) => l.name); return n.length > 1 ? `${n[0]} and ${n.length - 1} more` : n[0] ?? 'Order' }
+
 function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
   const head = useRef<HTMLHeadingElement>(null)
   useEffect(() => { if (fresh) head.current?.focus() }, [fresh])
@@ -350,8 +354,8 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
   return (
     <section className="slip" aria-labelledby={`pay-${code}`}>
       <h2 className="pay-title" id={`pay-${code}`} ref={head} tabIndex={-1}>{o.status === 'PAID' ? 'Paid. See you at Tam Chúc' : waiting ? `Transfer ${vnd(o.amount)}` : 'This order ran out'}</h2>
-      {o.status === 'PAID' && <p>Show order <strong>{o.code}</strong> at the merchandise desk during the conference to collect your items.</p>}
-      {o.status === 'EXPIRED' && <p>Nobody confirmed a transfer in time. If you did transfer, write to <a href={`mailto:${HELP}?subject=${o.code}`}>{HELP}</a> with order {o.code}. Your payment can still be matched.</p>}
+      {o.status === 'PAID' && <p>Show your name{o.bank.memo && <> and <strong>{o.bank.memo}</strong></>} at the merchandise desk during the conference to collect your items.</p>}
+      {o.status === 'EXPIRED' && <p>Nobody confirmed a transfer in time. If you did transfer, write to <a href={`mailto:${HELP}?subject=${encodeURIComponent(o.bank.memo || 'Merchandise order')}`}>{HELP}</a> with the transfer content {o.bank.memo}. Your payment can still be matched.</p>}
       {waiting && (o.bank.accountNo ? (
         <>
           <p>Scan with your banking app, or copy the details. We hold this order until {dayClock(o.expiresAt)}.</p>
@@ -363,19 +367,19 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
           </dl>
           <p className="slip-note" role="status">Keep the transfer content as it is: it is how we find your payment. We check transfers by hand, and this page then says “Paid”.</p>
         </>
-      ) : <p>Your order {o.code} is saved. Write to <a href={`mailto:${HELP}?subject=${o.code}`}>{HELP}</a> for the payment details.</p>)}
+      ) : <p>Your order is saved. Write to <a href={`mailto:${HELP}?subject=${o.code}`}>{HELP}</a> for the payment details.</p>)}
       <details className="slip-items">
-        <summary>Order {o.code}</summary>
+        <summary>What is in this order</summary>
         <ul>{o.items.map((l, i) => <li key={i}><span>{l.qty} × {l.name}{l.size && `, ${l.size}`}{l.detail && <small>{l.detail}</small>}</span><span>{vnd(l.price * l.qty)}</span></li>)}{o.discount > 0 && <li><span>Voucher</span><span>−{vnd(o.discount)}</span></li>}</ul>
       </details>
-      <button type="button" className="shop-link" onClick={() => { if (!waiting || window.confirm(`Order ${o.code} stays valid, but this page stops showing its payment details. Note the code first.`)) forgetOrder(o.code) }}>Hide this order</button>
+      <button type="button" className="shop-link" onClick={() => { if (!waiting || window.confirm('This order stays valid, but this page stops showing its payment details. Note the transfer content first.')) forgetOrder(o.code) }}>Hide this order</button>
     </section>
   )
 }
 
 function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; combos: Combo[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {
   const me = session.use()
-  const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [lc, setLc] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const full = lines.flatMap((l) => { const p = products.find((x) => x.id === l.id) ?? combos.find((x) => x.id === l.id); return p ? [{ ...l, name: p.name, price: p.price }] : [] })
   const hasCombo = full.some((l) => isCombo(l.id))
   const sum = full.reduce((n, l) => n + l.price * l.qty, 0), cut = campaign && full.length && !hasCombo ? preview(campaign.rule, full) : null
@@ -385,7 +389,7 @@ function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlace
     setError('')
     try {
       const r = await apiJson<{ order: Omit<Placed, 'token' | 'bank'>; pollToken: string; paymentInstructions: Placed['bank'] }>('POST', '/api/merch/orders', {
-        customer: { name: name.trim(), email: me?.email ?? email.trim(), phone: phone.trim() },
+        customer: { name: name.trim(), email: me?.email ?? email.trim(), phone: phone.trim(), lc: lc.trim() },
         items: full.map(({ id, size, sizes, qty }) => ({ id, size, sizes, qty })),
         ...(cut?.off ? { voucherCode: campaign!.code } : {}),
       }, mine())
@@ -415,6 +419,7 @@ function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlace
       <p className="slip-sum slip-total"><span>Total</span><strong>{vnd(sum - (cut?.off ?? 0))}</strong></p>
       <form onSubmit={order}>
         <label>Full name<input required maxLength={120} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label>Local committee (LC)<input required maxLength={60} value={lc} onChange={(e) => setLc(e.target.value)} /></label>
         {me ? <p className="slip-me"><span>{me.email}</span><button type="button" className="shop-link" onClick={signOut}>Sign out</button></p>
           : <label>E-mail<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>}
         <label>Phone, optional<input type="tel" maxLength={30} autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
@@ -497,7 +502,14 @@ export function Shop() {
             </div>
             <div className="slip-side" ref={slip}>
               {(count > 0 || !orders.length) && <Order lines={lines} products={goods.products} combos={goods.combos ?? []} campaign={own} onSignIn={() => setSignIn(true)} onChanged={() => void look()} onPlaced={setFresh} />}
-              {orders.map((o) => <Pay key={o.code} o={o} fresh={o.code === fresh} />)}
+              {orders.length > 0 && count === 0 && <p className="slip-note">Pick items to place a new order. Your earlier orders stay below.</p>}
+              {orders.length > 0 && <h2 className="slip-list-title">Your orders</h2>}
+              {orders.map((o) => (
+                <details key={o.code} className="mine" open={o.status === 'PENDING' || o.code === fresh}>
+                  <summary><span>{mineName(o)}</span><span className="mine-end"><b>{vnd(o.amount)}</b><i className={`mine-chip mine-${o.status.toLowerCase()}`}>{STATUS[o.status] ?? o.status}</i></span></summary>
+                  <Pay o={o} fresh={o.code === fresh} />
+                </details>
+              ))}
             </div>
           </div>
         )}

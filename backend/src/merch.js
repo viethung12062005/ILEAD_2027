@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { SITE, productById, dealById } from "./catalog.js";
 import { ts, ms } from "./db.js";
 import { HttpError, normEmail } from "./service.js";
-import { normalizeContent } from "./transfer.js";
+import { normalizeContent, buildMerchContent, merchType } from "./transfer.js";
 import { vietqrConfig, vietQrPayload, qrMemo } from "./vietqr.js";
 import { computeVoucherDiscount } from "./merch-vouchers.js";
 
@@ -147,7 +147,11 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
         appliedVoucher = v.code;
       }
       let code; do { code = "ILM" + Array.from(crypto.randomBytes(8), (b) => alphabet[b % alphabet.length]).join(""); } while (await one(q, "SELECT 1 FROM merch_orders WHERE code=$1", [code]));
-      const content = code;
+      /* The memo follows the finance policy ("ILEAD 2027 Merch <type> <name> <LC>"). The internal code stays the lookup key and is
+         appended only when another open order already has the same content, so two payments can still be told apart. */
+      let content = buildMerchContent({ type: merchType(lines), name, lc: String(customer.lc || "").trim().slice(0, 60) }).content;
+      const open = (await q.query("SELECT match_keys FROM merch_orders WHERE status='PENDING'")).rows.flatMap((r) => { try { return JSON.parse(r.match_keys); } catch { return []; } });
+      if (open.includes(normalizeContent(content))) content = `${content} ${code}`;
       await q.query(`INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys,voucher_code,discount) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11,$12,$13)`, [code,email,name,String(customer.phone || "").slice(0,30),JSON.stringify(lines),finalAmount,t,t+(deals.length ? Math.min(dealTtlMin, orderTtlMin) : orderTtlMin)*60000,hash(token),content,JSON.stringify([normalizeContent(content)]),appliedVoucher,discount]);
       if (appliedVoucher) await q.query("UPDATE merch_vouchers SET used_order=$1 WHERE code=$2", [code, appliedVoucher]);
       return one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [code]);

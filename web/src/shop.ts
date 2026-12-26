@@ -64,7 +64,7 @@ export const session = kept<{ token: string; email: string } | null>('ilead27.sh
 export const basket = kept<Line[]>('ilead27.shop.basket', NO_LINES)
 /** Orders placed on this device, the newest first. */
 export const placed = kept<Placed[]>('ilead27.shop.orders', NO_ORDERS)
-export const keepOrder = (o: Placed) => placed.set([o, ...placed.get()].slice(0, 5))
+export const keepOrder = (o: Placed) => placed.set([o, ...placed.get()].slice(0, 10))
 export const updateOrder = (code: string, to: Partial<Placed>) => placed.set(placed.get().map((o) => (o.code === code ? { ...o, ...to } : o)))
 export const forgetOrder = (code: string) => { const left = placed.get().filter((o) => o.code !== code); placed.set(left.length ? left : NO_ORDERS) }
 

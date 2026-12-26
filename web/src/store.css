@@ -213,3 +213,15 @@
 .combo-price { display: flex; flex-direction: column; line-height: 1.2; }
 .combo-price s { font-size: 13px; opacity: .6; }
 .slip-lines li > span small + small, .slip small + small { margin-top: 2px; }
+
+/* ---------- the list of orders on this device ---------- */
+.slip-list-title { margin: 28px 0 10px; font-size: 1.15rem; }
+.mine { margin: 0 0 12px; }
+.mine > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 48px; padding: 10px 14px; cursor: pointer; list-style: none; border: 1px solid currentColor; border-radius: 10px; background: rgba(255,255,255,.35); font-weight: 600; }
+.mine > summary::-webkit-details-marker { display: none; }
+.mine[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.mine-end { display: flex; align-items: center; gap: 10px; flex: none; }
+.mine-chip { font-style: normal; font-size: .75rem; padding: 3px 9px; border-radius: 999px; background: #fff; border: 1px solid currentColor; white-space: nowrap; }
+.mine-paid { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
+.mine-expired, .mine-cancelled { opacity: .7; }
+.mine > .slip { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
