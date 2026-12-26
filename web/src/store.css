@@ -260,7 +260,7 @@
 .cart-fab i { position: absolute; top: -3px; right: 6px; width: 14px; height: 14px; border-radius: 50%; background: #e0556f; border: 2px solid #0b1a28; }
 .cart-veil { position: fixed; inset: 0; z-index: 41; background: rgb(4 16 28 / 0.6); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 .cart-veil.is-open { opacity: 1; pointer-events: auto; }
-.cart-root .slip-side { position: fixed; top: 50%; left: 50%; z-index: 42; width: min(500px, 100% - 24px); max-height: min(86vh, 780px); margin: 0; padding: 16px 16px 20px; overflow-y: auto; overscroll-behavior: contain; background: #0b1a28; border: 1.5px solid #c98e22; border-radius: 18px; box-shadow: 0 24px 60px rgb(4 16 28 / 0.6); transform: translate(-50%, -46%) scale(0.97); opacity: 0; visibility: hidden; transition: transform 0.2s, opacity 0.2s, visibility 0s 0.2s; }
+.cart-root .slip-side { position: fixed; top: 50%; left: 50%; z-index: 42; width: min(780px, 100% - 24px); max-height: calc(100vh - 32px); margin: 0; padding: 18px 22px 26px; overflow-y: auto; overscroll-behavior: contain; background: #0b1a28; border: 1.5px solid #c98e22; border-radius: 18px; box-shadow: 0 24px 60px rgb(4 16 28 / 0.6); transform: translate(-50%, -46%) scale(0.97); opacity: 0; visibility: hidden; transition: transform 0.2s, opacity 0.2s, visibility 0s 0.2s; }
 .cart-root .slip-side.is-open { transform: translate(-50%, -50%); opacity: 1; visibility: visible; transition: transform 0.2s, opacity 0.2s; }
 .cart-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .cart-top h2 { font-size: 28px; }
