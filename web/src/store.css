@@ -239,3 +239,29 @@
 .slip .choice label, .slip label.check { display: flex; align-items: center; gap: .5rem; }
 .slip label.check { align-items: flex-start; margin: .6rem 0; }
 .vat-box { border-left: 2px solid currentColor; padding-left: .9rem; margin: 0 0 .9rem; }
+
+/* The market row sits on the footer: the section is drawn over the top of the footer instead of leaving a bare band between them. */
+.stall { position: relative; z-index: 1; margin-bottom: calc(-1 * clamp(40px, 5.5vw, 110px)); }
+
+/* Three items to a row, on a wider shelf that reaches out to both sides. */
+.stall { --band: clamp(26px, 3.4vw, 66px); }
+.stall > .wrap { width: min(1900px, 100% - 2 * (var(--band) + 24px)); position: relative; }
+@media (min-width: 1100px) { .wares { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 44px 22px; } }
+.ware .ware-art, .ware > :first-child img { max-height: 260px; }
+
+/* A woven scarf down each side of the shelf: a lattice of diamonds in the site's coral, gold and teal. */
+@media (min-width: 1100px) {
+  .stall > .wrap::before, .stall > .wrap::after {
+    content: ""; position: absolute; top: 0; bottom: 0; width: var(--band); pointer-events: none;
+    background:
+      radial-gradient(circle at 50% 50%, #7cc6d8 0 14%, transparent 15%) 0 0 / 24px 24px,
+      linear-gradient(135deg, transparent 40%, #f2b544 40% 60%, transparent 60%) 0 0 / 24px 24px,
+      linear-gradient(45deg, transparent 40%, #f2b544 40% 60%, transparent 60%) 0 0 / 24px 24px,
+      #b93850;
+    box-shadow: inset 5px 0 0 #fffaf1, inset 9px 0 0 #f2b544, inset -5px 0 0 #fffaf1, inset -9px 0 0 #f2b544, 0 10px 30px rgb(4 16 28 / .35);
+    opacity: .92;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 40px), transparent); mask-image: linear-gradient(#000 calc(100% - 40px), transparent);
+  }
+  .stall > .wrap::before { left: calc(-1 * (var(--band) + 12px)); }
+  .stall > .wrap::after { right: calc(-1 * (var(--band) + 12px)); }
+}
