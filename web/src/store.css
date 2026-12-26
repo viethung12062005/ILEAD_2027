@@ -192,3 +192,19 @@
 @media (max-width: 760px) { .stall .stall-row.stall-foot { display: block; aspect-ratio: 850 / 360; } }
 
 .stall .ware-group { font-size: 1rem; letter-spacing: .12em; text-transform: uppercase; margin: 0 0 16px; }
+
+/* Combos: one card per set, a little wider than a single item so the pieces can sit side by side. */
+.stall .wares + .ware-group { margin-top: 36px; }
+.combo-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.combo-chip { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; background: rgb(18 63 101 / 0.1); color: var(--color-ocean); }
+.combo-chip.combo-off { background: var(--coral-deep); color: #fff; }
+.combo-pic { display: flex; align-items: center; justify-content: center; gap: 4px; aspect-ratio: 4 / 3; margin-bottom: 8px; overflow: hidden; }
+.combo-pic > span { flex: 1 1 0; min-width: 0; display: grid; place-items: center; }
+.combo-pic img, .combo-pic svg { width: 100%; max-height: 100%; object-fit: contain; mix-blend-mode: multiply; }
+.combo-pic > img { width: 100%; height: 100%; object-fit: contain; }
+.stall .combo-list { position: static; inset: auto; background: none; border: 0; box-shadow: none; width: auto; list-style: none; margin: 0 0 8px; padding: 0; font-size: 14px; display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.stall .combo-list li { padding: 0; margin: 0; }
+.combo-list li::before { content: "+\00a0"; opacity: .55; }
+.combo-price { display: flex; flex-direction: column; line-height: 1.2; }
+.combo-price s { font-size: 13px; opacity: .6; }
+.slip-lines li > span small + small, .slip small + small { margin-top: 2px; }

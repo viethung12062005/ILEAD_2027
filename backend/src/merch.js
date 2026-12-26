@@ -12,6 +12,39 @@ const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const cols = `*, ${ms("created_at")} AS created_ms, ${ms("expires_at")} AS expires_ms, ${ms("paid_at")} AS paid_ms`;
 const one = async (q, sql, params) => (await q.query(sql, params)).rows[0];
+const COMBO_ID = /^combo_[a-z0-9]{6,20}$/;
+const comboItems = (c) => JSON.parse(c.items_json).map((i) => ({ ...i, p: productById(i.id) })).filter((i) => i.p);
+/* One entry per piece in the combo, in order; the shirt-like pieces take the sizes the customer chose. */
+function comboPicks(c, sizes) {
+  const units = comboItems(c).flatMap((i) => Array.from({ length: i.qty }, () => i.p)), need = units.filter((p) => p.type === "sizes").length;
+  if (need && (!Array.isArray(sizes) || sizes.length !== need || !sizes.every((x) => SITE.sizes.includes(x)))) throw bad(`Choose a size for each shirt in ${c.name}.`);
+  let n = 0;
+  return units.map((p) => ({ id: p.id, name: p.name, ...(p.type === "sizes" ? { size: sizes[n++] } : {}) }));
+}
+const comboView = (c, admin = false) => {
+  const items = comboItems(c), list = items.reduce((t, i) => t + i.p.price * i.qty, 0), left = c.slots == null ? null : Math.max(c.slots - c.sold, 0);
+  return { id: c.id, name: c.name, blurb: c.blurb, image: c.image, price: c.price, listPrice: list, slots: c.slots, left, items: items.map((i) => ({ id: i.id, name: i.p.name, type: i.p.type, qty: i.qty })), ...(admin ? { active: c.active, sold: c.sold } : {}) };
+};
+function comboInput(body, old) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
+  const name = String(body.name ?? old?.name ?? "").trim(), blurb = String(body.blurb ?? old?.blurb ?? "").trim();
+  if (!name || name.length > 80) throw bad("Give the combo a name of up to 80 characters.");
+  if (blurb.length > 200) throw bad("The description can be 200 characters at most.");
+  const price = body.price ?? old?.price;
+  if (!Number.isInteger(price) || price < 1000 || price > 50_000_000) throw bad("Enter the combo price in VND.");
+  const raw = body.items ?? (old && JSON.parse(old.items_json));
+  if (!Array.isArray(raw) || !raw.length || raw.length > 6) throw bad("A combo needs one to six products.");
+  const ids = new Set(), items = raw.map((i) => {
+    if (!i || !productById(i.id) || ids.has(i.id) || !Number.isInteger(i.qty) || i.qty < 1 || i.qty > 5) throw bad("Each product can be listed once, one to five pieces.");
+    ids.add(i.id); return { id: i.id, qty: i.qty };
+  });
+  const slots = "slots" in body ? body.slots : old?.slots ?? null;
+  if (slots !== null && (!Number.isInteger(slots) || slots < 0 || slots > 100_000)) throw bad("Slots is a whole number, or empty for no limit.");
+  if (slots !== null && old && slots < old.sold) throw bad(`${old.sold} are already taken, so slots cannot go below that.`);
+  const image = "image" in body ? body.image : old?.image ?? null;
+  if (image !== null && !(typeof image === "string" && /^\/[A-Za-z0-9_\-/]+(\.[A-Za-z0-9]+)?$/.test(image) && !image.includes("//") && image.length <= 160)) throw bad("The picture is a path on the site, such as /merch/combo.webp.");
+  return { name, blurb, price, items: JSON.stringify(items), slots, image };
+}
 
 export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin = 30, dealTtlMin = 30 }) {
   const view = (o, admin = false) => {
@@ -19,13 +52,23 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     const subtotal = o.amount + discount;
     return { code: o.code, kind: "merch", ...(admin ? { name: o.name, email: o.email, phone: o.phone, cancelled: !!o.cancelled_at, confirmedBy: o.confirmed_by, paidReference: o.paid_reference, paidNote: o.paid_note } : {}), items: JSON.parse(o.items_json), subtotal, discount, amount: o.amount, amountMinor: o.amount, voucherCode: o.voucher_code || null, orderCurrency: "VND", status: o.status, paymentMethod: o.payment_method, provider: o.provider, currency: o.provider_currency, chargeAmount: o.provider_amount ?? o.amount, transferContent: o.transfer_content || o.code, awaitingConfirmation: o.status === "PENDING", note: o.note, createdAt: o.created_ms, expiresAt: o.expires_ms, paidAt: o.paid_ms };
   };
-  const price = (items) => {
+  const comboRows = async (q, ids) => ids.length ? (await q.query("SELECT * FROM merch_combos WHERE id = ANY($1::text[])", [ids])).rows : [];
+  const price = async (items) => {
     if (!Array.isArray(items) || !items.length || items.length > 30) throw bad("Cart is empty or too large.");
-    let amount = 0, deals = 0; const lines = [];
+    let amount = 0, deals = 0; const lines = [], seen = new Set();
+    const combos = new Map((await comboRows(db, items.map((it) => it?.id).filter((id) => typeof id === "string" && COMBO_ID.test(id)))).map((r) => [r.id, r]));
     for (const it of items) {
       if (!it || typeof it !== "object") throw bad("Invalid cart item.");
       const qty = Number(it.qty);
       if (!Number.isInteger(qty) || qty < 1 || qty > 20) throw bad("Invalid quantity.");
+      if (typeof it.id === "string" && COMBO_ID.test(it.id)) {
+        const c = combos.get(it.id);
+        if (!c || !c.active) throw new HttpError(409, "This combo is not on sale.", "combo_closed");
+        if (qty !== 1 || seen.has(c.id)) throw bad("Each combo can be ordered once per order.");
+        seen.add(c.id);
+        const picks = comboPicks(c, it.sizes);
+        lines.push({ id: c.id, combo: true, limited: c.slots != null, name: c.name, price: c.price, qty, picks, detail: picks.map((x) => x.size ? `${x.name} ${x.size}` : x.name).join(", ") }); amount += c.price; continue;
+      }
       const deal = dealById(it.id);
       if (deal) {
         if (qty !== 1 || ++deals > 1) throw bad("Only one promotion deal per order.");
@@ -42,10 +85,12 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
   async function release(q, rows) {
     const deals = new Map();
     const orderCodes = [];
+    const combos = new Map();
     for (const row of rows) {
       if (row.code) orderCodes.push(row.code);
-      for (const line of JSON.parse(row.items_json)) if (line.deal) deals.set(line.id, (deals.get(line.id) || 0) + 1);
+      for (const line of JSON.parse(row.items_json)) { if (line.deal) deals.set(line.id, (deals.get(line.id) || 0) + 1); if (line.combo) combos.set(line.id, (combos.get(line.id) || 0) + 1); }
     }
+    for (const id of [...combos.keys()].sort()) await q.query("UPDATE merch_combos SET sold=GREATEST(sold-$2::int,0) WHERE id=$1", [id, combos.get(id)]);
     for (const id of [...deals.keys()].sort()) await q.query("UPDATE deal_slots SET sold=GREATEST(sold-$2::int,0) WHERE deal_id=$1", [id, deals.get(id)]);
     if (orderCodes.length) await q.query("UPDATE merch_vouchers SET used_order=NULL WHERE used_order = ANY($1::text[])", [orderCodes]);
   }
@@ -63,9 +108,10 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
       if (typeof body.voucherCode !== "string") throw bad("Invalid voucher code.");
       voucherCode = body.voucherCode.trim().toUpperCase() || null;
     }
-    const { amount, lines } = price(body?.items);
+    const { amount, lines } = await price(body?.items);
     if (voucherCode) {
       if (!user) throw new HttpError(401, "Sign in required to use a voucher.", "unauthorized");
+      if (lines.some((l) => l.combo)) throw new HttpError(409, "Vouchers cannot be combined with a combo.", "voucher_with_combo");
       if (lines.some((l) => l.deal)) throw new HttpError(409, "Vouchers cannot be combined with a promotion deal.", "voucher_with_deal");
     }
     await expire();
@@ -77,6 +123,9 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
         const active = (await q.query("SELECT items_json FROM merch_orders WHERE email=$1 AND status='PENDING'", [email])).rows.some((r) => JSON.parse(r.items_json).some((l) => l.deal));
         if (active) throw new HttpError(409, "You already have a pending promotion order.", "promo_pending");
         for (const l of deals) if (!(await q.query("UPDATE deal_slots SET sold=sold+1 WHERE deal_id=$1 AND sold < total RETURNING deal_id", [l.id])).rowCount) throw new HttpError(409, "This deal is sold out.", "sold_out");
+      }
+      for (const l of lines.filter((l) => l.combo).sort((a, b) => a.id.localeCompare(b.id))) {
+        if (!(await q.query("UPDATE merch_combos SET sold=sold+1 WHERE id=$1 AND active AND (slots IS NULL OR sold < slots) RETURNING id", [l.id])).rowCount) throw new HttpError(409, "This combo is sold out.", "sold_out");
       }
       let finalAmount = amount, discount = 0, appliedVoucher = null;
       if (voucherCode) {
@@ -124,7 +173,7 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
       const o = await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
       if (!o) throw missing();
       /* A transfer can arrive after the order ran out: it can still be confirmed, unless someone cancelled it or its deal slot went back on sale. */
-      const late = !cancel && o.status === "EXPIRED" && !o.cancelled_at && !JSON.parse(o.items_json).some((l) => l.deal);
+      const late = !cancel && o.status === "EXPIRED" && !o.cancelled_at && !JSON.parse(o.items_json).some((l) => l.deal || (l.combo && l.limited));
       if (o.status !== "PENDING" && !late) throw new HttpError(409, "This order is no longer pending.", "not_pending");
       if (late && o.voucher_code && !(await q.query("UPDATE merch_vouchers SET used_order=$1 WHERE code=$2 AND used_order IS NULL", [o.code, o.voucher_code])).rowCount) throw new HttpError(409, "The voucher of this order was used in another order since.", "voucher_used");
       if (cancel) { await q.query(`UPDATE merch_orders SET status='EXPIRED', cancelled_at=${ts(2)}, cancelled_by=$3, note='Cancelled by an admin.' WHERE code=$1`, [o.code, now(), actor]); await release(q, [o]); }
@@ -132,5 +181,21 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
       return view(await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [o.code]), true);
     });
   }
-  return { create, status, list, expire, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
+  async function comboList(admin) { const rows = (await db.query(`SELECT * FROM merch_combos ${admin ? "" : "WHERE active"} ORDER BY sort, created_at`)).rows; return rows.map((c) => comboView(c, admin)); }
+  async function comboSave(id, body, actor) {
+    return db.tx(async (q) => {
+      const old = id ? await one(q, "SELECT * FROM merch_combos WHERE id=$1 FOR UPDATE", [id]) : null;
+      if (id && !old) throw new HttpError(404, "Combo not found.", "not_found");
+      const v = comboInput(body, old), by = String(actor || "admin").slice(0, 80);
+      if (old) await q.query("UPDATE merch_combos SET name=$2, blurb=$3, image=$4, items_json=$5, price=$6, slots=$7, updated_at=now(), updated_by=$8 WHERE id=$1", [id, v.name, v.blurb, v.image, v.items, v.price, v.slots, by]);
+      else { id = "combo_" + Array.from(crypto.randomBytes(8), (b) => alphabet[b % alphabet.length]).join("").toLowerCase(); await q.query("INSERT INTO merch_combos (id,name,blurb,image,items_json,price,slots,updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", [id, v.name, v.blurb, v.image, v.items, v.price, v.slots, by]); }
+      return comboView(await one(q, "SELECT * FROM merch_combos WHERE id=$1", [id]), true);
+    });
+  }
+  async function comboActive(id, on, actor) {
+    const c = await one(db, "UPDATE merch_combos SET active=$2, updated_at=now(), updated_by=$3 WHERE id=$1 RETURNING *", [id, !!on, String(actor || "admin").slice(0, 80)]);
+    if (!c) throw new HttpError(404, "Combo not found.", "not_found");
+    return comboView(c, true);
+  }
+  return { combos: comboList, comboSave, comboActive, create, status, list, expire, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
 }

@@ -110,7 +110,7 @@ for (const role of ["owner", "promo", "dele", "fl", "legacy"]) {
    admin route is covered without editing this test. UTM links are Promo's own work (analytics.manage) and login is public. */
 const PROMO_MAY_WRITE = /^\/api\/admin\/(utm-links|login)/;
 const samplePath = (re) => re.source.replace(/^\^|\$$/g, "").replace(/\\\//g, "/")
-  .replace("([A-Za-z0-9]+)", "ABC").replace("([A-Za-z0-9_]+)", "att_" + "0".repeat(32)).replace("([a-z_]{1,40})", "payment")
+  .replace("(combo_[a-z0-9]+)", "combo_abcdef12").replace("([A-Za-z0-9]+)", "ABC").replace("([A-Za-z0-9_]+)", "att_" + "0".repeat(32)).replace("([a-z_]{1,40})", "payment")
   .replace("([a-z_]+)", "vat_document").replace("([a-z0-9_]+)", "id_front").replace("([123])", "1").replace("([0-9]+)", "1").replace("(\\d{1,12})", "1")
   .replace(/\((?:\?:)?([a-z-]+)(?:\|[a-z-]+)*\)/, "$1");
 

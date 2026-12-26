@@ -6,7 +6,7 @@ import { CopyButton, Field, Modal, Status } from './ui'
 /* Merchandise: orders from the shop (each transfer is confirmed by hand) and the voucher rounds of a megalive. */
 
 type MerchOrder = {
-  code: string; name: string; email: string; phone: string; items: { id: string; name: string; size?: string; qty: number; price: number }[]
+  code: string; name: string; email: string; phone: string; items: { id: string; name: string; size?: string; detail?: string; qty: number; price: number }[]
   subtotal: number; discount: number; amount: number; voucherCode: string | null; status: 'PENDING' | 'PAID' | 'EXPIRED'; cancelled: boolean
   transferContent: string; createdAt: number; expiresAt: number; paidAt: number | null; confirmedBy: string | null; paidReference: string | null; paidNote: string | null
 }
@@ -33,16 +33,17 @@ const fromInput = (s: string) => Date.parse(`${s}:00+07:00`)
 const num = (s: string) => Number(s.replace(/[^\d]/g, ''))
 
 export function MerchTab({ me }: { me: Me }) {
-  const [tab, setTab] = useState<'orders' | 'vouchers'>('orders'), [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
+  const [tab, setTab] = useState<'orders' | 'combos' | 'vouchers'>('orders'), [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
   const say = useCallback<Say>((kind, text) => setMsg({ kind, text }), [])
   return (
     <>
       <nav className="adm-tabs" aria-label="Merchandise">
         <button type="button" className="adm-tab" aria-current={tab === 'orders' ? 'page' : undefined} onClick={() => { setTab('orders'); setMsg(null) }}>Orders</button>
+        <button type="button" className="adm-tab" aria-current={tab === 'combos' ? 'page' : undefined} onClick={() => { setTab('combos'); setMsg(null) }}>Combos</button>
         <button type="button" className="adm-tab" aria-current={tab === 'vouchers' ? 'page' : undefined} onClick={() => { setTab('vouchers'); setMsg(null) }}>Vouchers</button>
       </nav>
       {msg && <Status kind={msg.kind}>{msg.text}</Status>}
-      {tab === 'orders' ? <MerchOrders pay={can(me, 'payments.manage')} say={say} /> : <Rounds say={say} />}
+      {tab === 'orders' ? <MerchOrders pay={can(me, 'payments.manage')} say={say} /> : tab === 'combos' ? <Combos say={say} /> : <Rounds say={say} />}
     </>
   )
 }
@@ -69,7 +70,7 @@ function MerchOrders({ pay, say }: { pay: boolean; say: Say }) {
   /* What to buy: pieces per item and size in paid orders. */
   const pieces = useMemo(() => {
     const m = new Map<string, number>()
-    for (const o of all) if (o.status === 'PAID') for (const l of o.items) { const k = l.name + (l.size ? `, ${l.size}` : ''); m.set(k, (m.get(k) ?? 0) + l.qty) }
+    for (const o of all) if (o.status === 'PAID') for (const l of o.items) { if (l.detail) { for (const part of l.detail.split(', ')) m.set(part, (m.get(part) ?? 0) + l.qty); continue } const k = l.name + (l.size ? `, ${l.size}` : ''); m.set(k, (m.get(k) ?? 0) + l.qty) }
     return [...m].sort((a, b) => a[0].localeCompare(b[0]))
   }, [all])
   const paid = all.filter((o) => o.status === 'PAID'), chosen = all.find((o) => o.code === open)
@@ -92,7 +93,7 @@ function MerchOrders({ pay, say }: { pay: boolean; say: Say }) {
                 <tr key={o.code}>
                   <td><strong>{o.code}</strong><br /><span className="adm-help">{when(o.createdAt)}</span></td>
                   <td>{o.name}<br /><span className="adm-help">{o.email}</span></td>
-                  <td>{o.items.map((l) => `${l.qty} × ${l.name}${l.size ? `, ${l.size}` : ''}`).join('; ')}</td>
+                  <td>{o.items.map((l) => `${l.qty} × ${l.name}${l.size ? `, ${l.size}` : ''}${l.detail ? ` (${l.detail})` : ''}`).join('; ')}</td>
                   <td className="adm-num">{vnd(o.amount)}</td>
                   <td><span className={`adm-chip ${tone}`}>{label}</span></td>
                   <td className="adm-row-actions"><button type="button" className="adm-btn adm-small" onClick={() => setOpen(o.code)} aria-label={`Open order ${o.code}`}>Open</button></td>
@@ -134,7 +135,7 @@ function OrderDialog({ o, pay, onClose, onDone }: { o: MerchOrder; pay: boolean;
       <dl className="adm-dl">
         <dt>Buyer</dt><dd>{o.name}, {o.email}{o.phone && `, ${o.phone}`}</dd>
         <dt>Transfer content</dt><dd><strong>{o.transferContent}</strong> <CopyButton text={o.transferContent} label="transfer content" /></dd>
-        <dt>Items</dt><dd>{o.items.map((l, i) => <div key={i}>{l.qty} × {l.name}{l.size && `, ${l.size}`} = {vnd(l.qty * l.price)}</div>)}</dd>
+        <dt>Items</dt><dd>{o.items.map((l, i) => <div key={i}>{l.qty} × {l.name}{l.size && `, ${l.size}`}{l.detail && ` (${l.detail})`} = {vnd(l.qty * l.price)}</div>)}</dd>
         {o.discount > 0 && <><dt>Voucher {o.voucherCode}</dt><dd>−{vnd(o.discount)}</dd></>}
         <dt>Amount</dt><dd><strong>{vnd(o.amount)}</strong></dd>
         {o.paidReference && <><dt>Bank reference</dt><dd>{o.paidReference}</dd></>}
@@ -302,6 +303,107 @@ function ChangeRound({ r, onClose, onDone }: { r: Round; onClose: () => void; on
         <Field id="c-to" label="Closes (Vietnam time)"><input id="c-to" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
         {error && <Status kind="error">{error}</Status>}
         <div className="adm-actions"><button className="adm-btn adm-primary" disabled={busy || (!more && !longer)}>Save</button><button type="button" className="adm-btn" onClick={onClose}>Cancel</button></div>
+      </form>
+    </Modal>
+  )
+}
+
+/* ---------- combos ---------- */
+type ComboRow = { id: string; name: string; blurb: string; image: string | null; price: number; listPrice: number; slots: number | null; left: number | null; sold: number; active: boolean; items: { id: string; name: string; qty: number }[] }
+
+function Combos({ say }: { say: Say }) {
+  const [rows, setRows] = useState<ComboRow[] | null>(null), [products, setProducts] = useState<Product[]>([]), [edit, setEdit] = useState<ComboRow | 'new' | null>(null)
+  const load = useCallback(async () => {
+    try {
+      setRows((await api<{ combos: ComboRow[] }>('GET', '/api/admin/merch-combos')).combos)
+    } catch (x) {
+      say('error', errText(x))
+    }
+  }, [say])
+  useEffect(() => {
+    void load()
+    api<{ products: Product[] }>('GET', '/api/merch/catalog').then((r) => setProducts(r.products)).catch(() => {})
+  }, [load])
+  const flip = async (c: ComboRow) => {
+    try {
+      await api('POST', `/api/admin/merch-combos/${c.id}/${c.active ? 'off' : 'on'}`, {})
+      say('ok', c.active ? `${c.name} is hidden from the shop.` : `${c.name} is on sale.`)
+    } catch (x) {
+      say('error', errText(x))
+    }
+    void load()
+  }
+  if (!rows) return <p className="adm-help">Loading</p>
+  return (
+    <>
+      <p className="adm-sub">A combo is several products at one price. The shop shows the Combo section only while at least one combo is on.</p>
+      <div className="adm-toolbar"><button type="button" className="adm-btn adm-primary" onClick={() => setEdit('new')}>New combo</button></div>
+      <div className="adm-scroll">
+        <table className="adm-table">
+          <thead><tr><th>Combo</th><th>Items</th><th className="adm-num">Price</th><th className="adm-num">Taken</th><th>Status</th><th><span className="adm-vh">Actions</span></th></tr></thead>
+          <tbody>
+            {rows.map((c) => (
+              <tr key={c.id}>
+                <td><strong>{c.name}</strong></td>
+                <td>{c.items.map((i) => `${i.qty > 1 ? `${i.qty} × ` : ''}${i.name}`).join(', ')}</td>
+                <td className="adm-num">{vnd(c.price)}<br /><span className="adm-help">list {vnd(c.listPrice)}</span></td>
+                <td className="adm-num">{c.sold}{c.slots != null ? ` of ${c.slots}` : ''}</td>
+                <td><span className={`adm-chip ${c.active ? 'adm-chip-ok' : ''}`}>{c.active ? 'On sale' : 'Draft'}</span></td>
+                <td className="adm-row-actions">
+                  <button type="button" className="adm-btn adm-small" onClick={() => void flip(c)}>{c.active ? 'Turn off' : 'Turn on'}</button>{' '}
+                  <button type="button" className="adm-btn adm-small" onClick={() => setEdit(c)} aria-label={`Edit ${c.name}`}>Edit</button>
+                </td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={6} className="adm-empty">No combos yet. The shop shows none.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {edit && <ComboForm combo={edit === 'new' ? null : edit} products={products} onClose={() => setEdit(null)} onDone={(text) => { setEdit(null); say('ok', text); void load() }} />}
+    </>
+  )
+}
+
+function ComboForm({ combo, products, onClose, onDone }: { combo: ComboRow | null; products: Product[]; onClose: () => void; onDone: (text: string) => void }) {
+  const [name, setName] = useState(combo?.name ?? ''), [blurb, setBlurb] = useState(combo?.blurb ?? ''), [price, setPrice] = useState(combo ? String(combo.price) : '')
+  const [slots, setSlots] = useState(combo?.slots != null ? String(combo.slots) : ''), [image, setImage] = useState(combo?.image ?? '')
+  const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries((combo?.items ?? []).map((i) => [i.id, i.qty])))
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const list = products.reduce((n, p) => n + p.price * (qty[p.id] ?? 0), 0)
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const body = { name: name.trim(), blurb: blurb.trim(), price: num(price), slots: slots.trim() ? num(slots) : null, image: image.trim() || null, items: Object.entries(qty).filter(([, n]) => n > 0).map(([id, n]) => ({ id, qty: n })) }
+      await (combo ? api('PATCH', `/api/admin/merch-combos/${combo.id}`, body) : api('POST', '/api/admin/merch-combos', body))
+      onDone(combo ? `${name.trim()} is saved.` : `${name.trim()} is saved as a draft. Turn it on to show it in the shop.`)
+    } catch (x) {
+      setError(errText(x))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title={combo ? `Edit ${combo.name}` : 'New combo'} onClose={onClose} wide>
+      <form onSubmit={save}>
+        <div className="adm-form-grid">
+          <Field id="cb-n" label="Name"><input id="cb-n" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          <Field id="cb-p" label="Combo price, VND"><input id="cb-p" required inputMode="numeric" value={price} onChange={(e) => setPrice(e.target.value)} /></Field>
+          <Field id="cb-s" label="Slots, empty for no limit"><input id="cb-s" inputMode="numeric" value={slots} onChange={(e) => setSlots(e.target.value)} /></Field>
+          <Field id="cb-i" label="Picture path, optional"><input id="cb-i" placeholder="/merch/combo.webp" value={image} onChange={(e) => setImage(e.target.value)} /></Field>
+        </div>
+        <Field id="cb-b" label="Short description, optional"><input id="cb-b" maxLength={200} value={blurb} onChange={(e) => setBlurb(e.target.value)} /></Field>
+        <fieldset className="adm-block"><legend>Products in the combo, pieces each</legend>
+          {products.map((p) => (
+            <label key={p.id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '4px 0' }}>
+              <input type="number" min={0} max={5} aria-label={`Pieces of ${p.name}`} style={{ width: 64 }} value={qty[p.id] ?? 0} onChange={(e) => setQty({ ...qty, [p.id]: Math.max(0, Math.min(5, Number(e.target.value) || 0)) })} />
+              <span>{p.name} <span className="adm-help">{vnd(p.price)}</span></span>
+            </label>
+          ))}
+        </fieldset>
+        <p className="adm-help">Bought separately these cost {vnd(list)}. Customers choose a size for each shirt. Vouchers do not apply to combos.{combo && combo.sold > 0 ? ` ${combo.sold} already taken.` : ''}</p>
+        {error && <Status kind="error">{error}</Status>}
+        <div className="adm-actions"><button className="adm-btn adm-primary" disabled={busy}>{busy ? 'Saving' : 'Save'}</button><button type="button" className="adm-btn" onClick={onClose}>Cancel</button></div>
       </form>
     </Modal>
   )

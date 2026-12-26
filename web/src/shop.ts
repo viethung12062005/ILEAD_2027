@@ -7,7 +7,9 @@ import { apiJson } from './api'
 export const STORE_OPEN = import.meta.env.VITE_STORE_OPEN === 'true'
 
 export type Product = { id: string; name: string; price: number; type: string; image: string | null; blurb?: string }
-export type Line = { id: string; size?: string; qty: number }
+export type Line = { id: string; size?: string; sizes?: string[]; qty: number }
+/** A set of products sold together at one price. The shop shows none until an admin turns one on. */
+export type Combo = { id: string; name: string; blurb: string; image: string | null; price: number; listPrice: number; slots: number | null; left: number | null; items: { id: string; name: string; type: string; qty: number }[] }
 export type Voucher = { code: string; campaignId: string; expiresAt: number; used: boolean; usedOrder: string | null; expired: boolean }
 export type Campaign = {
   id: string; name: string; startsAt: number; endsAt: number; kind: 'amount' | 'percent'; value: number; maxDiscount: number | null
@@ -16,7 +18,7 @@ export type Campaign = {
 export type Campaigns = { serverTime: number; current: Campaign | null; next: Campaign | null; myVoucher: (Voucher & { campaign: Campaign }) | null }
 export type Bank = { bankId: string | null; accountNo: string | null; accountName: string | null; memo: string; vietQrPayload: string | null }
 type OrderFacts = { code: string; amount: number; subtotal: number; discount: number; status: 'PENDING' | 'PAID' | 'EXPIRED'; expiresAt: number }
-export type Placed = OrderFacts & { token: string; bank: Bank; items: { name: string; size?: string; qty: number; price: number }[] }
+export type Placed = OrderFacts & { token: string; bank: Bank; items: { name: string; size?: string; detail?: string; qty: number; price: number }[] }
 
 export const vnd = (n: number) => `${new Intl.NumberFormat('en-US').format(n)} VND`
 const inVietnam = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', ...o })
@@ -67,13 +69,15 @@ export const updateOrder = (code: string, to: Partial<Placed>) => placed.set(pla
 export const forgetOrder = (code: string) => { const left = placed.get().filter((o) => o.code !== code); placed.set(left.length ? left : NO_ORDERS) }
 
 export const clearBasket = () => basket.set(NO_LINES)
-const same = (a: Line, b: Line) => a.id === b.id && a.size === b.size
+const same = (a: Line, b: Line) => a.id === b.id && a.size === b.size && (a.sizes ?? []).join() === (b.sizes ?? []).join()
 /** Sets how many of one item are in the basket; 0 takes it out. The server accepts up to 20 of one item. */
 export function put(line: Line, qty: number) {
   const now = basket.get(), n = Math.min(20, Math.max(0, qty))
   if (!n) return basket.set(now.filter((l) => !same(l, line)))
   basket.set(now.some((l) => same(l, line)) ? now.map((l) => (same(l, line) ? { ...l, qty: n } : l)) : [...now, { ...line, qty: n }])
 }
+/** A combo is ordered once: a second one with other sizes replaces the first. */
+export const isCombo = (id: string) => id.startsWith('combo_')
 export const inBasket = (line: Line) => basket.get().find((l) => same(l, line))?.qty ?? 0
 
 /* ---------- sign-in by a link in an e-mail ---------- */
