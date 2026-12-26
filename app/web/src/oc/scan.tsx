@@ -32,7 +32,9 @@ const rank = (g: Checkpoint) => { const t = now(), at = g.lateAt ?? 0; return !a
 function Gates({ gates }: { gates: Checkpoint[] }) {
   const [q, setQ] = useState(""), today = dayOf(now()), hit = gates.filter((g) => matches(q, g.label)), near = hit.filter((g) => !dayFor(g) || dayFor(g) === today), rest = hit.filter((g) => !near.includes(g));
   near.sort((a, b) => rank(a) - rank(b));
-  const line = (g: Checkpoint) => <Entry key={g.id} to={`/oc/scan/${encodeURIComponent(g.id)}`} title={g.label} sub={[g.place, g.lateAt && `Late from ${when(g.lateAt)}`].filter(Boolean).join(". ") || undefined} end={<Icon n="next" size={18} />} />;
+  /* The gate within 90 minutes of its late time is almost surely where the OC stands: mark it so one tap is enough. */
+  const nowGate = near.find((g) => g.lateAt && Math.abs(g.lateAt - now()) < 90 * 60_000 && !(g.closesAt && g.closesAt < now()));
+  const line = (g: Checkpoint) => <Entry key={g.id} to={`/oc/scan/${encodeURIComponent(g.id)}`} title={g.id === nowGate?.id ? `Now: ${g.label}` : g.label} sub={[g.place, g.lateAt && `Late from ${when(g.lateAt)}`].filter(Boolean).join(". ") || undefined} end={<Icon n="next" size={18} />} />;
   return <Screen title="Scan"><p className="hint">Choose where you stand. The list is saved on this phone, so scanning works without signal.</p><Search value={q} onChange={setQ} label="Find a gate" />{near.map(line)}{rest.length > 0 && <section className="section"><div className="section-head"><h2>Other days</h2></div>{rest.map(line)}</section>}{!gates.length && <p className="hint">Loading the gates.</p>}</Screen>;
 }
 
