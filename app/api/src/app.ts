@@ -22,12 +22,13 @@ import { merchRoutes } from "./modules/merch.ts";
 import { sheetRoutes, type SheetSync } from "./modules/sheets.ts";
 import { chatRoutes } from "./modules/chat.ts";
 import { photoRoutes } from "./modules/photos.ts";
+import { locketRoutes } from "./modules/locket.ts";
 import { createPush, type VapidKeys } from "./platform/push.ts";
 
 export function createApp(deps: AuthDeps & { db: Db; demoClock: boolean; vapid?: VapidKeys | null; web?: StaticHandler; appVersion?: string; minVersion?: string; sheets?: SheetSync | null }): http.Server {
   const auth = createAuth(deps), push = createPush(deps.db, deps.vapid ?? null), version = deps.appVersion || "dev";
   return createServer([
     ...releaseRoutes(deps.db, version), ...flagRoutes(deps.db, auth), ...experimentRoutes(deps.db, auth),
-    ...auth.routes, ...meRoutes(deps.db, auth, push, deps.minVersion), ...liveRoutes(deps.db, auth, push), ...ocRoutes(deps.db, auth, push), ...teamRoutes(deps.db, auth), ...participantRoutes(deps.db, auth), ...sheetRoutes(deps.db, auth, deps.sheets ?? null), ...merchRoutes(deps.db, auth), ...messageRoutes(deps.db, auth, push), ...careRoutes(deps.db, auth), ...peopleRoutes(deps.db, auth), ...deskRoutes(deps.db, auth), ...rosterRoutes(deps.db, auth), ...mealRoutes(deps.db, auth), ...recordRoutes(deps.db, auth), ...chatRoutes(deps.db, auth, push), ...photoRoutes(deps.db, auth, push)
+    ...auth.routes, ...meRoutes(deps.db, auth, push, deps.minVersion), ...liveRoutes(deps.db, auth, push), ...ocRoutes(deps.db, auth, push), ...teamRoutes(deps.db, auth), ...participantRoutes(deps.db, auth), ...sheetRoutes(deps.db, auth, deps.sheets ?? null), ...merchRoutes(deps.db, auth), ...messageRoutes(deps.db, auth, push), ...careRoutes(deps.db, auth), ...peopleRoutes(deps.db, auth), ...deskRoutes(deps.db, auth, push), ...rosterRoutes(deps.db, auth, push), ...mealRoutes(deps.db, auth), ...recordRoutes(deps.db, auth), ...chatRoutes(deps.db, auth, push), ...locketRoutes(deps.db, auth, push), ...photoRoutes(deps.db, auth, push)
   ], { demoClock: deps.demoClock, trustProxy: deps.secureCookie, version, web: deps.web, guard: flagGuard(deps.db, auth) });
 }

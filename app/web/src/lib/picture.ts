@@ -43,3 +43,9 @@ export async function handOver(blob: Blob, name: string): Promise<void> {
   } catch (e) { if ((e as Error).name === "AbortError") return; throw e; }
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+/* A Locket is small on purpose: 400 px and a thumbnail of 96 px, about 17 KB and 2 KB, for one shared line. `at` is the same slider as for a Moment. */
+export function locket(s: Shot, at: number): { image: string; thumb: string } {
+  const side = Math.min(s.w, s.h), x = (s.w - side) * at, y = (s.h - side) * at;
+  const big = paint(400, (g) => g.drawImage(s.source, x, y, side, side, 0, 0, 400, 400));
+  return { image: fit(big, 55_000, .55), thumb: fit(paint(96, (g) => g.drawImage(big, 0, 0, 96, 96)), 7_000, .5) };
+}

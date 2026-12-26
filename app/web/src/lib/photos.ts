@@ -2,7 +2,8 @@
 import { useSyncExternalStore } from "react";
 import type { Photo, PhotoPage, Reaction } from "../../../shared/photos.ts";
 import { ApiError, get, now, send } from "./api.ts";
-import { atSignOut, getState, message, queue, refresh, subscribe, toast, waiting } from "./store.ts";
+import { photoWait } from "./saved.ts";
+import { atSignOut, getState, message, queue, refresh, sendable, subscribe, toast, waiting } from "./store.ts";
 
 export interface Unsent { id: string; person: string; image: string; thumb: string; caption: string; takenAt: number; error?: string }
 export interface Feed { unsent: Unsent[]; all: Photo[]; more: string | null; mine: Photo[] | null; error: string; loading: boolean }
@@ -91,22 +92,26 @@ export async function again(id: string) {
   if (!u) return;
   const clean = { ...u, error: undefined };
   set({ unsent: state.unsent.map((x) => (x.id === id ? clean : x)) });
+  notBefore = 0;
   await keep(clean); void flush();
 }
 export async function discard(id: string) { set({ unsent: state.unsent.filter((x) => x.id !== id) }); await drop(id); }
 
-let sending = false;
+/* A photo is the largest thing on a shared network: it goes after the other waiting work, and rests after a failure. */
+let sending = false, held = false, fails = 0, notBefore = 0;
 async function flush() {
-  if (sending) return;
+  if (sending || Date.now() < notBefore) return;
   sending = true;
   let sent = 0;
   try {
     for (const { id } of [...state.unsent].reverse()) {
       const u = state.unsent.find((x) => x.id === id), me = getState().boot?.person.id;
       if (!u || u.error || u.person !== me) continue;
+      if (sendable()) { held = true; break; }
       try { await send("PUT", `/photos/${id}`, { image: u.image, thumb: u.thumb, caption: u.caption, takenAt: u.takenAt }, 60_000); }
       catch (e) {
         const s = e instanceof ApiError ? e.status : 0;
+        if (!s || s >= 500) notBefore = Date.now() + photoWait(fails++, Math.random());
         if (!s || s >= 500 || s === 429 || s === 401) break;
         const failed = { ...u, error: message(e) };
         set({ unsent: state.unsent.map((x) => (x.id === id ? failed : x)) }); await keep(failed);
@@ -115,7 +120,7 @@ async function flush() {
       }
       /* Deleted here while it was on its way: it must not stay on the server. */
       if (!state.unsent.some((x) => x.id === id)) { await send("DELETE", `/photos/${id}`).catch(() => undefined); continue; }
-      sent++;
+      sent++; fails = 0; notBefore = 0;
       /* The list is read before the waiting copy goes, so the photo never blinks away. */
       await load(); if (state.mine) await loadMine();
       set({ unsent: state.unsent.filter((x) => x.id !== id) }); await drop(id);
@@ -135,8 +140,8 @@ export function startPhotos() {
   /* After every good contact with the server the waiting photos get a chance. */
   const look = async () => {
     const s = getState();
-    if (s.phase !== "in" || !s.online || !s.boot || s.at === last) return;
-    last = s.at;
+    if (s.phase !== "in" || !s.online || !s.boot || (s.at === last && !(held && !sendable()))) return;
+    last = s.at; held = false;
     await begin();
     /* Another person uses this phone now. */
     const strange = state.unsent.filter((u) => u.person !== s.boot!.person.id);
@@ -144,5 +149,6 @@ export function startPhotos() {
     void flush();
   };
   subscribe(() => void look()); void begin().then(look);
+  addEventListener("online", () => { notBefore = 0; void begin().then(flush); });
   atSignOut.push(async () => { await store("readwrite", (s) => s.clear()).catch(() => undefined); state = { unsent: [], all: [], more: null, mine: null, error: "", loading: false }; listeners.forEach((l) => l()); });
 }

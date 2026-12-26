@@ -1,11 +1,11 @@
 /* Moments: everybody posts, everybody sees. Also the album link of each day. */
-import type { Db, Q, Row } from "../platform/db.ts";
+import type { Db, Row } from "../platform/db.ts";
 import { limiter, type Auth } from "../platform/auth.ts";
 import type { Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, uuid, type Req, type Route } from "../platform/http.ts";
 import { cleanJpeg } from "../platform/jpeg.ts";
 import { anyDuty, audit } from "./oc.ts";
-import { DAYS, dayOf, PHOTOS_DELETED, timeOf } from "../../../shared/conference.ts";
+import { DAYS, dayOf, PHOTOS_DELETED, quietUntil } from "../../../shared/conference.ts";
 import { CAPTION_MAX, PHOTOS_PER_DAY, REACTIONS, type DayAlbum, type Photo, type PhotoNews, type PhotoPage, type Reaction } from "../../../shared/photos.ts";
 import type { Duty } from "../../../shared/types.ts";
 
@@ -13,22 +13,22 @@ const HOUR = 3600_000, IMAGE = 700_000, THUMB = 60_000;
 export const PHOTO_DUTIES: Duty[] = ["care", "messages", "admin"];
 const missing = () => new HttpError(404, "This photo is no longer here.", "not_found");
 
-export async function photoNews(db: Q, me: string): Promise<PhotoNews> {
-  const seen = (await db.query("SELECT seen_at FROM photo_seen WHERE participant_id=$1", [me])).rows[0]?.seen_at ?? new Date(0);
-  const fresh = (await db.query("SELECT count(*) AS n FROM (SELECT 1 FROM photos WHERE at > $1 AND participant_id <> $2 LIMIT 100) x", [seen, me])).rows[0].n;
-  const p = (await db.query("SELECT f.id, f.caption, f.at, p.name, p.committee FROM photos f JOIN participants p ON p.id=f.participant_id ORDER BY f.at DESC, f.id DESC LIMIT 1")).rows[0];
-  return { fresh: Number(fresh), latest: p ? { id: p.id, caption: p.caption, name: p.name, committee: p.committee, at: +p.at } : null };
+export async function photoNews(db: Db, me: string): Promise<PhotoNews> {
+  const [fresh, p] = await Promise.all([
+    db.query("SELECT count(*) AS n FROM (SELECT 1 FROM photos WHERE at > coalesce((SELECT seen_at FROM photo_seen WHERE participant_id=$1), 'epoch') AND participant_id <> $1 LIMIT 100) x", [me]),
+    db.shared("latest photo", ["photos"], async () => (await db.query("SELECT f.id, f.caption, f.at, p.name, p.committee FROM photos f JOIN participants p ON p.id=f.participant_id ORDER BY f.at DESC, f.id DESC LIMIT 1")).rows[0])
+  ]);
+  return { fresh: Number(fresh.rows[0].n), latest: p ? { id: p.id, caption: p.caption, name: p.name, committee: p.committee, at: +p.at } : null };
 }
-export const albums = async (db: Q): Promise<DayAlbum[]> => (await db.query("SELECT to_char(day, 'YYYY-MM-DD') AS day, url FROM day_albums ORDER BY day")).rows as DayAlbum[];
+export const albums = (db: Db): Promise<DayAlbum[]> => db.shared("albums", ["day_albums"], async () => (await db.query("SELECT to_char(day, 'YYYY-MM-DD') AS day, url FROM day_albums ORDER BY day")).rows as DayAlbum[]);
 export async function deleteOldPhotos(db: Db, now: number): Promise<void> {
   if (now < PHOTOS_DELETED) return;
-  for (const t of ["photos", "photo_gone", "room_photos"]) await db.query(`DELETE FROM ${t}`);
+  for (const t of ["photos", "photo_gone", "room_photos", "lockets", "locket_friends"]) await db.query(`DELETE FROM ${t}`);
 }
 
 /* One notice for each photo, not more than one in three hours, and none at night. */
 async function tellOwner(db: Db, push: Push, id: string, now: number) {
-  const time = timeOf(now);
-  if (time >= "22:00" || time < "07:00") return;
+  if (quietUntil(now) !== null) return;
   const told = (await db.query(`UPDATE photos f SET told_at=$2 WHERE f.id=$1 AND f.told_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM photos o WHERE o.participant_id=f.participant_id AND o.told_at > $3) RETURNING f.participant_id`, [id, new Date(now), new Date(now - 3 * HOUR)])).rows[0];
   if (told) push.send({ title: "Your photo made somebody smile", body: "See who is looking at your moment.", audience: [`person:${told.participant_id}`], link: "/photos/mine" });

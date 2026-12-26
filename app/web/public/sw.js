@@ -3,14 +3,40 @@
 const BUILD = { id: "dev", files: [] };
 const CACHE = `il27-${BUILD.id}`;
 
+/* A page of the network in place of a file is not the file. */
+const good = (r) => r.ok && !r.redirected && !(r.headers.get("content-type") || "").includes("text/html");
+/* One file into the new cache. What an earlier try or version already holds is not loaded again. */
+const take = async (cache, older, f) => {
+  if (await cache.match(f)) return;
+  /* A name under /assets/ contains a hash of its content. Other files may have changed under the same name. */
+  if (f.startsWith("/assets/")) for (const n of older) {
+    const hit = await (await caches.open(n)).match(f);
+    if (hit && good(hit)) return cache.put(f, hit);
+  }
+  for (let n = 1; ; n++) {
+    try {
+      const r = await fetch(new Request(f, { cache: "no-cache" }));
+      if (!good(r)) throw new Error("file");
+      return await cache.put(f, r);
+    } catch (e) {
+      if (n === 3) throw e;
+      await new Promise((ok) => setTimeout(ok, n * 1000 * Math.random()));
+    }
+  }
+};
 /* One cache per version, filled completely before the version can take over. */
 const fill = async () => {
   const cache = await caches.open(CACHE), page = await fetch("/", { cache: "no-store" });
   if (!page.ok) throw new Error("shell");
   /* In the middle of a release the page may come from another build: try again later. */
   const named = (await page.clone().text()).match(/\/assets\/[\w.-]+/g) || [];
-  if (BUILD.files.length && named.some((f) => !BUILD.files.includes(f))) throw new Error("version");
-  await cache.addAll((BUILD.files.length ? BUILD.files : named).map((f) => new Request(f, { cache: "no-cache" })));
+  if (BUILD.files.length && (!named.length || named.some((f) => !BUILD.files.includes(f)))) throw new Error("version");
+  const older = (await caches.keys()).filter((n) => n.startsWith("il27-") && n !== CACHE), queue = [...(BUILD.files.length ? BUILD.files : named)];
+  /* Four at a time. After a lost file the others under way are still kept for the next try. */
+  let lost = null;
+  const work = async () => { while (!lost && queue.length) await take(cache, older, queue.shift()).catch((e) => { lost = e; }); };
+  await Promise.all([work(), work(), work(), work()]);
+  if (lost) throw lost;
   await cache.put("/", page);
 };
 /* No skipWaiting here: the open page keeps its own files until it asks (src/lib/release.ts). */

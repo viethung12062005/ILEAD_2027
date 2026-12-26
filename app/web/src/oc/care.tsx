@@ -1,17 +1,17 @@
-/* People who asked for help. The oldest open one is always on top, and one person holds it. */
+/* People who asked for help. Health and safety stand on top, then the longest wait, and one person holds each. */
 import { useState } from "react";
-import type { HelpItem, Incident } from "../../../shared/oc.ts";
+import { URGENT, urgentFirst, type HelpItem, type Incident } from "../../../shared/oc.ts";
 import { Button, Dialog, Icon, Link, Section } from "../ui.tsx";
 import { useNow } from "../lib/time.ts";
 import { ago, Board, can, Entry, Field, KINDS, Nothing, open, plural, Say, Screen, State, useAct, useAsk, useId, useLoad, useMe, when, type Tone } from "./kit.tsx";
 
 const TEAMS: [string, string][] = [["desk", "Info desk"], ["health", "Health"], ["food", "Food"], ["transport", "Transport"], ["content", "Content"], ["finance", "Finance"], ["safety", "Safety"]];
-const team = (k: string) => TEAMS.find(([v]) => v === k)?.[1] ?? k, wait = (h: HelpItem, t: number): Tone => (h.state === "answered" ? "" : t - h.at > 15 * 60_000 ? "bad" : h.state === "taken" ? "good" : "soon");
+const team = (k: string) => TEAMS.find(([v]) => v === k)?.[1] ?? k, wait = (h: HelpItem, t: number): Tone => (h.state === "answered" ? "" : (h.state === "open" && URGENT.includes(h.category)) || t - h.at > 15 * 60_000 ? "bad" : h.state === "taken" ? "good" : "soon");
 const FAST = ["Somebody is on the way to you.", "Please come to the info desk. We are ready for you.", "Thank you for telling us. We are fixing it now."];
 export function HelpQueue() {
-  const id = useId(), l = useLoad<{ requests: HelpItem[] }>("/oc/help", 10_000), t = useNow(), all = l.data?.requests ?? [], live = all.filter((h) => h.state !== "answered").sort((a, b) => a.at - b.at), done = all.filter((h) => h.state === "answered").sort((a, b) => b.at - a.at), one = all.find((h) => h.id === id);
+  const id = useId(), l = useLoad<{ requests: HelpItem[] }>("/oc/help", 10_000), t = useNow(), all = l.data?.requests ?? [], live = all.filter((h) => h.state !== "answered").sort(urgentFirst), done = all.filter((h) => h.state === "answered").sort((a, b) => b.at - a.at), one = all.find((h) => h.id === id);
   const line = (h: HelpItem) => <Entry key={h.id} to={`/oc/help/${h.id}`} on={h.id === id} tone={wait(h, t)} title={h.person.name} sub={<><b className="cap">{h.category}</b>. {h.body.slice(0, 90)}</>} end={<Say tone={wait(h, t)}>{h.state === "answered" ? "Answered" : ago(h.at, t)}{h.takenBy && h.state === "taken" && <><br />{h.takenBy}</>}</Say>} />;
-  return <Screen wide title="Help requests" parent={id ? "/oc/help" : undefined}><Board list={<State of={l}>{live.length ? <><p className="hint">{plural(live.length, "person waits", "people wait")}. The longest wait is first.</p>{live.map(line)}</> : <Nothing title="Nobody is waiting">New requests appear here by themselves.</Nothing>}{done.length > 0 && <Section title="Answered in the last day">{done.map(line)}</Section>}</State>} one={one ? <HelpOne key={one.id} h={one} t={t} reload={l.reload} /> : id && l.data ? <Nothing title="This request is closed" /> : null} /></Screen>;
+  return <Screen wide title="Help requests" parent={id ? "/oc/help" : undefined}><Board list={<State of={l}>{live.length ? <><p className="hint">{plural(live.length, "person waits", "people wait")}. Health and safety are first, then the longest wait.</p>{live.map(line)}</> : <Nothing title="Nobody is waiting">New requests appear here by themselves.</Nothing>}{done.length > 0 && <Section title="Answered in the last day">{done.map(line)}</Section>}</State>} one={one ? <HelpOne key={one.id} h={one} t={t} reload={l.reload} /> : id && l.data ? <Nothing title="This request is closed" /> : null} /></Screen>;
 }
 function HelpOne({ h, t, reload }: { h: HelpItem; t: number; reload: () => Promise<void> }) {
   const { act, busy } = useAct(reload), { ask, asking } = useAsk(), me = useMe(), [text, setText] = useState(""), [route, setRoute] = useState(false), url = `/oc/help/${h.id}`, mine = h.takenBy === me.name, held = h.state === "taken" && !mine, send = (b: object, done: string) => act("POST", url, b, done);

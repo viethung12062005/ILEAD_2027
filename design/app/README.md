@@ -10,6 +10,7 @@ Status: version for trial, 2026-12-25. Everything runs locally; nothing is deplo
 | [INFORMATION_NEEDS.md](INFORMATION_NEEDS.md) | What a delegate needs to know, and when |
 | [DESIGN.md](DESIGN.md), [ARCHITECTURE.md](ARCHITECTURE.md) | Screens and tokens; technical structure |
 | [RELEASE.md](RELEASE.md) | How a change reaches people: tests, canary, experiments, freeze, way back |
+| [CHAT_AND_ASSISTANT.md](CHAT_AND_ASSISTANT.md) | What delegates ask, how the chat works and why, and when an assistant may open |
 | [TASKS.md](TASKS.md) | What is built, what is open, and who has to act |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | What the app must do, for whom, and how each item is accepted |
 

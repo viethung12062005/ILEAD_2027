@@ -96,6 +96,8 @@ test("result mails of Individual and IDG name their own package, never Early Bir
       const mail = renderMail(DEFAULTS[templateKey], { ...vars, package_name, memo: "ILEAD 2027 A" }, { templateKey });
       assert.ok(mail.subject.includes(package_name.toUpperCase()) || mail.subject.includes(package_name), mail.subject);
       assert.doesNotMatch(`${mail.subject}\n${mail.text}`, /early bird/i, `${templateKey} ${package_name}`);
+      if (templateKey === "result_pass") assert.match(mail.text, /Delegation Fee:/);
+      assert.doesNotMatch(mail.text, new RegExp(`${package_name.replace(/[()]/g, "\\$&")} fee:`, "i"));
     }
   }
 });

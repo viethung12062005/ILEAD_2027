@@ -1,4 +1,10 @@
 /* Calls to the app service, and the one clock the whole app reads. */
+import { failure, NO_CONNECTION } from "./saved.ts";
+
+let reached: (() => void) | null = null;
+/* Called when any request gets a real answer from our API, so a waiting stream can reopen soon. */
+export const onReach = (fn: () => void) => { reached = fn; };
+
 export class ApiError extends Error {
   status: number; code: string;
   constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code; }
@@ -15,18 +21,20 @@ export function setDemo(ms: number | null) {
   shift = ms === null ? 0 : ms - Date.now();
 }
 
-export async function call<T = { ok: true }>(method: string, path: string, body?: unknown, etag?: string, wait = 15_000): Promise<{ data: T | null; etag: string | null }> {
+export async function call<T = { ok: true }>(method: string, path: string, body?: unknown, etag?: string, wait = 15_000, wrote?: string): Promise<{ data: T | null; etag: string | null }> {
   const headers: Record<string, string> = {};
   if (method !== "GET") headers["Content-Type"] = "application/json";
   if (shift) headers["X-Demo-Now"] = String(now());
   if (etag) headers["If-None-Match"] = etag;
+  if (wrote) headers["X-Person"] = wrote;
   let r: Response;
   try {
-    r = await fetch(`/api/app${path}`, { method, headers, credentials: "same-origin", body: method === "GET" ? undefined : JSON.stringify(body ?? {}), signal: AbortSignal.timeout(wait) });
-  } catch { throw new ApiError(0, "offline", "No connection. Check your signal and try again."); }
-  if (r.status === 304) return { data: null, etag: etag ?? null };
-  const data = await r.json().catch(() => null);
-  if (!r.ok || data === null) throw new ApiError(r.status || 500, data?.error ?? "server", data?.message ?? "The server did not answer. Try again in a moment.");
+    r = await fetch(`/api/app${path}`, { method, headers, mode: "same-origin", credentials: "same-origin", body: method === "GET" ? undefined : JSON.stringify(body ?? {}), signal: AbortSignal.timeout(wait) });
+  } catch { throw new ApiError(0, "offline", NO_CONNECTION); }
+  if (r.status === 304) { reached?.(); return { data: null, etag: etag ?? null }; }
+  const data = await r.json().catch(() => null), bad = failure(r.status, r.ok, data);
+  if (bad) throw new ApiError(bad.status, bad.code, bad.message);
+  reached?.();
   return { data, etag: r.headers.get("etag") };
 }
 export const get = async <T,>(path: string): Promise<T> => (await call<T>("GET", path)).data as T;

@@ -27,9 +27,10 @@ export interface AuthDeps {
 /* Fixed-window limiter in memory: one API process, and a restart only makes it kinder. The whole venue can share one IP, so per-IP limits are wide. */
 export function limiter(max: number, windowMs: number) {
   const seen = new Map<string, { n: number; until: number }>();
+  let swept = 0;
   return (key: string) => {
     const now = Date.now();
-    if (seen.size > 5000) for (const [k, v] of seen) if (v.until < now) seen.delete(k);
+    if (seen.size > 5000 && now - swept > 5000) { swept = now; for (const [k, v] of seen) if (v.until < now) seen.delete(k); }
     const e = seen.get(key);
     if (!e || e.until < now) { seen.set(key, { n: 1, until: now + windowMs }); return; }
     if (++e.n > max) throw new HttpError(429, "Too many tries. Please wait a few minutes.", "too_many");
@@ -68,7 +69,14 @@ export function createAuth({ db, secureCookie, sendCode, checkOc }: AuthDeps) {
     return { body: { ok: true }, setCookie: cookie(token, (who.until - now) / 1000) };
   }
 
-  async function who(r: Req): Promise<Who> {
+  /* The guard and the handler of one request ask once. */
+  const asked = new WeakMap<Req, Promise<Who>>();
+  function who(r: Req): Promise<Who> {
+    let w = asked.get(r);
+    if (!w) asked.set(r, w = find(r));
+    return w;
+  }
+  async function find(r: Req): Promise<Who> {
     const row = r.cookie && (await db.query(
       `SELECT s.participant_id, s.oc_name, s.duties, p.duties AS own, p.kind, p.name, p.state
        FROM sessions s LEFT JOIN participants p ON p.id = s.participant_id
@@ -82,6 +90,8 @@ export function createAuth({ db, secureCookie, sendCode, checkOc }: AuthDeps) {
   const participant = async (r: Req): Promise<string> => {
     const w = await who(r);
     if (!w.participantId) throw new HttpError(403, "This account has no delegate profile.", "no_profile");
+    /* Another person signed in on this phone before the work was sent. */
+    if (r.wrote && r.wrote !== w.participantId) throw new HttpError(409, "Another person is signed in on this phone.", "other_person");
     return w.participantId;
   };
   const duty = async (r: Req, d: Duty): Promise<Who> => {
@@ -167,6 +177,8 @@ export function createAuth({ db, secureCookie, sendCode, checkOc }: AuthDeps) {
       const endpoint = typeof r.body.endpoint === "string" && r.body.endpoint.trim() ? text(r.body.endpoint, "endpoint", 1000) : null;
       if (r.cookie) {
         const row = (await db.query("DELETE FROM sessions WHERE token_hash=$1 RETURNING participant_id", [sha(r.cookie)])).rows[0];
+        /* Every copy of the server ends the open lines of this sign-in (modules/chat.ts). */
+        await db.query("SELECT pg_notify(current_schema() || '_chat', 'out ' || $1)", [sha(r.cookie)]);
         if (endpoint && row?.participant_id) {
           await db.query("DELETE FROM push_subscriptions WHERE endpoint=$1 AND participant_id=$2", [endpoint, row.participant_id]);
         }

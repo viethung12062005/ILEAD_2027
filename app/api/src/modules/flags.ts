@@ -12,7 +12,7 @@ const reaches = (level: FlagLevel, groups: string[], p: FlagPerson) => {
   const oc = p.kind === "oc" || p.duties.length > 0;
   return level === "on" || (level === "oc" && oc) || (level === "groups" && (oc || groups.some((g) => p.groups.includes(g))));
 };
-const overrides = async (db: Db) => new Map((await db.query("SELECT * FROM flags")).rows.map((r) => [r.name as string, r]));
+const overrides = (db: Db) => db.shared("flags", ["flags"], async () => new Map((await db.query("SELECT * FROM flags")).rows.map((r) => [r.name as string, r])));
 
 export async function flagsFor(db: Db, p: FlagPerson): Promise<Record<FlagName, boolean>> {
   const rows = await overrides(db);
@@ -20,7 +20,7 @@ export async function flagsFor(db: Db, p: FlagPerson): Promise<Record<FlagName, 
 }
 
 const setting = async (db: Db, name: FlagName): Promise<{ level: FlagLevel; groups: string[] }> => {
-  const f = (await db.query("SELECT level, groups FROM flags WHERE name=$1", [name])).rows[0];
+  const f = (await overrides(db)).get(name);
   return { level: f?.level ?? FLAGS[name].defaultLevel, groups: f?.groups ?? [] };
 };
 export async function flagOpen(db: Db, name: FlagName, participantId: string): Promise<boolean> {
@@ -34,7 +34,7 @@ export async function flagOpen(db: Db, name: FlagName, participantId: string): P
 const GATES: [FlagName, RegExp][] = [
   ["weave", /^\/api\/app\/notes\//], ["hello", /^\/api\/app\/hello$/], ["live", /^\/api\/app\/live(\/|$)/],
   ["feedback", /^\/api\/app\/feedback\//], ["merch", /^\/api\/app\/me\/merch(\/|$)/],
-  ["photos", /^\/api\/app\/photos(\/|$)/], ["chat", /^\/api\/app\/chats\//]
+  ["photos", /^\/api\/app\/photos(\/|$)/], ["chat", /^\/api\/app\/(chats\/|stream(\/|$))/]
 ];
 export const flagGuard = (db: Db, auth: Auth) => async (_method: string, pathname: string, r: Req) => {
   const gate = GATES.find(([, path]) => path.test(pathname));

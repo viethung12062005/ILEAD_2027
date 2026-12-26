@@ -24,7 +24,7 @@ const unitOf = (e: Row, p: ExperimentPerson) => (p.kind === "oc" ? null : e.unit
 
 /* Only this person's versions. At most one experiment runs on any day (see "start"). */
 export async function experimentsFor(db: Db, p: ExperimentPerson, now: number): Promise<Record<string, Variant>> {
-  const rows = (await db.query("SELECT * FROM experiments WHERE state='running' AND starts_at <= $1 AND ends_at > $1 ORDER BY id LIMIT 1", [new Date(now)])).rows;
+  const rows = (await db.shared("experiments", ["experiments"], async () => (await db.query("SELECT * FROM experiments WHERE state='running' ORDER BY id")).rows)).filter((e) => +e.starts_at <= now && +e.ends_at > now).slice(0, 1);
   const out: Record<string, Variant> = {};
   for (const e of rows) { const unit = unitOf(e, p); if (unit) out[e.id] = assign(e.id, unit, e.design, dayOf(now)); }
   return out;

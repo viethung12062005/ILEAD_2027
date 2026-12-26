@@ -8,6 +8,7 @@ import { back, go, usePath } from "../lib/router.ts";
 import { Button, Dialog, Icon, Link, Offline } from "../ui.tsx";
 import { dateLabel, dayOf, timeOf } from "../../../shared/conference.ts";
 import { now } from "../lib/api.ts";
+import { plain } from "../lib/places.ts";
 
 export const useMe = () => { const s = useApp(); return s.oc ?? { name: s.boot!.person.name, duties: s.boot!.person.duties }; };
 export const can = (duties: Duty[], ...any: Duty[]) => any.some((d) => duties.includes(d));
@@ -95,7 +96,6 @@ export function Field({ label, value, onChange, type = "text", rows, hint, max =
   return <label className="field"><span>{label}</span>{list ? <select value={value} onChange={(e) => onChange(e.target.value)}>{list.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select> : rows ? <textarea rows={rows} maxLength={max} value={value} onChange={(e) => onChange(e.target.value)} /> : <input type={type} inputMode={type === "number" ? "numeric" : undefined} maxLength={max} value={value} onChange={(e) => onChange(e.target.value)} />}{hint && <small>{hint}</small>}</label>;
 }
 /* Search without accents: "Hien" finds "Hiền", "Duc" finds "Đức". */
-export const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "d").toLowerCase();
 export const matches = (q: string, ...s: (string | null | undefined)[]) => { const all = plain(s.filter(Boolean).join(" ")); return plain(q).split(/\s+/).filter(Boolean).every((w) => all.includes(w)); };
 
 export const KINDS: Record<Kind, string> = { delegate: "Delegate", idg: "International guest", night: "Celebration Night only", faci: "Facilitator", oc: "OC" };

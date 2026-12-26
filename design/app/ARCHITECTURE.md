@@ -35,6 +35,8 @@ phone (PWA) --https--> app container: web files and
 2. The phone keeps the last answer and renders from it. It asks again when opened and every 45 seconds while visible.
 3. Writes go to an outbox first, keyed by what they change, and are repeated until the server answers. A refusal is shown to the person, never swallowed.
 4. The service worker stores only the app files. Personal data is removed at sign-out.
+5. Chat does not wait for the 45 seconds: while the app is on the screen, one open line (`GET /api/app/stream`) brings each message. Without the line the phone asks for changes as before. Reasons and limits are in [CHAT_AND_ASSISTANT.md](CHAT_AND_ASSISTANT.md), section 3.
+6. Rows that are the same for everybody (agenda, contacts, flags, albums) are read once for all phones and kept in the memory of the API for 2 seconds. A write through the same process drops them at once; the other copy of the server sees it within those 2 seconds.
 
 ## 5. Scanning without a network
 

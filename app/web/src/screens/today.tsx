@@ -2,10 +2,13 @@ import { APP_CLOSES, at, breakfastDays, dateLabel, DAYS, dayOf, presence, timeOf
 import type { Item } from "../../../shared/types.ts";
 import { dayIndex, nowNext, phaseOf, span, START, useNow } from "../lib/time.ts";
 import { expose, flag, useApp, variant, waiting } from "../lib/store.ts";
-import { unreadOf, useChats } from "../lib/chat.ts";
+import { useChats } from "../lib/chat.ts";
+import { loadLocket, useLocket } from "../lib/locket.ts";
 import { pictureOf } from "../lib/photos.ts";
 import { Icon, Link, Offline, Row, Scene, Section } from "../ui.tsx";
 import { useEffect } from "react";
+import { initials } from "./find.tsx";
+import { leaves, newsOf } from "../lib/places.ts";
 import { applyUpdate, useUpdateReady } from "../lib/release.ts";
 
 function Now({ item, t, label }: { item: Item; t: number; label: string }) {
@@ -24,21 +27,40 @@ function Now({ item, t, label }: { item: Item; t: number; label: string }) {
 
 /* The newest photo of everybody, or an invitation to make the first one. */
 function Glimpse({ t }: { t: number }) {
-  const news = useApp().boot!.photos, l = news?.latest;
-  if (!flag("photos") || !news) return null;
+  const news = useApp((s) => s.boot?.photos), on = useApp(() => flag("photos")), l = news?.latest;
+  if (!on || !news) return null;
   return <Section title="Moments" end={l && <Link to="/photos" className="text-link">{news.fresh ? `${news.fresh > 99 ? "99+" : news.fresh} new` : "See all"}</Link>}>
-    <div className="glimpse"><Link to={l ? "/photos" : "/photos/new"} className="glimpse-photo"><span className="woven" style={{ display: "block" }}><img src={l ? pictureOf(l.id) : "/art/lake-dawn.webp"} alt={l ? `Newest photo, by ${l.name}` : ""} /></span></Link>
+    <div className="glimpse"><Link to={l ? "/photos" : "/photos/new"} className="glimpse-photo"><span className="woven" style={{ display: "block" }}><img src={l ? pictureOf(l.id, "thumb") : "/art/lake-dawn.webp"} alt={l ? `Newest photo, by ${l.name}` : ""} /></span></Link>
       <div className="glimpse-text"><strong>{l ? l.caption || `A moment by ${l.name}` : "Your photo can be the first"}</strong><small>{l ? <>{l.caption && <>{l.name}, </>}{dayOf(l.at) === dayOf(t) ? timeOf(l.at) : dateLabel(l.at)}</> : "Everybody at ILEAD sees it here."}</small><Link to="/photos/new" className="take"><Icon n="camera" size={22} />Take a photo</Link></div></div></Section>;
 }
 
+/* From the early evening: when the next day starts, what to put in the bag tonight, and who to call. It is made from what the phone already holds, so it works without signal. */
+function Tomorrow({ t }: { t: number }) {
+  const s = useApp(), b = s.boot!, day = dayOf(t + 86_400_000), [from, to] = presence(b.person);
+  if (timeOf(t) < "18:00" || day < dayOf(from) || day > dayOf(to)) return null;
+  const items = b.items.filter((x) => x.mine && dayOf(x.startsAt) === day), meal = b.breakfast.find((x) => x.day === day), pick = (waiting(s, `breakfast:${day}`)?.body as { choice: string } | undefined)?.choice ?? meal?.choice;
+  const buses = b.groups.filter((g) => g.bus?.departsAt && g.bus.state !== "cancelled" && dayOf(g.bus.departsAt) === day);
+  const lines = [...items.slice(0, 4).map((x) => ({ id: x.id, to: `/session/${x.id}`, at: x.startsAt, title: x.title, place: x.place })), ...buses.map((g) => ({ id: g.id, to: `/group/${g.id}`, at: g.bus!.departsAt!, title: `${g.name} leaves`, place: g.bus!.place ?? "Meeting point follows" }))].sort((x, y) => x.at - y.at);
+  if (!lines.length) return null;
+  const words = (k: "wear" | "bring") => [...new Set(items.flatMap((x) => (x[k] ? [x[k]!] : [])))].join(". "), wear = words("wear"), bring = words("bring"), oc = b.contacts[0];
+  return <section className="section tomorrow"><div className="section-head"><h2>Tomorrow</h2><span className="hint">{dateLabel(at(day, "12:00"))}</span></div>
+    <ol className="brief">{lines.map((x) => <li key={x.id}><Link to={x.to}><time>{timeOf(x.at)}</time><span>{x.title}<small>{x.place}</small></span></Link></li>)}</ol>
+    {(wear || bring || meal) && <dl className="pairs">{wear && <div><dt>Wear</dt><dd>{wear}</dd></div>}{bring && <div><dt>In your bag</dt><dd>{bring}</dd></div>}{meal && <div><dt>Breakfast</dt><dd>{pick === "skip" ? "None for you" : pick ?? "No choice yet, ask the OC desk"}</dd></div>}</dl>}
+    {oc && <p className="hint">Late or lost? Call {oc.name}, <a className="text-link" href={`tel:${oc.phone}`}>{oc.phone}</a></p>}</section>;
+}
+
 /* My room and my Caravan, with the last line of each. */
-function Chats({ t }: { t: number }) {
-  const c = useChats(), b = useApp().boot!, list = (b.chats ?? []).flatMap((x) => { const g = b.groups.find((y) => y.id === x.group); return g ? [{ ...x, g }] : []; });
-  if (!flag("chat") || !list.length) return null;
-  return <Section title="Chats">{list.map(({ g, last, ...x }) => { const n = unreadOf(c, { ...x, last }); return <Link key={g.id} to={`/chat/${encodeURIComponent(g.id)}`} className={`row talk-row ${n ? "waits-me" : ""}`}>
-    <i className={`talk-sign ${g.kind}`} aria-hidden="true"><Icon n={g.kind === "room" ? "key" : "today"} /></i>
+export function Chats({ t, now }: { t: number; now?: string }) {
+  const seen = useChats((c) => c.seen), chats = useApp((s) => s.boot?.chats), groups = useApp((s) => s.boot?.groups), on = useApp(() => flag("chat")), photos = useApp(() => flag("photos")), unseen = useLocket().unseen;
+  useEffect(() => { if (photos) void loadLocket(); }, [photos]);
+  /* Rooms and Caravans first, then people, newest first (the server already sorts them). */
+  const list = (chats ?? []).flatMap((x) => { const g = groups?.find((y) => y.id === x.group); return g ? [{ ...x, g: { id: g.id, kind: g.kind as string, name: g.name } }] : x.peer ? [{ ...x, g: { id: x.group, kind: "dm", name: x.peer.name } }] : []; }).sort((a, b) => +(a.g.kind === "dm") - +(b.g.kind === "dm"));
+  if (!on) return null;
+  return <Section title="Chats">{list.map(({ g, last, ...x }) => { const n = last && (seen[g.id] ?? 0) >= last.n ? 0 : x.unread; return <Link key={g.id} to={`/chat/${encodeURIComponent(g.id)}`} aria-current={now === g.id ? "page" : undefined} className={`row talk-row ${n ? "waits-me" : ""}`}>
+    <i className={`talk-sign ${g.kind}`} aria-hidden="true">{g.kind === "dm" ? initials(g.name) : <Icon n={g.kind === "room" ? "key" : "today"} />}</i>
     <span className="row-main"><span className="row-title">{g.name}</span><span className="row-sub">{last ? <>{last.mine ? "You" : last.name.split(" ").at(-1)}: {last.text}</> : g.kind === "room" ? "Say hello before you meet" : "Say hello to your Caravan"}</span></span>
-    <span className="talk-end">{last && <time>{dayOf(last.at) === dayOf(t) ? timeOf(last.at) : dateLabel(last.at).split(" ").slice(0, 2).join(" ")}</time>}{n > 0 && <b className={`badge ${x.muted ? "calm" : ""}`}>{n > 99 ? "99+" : n}<span className="sr"> new</span></b>}</span></Link>; })}</Section>;
+    <span className="talk-end">{last && <time>{dayOf(last.at) === dayOf(t) ? timeOf(last.at) : dateLabel(last.at).split(" ").slice(0, 2).join(" ")}</time>}{n > 0 && <b className={`badge ${x.muted ? "calm" : ""}`}>{n > 99 ? "99+" : n}<span className="sr"> new</span></b>}</span></Link>; })}<Link to="/find" className="row talk-row"><i className="talk-sign new" aria-hidden="true"><Icon n="plus" /></i><span className="row-main"><span className="row-title">Message someone</span><span className="row-sub">Find anybody at the conference by name</span></span></Link>
+    {photos && <Link to="/locket" className={`row talk-row ${unseen ? "waits-me" : ""}`}><i className="talk-sign new" aria-hidden="true"><Icon n="camera" /></i><span className="row-main"><span className="row-title">Locket</span><span className="row-sub">Small pictures from friends who said yes</span></span>{unseen > 0 && <span className="talk-end"><b className="badge">{unseen}<span className="sr"> new</span></b></span>}</Link>}</Section>;
 }
 
 export function Today() {
@@ -52,6 +74,11 @@ export function Today() {
   const live = b.lives?.length ? b.lives : b.live ? [b.live] : [];
   if (live.length > 1) todo.push({ to: "/live", title: b.lives?.[0].ballot || "Vote now", sub: `${live.length} votes are open` });
   else if (live[0]) todo.push({ to: "/live", title: live[0].title, sub: live[0].kind === "poll" ? "Vote now" : live[0].kind === "questions" ? "Ask the stage" : "Raise your light with everybody" });
+  for (const g of b.groups) {
+    if (g.bus && (g.bus.state === "cancelled" ? phase !== "after" && !gone : g.bus.departsAt && g.bus.departsAt > t && g.bus.departsAt - t < 12 * 3_600_000 && g.bus.state !== "departed" && g.bus.state !== "arrived")) todo.push({ to: `/group/${g.id}`, title: g.bus.state === "cancelled" ? `${g.name} is cancelled` : `${g.name} leaves ${leaves(g.bus.departsAt!, t)}`, sub: g.bus.state === "cancelled" ? "Ask your bus leader or the OC which bus to take" : [g.bus.place && `From ${g.bus.place}`, g.bus.plate && `plate ${g.bus.plate}`].filter(Boolean).join(", ") || "Your bus" });
+    /* The question of the arrival day: can I go to my room? */
+    if (g.room && g.room.key !== "out" && dayOf(t) === dayOf(from) && newsOf(g, t)) todo.push({ to: `/group/${g.id}`, title: g.name, sub: newsOf(g, t) });
+  }
   for (const d of b.breakfast) if (d.state === "open" && !d.choice && !waiting(s, `breakfast:${d.day}`)) todo.push({ to: `/breakfast/${d.day}`, title: `Choose breakfast for ${dateLabel(at(d.day, "07:00"))}`, sub: `Open until ${timeOf(d.closesAt)}` });
   /* Asked when the last daytime session of the day ends, never before 17:00 so the API accepts it. Experiment X1 compares this with 45 minutes later. */
   const askFrom = (d: string) => Math.max(at(d, "17:00"), ...b.items.filter((x) => x.mine && (x.kind === "plenary" || x.kind === "track") && dayOf(x.startsAt) === d).map((x) => x.endsAt));
@@ -86,6 +113,7 @@ export function Today() {
           {!on && !next && <p className="lead">Nothing more is planned for you.</p>}
         </div>
         {todo.length > 0 && <Section title="For you now">{todo.map((x) => <Row key={x.to} {...x} mark />)}</Section>}
+        <Tomorrow t={t} />
         <Chats t={t} />
         {phase === "live" && <Glimpse t={t} />}
         {phase === "before" ? (

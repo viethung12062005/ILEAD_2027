@@ -206,14 +206,15 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   const result = OC_FRAME_KEYS.has(templateKey);
   const images = [];
   let body = sanitizeHtml(body_html);
+  /* The fee heading is always plain "Delegation Fee:"; the package name is only in the fee line below it. */
+  if (result) body = body.replaceAll("Delegate fee:", "Delegation Fee:").replaceAll("Early Bird fee:", "Delegation Fee:");
   if (result && vars.package_name) {
-    body = body.replaceAll("Delegate fee:", `${esc(vars.package_name)} fee:`).replaceAll("Early Bird fee:", `${esc(vars.package_name)} fee:`).replaceAll("EARLY BIRD SPOT HASN'T BEEN SECURED", "APPLICATION HAS NOT PASSED");
+    body = body.replaceAll("EARLY BIRD SPOT HASN'T BEEN SECURED", "APPLICATION HAS NOT PASSED");
     body = body.replace("Complete the payment and submit the required payment proof", "Complete the payment");
   }
   /* The payment parts that differ for international delegates (vars.idg): fee list, extra bank lines, memo example. */
   const feeItem = (label, value) => `<li><strong>${label}</strong>: <span>${value}</span></li>`;
   /* A Combo 3 member (vars.member_fee) is told their own fee only, not the Early Bird price list. */
-  if (vars.member_fee) body = body.replace("Early Bird fee:", "Delegate fee:");
   const feeLines = vars.member_fee ? feeItem("Combo 3 fee", esc(vars.member_fee))
     : vars.idg
     ? feeItem("For International Delegates", esc(vars.idg.fee))

@@ -3,8 +3,8 @@ import { Component, useEffect, useRef, type CSSProperties, type ReactNode } from
 import qrcode from "qrcode-generator";
 import { END, sky, START } from "./lib/time.ts";
 import { back, go, TABS, usePath } from "./lib/router.ts";
-import { anyUnread, useChats } from "./lib/chat.ts";
-import { useApp } from "./lib/store.ts";
+import { unreadOf, useChats } from "./lib/chat.ts";
+import { flag, useApp } from "./lib/store.ts";
 import { timeOf } from "../../shared/conference.ts";
 
 const PATHS = {
@@ -23,8 +23,8 @@ export const Icon = ({ n, size = 24 }: { n: IconName; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={n === "more" ? 3 : 1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]} /></svg>
 );
 
-export function Link({ to, children, className, replace }: { to: string; children: ReactNode; className?: string; replace?: boolean }) {
-  return <a href={to} className={className} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to, replace); }}>{children}</a>;
+export function Link({ to, children, className, replace, ...aria }: { to: string; children: ReactNode; className?: string; replace?: boolean; "aria-label"?: string; "aria-current"?: "page" }) {
+  return <a href={to} className={className} {...aria} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to, replace); }}>{children}</a>;
 }
 /* A line that opens another screen. */
 export function Row({ to, title, sub, end, mark, onClick }: { to?: string; title: ReactNode; sub?: ReactNode; end?: ReactNode; mark?: boolean; onClick?: () => void }) {
@@ -44,9 +44,9 @@ export function Page({ title, parent, end, children, className = "" }: { title: 
   );
 }
 export function Offline() {
-  const s = useApp(), n = s.outbox.length;
-  if (s.online) return null;
-  return <p className="offline" role="status">{s.at ? `Offline. Showing what was saved at ${timeOf(s.at)}.` : "Offline."}{n > 0 && ` ${n} ${n === 1 ? "change is" : "changes are"} waiting to send.`}</p>;
+  const online = useApp((s) => s.online), at = useApp((s) => (s.online ? 0 : s.at)), n = useApp((s) => (s.online ? 0 : s.outbox.length));
+  if (online) return null;
+  return <p className="offline" role="status">{at ? `Offline. Showing what was saved at ${timeOf(at)}.` : "Offline."}{n > 0 && ` ${n} ${n === 1 ? "change is" : "changes are"} waiting to send.`}</p>;
 }
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => <div className="empty"><p className="empty-title">{title}</p>{children && <p>{children}</p>}</div>;
 export function Button({ children, busy, kind = "main", ...p }: { children: ReactNode; busy?: boolean; kind?: "main" | "quiet" | "danger"; onClick?: () => void; type?: "button" | "submit"; disabled?: boolean }) {
@@ -59,11 +59,13 @@ export function Choice<T extends string>({ value, options, onChange, label }: { 
 const TAB: [string, string, IconName][] = [["/", "Today", "today"], ["/agenda", "Agenda", "agenda"], ["/pass", "Pass", "pass"], ["/mine", "Mine", "mine"], ["/guide", "Guide", "guide"]];
 const OWNER: Record<string, string> = { agenda: "/agenda", session: "/agenda", pass: "/pass", hello: "/pass", guide: "/guide", help: "/guide", messages: "/", chat: "/", photos: "/", feedback: "/", live: "/", merch: "/mine", shift: "/mine" };
 export function Tabs() {
-  const path = usePath(), first = path.split("/")[1], on = TABS.includes(path) ? path : OWNER[first] ?? "/mine", fresh = anyUnread(useChats(), useApp());
-  return <nav className="tabs" aria-label="Main">{TAB.map(([to, l, i]) => <Link key={to} to={to} className={`tab ${i === "pass" ? "tab-pass" : ""} ${on === to ? "on" : ""}`}><Icon n={i} /><span>{l}</span>{fresh && to === "/" && <><i className="dot tab-dot" /><span className="sr">, new messages in a chat</span></>}</Link>)}</nav>;
+  const path = usePath(), first = path.split("/")[1], on = TABS.includes(path) ? path : OWNER[first] ?? "/mine";
+  const chats = useApp((s) => s.boot?.chats), chatOn = useApp(() => flag("chat"));
+  const fresh = useChats((c) => chatOn && !!chats?.some((b) => !b.muted && unreadOf(c, b) > 0));
+  return <nav className={`tabs ${first === "chat" ? "in-chat" : ""}`} aria-label="Main">{TAB.map(([to, l, i]) => <Link key={to} to={to} className={`tab ${i === "pass" ? "tab-pass" : ""} ${on === to ? "on" : ""}`}><Icon n={i} /><span>{l}</span>{fresh && to === "/" && <><i className="dot tab-dot" /><span className="sr">, new messages in a chat</span></>}</Link>)}</nav>;
 }
 export function Toast() {
-  const { toast } = useApp();
+  const toast = useApp((s) => s.toast);
   return <div className="toast-area" role="status" aria-live="polite">{toast && <p key={toast.n} className={`toast ${toast.bad ? "bad" : ""}`}>{toast.text}</p>}</div>;
 }
 

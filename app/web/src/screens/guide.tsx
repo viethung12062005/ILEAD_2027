@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { dateLabel, timeOf } from "../../../shared/conference.ts";
-import type { HelpRequest } from "../../../shared/types.ts";
+import { dateLabel, dayOf, timeOf } from "../../../shared/conference.ts";
+import type { Bootstrap, HelpRequest } from "../../../shared/types.ts";
+import { URGENT } from "../../../shared/oc.ts";
 import { useNow } from "../lib/time.ts";
 import { demoOn, send, setDemo } from "../lib/api.ts";
 import { useHold } from "../lib/release.ts";
-import { message, queue, refresh, signOut, toast, useApp, waiting } from "../lib/store.ts";
+import { newsOf, plain } from "../lib/places.ts";
+import { kindName } from "./mine.tsx";
+import { flag, message, queue, refresh, signOut, toast, useApp, waiting } from "../lib/store.ts";
 import { usePhotos } from "../lib/photos.ts";
 import { applyTheme, themeChoice, type Theme } from "../theme.ts";
 import { Button, Choice, Dialog, Empty, Icon, Page, Row, Section } from "../ui.tsx";
@@ -18,12 +21,33 @@ const TOPICS: { id: string; title: string; sub: string; body: (string | string[]
   { id: "privacy", title: "Your data", sub: "What the app keeps, and until when", body: ["The app uses your name, committee, package, room, bus and food needs from your registration. The OC needs them to run the five days.", ["Your pass is read at doors, buses and breakfast. The OC sees where and when.", "A friend who scans your hello code sees your name and committee, nothing else.", "My Weave notes are yours. The OC does not read them.", "Daily feedback is shown to the OC without your name.", "Votes are counted. No screen shows who chose what."], "The app closes when 14 February 2027 begins. After that the OC removes your personal data from it.", "Something is wrong, or you want your data removed? Write to the OC under Guide."] },
   { id: "words", title: "A few words of Vietnamese", sub: "For our international friends", body: [["Xin chào: hello", "Cảm ơn: thank you", "Xin lỗi: sorry, excuse me", "Ngon quá: so tasty", "Bao nhiêu tiền?: how much is it?", "Nước: water", "Nhà vệ sinh ở đâu?: where is the toilet?", "Hẹn gặp lại: see you again"], "People are happy when you try, even when it comes out wrong."] }
 ];
+/* Looks through the guide, the person's own plan and places. All of it is on the phone, so it also works without signal. */
+const SAME: [RegExp, string][] = [[/\b(wifi|wi-fi|internet|network|4g)\b/, "phone"], [/\b(eat|eating|meal|hungry|vegetarian|vegan|allergy|lunch|dinner)\b/, "food"], [/\b(sleep|bed|key|roommate|roommates|hotel)\b/, "room"], [/\b(coach|transport|transfer|leave|departure|go home)\b/, "bus"], [/\b(clothes|wear|dress|weather|cold|rain|bring|luggage)\b/, "pack"], [/\b(toilet|map|address|location|where)\b/, "venue"], [/\b(tribe|group|team)\b/, "caravan"], [/\b(notification|notifications|install|home screen)\b/, "phone"], [/\b(shirt|merch|shop|buy)\b/, "merchandise"], [/\b(doctor|medicine|sick|ill|hurt|hospital)\b/, "health"]];
+const LITTLE = new Set("a an the is are am i my me do does can to of in on at for and or what when how who which there it you we with be have has will".split(" "));
+interface Found { to: string; title: string; sub: string; n: number }
+function find(q: string, b: Bootstrap, t: number): Found[] {
+  const asked = plain(q).replace(/[^a-z0-9 -]/g, " "), words = [...new Set([...asked.split(/\s+/).filter((w) => w.length > 1 && !LITTLE.has(w)), ...SAME.filter(([r]) => r.test(asked)).map(([, w]) => w)])];
+  const rank = (title: string, rest: string) => { const [a, z] = [plain(title), plain(rest)]; return words.reduce((n, w) => n + (a.includes(w) ? 3 : z.includes(w) ? 1 : 0), 0); };
+  const all: Found[] = [
+    ...TOPICS.map((x) => ({ to: `/guide/${x.id}`, title: x.title, sub: x.sub, n: rank(`${x.title} ${x.sub}`, x.body.flat().join(" ")) })),
+    ...b.items.filter((x) => x.mine && x.endsAt > t).map((x) => ({ to: `/session/${x.id}`, title: x.title, sub: `${dateLabel(x.startsAt)}, ${timeOf(x.startsAt)}, ${x.place}`, n: rank(x.title, `${x.place} ${x.kind} ${x.about ?? ""} ${x.bring ?? ""} ${x.wear ?? ""}`) })),
+    ...b.groups.map((g) => ({ to: `/group/${g.id}`, title: g.name, sub: `${kindName(g.kind)}${newsOf(g, t) ? `. ${newsOf(g, t)}` : ""}`, n: rank(`${g.name} ${kindName(g.kind)}`, Object.values(g.meta).join(" ")) })),
+    ...b.breakfast.slice(0, 1).map(() => ({ to: `/breakfast/${(b.breakfast.find((d) => d.state === "open") ?? b.breakfast.find((d) => d.day >= dayOf(t)) ?? b.breakfast[0]).day}`, title: "Breakfast", sub: "Choose or see your breakfast", n: rank("breakfast food", "") })),
+    { to: "/pass", title: "My pass", sub: "The code for doors, buses and breakfast", n: rank("pass qr code ticket", "") }, { to: "/check-out", title: "Check-out", sub: "Steps for your last day", n: rank("check-out checkout", "leave bus luggage") },
+    ...(flag("merch") ? [{ to: "/merch", title: "Merchandise", sub: "Your orders and what the desk sells", n: rank("merchandise", "") }] : []),
+    { to: "/help/health", title: "I need health help", sub: "Call the OC, or write", n: rank("health", "") }
+  ];
+  return all.filter((x) => x.n > 0).sort((x, y) => y.n - x.n).slice(0, 6);
+}
 export function Guide() {
   const photos = usePhotos().unsent.length;
-  const s = useApp(), b = s.boot!, [theme, setTheme] = useState<Theme>(themeChoice()), [leaving, setLeaving] = useState(false), [busy, setBusy] = useState(false);
-  const open = b.requests.filter((r) => r.state === "open").length;
+  const t = useNow(), s = useApp(), b = s.boot!, [theme, setTheme] = useState<Theme>(themeChoice()), [leaving, setLeaving] = useState(false), [busy, setBusy] = useState(false);
+  const open = b.requests.filter((r) => r.state !== "answered").length;
+  const [q, setQ] = useState(""), found = q.trim().length > 1 ? find(q, b, t) : null;
   return (
     <Page title="Guide">
+      <label className="find guide-find"><Icon n="search" size={20} /><input type="search" value={q} placeholder="Find a place, a time or an answer" aria-label="Find a place, a time or an answer" autoComplete="off" onChange={(e) => setQ(e.target.value)} /></label>
+      {found && <Section title={found.length ? "Found" : "Nothing found"}>{found.map((x) => <Row key={x.to + x.title} to={x.to} title={x.title} sub={x.sub} />)}<Row to="/help" title="Ask the OC instead" sub="A person answers you here" /></Section>}
       <Section title="Need somebody?">
         {b.contacts.map((c) => <a key={c.role + c.name} href={`tel:${c.phone}`} className="row"><span className="row-main"><span className="row-title">{c.name}</span><span className="row-sub">{c.role}</span></span><Icon n="phone" /></a>)}
         <Row to="/help" title="Write to the OC" sub={open ? `${open} waiting for an answer` : "For anything that is not urgent"} mark={b.requests.some((r) => r.state === "answered")} />
@@ -86,18 +110,25 @@ export function Messages() {
   return <Page title="Messages" parent="/">{list.length ? <ul className="messages">{list.map((m) => <li key={m.id} className={m.urgent ? "is-urgent" : ""}><p className="hint">{dateLabel(m.at)}, {timeOf(m.at)}{fresh.has(m.id) && <b> New</b>}</p><h2>{m.title}</h2><p>{m.body}</p>{m.ack && (m.seen || waiting(s, `seen:${m.id}`) ? <p className="confirmed"><Icon n="check" size={18} />You confirmed this</p> : <Button onClick={() => queue({ key: `seen:${m.id}`, method: "POST", path: `/me/messages/${m.id}/seen`, body: {}, label: "Your confirmation" })}>I have read this</Button>)}{m.link?.startsWith("/") && <Row to={m.link} title="Open" />}</li>)}</ul> : <Empty title="No messages yet">Changes to your plan arrive here.</Empty>}</Page>;
 }
 
-const CATS: [string, string][] = [["my details", "My details"], ["room", "Room"], ["bus", "Bus"], ["health", "Health"], ["lost item", "Lost item"], ["app", "This app"], ["other", "Something else"]];
+/* The numbers stay on the phone, so this works without signal for data. */
+export function CallOc({ n = 2 }: { n?: number }) {
+  const { contacts } = useApp().boot!;
+  return <div className="calls">{contacts.slice(0, n).map((c) => <a key={c.role + c.name} href={`tel:${c.phone}`} className="btn main"><Icon n="phone" />Call {c.role}</a>)}</div>;
+}
+const CATS: [string, string][] = [["health", "Health"], ["safety", "I do not feel safe"], ["my details", "My details"], ["room", "Room"], ["bus", "Bus"], ["food", "Food"], ["lost item", "Lost item"], ["app", "This app"], ["other", "Something else"]];
 export function Help({ topic }: { topic?: string }) {
   const s = useApp(), b = s.boot!, [cat, setCat] = useState(CATS.find(([c]) => c.replace(" ", "-") === topic)?.[0] ?? ""), [text, setText] = useState("");
   useHold(text.trim() !== "", "help");
-  const mine = s.outbox.filter((p) => p.path.startsWith("/requests/"));
-  const submit = () => { const id = crypto.randomUUID(); queue({ key: `help:${id}`, method: "PUT", path: `/requests/${id}`, body: { category: cat, text: text.trim() }, label: "Your message" }); setText(""); setCat(""); toast(s.online ? "Sent to the OC." : "It goes to the OC as soon as there is signal."); };
+  const mine = s.outbox.filter((p) => p.path.startsWith("/requests/")), stuck = mine.some((p) => URGENT.includes((p.body as { category: string }).category));
+  const submit = () => { const id = crypto.randomUUID(); queue({ key: `help:${id}`, method: "PUT", path: `/requests/${id}`, body: { category: cat, text: text.trim() }, label: "Your message" }); setText(""); setCat(""); toast(s.online ? "On its way to the OC." : "It goes to the OC as soon as there is signal."); };
   return (
     <Page title="Write to the OC" parent="/guide">
-      <p className="lead">If it cannot wait, call. The numbers are under Guide.</p>
+      {stuck ? <div className="notice"><strong>Your message has not left this phone.</strong> Please call, or walk to the OC desk.<CallOc /></div> : <p className="lead">If it cannot wait, call. For anything else, write here.</p>}
       <fieldset className="cats"><legend>What is it about?</legend>{CATS.map(([c, l]) => <button key={c} aria-pressed={cat === c} onClick={() => setCat(c)}>{l}</button>)}</fieldset>
-      {cat === "health" && <p className="notice"><strong>Feeling unwell now?</strong> Call or walk to the OC desk. Do not write medical details here: just ask somebody to come to you.</p>}
-      {cat && <><label className="field"><span>{cat === "lost item" ? "What did you lose, and where did you see it last?" : "Tell us what you need"}</span><textarea rows={4} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} /></label><Button disabled={text.trim().length < 3} onClick={submit}>Send</Button></>}
+      {cat === "health" && <div className="notice"><strong>Feeling unwell now?</strong> Call or walk to the OC desk. No medical details are needed here: just ask somebody to come to you.<CallOc /></div>}
+      {cat === "safety" && <div className="notice"><strong>In danger now?</strong> Call first. Only the care team of the OC reads what you write here, and you do not need to explain it.<CallOc /></div>}
+      {cat === "food" && <p className="notice"><strong>An allergy?</strong> Write what you cannot eat, and tell the OC desk in person before the next meal.</p>}
+      {cat && <><label className="field"><span>{cat === "lost item" ? "What did you lose, and where did you see it last?" : cat === "safety" ? "Where are you, and what do you need?" : "Tell us what you need"}</span><textarea rows={4} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} /></label><Button disabled={text.trim().length < 3} onClick={submit}>Send</Button></>}
       {(b.requests.length > 0 || mine.length > 0) && <Section title="Your messages">{mine.map((p) => <div className="said" key={p.id}><p>{(p.body as { text: string }).text}</p><p>Not sent yet</p></div>)}{b.requests.map((r) => <Asked key={r.id} r={r} />)}</Section>}
     </Page>
   );
@@ -106,6 +137,6 @@ export function Help({ topic }: { topic?: string }) {
 function Asked({ r }: { r: HelpRequest }) {
   const s = useApp(), [on, setOn] = useState(false), [more, setMore] = useState(""), sent = waiting(s, `reopen:${r.id}`);
   useHold(more.trim() !== "", "reopen");
-  return <div className="said"><p>{r.text}</p><p>{r.answer ?? "The OC has it. The answer appears here."}</p>
+  return <div className="said"><p>{r.text}</p><p>{r.answer ?? (r.state === "taken" ? "Somebody from the OC is looking after this now." : "The OC has it. The answer appears here.")}</p>
     {r.answer && (sent ? <p className="hint">You asked again. The OC looks at it now.</p> : on ? <><label className="field"><span>What is still open?</span><textarea rows={2} maxLength={600} autoFocus value={more} onChange={(e) => setMore(e.target.value)} /></label><Button disabled={more.trim().length < 3} onClick={() => { queue({ key: `reopen:${r.id}`, method: "POST", path: `/me/help/${r.id}/reopen`, body: { text: more.trim() }, label: "Your message" }); setMore(""); setOn(false); }}>Ask again</Button></> : <button className="text-link" onClick={() => setOn(true)}>This did not solve it</button>)}</div>;
 }
