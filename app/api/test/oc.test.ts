@@ -13,6 +13,7 @@ import { careAlert } from "../src/modules/care.ts";
 import { runJobs } from "../src/modules/jobs.ts";
 import { csv } from "../src/modules/records.ts";
 import { at } from "../../shared/conference.ts";
+import type { Checkpoint, RosterEntry } from "../../shared/types.ts";
 
 const url = process.env.TEST_DATABASE_URL || "postgres://ilead:ilead@127.0.0.1:5433/ilead_test";
 const tag = crypto.randomBytes(4).toString("hex"), site = createDb(url, `octest_site_${tag}`, "public", 2), db: Db = createDb(url, `octest_${tag}`, site.schema);
@@ -190,6 +191,21 @@ test("checkpoints say where and when", async () => {
   const of = (id: string) => list.find((c: any) => c.id === id);
   assert.deepEqual([of("session:morning").place, of("session:morning").startsAt], ["Hall", at(D2, "08:30")]);
   assert.deepEqual([of("arrival").place, of("arrival").startsAt, of("bus:bus-1").startsAt], [null, null, null]);
+});
+
+test("the dining room has a gate for each meal: everybody once, nobody late, breakfast only by its order", async () => {
+  await item("early", D2, "07:00", "meal");
+  try {
+    const list = (await call("GET", "/oc/checkpoints", scanner.cookie)).body.checkpoints, of = (id: string) => list.find((c: Checkpoint) => c.id === id);
+    assert.deepEqual([of("session:lunch").startsAt, of("session:lunch").lateAt, of("session:lunch").once], [at(D2, "12:00"), null, true]);
+    assert.equal(of("session:early"), undefined);
+    assert.deepEqual([of(`breakfast:${D2}`).startsAt, of(`breakfast:${D2}`).place], [at(D2, "07:00"), "Hall"]);
+    const p = await add("delegate"), now = at(D2, "12:50"), entry = async () => (await call("GET", "/oc/roster/session:lunch", scanner.cookie, undefined, now)).body.people.find((x: RosterEntry) => x.id === p.id);
+    assert.deepEqual([(await entry()).expected, (await entry()).doneAt], [true, null]);
+    for (const later of [0, 60_000]) assert.equal((await scan(scanner, "session:lunch", p, { now: now + later })).body.results[0].status, "stored");
+    assert.equal((await entry()).doneAt, now);
+    assert.equal(await count("checkins WHERE checkpoint='session:lunch' AND participant_id=$1 AND NOT late", [p.id]), 1);
+  } finally { await db.query("DELETE FROM agenda_items WHERE id='early'"); }
 });
 
 test("a gate id with a colon opens the same list when the app encodes it", async () => {

@@ -26,15 +26,16 @@ export function Scan() {
   const gate = gates.find((g) => g.id === id);
   return id && gate ? <Gate key={id} gate={gate} /> : <Gates gates={gates} />;
 }
-const dayFor = (g: Checkpoint) => (g.id.startsWith("breakfast:") ? g.id.slice(10) : g.lateAt ?? g.closesAt ? dayOf((g.lateAt ?? g.closesAt)!) : "");
+const moment = (g: Checkpoint) => g.lateAt ?? g.startsAt;
+const dayFor = (g: Checkpoint) => (g.id.startsWith("breakfast:") ? g.id.slice(10) : moment(g) ?? g.closesAt ? dayOf((moment(g) ?? g.closesAt)!) : "");
 /* The gate somebody needs now comes first, finished ones last. */
-const rank = (g: Checkpoint) => { const t = now(), at = g.lateAt ?? 0; return !at ? 1e15 : g.closesAt && g.closesAt < t ? 2e15 - at : Math.abs(at - t); };
+const rank = (g: Checkpoint) => { const t = now(), at = moment(g) ?? 0; return !at ? 1e15 : g.closesAt && g.closesAt < t ? 2e15 - at : Math.abs(at - t); };
 function Gates({ gates }: { gates: Checkpoint[] }) {
   const [q, setQ] = useState(""), today = dayOf(now()), hit = gates.filter((g) => matches(q, g.label)), near = hit.filter((g) => !dayFor(g) || dayFor(g) === today), rest = hit.filter((g) => !near.includes(g));
   near.sort((a, b) => rank(a) - rank(b));
-  /* The gate within 90 minutes of its late time is almost surely where the OC stands: mark it so one tap is enough. */
-  const nowGate = near.find((g) => g.lateAt && Math.abs(g.lateAt - now()) < 90 * 60_000 && !(g.closesAt && g.closesAt < now()));
-  const line = (g: Checkpoint) => <Entry key={g.id} to={`/oc/scan/${encodeURIComponent(g.id)}`} title={g.id === nowGate?.id ? `Now: ${g.label}` : g.label} sub={[g.place, g.lateAt && `Late from ${when(g.lateAt)}`].filter(Boolean).join(". ") || undefined} end={<Icon n="next" size={18} />} />;
+  /* The gate within 90 minutes of its start or late time is almost surely where the OC stands: mark it so one tap is enough. */
+  const nowGate = near.find((g) => moment(g) && Math.abs(moment(g)! - now()) < 90 * 60_000 && !(g.closesAt && g.closesAt < now()));
+  const line = (g: Checkpoint) => <Entry key={g.id} to={`/oc/scan/${encodeURIComponent(g.id)}`} title={g.id === nowGate?.id ? `Now: ${g.label}` : g.label} sub={[g.place, g.lateAt ? `Late from ${when(g.lateAt)}` : g.startsAt && `From ${when(g.startsAt)}`].filter(Boolean).join(". ") || undefined} end={<Icon n="next" size={18} />} />;
   return <Screen title="Scan"><p className="hint">Choose where you stand. The list is saved on this phone, so scanning works without signal.</p><Search value={q} onChange={setQ} label="Find a gate" />{near.map(line)}{rest.length > 0 && <section className="section"><div className="section-head"><h2>Other days</h2></div>{rest.map(line)}</section>}{!gates.length && <p className="hint">Loading the gates.</p>}</Screen>;
 }
 
