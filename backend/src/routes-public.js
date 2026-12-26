@@ -31,6 +31,7 @@ export function createPublicRoutes(deps) {
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) throw new HttpError(403, "E-mail does not match your account.", "forbidden");
       return { ok: true, ...(await merch.create(body, { user })) };
     }],
+    ["POST", /^\/api\/merch\/vouchers\/check$/, { jsonOnly: true, limiter: limitCheck }, async ({ body }) => ({ ok: true, ...(await merch.voucherRule(body?.code)) })],
     ["GET", /^\/api\/merch\/orders\/([A-Za-z0-9]+)\/status$/, { limiter: limitLookup }, async ({ req, m }) => ({ ok: true, order: await merch.status(m[1], req.headers["x-order-token"]) })],
     ["GET", /^\/api\/merch\/campaigns$/, { auth: true, limiter: limitVoucherIp }, async ({ user }) => {
       if (user) limitVoucherUser(user); /* without a session the answer has no voucher of anyone */

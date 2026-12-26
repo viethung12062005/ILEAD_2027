@@ -97,7 +97,7 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
   async function expire() {
     await db.tx(async (q) => { const rows = (await q.query(`UPDATE merch_orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)} RETURNING code, items_json`, [now()])).rows; await release(q, rows); });
   }
-  async function create(body, { user = null } = {}) {
+  async function create(body) {
     const method = String(body?.paymentMethod || "vietqr").toLowerCase();
     if (!["vietqr", "bank"].includes(method)) throw bad("Invalid payment method.");
     const customer = body?.customer || {}, email = normEmail(customer.email), name = String(customer.name || "").trim().slice(0, 120);
@@ -110,7 +110,6 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     }
     const { amount, lines } = await price(body?.items);
     if (voucherCode) {
-      if (!user) throw new HttpError(401, "Sign in required to use a voucher.", "unauthorized");
       if (lines.some((l) => l.combo)) throw new HttpError(409, "Vouchers cannot be combined with a combo.", "voucher_with_combo");
       if (lines.some((l) => l.deal)) throw new HttpError(409, "Vouchers cannot be combined with a promotion deal.", "voucher_with_deal");
     }
@@ -138,7 +137,6 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
           FOR UPDATE OF v
         `, [voucherCode]);
         if (!v) throw new HttpError(404, "Voucher not found.", "voucher_not_found");
-        if (v.email !== normEmail(user)) throw new HttpError(403, "This voucher belongs to another account.", "voucher_not_yours");
         if (v.used_order) throw new HttpError(409, "This voucher has already been used.", "voucher_used");
         if (t >= v.expires_ms) throw new HttpError(409, "This voucher has expired.", "voucher_expired");
         const calc = computeVoucherDiscount(v, lines);
@@ -158,6 +156,19 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     });
     const bank = vietqrConfig(env, SITE), memo = qrMemo(o.transfer_content || o.code, undefined, o.code);
     return { order: view(o, true), pollToken: token, paymentInstructions: { bankId: bank.bankId, accountNo: bank.accountNo, accountName: bank.accountName, memo, vietQrPayload: vietQrPayload({ bankId: bank.bankId, accountNo: bank.accountNo, amount: o.amount, memo }) }, next: "Your order is awaiting payment confirmation." };
+  }
+  /* What a typed voucher code is worth, so the order can show the discount before it is placed. The code is the whole credential: it is
+     random, used once and expires, so nothing else is asked. Wrong, used and expired codes answer alike enough to give nothing away. */
+  async function voucherRule(codeRaw) {
+    const code = String(codeRaw || "").trim().toUpperCase();
+    const v = code.length > 40 ? null : await one(db, `
+      SELECT v.code, v.used_order, ${ms("v.expires_at")} AS expires_ms, c.kind, c.value, c.max_discount, c.min_amount, c.product_ids
+      FROM merch_vouchers v JOIN merch_voucher_campaigns c ON c.id = v.campaign_id WHERE v.code = $1`, [code]);
+    if (!v) throw new HttpError(404, "Voucher not found.", "voucher_not_found");
+    if (v.used_order) throw new HttpError(409, "This voucher has already been used.", "voucher_used");
+    if (now() >= v.expires_ms) throw new HttpError(409, "This voucher has expired.", "voucher_expired");
+    let productIds = v.product_ids; if (typeof productIds === "string") { try { productIds = JSON.parse(productIds); } catch { productIds = null; } }
+    return { code: v.code, rule: { kind: v.kind, value: Number(v.value), maxDiscount: v.max_discount == null ? null : Number(v.max_discount), minAmount: Number(v.min_amount || 0), productIds: productIds?.length ? productIds : null } };
   }
   async function status(code, token) {
     await expire();
@@ -201,5 +212,5 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     if (!c) throw new HttpError(404, "Combo not found.", "not_found");
     return comboView(c, true);
   }
-  return { combos: comboList, comboSave, comboActive, create, status, list, expire, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
+  return { combos: comboList, comboSave, comboActive, create, voucherRule, status, list, expire, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
 }

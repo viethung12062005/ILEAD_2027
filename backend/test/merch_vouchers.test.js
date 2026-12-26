@@ -226,7 +226,6 @@ test("the same person claiming in parallel gets exactly one voucher and consumes
 
 test("voucher redemption: ownership, percent cap, minimum, product eligibility, deal refusal, VietQR, and amount > 0", async () => {
   const owner = await makeUserSession("buyer@example.org");
-  const thief = await makeUserSession("other@example.org");
   const tshirt = SITE.products.find((p) => p.id === "tshirt");
   const sticker = SITE.products.find((p) => p.id === "sticker");
   assert.ok(tshirt && sticker);
@@ -244,14 +243,11 @@ test("voucher redemption: ownership, percent cap, minimum, product eligibility, 
   const claimed = await api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, owner.headers);
   const vcode = claimed.json.voucher.code;
 
-  // Unauthenticated cannot use voucher
-  const unauth = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], owner.email, { voucherCode: vcode }));
-  assert.equal(unauth.status, 401);
-
-  // Another person's code refused
-  const stolen = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], thief.email, { voucherCode: vcode }), thief.headers);
-  assert.equal(stolen.status, 403);
-  assert.equal(stolen.json.code, "voucher_not_yours");
+  // The code alone is the credential: it can be looked up and used with no sign-in
+  const looked = await api("POST", "/api/merch/vouchers/check", { code: vcode.toLowerCase() });
+  assert.equal(looked.status, 200);
+  assert.equal(looked.json.rule.productIds[0], "tshirt");
+  assert.equal((await api("POST", "/api/merch/vouchers/check", { code: "NOPE" })).status, 404);
 
   // Ineligible product only -> refused
   const inelig = await api("POST", "/api/merch/orders", merchBody([{ id: "sticker", qty: 5 }], owner.email, { voucherCode: vcode }), owner.headers);

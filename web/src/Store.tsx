@@ -377,8 +377,21 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
   )
 }
 
-function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; combos: Combo[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {
+function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; combos: Combo[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {
   const me = session.use()
+  /* A voucher is taken from the code alone: typed once, it is looked up and applied. One taken while signed in is applied by itself. */
+  const [typed, setTyped] = useState(''), [applied, setApplied] = useState<{ rule: Campaign; code: string } | null>(null), [vBusy, setVBusy] = useState(false), [vError, setVError] = useState('')
+  const campaign = applied ?? owned
+  const useCode = async () => {
+    setVBusy(true)
+    setVError('')
+    try {
+      const r = await apiJson<{ code: string; rule: Campaign }>('POST', '/api/merch/vouchers/check', { code: typed.trim() })
+      setApplied({ code: r.code, rule: r.rule })
+      setTyped('')
+    } catch (x) { setVError(said(x)) }
+    setVBusy(false)
+  }
   const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [lc, setLc] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const full = lines.flatMap((l) => { const p = products.find((x) => x.id === l.id) ?? combos.find((x) => x.id === l.id); return p ? [{ ...l, name: p.name, price: p.price }] : [] })
   const hasCombo = full.some((l) => isCombo(l.id))
@@ -396,6 +409,7 @@ function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlace
       const { code, amount, subtotal, discount, status, expiresAt, items } = r.order
       keepOrder({ code, amount, subtotal, discount, status, expiresAt, items, token: r.pollToken, bank: r.paymentInstructions })
       clearBasket()
+      setApplied(null)
       onPlaced(code)
       onChanged()
     } catch (x) {
@@ -426,7 +440,13 @@ function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlace
         {error && <p className="shop-error" role="alert">{error}</p>}
         <button className="shop-btn shop-btn-wide" disabled={busy}>{busy ? 'Placing your order' : 'Place order'}</button>
         <p className="slip-note">You pay by bank transfer on the next step, and collect at Tam Chúc.</p>
-        {!me && <button type="button" className="shop-link" onClick={onSignIn}>I have a voucher</button>}
+        {campaign ? <p className="slip-me"><span>Voucher {campaign.code} applied</span>{applied && <button type="button" className="shop-link" onClick={() => setApplied(null)}>Remove</button>}</p> : (
+          <div className="voucher-box">
+            <label>Voucher code<input value={typed} maxLength={40} autoCapitalize="characters" autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (typed.trim()) void useCode() } }} /></label>
+            <button type="button" className="shop-btn" disabled={vBusy || !typed.trim()} onClick={() => void useCode()}>{vBusy ? 'Checking' : 'Apply'}</button>
+            {vError && <p className="shop-error" role="alert">{vError}</p>}
+          </div>
+        )}
       </form>
     </section>
   )

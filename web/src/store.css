@@ -227,3 +227,7 @@
 
 /* The welcome text is set in Plus Jakarta Sans. */
 .stall-lead { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+
+.voucher-box { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: end; }
+.voucher-box label { margin: 0; }
+.voucher-box .shop-error { grid-column: 1 / -1; margin: 0; }
