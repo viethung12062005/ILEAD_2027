@@ -41,18 +41,40 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
   };
   async function release(q, rows) {
     const deals = new Map();
-    const orderCodes = [];
+    const legacyCodes = [];
+    const sharedOrderCodes = [];
     for (const row of rows) {
-      if (row.code) orderCodes.push(row.code);
+      if (row.code) {
+        if (row.voucher_campaign_id) sharedOrderCodes.push(row.code);
+        else legacyCodes.push(row.code);
+      }
       for (const line of JSON.parse(row.items_json)) if (line.deal) deals.set(line.id, (deals.get(line.id) || 0) + 1);
     }
     for (const id of [...deals.keys()].sort()) await q.query("UPDATE deal_slots SET sold=GREATEST(sold-$2::int,0) WHERE deal_id=$1", [id, deals.get(id)]);
-    if (orderCodes.length) await q.query("UPDATE merch_vouchers SET used_order=NULL WHERE used_order = ANY($1::text[])", [orderCodes]);
+    if (legacyCodes.length) await q.query("UPDATE merch_vouchers SET used_order=NULL WHERE used_order = ANY($1::text[])", [legacyCodes]);
+    if (sharedOrderCodes.length) {
+      const t = now();
+      const released = (await q.query(
+        `UPDATE merch_orders SET voucher_released_at=${ts(2)} WHERE code = ANY($1::text[]) AND voucher_campaign_id IS NOT NULL AND voucher_released_at IS NULL RETURNING voucher_campaign_id`,
+        [sharedOrderCodes, t]
+      )).rows;
+      const counts = new Map();
+      for (const r of released) counts.set(r.voucher_campaign_id, (counts.get(r.voucher_campaign_id) || 0) + 1);
+      for (const cid of [...counts.keys()].sort()) {
+        await q.query(`UPDATE merch_voucher_campaigns SET claimed=GREATEST(claimed-$2::int,0), updated_at=${ts(3)} WHERE id=$1`, [cid, counts.get(cid), t]);
+      }
+    }
   }
   async function expire() {
-    await db.tx(async (q) => { const rows = (await q.query(`UPDATE merch_orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)} RETURNING code, items_json`, [now()])).rows; await release(q, rows); });
+    await db.tx(async (q) => {
+      const rows = (await q.query(
+        `UPDATE merch_orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)} RETURNING code, items_json, voucher_campaign_id`,
+        [now()]
+      )).rows;
+      await release(q, rows);
+    });
   }
-  async function create(body, { user = null } = {}) {
+  async function create(body) {
     const method = String(body?.paymentMethod || "vietqr").toLowerCase();
     if (!["vietqr", "bank"].includes(method)) throw bad("Invalid payment method.");
     const customer = body?.customer || {}, email = normEmail(customer.email), name = String(customer.name || "").trim().slice(0, 120);
@@ -64,9 +86,8 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
       voucherCode = body.voucherCode.trim().toUpperCase() || null;
     }
     const { amount, lines } = price(body?.items);
-    if (voucherCode) {
-      if (!user) throw new HttpError(401, "Sign in required to use a voucher.", "unauthorized");
-      if (lines.some((l) => l.deal)) throw new HttpError(409, "Vouchers cannot be combined with a promotion deal.", "voucher_with_deal");
+    if (voucherCode && lines.some((l) => l.deal)) {
+      throw new HttpError(409, "Vouchers cannot be combined with a promotion deal.", "voucher_with_deal");
     }
     await expire();
     const token = crypto.randomBytes(32).toString("hex"), t = now();
@@ -78,29 +99,44 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
         if (active) throw new HttpError(409, "You already have a pending promotion order.", "promo_pending");
         for (const l of deals) if (!(await q.query("UPDATE deal_slots SET sold=sold+1 WHERE deal_id=$1 AND sold < total RETURNING deal_id", [l.id])).rowCount) throw new HttpError(409, "This deal is sold out.", "sold_out");
       }
-      let finalAmount = amount, discount = 0, appliedVoucher = null;
+      let finalAmount = amount, discount = 0, appliedVoucher = null, appliedCampaignId = null;
       if (voucherCode) {
-        const v = await one(q, `
-          SELECT v.code, v.campaign_id, v.email, ${ms("v.expires_at")} AS expires_ms, v.used_order,
-                 c.kind, c.value, c.max_discount, c.min_amount, c.product_ids
-          FROM merch_vouchers v
-          JOIN merch_voucher_campaigns c ON c.id = v.campaign_id
-          WHERE v.code = $1
-          FOR UPDATE OF v
-        `, [voucherCode]);
-        if (!v) throw new HttpError(404, "Voucher not found.", "voucher_not_found");
-        if (v.email !== normEmail(user)) throw new HttpError(403, "This voucher belongs to another account.", "voucher_not_yours");
-        if (v.used_order) throw new HttpError(409, "This voucher has already been used.", "voucher_used");
-        if (t >= v.expires_ms) throw new HttpError(409, "This voucher has expired.", "voucher_expired");
-        const calc = computeVoucherDiscount(v, lines);
+        const c = await one(q, `
+          UPDATE merch_voucher_campaigns c
+          SET claimed = c.claimed + 1, updated_at = ${ts(2)}
+          WHERE upper(c.code) = $1
+            AND c.state = 'open'
+            AND c.starts_at <= ${ts(2)}
+            AND c.ends_at > ${ts(2)}
+            AND c.claimed < c.total
+          RETURNING c.id, c.code, c.kind, c.value, c.max_discount, c.min_amount, c.product_ids
+        `, [voucherCode, t]);
+        if (!c) {
+          const cur = await one(q, `
+            SELECT id, state, ${ms("starts_at")} AS starts_ms, ${ms("ends_at")} AS ends_ms, total, claimed
+            FROM merch_voucher_campaigns WHERE upper(code) = $1
+          `, [voucherCode]);
+          if (!cur) throw new HttpError(409, "Invalid voucher code.", "voucher_invalid");
+          if (cur.state !== "open" || t < cur.starts_ms || t >= cur.ends_ms) {
+            throw new HttpError(409, "This voucher code is not active right now.", "voucher_closed");
+          }
+          if (cur.claimed >= cur.total) {
+            throw new HttpError(409, "All uses of this voucher have been claimed.", "voucher_exhausted");
+          }
+          throw new HttpError(409, "This voucher code is not active right now.", "voucher_closed");
+        }
+        const calc = computeVoucherDiscount(c, lines);
         discount = calc.discount;
         finalAmount = calc.amount;
-        appliedVoucher = v.code;
+        appliedVoucher = c.code;
+        appliedCampaignId = c.id;
       }
       let code; do { code = "ILM" + Array.from(crypto.randomBytes(8), (b) => alphabet[b % alphabet.length]).join(""); } while (await one(q, "SELECT 1 FROM merch_orders WHERE code=$1", [code]));
       const content = code;
-      await q.query(`INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys,voucher_code,discount) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11,$12,$13)`, [code,email,name,String(customer.phone || "").slice(0,30),JSON.stringify(lines),finalAmount,t,t+(deals.length ? Math.min(dealTtlMin, orderTtlMin) : orderTtlMin)*60000,hash(token),content,JSON.stringify([normalizeContent(content)]),appliedVoucher,discount]);
-      if (appliedVoucher) await q.query("UPDATE merch_vouchers SET used_order=$1 WHERE code=$2", [code, appliedVoucher]);
+      await q.query(
+        `INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys,voucher_code,voucher_campaign_id,discount) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11,$12,$13,$14)`,
+        [code, email, name, String(customer.phone || "").slice(0, 30), JSON.stringify(lines), finalAmount, t, t + (deals.length ? Math.min(dealTtlMin, orderTtlMin) : orderTtlMin) * 60000, hash(token), content, JSON.stringify([normalizeContent(content)]), appliedVoucher, appliedCampaignId, discount]
+      );
       return one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [code]);
     });
     const bank = vietqrConfig(env, SITE), memo = qrMemo(o.transfer_content || o.code, undefined, o.code);
@@ -115,22 +151,48 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     const { items, ...result } = view(o); return result;
   }
   async function list() { await expire(); return (await db.query(`SELECT ${cols} FROM merch_orders ORDER BY created_at DESC`)).rows.map((o) => view(o, true)); }
-  async function change(code, body, actor, cancel) {
+  async function change(code, body, actor, action) {
     await expire();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
     for (const k of Object.keys(body)) if (!["by", "reference", "note"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
-    for (const [k, max] of [["reference",120],["note",500]]) if (body[k] != null && (typeof body[k] !== "string" || body[k].trim().length > max)) throw bad(`Invalid ${k}.`);
+    for (const [k, max] of [["reference", 120], ["note", 500]]) if (body[k] != null && (typeof body[k] !== "string" || body[k].trim().length > max)) throw bad(`Invalid ${k}.`);
+    const isRelease = action === "cancel" || action === "reject";
     return db.tx(async (q) => {
       const o = await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
       if (!o) throw missing();
-      /* A transfer can arrive after the order ran out: it can still be confirmed, unless someone cancelled it or its deal slot went back on sale. */
-      const late = !cancel && o.status === "EXPIRED" && !o.cancelled_at && !JSON.parse(o.items_json).some((l) => l.deal);
+      /* A transfer can arrive after the order ran out: it can still be confirmed, unless someone cancelled/rejected it or its deal slot went back on sale. */
+      const late = !isRelease && o.status === "EXPIRED" && !o.cancelled_at && !JSON.parse(o.items_json).some((l) => l.deal);
       if (o.status !== "PENDING" && !late) throw new HttpError(409, "This order is no longer pending.", "not_pending");
-      if (late && o.voucher_code && !(await q.query("UPDATE merch_vouchers SET used_order=$1 WHERE code=$2 AND used_order IS NULL", [o.code, o.voucher_code])).rowCount) throw new HttpError(409, "The voucher of this order was used in another order since.", "voucher_used");
-      if (cancel) { await q.query(`UPDATE merch_orders SET status='EXPIRED', cancelled_at=${ts(2)}, cancelled_by=$3, note='Cancelled by an admin.' WHERE code=$1`, [o.code, now(), actor]); await release(q, [o]); }
-      else await q.query(`UPDATE merch_orders SET status='PAID', paid_at=${ts(2)}, confirmed_by=$3, paid_method='manual', paid_reference=$4, paid_note=$5 WHERE code=$1`, [o.code,now(),actor,body.reference?.trim() || null,body.note?.trim() || null]);
+      const t = now();
+      if (late) {
+        if (o.voucher_campaign_id) {
+          if (!(await q.query(`UPDATE merch_voucher_campaigns SET claimed=claimed+1, updated_at=${ts(2)} WHERE id=$1 AND claimed < total RETURNING id`, [o.voucher_campaign_id, t])).rowCount) {
+            throw new HttpError(409, "All uses of this voucher have been claimed since this order expired.", "voucher_exhausted");
+          }
+        } else if (o.voucher_code) {
+          if (!(await q.query("UPDATE merch_vouchers SET used_order=$1 WHERE code=$2 AND used_order IS NULL", [o.code, o.voucher_code])).rowCount) {
+            throw new HttpError(409, "The voucher of this order was used in another order since.", "voucher_used");
+          }
+        }
+      }
+      if (isRelease) {
+        const note = body.note?.trim() || (action === "reject" ? "Rejected by an admin." : "Cancelled by an admin.");
+        await q.query(`UPDATE merch_orders SET status='EXPIRED', cancelled_at=${ts(2)}, cancelled_by=$3, note=$4 WHERE code=$1`, [o.code, t, actor, note]);
+        await release(q, [o]);
+      } else {
+        await q.query(`UPDATE merch_orders SET status='PAID', paid_at=${ts(2)}, confirmed_by=$3, paid_method='manual', paid_reference=$4, paid_note=$5, voucher_released_at=NULL WHERE code=$1`, [o.code, t, actor, body.reference?.trim() || null, body.note?.trim() || null]);
+      }
       return view(await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [o.code]), true);
     });
   }
-  return { create, status, list, expire, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
+  return {
+    create,
+    status,
+    list,
+    expire,
+    price,
+    confirm: (code, body, actor) => change(code, body, actor, "confirm"),
+    cancel: (code, body, actor) => change(code, body, actor, "cancel"),
+    reject: (code, body, actor) => change(code, body, actor, "reject")
+  };
 }

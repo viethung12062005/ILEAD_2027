@@ -17,6 +17,7 @@ export const PERMISSIONS = {
   "adjustments.view": ["promo", "dele", "fl"],
   "analytics.view": ["promo"],                // visit analytics and UTM links
   "analytics.manage": ["promo"],
+  "vouchers.manage": ["promo"],               // merch voucher campaigns
   "mail.manage": ["dele"],                    // payment mail template
   "settings.manage": [],                      // owner only
   "users.manage": [],                         // owner only
@@ -35,11 +36,12 @@ const RULES = [
 
   ["GET", /^\/api\/admin\/merch-orders$/, "orders.manage"],
   ["POST", new RegExp(`^/api/admin/merch-orders/${P}/cancel$`), "orders.manage"],
+  ["POST", new RegExp(`^/api/admin/merch-orders/${P}/reject$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/merch-orders/${P}/confirm$`), "payments.manage"],
-  ["GET", /^\/api\/admin\/merch-campaigns$/, "orders.manage"],
-  ["POST", /^\/api\/admin\/merch-campaigns$/, "orders.manage"],
-  ["PATCH", /^\/api\/admin\/merch-campaigns\/[A-Za-z0-9_]+$/, "orders.manage"],
-  ["POST", /^\/api\/admin\/merch-campaigns\/[A-Za-z0-9_]+\/(open|stop|extend|total)$/, "orders.manage"],
+  ["GET", /^\/api\/admin\/merch-campaigns$/, "vouchers.manage"],
+  ["POST", /^\/api\/admin\/merch-campaigns$/, "vouchers.manage"],
+  ["PATCH", /^\/api\/admin\/merch-campaigns\/[A-Za-z0-9_]+$/, "vouchers.manage"],
+  ["POST", /^\/api\/admin\/merch-campaigns\/[A-Za-z0-9_]+\/(open|stop|extend|total)$/, "vouchers.manage"],
   ["GET", /^\/api\/admin\/orders$/, "orders.view"],
   ["GET", /^\/api\/admin\/orders\/export\.csv$/, "orders.export"],
   ["GET", new RegExp(`^/api/admin/orders/${P}$`), "orders.view"],

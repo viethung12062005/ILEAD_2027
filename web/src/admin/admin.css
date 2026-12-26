@@ -310,3 +310,17 @@ input.adm-vh { width: 1px !important; height: 1px !important; min-height: 0 !imp
 @media (max-width: 560px) {
   .adm-dialog .adm-dl, .adm-facts-card .adm-members .adm-dl { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 0 10px; }
 }
+
+/* Voucher campaigns: cards, big touch targets for phones during a stream */
+.adm-vouchers { display: grid; gap: 12px; margin-top: 12px; }
+.adm-vcard { border: 1px solid var(--a-line); border-radius: 10px; padding: 14px; background: #fff; }
+.adm-vcard header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.adm-vcode code { font-size: 1.5rem; font-weight: 700; letter-spacing: 0.08em; }
+.adm-vbar { height: 10px; border-radius: 5px; background: #eceef1; overflow: hidden; margin: 8px 0 4px; }
+.adm-vbar span { display: block; height: 100%; background: var(--a-accent, #1686a3); transition: width 0.4s; }
+.adm-vcount { margin: 0 0 8px; font-size: 1.1rem; }
+.adm-vactions { align-items: center; }
+.adm-vactions .adm-btn, .adm-vactions select, .adm-vactions input { min-height: 44px; }
+.adm-vnum { width: 9rem; }
+.adm-inline { display: inline-flex; align-items: center; gap: 6px; }
+.adm-vlog { margin: 6px 0 0; padding-left: 18px; font-size: 0.85rem; }

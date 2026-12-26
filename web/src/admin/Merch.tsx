@@ -3,46 +3,40 @@ import { Me, api, can, errText } from './session'
 import { vnd, when } from './format'
 import { CopyButton, Field, Modal, Status } from './ui'
 
-/* Merchandise: orders from the shop (each transfer is confirmed by hand) and the voucher rounds of a megalive. */
+/* Merchandise: orders from the shop (each transfer is confirmed by hand) and the voucher campaigns of a live stream. */
 
 type MerchOrder = {
   code: string; name: string; email: string; phone: string; items: { id: string; name: string; size?: string; qty: number; price: number }[]
   subtotal: number; discount: number; amount: number; voucherCode: string | null; status: 'PENDING' | 'PAID' | 'EXPIRED'; cancelled: boolean
   transferContent: string; createdAt: number; expiresAt: number; paidAt: number | null; confirmedBy: string | null; paidReference: string | null; paidNote: string | null
 }
-type Round = {
-  id: string; name: string; startsAt: number; endsAt: number; kind: 'amount' | 'percent'; value: number; maxDiscount: number | null; minAmount: number; total: number
-  productIds: string[] | null; voucherValidUntil: number; state: 'draft' | 'open' | 'stopped'; claimed: number; remaining: number; counts?: { taken: number; used: number; expired: number }
+type Campaign = {
+  id: string; name: string; code: string; startsAt: number; endsAt: number; kind: 'amount' | 'percent'; value: number; maxDiscount: number | null; minAmount: number
+  productIds: string[] | null; total: number; used: number; remaining: number; state: 'draft' | 'open' | 'stopped'; createdBy: string; createdAt: number; updatedAt: number
+  log: { id: string | number; action: string; actor: string; detail: string | Record<string, unknown> | null; at: number }[]
 }
 type Product = { id: string; name: string; price: number }
 type Say = (kind: 'error' | 'ok', text: string) => void
 
 const stateOf = (o: MerchOrder): [string, string] =>
   o.status === 'PAID' ? ['Paid', 'adm-chip-ok'] : o.status === 'PENDING' ? ['Waiting for transfer', 'adm-chip-warn'] : o.cancelled ? ['Cancelled', 'adm-chip-off'] : ['Ran out', 'adm-chip-off']
-const roundState = (r: Round): [string, string] => {
-  const t = Date.now()
-  if (r.state === 'draft') return ['Draft', '']
-  if (r.state === 'stopped') return ['Stopped', 'adm-chip-off']
-  if (t < r.startsAt) return ['Scheduled', 'adm-chip-warn']
-  if (t >= r.endsAt) return ['Ended', 'adm-chip-off']
-  return r.remaining ? ['Live', 'adm-chip-ok'] : ['All taken', 'adm-chip-ok']
-}
 /* The inputs always speak Vietnam time, wherever the admin sits. */
 const toInput = (t: number) => new Date(t + 7 * 3600_000).toISOString().slice(0, 16)
 const fromInput = (s: string) => Date.parse(`${s}:00+07:00`)
 const num = (s: string) => Number(s.replace(/[^\d]/g, ''))
 
 export function MerchTab({ me }: { me: Me }) {
-  const [tab, setTab] = useState<'orders' | 'vouchers'>('orders'), [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
+  const orders = can(me, 'orders.manage'), vouchers = can(me, 'vouchers.manage')
+  const [tab, setTab] = useState<'orders' | 'vouchers'>(orders ? 'orders' : 'vouchers'), [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
   const say = useCallback<Say>((kind, text) => setMsg({ kind, text }), [])
   return (
     <>
       <nav className="adm-tabs" aria-label="Merchandise">
-        <button type="button" className="adm-tab" aria-current={tab === 'orders' ? 'page' : undefined} onClick={() => { setTab('orders'); setMsg(null) }}>Orders</button>
-        <button type="button" className="adm-tab" aria-current={tab === 'vouchers' ? 'page' : undefined} onClick={() => { setTab('vouchers'); setMsg(null) }}>Vouchers</button>
+        {orders && <button type="button" className="adm-tab" aria-current={tab === 'orders' ? 'page' : undefined} onClick={() => { setTab('orders'); setMsg(null) }}>Orders</button>}
+        {vouchers && <button type="button" className="adm-tab" aria-current={tab === 'vouchers' ? 'page' : undefined} onClick={() => { setTab('vouchers'); setMsg(null) }}>Vouchers</button>}
       </nav>
       {msg && <Status kind={msg.kind}>{msg.text}</Status>}
-      {tab === 'orders' ? <MerchOrders pay={can(me, 'payments.manage')} say={say} /> : <Rounds say={say} />}
+      {tab === 'orders' && orders ? <MerchOrders pay={can(me, 'payments.manage')} say={say} /> : vouchers ? <Vouchers say={say} /> : null}
     </>
   )
 }
@@ -158,80 +152,98 @@ function OrderDialog({ o, pay, onClose, onDone }: { o: MerchOrder; pay: boolean;
   )
 }
 
-/* ---------- voucher rounds ---------- */
-const worth = (r: Pick<Round, 'kind' | 'value' | 'maxDiscount'>) => (r.kind === 'amount' ? `${vnd(r.value)} off` : `${r.value}% off${r.maxDiscount ? `, up to ${vnd(r.maxDiscount)}` : ''}`)
+/* ---------- voucher campaigns: one shared code with a fixed quantity, read out in a live stream ---------- */
+const worth = (r: Pick<Campaign, 'kind' | 'value' | 'maxDiscount'>) => (r.kind === 'amount' ? `${vnd(r.value)} off` : `${r.value}% off${r.maxDiscount ? `, up to ${vnd(r.maxDiscount)}` : ''}`)
 
-function Rounds({ say }: { say: Say }) {
-  const [rounds, setRounds] = useState<Round[] | null>(null), [products, setProducts] = useState<Product[]>([]), [edit, setEdit] = useState<Round | 'new' | null>(null), [change, setChange] = useState<Round | null>(null)
+function Vouchers({ say }: { say: Say }) {
+  const [list, setList] = useState<Campaign[] | null>(null), [products, setProducts] = useState<Product[]>([]), [edit, setEdit] = useState<Campaign | 'new' | null>(null)
   const load = useCallback(async () => {
     try {
-      setRounds((await api<{ campaigns: Round[] }>('GET', '/api/admin/merch-campaigns')).campaigns)
+      setList((await api<{ campaigns: Campaign[] }>('GET', '/api/admin/merch-campaigns')).campaigns)
     } catch (x) {
       say('error', errText(x))
     }
   }, [say])
+  const live = !!list?.some((c) => c.state === 'open')
+  useEffect(() => { void load(); api<{ products: Product[] }>('GET', '/api/merch/catalog').then((r) => setProducts(r.products)).catch(() => {}) }, [load])
+  /* Only while a campaign is open and this page is in view: one small request every 10 seconds. */
   useEffect(() => {
-    void load()
-    api<{ products: Product[] }>('GET', '/api/merch/catalog').then((r) => setProducts(r.products)).catch(() => {})
-    const i = window.setInterval(() => { if (document.visibilityState === 'visible') void load() }, 15_000)
-    return () => window.clearInterval(i)
-  }, [load])
-  const act = async (r: Round, what: 'open' | 'stop') => {
-    const ask = what === 'open'
-      ? `Open “${r.name}”? ${r.total} vouchers, ${worth(r)}, from ${when(r.startsAt)} to ${when(r.endsAt)}. Its rules cannot change afterwards; you can only add vouchers, make it longer or stop it.`
-      : `Stop “${r.name}” now? Nobody can take a voucher any more and it cannot be opened again. Vouchers already taken keep working.`
-    if (!window.confirm(ask)) return
-    try {
-      await api('POST', `/api/admin/merch-campaigns/${r.id}/${what}`, {})
-      say('ok', what === 'open' ? `“${r.name}” is open. The shop shows it now.` : `“${r.name}” is stopped.`)
-    } catch (x) {
-      say('error', errText(x))
-    }
-    void load()
-  }
-  const done = (text: string) => { setEdit(null); setChange(null); say('ok', text); void load() }
-  if (!rounds) return <p className="adm-help">Loading</p>
+    if (!live) return
+    const look = () => { if (document.visibilityState === 'visible') void load() }
+    const i = window.setInterval(look, 10_000)
+    document.addEventListener('visibilitychange', look)
+    return () => { window.clearInterval(i); document.removeEventListener('visibilitychange', look) }
+  }, [live, load])
+  const done = (text: string) => { setEdit(null); say('ok', text); void load() }
+  if (!list) return <p className="adm-help">Loading</p>
   return (
     <>
-      <p className="adm-sub">One round is one hunt, for example during a megalive. Each person can take one voucher per round, and the shop takes it off their order.</p>
-      <div className="adm-actions"><button type="button" className="adm-btn adm-primary" onClick={() => setEdit('new')}>New round</button></div>
-      <div className="adm-scroll">
-        <table className="adm-table">
-          <thead><tr><th>Round</th><th>Time (Vietnam)</th><th>Voucher</th><th className="adm-num">Taken</th><th className="adm-num">Used</th><th>State</th><th><span className="adm-vh">Actions</span></th></tr></thead>
-          <tbody>
-            {rounds.map((r) => {
-              const [label, tone] = roundState(r)
-              return (
-                <tr key={r.id}>
-                  <td><strong>{r.name}</strong></td>
-                  <td>{when(r.startsAt)}<br />to {when(r.endsAt)}</td>
-                  <td>{worth(r)}<br /><span className="adm-help">{r.minAmount ? `From ${vnd(r.minAmount)}. ` : ''}Valid until {when(r.voucherValidUntil)}</span></td>
-                  <td className="adm-num">{r.claimed} / {r.total}</td>
-                  <td className="adm-num">{r.counts?.used ?? 0}</td>
-                  <td><span className={`adm-chip ${tone}`}>{label}</span></td>
-                  <td className="adm-row-actions">
-                    {r.state === 'draft' && <><button type="button" className="adm-btn adm-small" onClick={() => setEdit(r)}>Edit</button><button type="button" className="adm-btn adm-small adm-primary" onClick={() => act(r, 'open')}>Open</button></>}
-                    {r.state === 'open' && <><button type="button" className="adm-btn adm-small" onClick={() => setChange(r)}>Add or extend</button><button type="button" className="adm-btn adm-small" onClick={() => act(r, 'stop')}>Stop</button></>}
-                  </td>
-                </tr>
-              )
-            })}
-            {!rounds.length && <tr><td colSpan={7} className="adm-empty">No rounds yet. Prepare one as a draft, check it, then open it.</td></tr>}
-          </tbody>
-        </table>
+      <p className="adm-sub">One campaign is one code with a fixed quantity, for example read out in a live stream. Anyone can use it while quantity is left. A place is taken when an order is made and given back if the order runs out, is cancelled or rejected.</p>
+      <div className="adm-actions"><button type="button" className="adm-btn adm-primary" onClick={() => setEdit('new')}>New campaign</button></div>
+      <div className="adm-vouchers">
+        {list.map((c) => <CampaignCard key={c.id} c={c} say={say} reload={load} onEdit={() => setEdit(c)} />)}
+        {!list.length && <p className="adm-empty">No campaigns yet. Prepare one as a draft, then launch it when the stream reaches it.</p>}
       </div>
-      {edit && <RoundForm r={edit === 'new' ? null : edit} products={products} onClose={() => setEdit(null)} onDone={done} />}
-      {change && <ChangeRound r={change} onClose={() => setChange(null)} onDone={done} />}
+      {edit && <CampaignForm c={edit === 'new' ? null : edit} products={products} onClose={() => setEdit(null)} onDone={done} />}
     </>
   )
 }
 
-function RoundForm({ r, products, onClose, onDone }: { r: Round | null; products: Product[]; onClose: () => void; onDone: (text: string) => void }) {
+function CampaignCard({ c, say, reload, onEdit }: { c: Campaign; say: Say; reload: () => Promise<void>; onEdit: () => void }) {
+  const [busy, setBusy] = useState(false), [more, setMore] = useState(''), [mins, setMins] = useState('60'), [until, setUntil] = useState(toInput(c.endsAt)), [log, setLog] = useState(false)
+  const t = Date.now(), [label, tone] = c.state === 'draft' ? ['Draft', ''] : c.state === 'stopped' ? ['Stopped', 'adm-chip-off'] : t < c.startsAt ? ['Scheduled', 'adm-chip-warn'] : t >= c.endsAt ? ['Ended', 'adm-chip-off'] : c.remaining ? ['Live', 'adm-chip-ok'] : ['Sold out', 'adm-chip-ok']
+  const post = async (path: string, body: object, ok: string, ask?: string) => {
+    if (ask && !window.confirm(ask)) return
+    setBusy(true)
+    try {
+      await api('POST', `/api/admin/merch-campaigns/${c.id}/${path}`, body)
+      say('ok', ok)
+    } catch (x) {
+      say('error', errText(x))
+    }
+    setBusy(false)
+    void reload()
+  }
+  const grow = (n: number) => post('total', { total: c.total + n }, `${c.code}: ${c.total + n} in total.`)
+  const pct = c.total ? Math.min(100, Math.round((c.used / c.total) * 100)) : 0
+  return (
+    <article className="adm-vcard">
+      <header>
+        <div><strong>{c.name}</strong> <span className={`adm-chip ${tone}`}>{label}</span></div>
+        <div className="adm-vcode"><code>{c.code}</code> <CopyButton text={c.code} label="voucher code" /></div>
+      </header>
+      <p className="adm-help">{worth(c)}{c.minAmount ? `, from ${vnd(c.minAmount)}` : ''}{c.productIds ? `, ${c.productIds.length} item(s) only` : ', every item'}. {when(c.startsAt)} to {when(c.endsAt)}.</p>
+      <div className="adm-vbar" role="img" aria-label={`${c.used} of ${c.total} used, ${c.remaining} left`}><span style={{ width: `${pct}%` }} /></div>
+      <p className="adm-vcount"><strong>{c.remaining}</strong> left <span className="adm-help">({c.used} used of {c.total})</span></p>
+      <div className="adm-actions adm-vactions">
+        {c.state === 'draft' && <>
+          <button type="button" className="adm-btn" onClick={onEdit}>Edit</button>
+          <label className="adm-inline">Launch for <select value={mins} onChange={(e) => setMins(e.target.value)}><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="1440">24 hours</option></select></label>
+          <button type="button" className="adm-btn adm-primary" disabled={busy} onClick={() => post('open', { durationMinutes: Number(mins) }, `${c.code} is live now.`, `Launch “${c.name}” now for ${mins} minutes? ${c.total} places, code ${c.code}.`)}>Launch now</button>
+          <button type="button" className="adm-btn" disabled={busy} onClick={() => post('open', {}, `${c.code} is open for its scheduled window.`, `Open “${c.name}” for its scheduled window, ${when(c.startsAt)} to ${when(c.endsAt)}?`)}>Use scheduled window</button>
+        </>}
+        {c.state === 'open' && <>
+          <button type="button" className="adm-btn" disabled={busy} onClick={() => grow(10)}>+10</button>
+          <button type="button" className="adm-btn" disabled={busy} onClick={() => grow(50)}>+50</button>
+          <input className="adm-vnum" aria-label="New total quantity" inputMode="numeric" placeholder={`Total (now ${c.total})`} value={more} onChange={(e) => setMore(e.target.value)} />
+          <button type="button" className="adm-btn" disabled={busy || num(more) <= c.total} onClick={() => post('total', { total: num(more) }, `${c.code}: ${num(more)} in total.`).then(() => setMore(''))}>Set total</button>
+          <input type="datetime-local" aria-label="New closing time" value={until} onChange={(e) => setUntil(e.target.value)} />
+          <button type="button" className="adm-btn" disabled={busy || fromInput(until) <= c.endsAt} onClick={() => post('extend', { endsAt: fromInput(until) }, `${c.code} now closes at ${when(fromInput(until))}.`)}>Extend</button>
+          <button type="button" className="adm-btn adm-danger" disabled={busy} onClick={() => post('stop', {}, `${c.code} is stopped.`, `Stop “${c.name}” now? The code stops working at once and cannot be opened again. Orders already made keep their discount.`)}>Stop</button>
+        </>}
+      </div>
+      <button type="button" className="adm-link" aria-expanded={log} onClick={() => setLog(!log)}>{log ? 'Hide history' : 'History'}</button>
+      {log && <ul className="adm-vlog">{c.log.map((l) => <li key={l.id}>{when(l.at)}: {l.action} by {l.actor}{l.detail ? ` (${typeof l.detail === 'string' ? l.detail : Object.entries(l.detail).map(([k, v]) => `${k} ${v}`).join(', ')})` : ''}</li>)}{!c.log.length && <li>Nothing yet.</li>}</ul>}
+    </article>
+  )
+}
+
+function CampaignForm({ c, products, onClose, onDone }: { c: Campaign | null; products: Product[]; onClose: () => void; onDone: (text: string) => void }) {
   const [f, setF] = useState(() => {
-    const start = r?.startsAt ?? Math.ceil(Date.now() / 3600_000) * 3600_000 + 86400_000
+    const start = c?.startsAt ?? Math.ceil(Date.now() / 60_000) * 60_000
     return {
-      name: r?.name ?? '', from: toInput(start), to: toInput(r?.endsAt ?? start + 1800_000), until: toInput(r?.voucherValidUntil ?? start + 3 * 86400_000), kind: r?.kind ?? ('amount' as Round['kind']),
-      value: r ? String(r.value) : '', max: r?.maxDiscount ? String(r.maxDiscount) : '', min: r?.minAmount ? String(r.minAmount) : '', total: r ? String(r.total) : '', only: r?.productIds ?? ([] as string[]),
+      name: c?.name ?? '', code: c?.code ?? '', from: toInput(start), to: toInput(c?.endsAt ?? start + 3600_000), kind: c?.kind ?? ('amount' as Campaign['kind']),
+      value: c ? String(c.value) : '', max: c?.maxDiscount ? String(c.maxDiscount) : '', min: c?.minAmount ? String(c.minAmount) : '', total: c ? String(c.total) : '', only: c?.productIds ?? ([] as string[]),
     }
   })
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
@@ -242,66 +254,37 @@ function RoundForm({ r, products, onClose, onDone }: { r: Round | null; products
     setBusy(true)
     setError('')
     const body = {
-      name: f.name.trim(), startsAt: fromInput(f.from), endsAt: fromInput(f.to), voucherValidUntil: fromInput(f.until), kind: f.kind, value: num(f.value),
+      name: f.name.trim(), ...(f.code.trim() ? { code: f.code.trim().toUpperCase() } : {}), startsAt: fromInput(f.from), endsAt: fromInput(f.to), kind: f.kind, value: num(f.value),
       maxDiscount: f.kind === 'percent' && f.max ? num(f.max) : null, minAmount: num(f.min) || 0, total: num(f.total), productIds: f.only.length ? f.only : null,
     }
     try {
-      await (r ? api('PATCH', `/api/admin/merch-campaigns/${r.id}`, body) : api('POST', '/api/admin/merch-campaigns', body))
-      onDone(`“${body.name}” is saved as a draft. Nobody sees it until you open it.`)
+      await (c ? api('PATCH', `/api/admin/merch-campaigns/${c.id}`, body) : api('POST', '/api/admin/merch-campaigns', body))
+      onDone(`“${body.name}” is saved as a draft. Nobody can use it until you launch it.`)
     } catch (x) {
       setError(errText(x))
       setBusy(false)
     }
   }
   return (
-    <Modal title={r ? 'Edit round' : 'New round'} onClose={onClose} wide>
+    <Modal title={c ? 'Edit campaign' : 'New campaign'} onClose={onClose} wide>
       <form onSubmit={save}>
         <div className="adm-form-grid">
-          <Field id="r-name" label="Name, shown in the shop"><input id="r-name" required maxLength={80} value={f.name} onChange={set('name')} /></Field>
-          <Field id="r-total" label="Number of vouchers"><input id="r-total" required inputMode="numeric" value={f.total} onChange={set('total')} /></Field>
-          <Field id="r-from" label="Opens (Vietnam time)"><input id="r-from" type="datetime-local" required value={f.from} onChange={set('from')} /></Field>
-          <Field id="r-to" label="Closes"><input id="r-to" type="datetime-local" required value={f.to} onChange={set('to')} /></Field>
-          <Field id="r-kind" label="Discount"><select id="r-kind" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as Round['kind'], value: '' })}><option value="amount">A fixed amount (VND)</option><option value="percent">A percentage</option></select></Field>
-          <Field id="r-value" label={f.kind === 'amount' ? 'Amount in VND' : 'Percent'}><input id="r-value" required inputMode="numeric" value={f.value} onChange={set('value')} /></Field>
-          {f.kind === 'percent' && <Field id="r-max" label="At most, in VND" help="Without a limit, one large order can take a large discount."><input id="r-max" inputMode="numeric" value={f.max} onChange={set('max')} /></Field>}
-          <Field id="r-min" label="Order from, in VND, optional"><input id="r-min" inputMode="numeric" value={f.min} onChange={set('min')} /></Field>
-          <Field id="r-until" label="Vouchers can be used until"><input id="r-until" type="datetime-local" required value={f.until} onChange={set('until')} /></Field>
+          <Field id="v-name" label="Name"><input id="v-name" required maxLength={80} value={f.name} onChange={set('name')} /></Field>
+          <Field id="v-code" label="Code, optional" help="4 to 20 letters or digits. Left empty, one is made for you."><input id="v-code" maxLength={20} autoCapitalize="characters" autoComplete="off" spellCheck={false} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })} /></Field>
+          <Field id="v-total" label="Quantity (how many orders can use it)"><input id="v-total" required inputMode="numeric" value={f.total} onChange={set('total')} /></Field>
+          <Field id="v-kind" label="Discount"><select id="v-kind" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as Campaign['kind'], value: '' })}><option value="amount">A fixed amount (VND)</option><option value="percent">A percentage</option></select></Field>
+          <Field id="v-value" label={f.kind === 'amount' ? 'Amount in VND' : 'Percent'}><input id="v-value" required inputMode="numeric" value={f.value} onChange={set('value')} /></Field>
+          {f.kind === 'percent' && <Field id="v-max" label="At most, in VND" help="Without a limit, one large order can take a large discount."><input id="v-max" inputMode="numeric" value={f.max} onChange={set('max')} /></Field>}
+          <Field id="v-min" label="Order from, in VND, optional"><input id="v-min" inputMode="numeric" value={f.min} onChange={set('min')} /></Field>
+          <Field id="v-from" label="Scheduled opening (Vietnam time)" help="Used only if you open it with the scheduled window."><input id="v-from" type="datetime-local" required value={f.from} onChange={set('from')} /></Field>
+          <Field id="v-to" label="Scheduled closing"><input id="v-to" type="datetime-local" required value={f.to} onChange={set('to')} /></Field>
         </div>
         <fieldset className="adm-fieldset"><legend>Only for these items (none ticked: every item)</legend>
           <div className="adm-checks">{products.map((p) => <label key={p.id} className="adm-check"><input type="checkbox" checked={f.only.includes(p.id)} onChange={(e) => setF({ ...f, only: e.target.checked ? [...f.only, p.id] : f.only.filter((x) => x !== p.id) })} /> {p.name}</label>)}</div>
         </fieldset>
-        {most > 0 && <p className="adm-help">If every voucher is used, this round costs at most {vnd(most)}.</p>}
+        {most > 0 && <p className="adm-help">If every place is used, this campaign costs at most {vnd(most)}.</p>}
         {error && <Status kind="error">{error}</Status>}
         <div className="adm-actions"><button className="adm-btn adm-primary" disabled={busy}>Save draft</button><button type="button" className="adm-btn" onClick={onClose}>Cancel</button></div>
-      </form>
-    </Modal>
-  )
-}
-
-function ChangeRound({ r, onClose, onDone }: { r: Round; onClose: () => void; onDone: (text: string) => void }) {
-  const [total, setTotal] = useState(String(r.total)), [to, setTo] = useState(toInput(r.endsAt)), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const more = num(total) > r.total, longer = fromInput(to) > r.endsAt
-  const save = async (e: FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      if (more) await api('POST', `/api/admin/merch-campaigns/${r.id}/total`, { total: num(total) })
-      if (longer) await api('POST', `/api/admin/merch-campaigns/${r.id}/extend`, { endsAt: fromInput(to) })
-      onDone(`“${r.name}” is updated.`)
-    } catch (x) {
-      setError(errText(x))
-      setBusy(false)
-    }
-  }
-  return (
-    <Modal title={r.name} onClose={onClose}>
-      <form onSubmit={save}>
-        <p className="adm-help">A round that is open can only grow: more vouchers, or more time.</p>
-        <Field id="c-total" label="Number of vouchers" help={`${r.claimed} are taken.`}><input id="c-total" inputMode="numeric" value={total} onChange={(e) => setTotal(e.target.value)} /></Field>
-        <Field id="c-to" label="Closes (Vietnam time)"><input id="c-to" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
-        {error && <Status kind="error">{error}</Status>}
-        <div className="adm-actions"><button className="adm-btn adm-primary" disabled={busy || (!more && !longer)}>Save</button><button type="button" className="adm-btn" onClick={onClose}>Cancel</button></div>
       </form>
     </Modal>
   )

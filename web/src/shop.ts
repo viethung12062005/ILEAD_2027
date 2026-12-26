@@ -8,12 +8,7 @@ export const STORE_OPEN = import.meta.env.VITE_STORE_OPEN === 'true'
 
 export type Product = { id: string; name: string; price: number; type: string; image: string | null; blurb?: string }
 export type Line = { id: string; size?: string; qty: number }
-export type Voucher = { code: string; campaignId: string; expiresAt: number; used: boolean; usedOrder: string | null; expired: boolean }
-export type Campaign = {
-  id: string; name: string; startsAt: number; endsAt: number; kind: 'amount' | 'percent'; value: number; maxDiscount: number | null
-  minAmount: number; productIds: string[] | null; voucherValidUntil: number; total: number; remaining: number; myVoucher: Voucher | null
-}
-export type Campaigns = { serverTime: number; current: Campaign | null; next: Campaign | null; myVoucher: (Voucher & { campaign: Campaign }) | null }
+export type Applied = { code: string; name: string; kind: 'amount' | 'percent'; value: number; subtotal: number; discount: number; amount: number; remaining: number }
 export type Bank = { bankId: string | null; accountNo: string | null; accountName: string | null; memo: string; vietQrPayload: string | null }
 type OrderFacts = { code: string; amount: number; subtotal: number; discount: number; status: 'PENDING' | 'PAID' | 'EXPIRED'; expiresAt: number }
 export type Placed = OrderFacts & { token: string; bank: Bank; items: { name: string; size?: string; qty: number; price: number }[] }
@@ -115,18 +110,4 @@ export function useSecond(on: boolean) {
     return () => window.clearInterval(i)
   }, [on])
   return t
-}
-
-/* ---------- money ---------- */
-export type Rule = Pick<Campaign, 'kind' | 'value' | 'maxDiscount' | 'minAmount' | 'productIds'>
-export const worth = (r: Rule) => (r.kind === 'amount' ? `${vnd(r.value)} off` : `${r.value}% off${r.maxDiscount ? `, up to ${vnd(r.maxDiscount)}` : ''}`)
-/** A preview of what the server will take off, with the same rounding (backend/src/merch-vouchers.js). The order shows the server's figures. */
-export function preview(r: Rule, lines: { id: string; price: number; qty: number }[]): { off: number; why?: string } {
-  const part = lines.filter((l) => !r.productIds || r.productIds.includes(l.id)).reduce((n, l) => n + l.price * l.qty, 0)
-  const all = lines.reduce((n, l) => n + l.price * l.qty, 0)
-  if (!part) return { off: 0, why: 'Your voucher does not cover these items.' }
-  if (part < r.minAmount) return { off: 0, why: `Your voucher works from ${vnd(r.minAmount)}.` }
-  const raw = r.kind === 'percent' ? Math.min(Math.round((part * r.value) / 100), r.maxDiscount ?? Infinity) : r.value
-  const off = Math.min(raw, part)
-  return off >= all ? { off: 0, why: 'Your voucher is worth more than this order. Add an item to use it.' } : { off }
 }

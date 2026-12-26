@@ -52,6 +52,7 @@ const matrix = {
   "adjustments.view": ["promo", "dele", "fl"],
   "analytics.view": ["promo"],
   "analytics.manage": ["promo"],
+  "vouchers.manage": ["promo"],
   "mail.manage": ["dele"],
   "settings.manage": [],
   "users.manage": [],
@@ -67,6 +68,7 @@ const routes = [
   ["adjustments.view", "GET", "/api/admin/adjustments"],
   ["analytics.view", "GET", "/api/admin/analytics"],
   ["analytics.manage", "POST", "/api/admin/utm-links"],
+  ["vouchers.manage", "GET", "/api/admin/merch-campaigns"],
   ["mail.manage", "GET", "/api/admin/mail-templates/payment"],
   ["settings.manage", "GET", "/api/admin/settings"],
   ["users.manage", "GET", "/api/admin/users"],
@@ -107,8 +109,9 @@ for (const role of ["owner", "promo", "dele", "fl", "legacy"]) {
 }
 
 /* OC Promo reads Registrations and Adjustments and changes nothing. The route list is read from the handlers, so a new mutating
-   admin route is covered without editing this test. UTM links are Promo's own work (analytics.manage) and login is public. */
-const PROMO_MAY_WRITE = /^\/api\/admin\/(utm-links|login)/;
+   admin route is covered without editing this test. UTM links (analytics.manage) and merch voucher campaigns (vouchers.manage)
+   are Promo's own work, and login is public. */
+const PROMO_MAY_WRITE = /^\/api\/admin\/(utm-links|merch-campaigns|login)/;
 const samplePath = (re) => re.source.replace(/^\^|\$$/g, "").replace(/\\\//g, "/")
   .replace("([A-Za-z0-9]+)", "ABC").replace("([A-Za-z0-9_]+)", "att_" + "0".repeat(32)).replace("([a-z_]{1,40})", "payment")
   .replace("([a-z_]+)", "vat_document").replace("([a-z0-9_]+)", "id_front").replace("([123])", "1").replace("([0-9]+)", "1").replace("(\\d{1,12})", "1")

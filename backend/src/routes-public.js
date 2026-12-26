@@ -31,14 +31,9 @@ export function createPublicRoutes(deps) {
       return { ok: true, ...(await merch.create(body, { user })) };
     }],
     ["GET", /^\/api\/merch\/orders\/([A-Za-z0-9]+)\/status$/, { limiter: limitLookup }, async ({ req, m }) => ({ ok: true, order: await merch.status(m[1], req.headers["x-order-token"]) })],
-    ["GET", /^\/api\/merch\/campaigns$/, { auth: true, limiter: limitVoucherIp }, async ({ user }) => {
-      if (user) limitVoucherUser(user); /* without a session the answer has no voucher of anyone */
-      return { ok: true, ...(await merchVouchers.publicCampaigns(user)) };
-    }],
-    ["POST", /^\/api\/merch\/campaigns\/([A-Za-z0-9_]+)\/claim$/, { auth: true, jsonOnly: true, limiter: limitVoucherIp }, async ({ m, user }) => {
-      if (!user) throw new HttpError(401, "Sign in required.", "unauthorized");
-      limitVoucherUser(`claim:${user}`); /* own budget: refreshing the page must not block a claim */
-      return { ok: true, ...(await merchVouchers.claim(m[1], user)) };
+    ["POST", /^\/api\/merch\/voucher\/check$/, { auth: true, jsonOnly: true, limiter: limitVoucherIp }, async ({ body, user }) => {
+      if (user) limitVoucherUser(user);
+      return { ok: true, ...(await merchVouchers.checkVoucher(body)) };
     }],
     /* Visit counter: the country is trusted only when the Pages Function signed the request (same signature as the audience split). Nothing identifying is stored. */
     ["POST", /^\/api\/track$/, { jsonOnly: true, limiter: limitTrack }, async ({ req, body }) => {

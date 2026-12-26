@@ -67,7 +67,7 @@ export function AdminPage() {
   }
   const NEED: Record<View, string> = { dashboard: 'dashboard.view', mail: 'mail.manage', orders: 'orders.view', merch: 'orders.manage', analytics: 'analytics.view', adjustments: 'adjustments.view', rounds: 'orders.view', settings: 'settings.manage', team: 'users.manage' }
   setActiveMe(me)
-  const views = (Object.keys(NEED) as View[]).filter((v) => can(me, NEED[v]))
+  const views = (Object.keys(NEED) as View[]).filter((v) => can(me, NEED[v]) || (v === 'merch' && can(me, 'vouchers.manage')))
   const current: View | null = view && views.includes(view) ? view : views[0] || null
   return (
     <div className="adm">

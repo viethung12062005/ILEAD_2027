@@ -1,15 +1,14 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import { createApp } from "../src/server.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 import { createMailer } from "../src/mail.js";
 import { SITE } from "../src/catalog.js";
 import { computeVoucherDiscount } from "../src/merch-vouchers.js";
+import { allowed, ruleFor } from "../src/rbac.js";
 
 const ADMIN_TOKEN = "test-merch-voucher-admin";
 const adminH = { Authorization: `Bearer ${ADMIN_TOKEN}` };
-const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
 
 let app, base, db;
 let clock = Date.parse(SITE.promo.startsAt) + 3600_000;
@@ -26,6 +25,8 @@ before(async () => {
       ADMIN_LOGIN_RATE_LIMIT: "500",
       ADMIN_LOGIN_EMAIL_RATE_LIMIT: "500",
       AUTH_IP_RATE_LIMIT: "500",
+      MERCH_VOUCHER_IP_RATE_LIMIT: "500",
+      MERCH_VOUCHER_USER_RATE_LIMIT: "500",
       MERCH_ORDER_TTL_MIN: "30",
       BANK_ID: "VCB",
       BANK_ACCOUNT_NO: "0123456789",
@@ -56,15 +57,7 @@ const api = async (method, path, body, headers = {}) => {
   return { status: r.status, json, text };
 };
 
-async function makeUserSession(email) {
-  const norm = email.trim().toLowerCase();
-  const token = crypto.randomBytes(32).toString("hex");
-  await db.query("INSERT INTO users (email, created_at) VALUES ($1, to_timestamp($2::bigint / 1000.0)) ON CONFLICT (email) DO NOTHING", [norm, clock]);
-  await db.query("INSERT INTO sessions (token_hash, email, expires_at) VALUES ($1, $2, to_timestamp($3::bigint / 1000.0))", [sha(token), norm, clock + 30 * 86400_000]);
-  return { email: norm, headers: { Authorization: `Bearer ${token}` } };
-}
-
-async function createAndOpenCampaign(overrides = {}) {
+async function createAndOpenCampaign(overrides = {}, openBody = {}) {
   const baseBody = {
     name: "Test Megalive Campaign",
     startsAt: clock - 60_000,
@@ -75,12 +68,11 @@ async function createAndOpenCampaign(overrides = {}) {
     minAmount: 0,
     total: 10,
     productIds: null,
-    voucherValidUntil: clock + 7200_000,
     ...overrides
   };
   const created = await api("POST", "/api/admin/merch-campaigns", baseBody, adminH);
   assert.equal(created.status, 201, created.text);
-  const opened = await api("POST", `/api/admin/merch-campaigns/${created.json.campaign.id}/open`, {}, adminH);
+  const opened = await api("POST", `/api/admin/merch-campaigns/${created.json.campaign.id}/open`, openBody, adminH);
   assert.equal(opened.status, 200, opened.text);
   return opened.json.campaign;
 }
@@ -91,20 +83,28 @@ const merchBody = (items, email, extra = {}) => ({
   ...extra
 });
 
-test("computeVoucherDiscount rounds percent to whole VND and enforces cap", () => {
+test("computeVoucherDiscount handles amount and percent discounts, rounding, cap, minAmount, productIds, and > 0 total", () => {
+  const amt = computeVoucherDiscount(
+    { kind: "amount", value: 25_000, max_discount: null, min_amount: 0, product_ids: null },
+    [{ id: "tshirt", price: 150_000, qty: 1 }]
+  );
+  assert.equal(amt.subtotal, 150_000);
+  assert.equal(amt.discount, 25_000);
+  assert.equal(amt.amount, 125_000);
+
   const r1 = computeVoucherDiscount(
     { kind: "percent", value: 33, max_discount: null, min_amount: 0, product_ids: null },
     [{ id: "x", price: 10_001, qty: 1 }]
   );
   assert.equal(r1.subtotal, 10_001);
-  assert.equal(r1.discount, 3300); // Math.round(10001 * 33 / 100) = Math.round(3300.33) = 3300
+  assert.equal(r1.discount, 3300);
   assert.equal(r1.amount, 6701);
 
   const r2 = computeVoucherDiscount(
     { kind: "percent", value: 33, max_discount: null, min_amount: 0, product_ids: null },
     [{ id: "x", price: 10_002, qty: 1 }]
   );
-  assert.equal(r2.discount, 3301); // Math.round(10002 * 33 / 100) = Math.round(3300.66) = 3301
+  assert.equal(r2.discount, 3301);
 
   const capped = computeVoucherDiscount(
     { kind: "percent", value: 50, max_discount: 25_000, min_amount: 0, product_ids: null },
@@ -114,157 +114,253 @@ test("computeVoucherDiscount rounds percent to whole VND and enforces cap", () =
   assert.equal(capped.amount, 75_000);
 });
 
-test("anyone can see the campaign, only a signed-in person can claim", async () => {
-  const open = await api("GET", "/api/merch/campaigns");
-  assert.equal(open.status, 200);
-  assert.equal(open.json.myVoucher, null);
-  assert.equal((await api("POST", "/api/merch/campaigns/mvc_missing/claim", {})).status, 401);
+test("removed per-user claim endpoints return 404", async () => {
+  assert.equal((await api("GET", "/api/merch/campaigns")).status, 404);
+  assert.equal((await api("POST", "/api/merch/campaigns/mvc_missing/claim", {})).status, 404);
 });
 
-test("before start, after end, stopped, and sold out return clear errors", async () => {
-  const u1 = await makeUserSession("window1@example.org");
-  const u2 = await makeUserSession("window2@example.org");
+test("code normalisation, auto-generation, validation, and case-insensitive uniqueness", async () => {
+  // Auto-generated 8-char A-Z0-9 code when omitted
+  const auto = await api("POST", "/api/admin/merch-campaigns", {
+    name: "Auto Code",
+    startsAt: clock - 60_000,
+    endsAt: clock + 3600_000,
+    kind: "amount",
+    value: 10_000,
+    total: 5
+  }, adminH);
+  assert.equal(auto.status, 201, auto.text);
+  assert.match(auto.json.campaign.code, /^[2-9A-HJ-NP-Z]{8}$/);
+  assert.equal(auto.json.campaign.used, 0);
+  assert.equal(auto.json.campaign.remaining, 5);
+  assert.equal(auto.json.campaign.state, "draft");
 
-  // Upcoming campaign: starts in 10 minutes
+  // Explicit code trimmed and uppercased
+  const explicit = await api("POST", "/api/admin/merch-campaigns", {
+    name: "Megalive 50",
+    code: "  megaLive50  ",
+    startsAt: clock - 60_000,
+    endsAt: clock + 3600_000,
+    kind: "amount",
+    value: 50_000,
+    total: 5
+  }, adminH);
+  assert.equal(explicit.status, 201, explicit.text);
+  assert.equal(explicit.json.campaign.code, "MEGALIVE50");
+
+  // Duplicate code (different case/spaces) rejected with 409 code_taken
+  const dup = await api("POST", "/api/admin/merch-campaigns", {
+    name: "Dup Code",
+    code: "megalive50",
+    startsAt: clock - 60_000,
+    endsAt: clock + 3600_000,
+    kind: "amount",
+    value: 10_000,
+    total: 5
+  }, adminH);
+  assert.equal(dup.status, 409);
+  assert.equal(dup.json.code, "code_taken");
+
+  // Edit draft to colliding code -> 409 code_taken
+  const dupEdit = await api("PATCH", `/api/admin/merch-campaigns/${auto.json.campaign.id}`, { code: "megalive50" }, adminH);
+  assert.equal(dupEdit.status, 409);
+  assert.equal(dupEdit.json.code, "code_taken");
+
+  // Invalid code formats -> 400
+  for (const badCode of ["ABC", "A".repeat(21), "MEGA-50", "MEGA 50", "MEGA_50"]) {
+    const r = await api("POST", "/api/admin/merch-campaigns", {
+      name: "Bad Code",
+      code: badCode,
+      startsAt: clock - 60_000,
+      endsAt: clock + 3600_000,
+      kind: "amount",
+      value: 10_000,
+      total: 5
+    }, adminH);
+    assert.equal(r.status, 400, `expected 400 for "${badCode}"`);
+  }
+
+  // Open MEGALIVE50 and apply with mixed case + whitespace on check and order (no login needed)
+  assert.equal((await api("POST", `/api/admin/merch-campaigns/${explicit.json.campaign.id}/open`, {}, adminH)).status, 200);
+  const check = await api("POST", "/api/merch/voucher/check", {
+    code: "  megalive50 ",
+    items: [{ id: "tshirt", size: "M", qty: 1 }]
+  });
+  assert.equal(check.status, 200, check.text);
+  assert.equal(check.json.code, "MEGALIVE50");
+  assert.equal(check.json.discount, 50_000);
+  assert.equal(check.json.remaining, 5);
+
+  const ord = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], "norm@example.com", { voucherCode: " megalive50 " }));
+  assert.equal(ord.status, 200, ord.text);
+  assert.equal(ord.json.order.voucherCode, "MEGALIVE50");
+  assert.equal(ord.json.order.discount, 50_000);
+  assert.equal(ord.json.order.amount, ord.json.order.subtotal - 50_000);
+});
+
+test("POST /api/merch/voucher/check takes no quantity and hides unknown vs closed codes identically", async () => {
+  // Draft campaign
+  const draftRes = await api("POST", "/api/admin/merch-campaigns", {
+    name: "Draft Only",
+    code: "DRAFTCODE",
+    startsAt: clock - 60_000,
+    endsAt: clock + 3600_000,
+    kind: "amount",
+    value: 15_000,
+    total: 5
+  }, adminH);
+  assert.equal(draftRes.status, 201);
+
+  // Upcoming campaign (open, not yet started)
   const upcoming = await createAndOpenCampaign({
-    name: "Upcoming Drop",
+    name: "Upcoming",
+    code: "FUTURECODE",
     startsAt: clock + 600_000,
     endsAt: clock + 1200_000,
-    voucherValidUntil: clock + 3600_000,
-    total: 1
+    total: 5
   });
 
-  const viewBefore = await api("GET", "/api/merch/campaigns", null, u1.headers);
-  assert.equal(viewBefore.status, 200);
-  assert.equal(viewBefore.json.serverTime, clock);
-  assert.equal(viewBefore.json.current, null);
-  assert.equal(viewBefore.json.next.id, upcoming.id);
-  assert.equal(viewBefore.json.next.hasRemaining, true);
-  assert.equal(viewBefore.json.next.remaining, 1);
-
-  const beforeStart = await api("POST", `/api/merch/campaigns/${upcoming.id}/claim`, {}, u1.headers);
-  assert.equal(beforeStart.status, 409);
-  assert.equal(beforeStart.json.code, "not_started");
-
-  // Advance into window
-  clock += 700_000;
-  const viewDuring = await api("GET", "/api/merch/campaigns", null, u1.headers);
-  assert.equal(viewDuring.json.current.id, upcoming.id);
-
-  // Claim the only voucher
-  const claimed = await api("POST", `/api/merch/campaigns/${upcoming.id}/claim`, {}, u1.headers);
-  assert.equal(claimed.status, 200);
-  assert.equal(claimed.json.alreadyClaimed, false);
-  assert.match(claimed.json.voucher.code, /^MV[2-9A-HJ-NP-Z]{8}$/);
-
-  // Second user hits sold_out
-  const soldOut = await api("POST", `/api/merch/campaigns/${upcoming.id}/claim`, {}, u2.headers);
-  assert.equal(soldOut.status, 409);
-  assert.equal(soldOut.json.code, "sold_out");
-
-  // First user is idempotent even when sold out
-  const idem = await api("POST", `/api/merch/campaigns/${upcoming.id}/claim`, {}, u1.headers);
-  assert.equal(idem.status, 200);
-  assert.equal(idem.json.alreadyClaimed, true);
-  assert.equal(idem.json.voucher.code, claimed.json.voucher.code);
-
-  // View shows myVoucher and remaining=0
-  const viewAfterClaim = await api("GET", "/api/merch/campaigns", null, u1.headers);
-  assert.equal(viewAfterClaim.json.current.remaining, 0);
-  assert.equal(viewAfterClaim.json.current.hasRemaining, false);
-  assert.equal(viewAfterClaim.json.current.myVoucher.code, claimed.json.voucher.code);
-
-  // Advance past end
-  clock += 600_000;
-  const afterEnd = await api("POST", `/api/merch/campaigns/${upcoming.id}/claim`, {}, u2.headers);
-  assert.equal(afterEnd.status, 409);
-  assert.equal(afterEnd.json.code, "ended");
-
   // Stopped campaign
-  const toStop = await createAndOpenCampaign({ name: "Stoppable", total: 5 });
+  const stopped = await createAndOpenCampaign({ name: "Stopped", code: "STOPPEDCODE", total: 5 });
+  assert.equal((await api("POST", `/api/admin/merch-campaigns/${stopped.id}/stop`, {}, adminH)).status, 200);
+
+  // Unknown, draft, not-yet-started, stopped all produce the EXACT same status, code, and error text on /check
+  const items = [{ id: "tshirt", size: "M", qty: 1 }];
+  const rUnknown = await api("POST", "/api/merch/voucher/check", { code: "NOPE9999", items });
+  const rDraft = await api("POST", "/api/merch/voucher/check", { code: "DRAFTCODE", items });
+  const rFuture = await api("POST", "/api/merch/voucher/check", { code: "FUTURECODE", items });
+  const rStopped = await api("POST", "/api/merch/voucher/check", { code: "STOPPEDCODE", items });
+
+  for (const r of [rUnknown, rDraft, rFuture, rStopped]) {
+    assert.equal(r.status, 409);
+    assert.equal(r.json.code, "voucher_invalid");
+    assert.equal(r.json.error, rUnknown.json.error);
+  }
+
+  // Active campaign: calling check repeatedly never consumes quantity
+  const live = await createAndOpenCampaign({ name: "Check Free", code: "CHECKFREE", kind: "amount", value: 20_000, total: 2 });
+  for (let i = 0; i < 5; i++) {
+    const chk = await api("POST", "/api/merch/voucher/check", { code: "CHECKFREE", items });
+    assert.equal(chk.status, 200);
+    assert.equal(chk.json.remaining, 2);
+    assert.equal(chk.json.discount, 20_000);
+  }
+  const row = (await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [live.id])).rows[0];
+  assert.equal(row.claimed, 0);
+
+  // Verify upcoming id exists so linter doesn't complain
+  assert.ok(upcoming.id);
+});
+
+test("window (before start, after end), stop, and unknown code return clear 409 codes on order creation", async () => {
+  const items = [{ id: "tshirt", size: "M", qty: 1 }];
+
+  // Unknown code -> voucher_invalid
+  const unk = await api("POST", "/api/merch/orders", merchBody(items, "unk@example.com", { voucherCode: "UNKNOWN1" }));
+  assert.equal(unk.status, 409);
+  assert.equal(unk.json.code, "voucher_invalid");
+
+  // Upcoming window -> voucher_closed before start, works during, voucher_closed after end
+  const win = await createAndOpenCampaign({
+    name: "Window Test",
+    code: "WINDOW1",
+    startsAt: clock + 600_000,
+    endsAt: clock + 1200_000,
+    total: 5
+  });
+  const beforeStart = await api("POST", "/api/merch/orders", merchBody(items, "win1@example.com", { voucherCode: "WINDOW1" }));
+  assert.equal(beforeStart.status, 409);
+  assert.equal(beforeStart.json.code, "voucher_closed");
+
+  clock += 700_000;
+  const during = await api("POST", "/api/merch/orders", merchBody(items, "win2@example.com", { voucherCode: "WINDOW1" }));
+  assert.equal(during.status, 200, during.text);
+
+  clock += 600_000;
+  const afterEnd = await api("POST", "/api/merch/orders", merchBody(items, "win3@example.com", { voucherCode: "WINDOW1" }));
+  assert.equal(afterEnd.status, 409);
+  assert.equal(afterEnd.json.code, "voucher_closed");
+  const checkAfterEnd = await api("POST", "/api/merch/voucher/check", { code: "WINDOW1", items });
+  assert.equal(checkAfterEnd.status, 409);
+  assert.equal(checkAfterEnd.json.code, "voucher_invalid");
+
+  // Stop blocks new orders
+  const toStop = await createAndOpenCampaign({ name: "Stop Live", code: "STOPLIVE", total: 5 });
+  const beforeStop = await api("POST", "/api/merch/orders", merchBody(items, "stop1@example.com", { voucherCode: "STOPLIVE" }));
+  assert.equal(beforeStop.status, 200);
   const stoppedRes = await api("POST", `/api/admin/merch-campaigns/${toStop.id}/stop`, {}, adminH);
   assert.equal(stoppedRes.status, 200);
   assert.equal(stoppedRes.json.campaign.state, "stopped");
-  const claimStopped = await api("POST", `/api/merch/campaigns/${toStop.id}/claim`, {}, u2.headers);
-  assert.equal(claimStopped.status, 409);
-  assert.equal(claimStopped.json.code, "stopped");
+  const afterStop = await api("POST", "/api/merch/orders", merchBody(items, "stop2@example.com", { voucherCode: "STOPLIVE" }));
+  assert.equal(afterStop.status, 409);
+  assert.equal(afterStop.json.code, "voucher_closed");
+
+  assert.ok(win.id);
 });
 
-test("200 parallel claims by different people for 20 vouchers give exactly 20", async () => {
-  const c = await createAndOpenCampaign({ name: "Race 200", total: 20 });
-  const users = await Promise.all(
-    Array.from({ length: 200 }, (_, i) => makeUserSession(`racer${i}@example.org`))
-  );
+test("parallel orders never exceed quantity (total 3, 8 parallel orders -> exactly 3 succeed) and same buyer can reuse code", async () => {
+  const c = await createAndOpenCampaign({ name: "Race 8 for 3", code: "RACE3OF8", total: 3, kind: "amount", value: 15_000 });
+  const items = [{ id: "tshirt", size: "M", qty: 1 }];
   const results = await Promise.all(
-    users.map((u) => api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, u.headers))
+    Array.from({ length: 8 }, (_, i) =>
+      api("POST", "/api/merch/orders", merchBody(items, `racer${i}@example.com`, { voucherCode: "RACE3OF8" }))
+    )
   );
   const won = results.filter((r) => r.status === 200);
-  const soldOut = results.filter((r) => r.status === 409 && r.json?.code === "sold_out");
-  assert.equal(won.length, 20);
-  assert.equal(soldOut.length, 180);
-  const uniqueCodes = new Set(won.map((r) => r.json.voucher.code));
-  assert.equal(uniqueCodes.size, 20);
+  const exhausted = results.filter((r) => r.status === 409 && r.json?.code === "voucher_exhausted");
+  assert.equal(won.length, 3);
+  assert.equal(exhausted.length, 5);
 
   const row = (await db.query("SELECT claimed, total FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0];
-  assert.equal(row.claimed, 20);
-  assert.equal(row.total, 20);
+  assert.equal(row.claimed, 3);
+  assert.equal(row.total, 3);
+
+  // Check endpoint also reports voucher_exhausted
+  const chk = await api("POST", "/api/merch/voucher/check", { code: "RACE3OF8", items });
+  assert.equal(chk.status, 409);
+  assert.equal(chk.json.code, "voucher_exhausted");
+
+  // Same buyer may use a code on several orders until quantity is gone
+  const multi = await createAndOpenCampaign({ name: "Same Buyer Multi", code: "MULTIBUY", total: 2, kind: "amount", value: 10_000 });
+  const m1 = await api("POST", "/api/merch/orders", merchBody(items, "repeat@example.com", { voucherCode: "MULTIBUY" }));
+  const m2 = await api("POST", "/api/merch/orders", merchBody(items, "repeat@example.com", { voucherCode: "MULTIBUY" }));
+  const m3 = await api("POST", "/api/merch/orders", merchBody(items, "repeat@example.com", { voucherCode: "MULTIBUY" }));
+  assert.equal(m1.status, 200);
+  assert.equal(m2.status, 200);
+  assert.equal(m3.status, 409);
+  assert.equal(m3.json.code, "voucher_exhausted");
+  assert.ok(multi.id);
 });
 
-test("the same person claiming in parallel gets exactly one voucher and consumes one slot", async () => {
-  const c = await createAndOpenCampaign({ name: "Parallel Same User", total: 10 });
-  const u = await makeUserSession("doubleclick@example.org");
-  const results = await Promise.all(
-    Array.from({ length: 12 }, () => api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, u.headers))
-  );
-  for (const r of results) assert.equal(r.status, 200);
-  const codes = new Set(results.map((r) => r.json.voucher.code));
-  assert.equal(codes.size, 1);
-
-  const row = (await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0];
-  assert.equal(row.claimed, 1);
-});
-
-test("voucher redemption: ownership, percent cap, minimum, product eligibility, deal refusal, VietQR, and amount > 0", async () => {
-  const owner = await makeUserSession("buyer@example.org");
-  const thief = await makeUserSession("other@example.org");
+test("discount rules: percent cap, minAmount, productIds, deal refusal, VietQR, amount > 0, and rollback on failed eligibility", async () => {
   const tshirt = SITE.products.find((p) => p.id === "tshirt");
   const sticker = SITE.products.find((p) => p.id === "sticker");
   assert.ok(tshirt && sticker);
 
-  // Campaign: 33% off tshirt only, capped at 40,000, min 150,000
   const c = await createAndOpenCampaign({
     name: "Percent Capped Tshirt",
+    code: "PCTCAP33",
     kind: "percent",
     value: 33,
     maxDiscount: 40_000,
     minAmount: tshirt.price,
     productIds: ["tshirt"],
-    total: 5
+    total: 1
   });
-  const claimed = await api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, owner.headers);
-  const vcode = claimed.json.voucher.code;
 
-  // Unauthenticated cannot use voucher
-  const unauth = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], owner.email, { voucherCode: vcode }));
-  assert.equal(unauth.status, 401);
-
-  // Another person's code refused
-  const stolen = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], thief.email, { voucherCode: vcode }), thief.headers);
-  assert.equal(stolen.status, 403);
-  assert.equal(stolen.json.code, "voucher_not_yours");
-
-  // Ineligible product only -> refused
-  const inelig = await api("POST", "/api/merch/orders", merchBody([{ id: "sticker", qty: 5 }], owner.email, { voucherCode: vcode }), owner.headers);
+  // Ineligible product only -> 409 voucher_ineligible, does NOT consume quantity
+  const inelig = await api("POST", "/api/merch/orders", merchBody([{ id: "sticker", qty: 5 }], "elig@example.com", { voucherCode: "PCTCAP33" }));
   assert.equal(inelig.status, 409);
   assert.equal(inelig.json.code, "voucher_ineligible");
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 0);
 
-  // Promo deal + voucher -> refused
-  const withDeal = await api("POST", "/api/merch/orders", merchBody([{ id: "deal-spark", qty: 1 }], owner.email, { voucherCode: vcode }), owner.headers);
+  // Promo deal + voucher -> 409 voucher_with_deal
+  const withDeal = await api("POST", "/api/merch/orders", merchBody([{ id: "deal-spark", qty: 1 }], "elig@example.com", { voucherCode: "PCTCAP33" }));
   assert.equal(withDeal.status, 409);
   assert.equal(withDeal.json.code, "voucher_with_deal");
 
   // Eligible tshirt + ineligible sticker: 33% of 150,000 = 49,500 -> capped at 40,000
-  const orderRes = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }, { id: "sticker", qty: 1 }], owner.email, { voucherCode: vcode }), owner.headers);
+  const orderRes = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }, { id: "sticker", qty: 1 }], "elig@example.com", { voucherCode: "PCTCAP33" }));
   assert.equal(orderRes.status, 200, orderRes.text);
   const expectedSubtotal = tshirt.price + sticker.price;
   const expectedDiscount = 40_000;
@@ -272,88 +368,139 @@ test("voucher redemption: ownership, percent cap, minimum, product eligibility, 
   assert.equal(orderRes.json.order.subtotal, expectedSubtotal);
   assert.equal(orderRes.json.order.discount, expectedDiscount);
   assert.equal(orderRes.json.order.amount, expectedAmount);
-  assert.equal(orderRes.json.order.voucherCode, vcode);
+  assert.equal(orderRes.json.order.voucherCode, "PCTCAP33");
   const amtTag = `54${String(String(expectedAmount).length).padStart(2, "0")}${expectedAmount}`;
   assert.ok(orderRes.json.paymentInstructions.vietQrPayload.includes(amtTag), "VietQR payload must carry discounted amount");
 
-  // Minimum not met test (need 2 tshirts)
-  const cMin = await createAndOpenCampaign({
+  // Minimum not met
+  await createAndOpenCampaign({
     name: "Min Amount",
+    code: "MINAMT2",
     kind: "amount",
     value: 10_000,
     minAmount: tshirt.price * 2,
     productIds: ["tshirt"],
     total: 5
   });
-  const vMin = (await api("POST", `/api/merch/campaigns/${cMin.id}/claim`, {}, owner.headers)).json.voucher.code;
-  const belowMin = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }, { id: "sticker", qty: 10 }], owner.email, { voucherCode: vMin }), owner.headers);
+  const belowMin = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }, { id: "sticker", qty: 10 }], "elig@example.com", { voucherCode: "MINAMT2" }));
   assert.equal(belowMin.status, 409);
   assert.equal(belowMin.json.code, "voucher_min_not_met");
 
   // Amount must stay > 0
-  const cHuge = await createAndOpenCampaign({
+  await createAndOpenCampaign({
     name: "Huge Discount",
+    code: "HUGEDISC",
     kind: "amount",
     value: sticker.price * 2,
     minAmount: 0,
     total: 5
   });
-  const vHuge = (await api("POST", `/api/merch/campaigns/${cHuge.id}/claim`, {}, owner.headers)).json.voucher.code;
-  const zeroTotal = await api("POST", "/api/merch/orders", merchBody([{ id: "sticker", qty: 1 }], owner.email, { voucherCode: vHuge }), owner.headers);
+  const zeroTotal = await api("POST", "/api/merch/orders", merchBody([{ id: "sticker", qty: 1 }], "elig@example.com", { voucherCode: "HUGEDISC" }));
   assert.equal(zeroTotal.status, 409);
   assert.equal(zeroTotal.json.code, "voucher_exceeds_total");
 });
 
-test("voucher release on order expiry and on admin cancel, still subject to voucher expiry", async () => {
-  const u = await makeUserSession("release@example.org");
+test("release on expire, cancel, and reject each return quantity exactly once (idempotent)", async () => {
+  const items = [{ id: "tshirt", size: "L", qty: 1 }];
   const c = await createAndOpenCampaign({
-    name: "Release Test",
+    name: "Release Paths",
+    code: "RELEASE1",
     kind: "amount",
     value: 15_000,
-    endsAt: clock + 3600_000,
-    voucherValidUntil: clock + 90 * 60_000,
-    total: 5
+    endsAt: clock + 5 * 3600_000,
+    total: 1
   });
-  const vcode = (await api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, u.headers)).json.voucher.code;
 
-  // Order 1 -> cancel by admin -> voucher released
-  const o1 = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "L", qty: 1 }], u.email, { voucherCode: vcode }), u.headers);
+  // 1. Cancel releases quantity once; repeat cancel is 409 and does not double-release
+  const o1 = await api("POST", "/api/merch/orders", merchBody(items, "rel1@example.com", { voucherCode: "RELEASE1" }));
   assert.equal(o1.status, 200);
-  const cancelled = await api("POST", `/api/admin/merch-orders/${o1.json.order.code}/cancel`, {}, adminH);
-  assert.equal(cancelled.status, 200);
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 1);
 
-  // Reuse immediately in Order 2
-  const o2 = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "L", qty: 1 }], u.email, { voucherCode: vcode }), u.headers);
+  const c1 = await api("POST", `/api/admin/merch-orders/${o1.json.order.code}/cancel`, {}, adminH);
+  assert.equal(c1.status, 200);
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 0);
+
+  const c1Again = await api("POST", `/api/admin/merch-orders/${o1.json.order.code}/cancel`, {}, adminH);
+  assert.equal(c1Again.status, 409);
+  assert.equal(c1Again.json.code, "not_pending");
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 0);
+
+  // 2. Reject releases quantity once; repeat reject is 409 and does not double-release
+  const o2 = await api("POST", "/api/merch/orders", merchBody(items, "rel2@example.com", { voucherCode: "RELEASE1" }));
   assert.equal(o2.status, 200, o2.text);
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 1);
 
-  // Let Order 2 expire (31 min) while voucher is still valid (90 min)
-  clock += 31 * 60_000;
-  const o3 = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "L", qty: 1 }], u.email, { voucherCode: vcode }), u.headers);
+  const rej = await api("POST", `/api/admin/merch-orders/${o2.json.order.code}/reject`, { note: "Invalid transfer" }, adminH);
+  assert.equal(rej.status, 200, rej.text);
+  assert.equal(rej.json.order.status, "EXPIRED");
+  assert.equal(rej.json.order.cancelled, true);
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 0);
+
+  const rejAgain = await api("POST", `/api/admin/merch-orders/${o2.json.order.code}/reject`, {}, adminH);
+  assert.equal(rejAgain.status, 409);
+  assert.equal(rejAgain.json.code, "not_pending");
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 0);
+
+  // 3. Expire releases quantity once via expireOrders hook (triggered by adminList / check / new order)
+  const o3 = await api("POST", "/api/merch/orders", merchBody(items, "rel3@example.com", { voucherCode: "RELEASE1" }));
   assert.equal(o3.status, 200, o3.text);
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 1);
 
-  // Let Order 3 expire AND pass voucher expiry (another 70 min -> total 101 min > 90 min)
-  clock += 70 * 60_000;
-  const o4 = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "L", qty: 1 }], u.email, { voucherCode: vcode }), u.headers);
-  assert.equal(o4.status, 409);
-  assert.equal(o4.json.code, "voucher_expired");
+  clock += 31 * 60_000; // past 30-min TTL
+  const listAfterExp = await api("GET", "/api/admin/merch-campaigns", null, adminH);
+  assert.equal(listAfterExp.status, 200);
+  const found = listAfterExp.json.campaigns.find((x) => x.id === c.id);
+  assert.equal(found.used, 0);
+  assert.equal(found.remaining, 1);
+
+  // Triggering expire again does not decrement below 0 or double-release
+  const o4 = await api("POST", "/api/merch/orders", merchBody(items, "rel4@example.com", { voucherCode: "RELEASE1" }));
+  assert.equal(o4.status, 200, o4.text);
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 1);
 });
 
-test("no double use in two parallel orders", async () => {
-  const u = await makeUserSession("parallel-order@example.org");
-  const c = await createAndOpenCampaign({ name: "No Double Use", kind: "amount", value: 10_000, total: 5 });
-  const vcode = (await api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, u.headers)).json.voucher.code;
+test("raising quantity live lets new orders pass, and open with durationMinutes launches immediately", async () => {
+  const items = [{ id: "tshirt", size: "M", qty: 1 }];
+  const draft = await api("POST", "/api/admin/merch-campaigns", {
+    name: "Live Boost",
+    code: "LIVEBOOST",
+    startsAt: clock + 3600_000, // originally scheduled in 1 hour
+    endsAt: clock + 7200_000,
+    kind: "amount",
+    value: 15_000,
+    total: 1
+  }, adminH);
+  assert.equal(draft.status, 201);
+  const id = draft.json.campaign.id;
 
-  const [r1, r2] = await Promise.all([
-    api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], u.email, { voucherCode: vcode }), u.headers),
-    api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], u.email, { voucherCode: vcode }), u.headers)
-  ]);
-  const statuses = [r1.status, r2.status].sort();
-  assert.deepEqual(statuses, [200, 409]);
-  const failed = r1.status === 409 ? r1 : r2;
-  assert.equal(failed.json.code, "voucher_used");
+  // Launch now for 45 minutes
+  const opened = await api("POST", `/api/admin/merch-campaigns/${id}/open`, { durationMinutes: 45 }, adminH);
+  assert.equal(opened.status, 200, opened.text);
+  assert.equal(opened.json.campaign.state, "open");
+  assert.equal(opened.json.campaign.startsAt, clock);
+  assert.equal(opened.json.campaign.endsAt, clock + 45 * 60_000);
+
+  // First order takes the 1 slot
+  const o1 = await api("POST", "/api/merch/orders", merchBody(items, "boost1@example.com", { voucherCode: "LIVEBOOST" }));
+  assert.equal(o1.status, 200);
+  const o2Blocked = await api("POST", "/api/merch/orders", merchBody(items, "boost2@example.com", { voucherCode: "LIVEBOOST" }));
+  assert.equal(o2Blocked.status, 409);
+  assert.equal(o2Blocked.json.code, "voucher_exhausted");
+
+  // Raise total to 3 while live -> next two orders pass
+  const raised = await api("POST", `/api/admin/merch-campaigns/${id}/total`, { total: 3 }, adminH);
+  assert.equal(raised.status, 200);
+  assert.equal(raised.json.campaign.total, 3);
+  assert.equal(raised.json.campaign.used, 1);
+  assert.equal(raised.json.campaign.remaining, 2);
+
+  const o2 = await api("POST", "/api/merch/orders", merchBody(items, "boost2@example.com", { voucherCode: "LIVEBOOST" }));
+  const o3 = await api("POST", "/api/merch/orders", merchBody(items, "boost3@example.com", { voucherCode: "LIVEBOOST" }));
+  assert.equal(o2.status, 200);
+  assert.equal(o3.status, 200);
 });
 
-test("admin lifecycle, counts (taken, used, expired), RBAC, audit log, and no deletion", async () => {
+test("RBAC (owner and promo allowed; dele, fl, legacy oc forbidden), admin lifecycle, and audit log", async () => {
   const pw = "correct horse battery";
   const makeAdmin = async (email, role) => {
     const r = await api("POST", "/api/admin/users", { email, name: `Staff ${role}`, role, password: pw }, adminH);
@@ -362,74 +509,81 @@ test("admin lifecycle, counts (taken, used, expired), RBAC, audit log, and no de
     assert.equal(login.status, 200);
     return { Authorization: `Bearer ${login.json.token}` };
   };
-  const deleH = await makeAdmin("dele-mvc@example.org", "dele");
-  const promoH = await makeAdmin("promo-mvc@example.org", "promo");
-  const flH = await makeAdmin("fl-mvc@example.org", "fl");
+  const ownerH = await makeAdmin("owner-mvc@example.com", "owner");
+  const promoH = await makeAdmin("promo-mvc@example.com", "promo");
+  const deleH = await makeAdmin("dele-mvc@example.com", "dele");
+  const flH = await makeAdmin("fl-mvc@example.com", "fl");
 
-  // promo and fl are refused (orders.manage required)
-  assert.equal((await api("GET", "/api/admin/merch-campaigns", null, promoH)).status, 403);
+  // dele and fl are forbidden (403); unknown/legacy role "oc" is also denied by rbac
+  assert.equal((await api("GET", "/api/admin/merch-campaigns", null, deleH)).status, 403);
   assert.equal((await api("GET", "/api/admin/merch-campaigns", null, flH)).status, 403);
+  assert.equal((await api("POST", "/api/admin/merch-campaigns", {}, deleH)).status, 403);
+  assert.equal((await api("POST", "/api/admin/merch-campaigns", {}, flH)).status, 403);
+  assert.equal(allowed("oc", ruleFor("GET", "/api/admin/merch-campaigns")), false);
+  assert.equal(allowed("dele", ruleFor("POST", "/api/admin/merch-campaigns")), false);
+  assert.equal(allowed("fl", ruleFor("POST", "/api/admin/merch-campaigns")), false);
+  assert.equal(allowed("promo", ruleFor("POST", "/api/admin/merch-campaigns")), true);
+  assert.equal(allowed("owner", ruleFor("POST", "/api/admin/merch-campaigns")), true);
 
-  // dele can create draft, edit draft, open, extend, raise total, stop
+  // owner can list
+  assert.equal((await api("GET", "/api/admin/merch-campaigns", null, ownerH)).status, 200);
+
+  // promo can create, edit draft, open, raise total, extend, stop, and view list with log
   const created = await api("POST", "/api/admin/merch-campaigns", {
-    name: "Admin Flow Draft",
+    name: "Promo Flow Draft",
+    code: "PROMO15K",
     startsAt: clock - 60_000,
     endsAt: clock + 1800_000,
     kind: "amount",
     value: 15_000,
     minAmount: 0,
     total: 3,
-    productIds: null,
-    voucherValidUntil: clock + 2400_000
-  }, deleH);
-  assert.equal(created.status, 201);
+    productIds: null
+  }, promoH);
+  assert.equal(created.status, 201, created.text);
   const id = created.json.campaign.id;
+  assert.equal(created.json.campaign.code, "PROMO15K");
   assert.equal(created.json.campaign.state, "draft");
 
   // Edit draft
-  const edited = await api("PATCH", `/api/admin/merch-campaigns/${id}`, { name: "Admin Flow Edited", value: 20_000 }, deleH);
+  const edited = await api("PATCH", `/api/admin/merch-campaigns/${id}`, { name: "Promo Flow Edited", code: "PROMO20K", value: 20_000 }, promoH);
   assert.equal(edited.status, 200);
-  assert.equal(edited.json.campaign.name, "Admin Flow Edited");
+  assert.equal(edited.json.campaign.name, "Promo Flow Edited");
+  assert.equal(edited.json.campaign.code, "PROMO20K");
   assert.equal(edited.json.campaign.value, 20_000);
 
   // Open
-  const opened = await api("POST", `/api/admin/merch-campaigns/${id}/open`, {}, deleH);
+  const opened = await api("POST", `/api/admin/merch-campaigns/${id}/open`, {}, promoH);
   assert.equal(opened.status, 200);
   assert.equal(opened.json.campaign.state, "open");
 
   // Edit open refused
-  const editOpen = await api("PATCH", `/api/admin/merch-campaigns/${id}`, { name: "Nope" }, deleH);
+  const editOpen = await api("PATCH", `/api/admin/merch-campaigns/${id}`, { name: "Nope" }, promoH);
   assert.equal(editOpen.status, 409);
   assert.equal(editOpen.json.code, "not_draft");
 
-  // Two users claim; one uses it, one lets it expire
-  const uUsed = await makeUserSession("counts-used@example.org");
-  const uExp = await makeUserSession("counts-exp@example.org");
-  const v1 = (await api("POST", `/api/merch/campaigns/${id}/claim`, {}, uUsed.headers)).json.voucher.code;
-  await api("POST", `/api/merch/campaigns/${id}/claim`, {}, uExp.headers);
-  const ord = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], uUsed.email, { voucherCode: v1 }), uUsed.headers);
-  assert.equal(ord.status, 200);
-  assert.equal((await api("POST", `/api/admin/merch-orders/${ord.json.order.code}/confirm`, {}, adminH)).status, 200);
+  // Two orders use PROMO20K
+  const items = [{ id: "tshirt", size: "M", qty: 1 }];
+  assert.equal((await api("POST", "/api/merch/orders", merchBody(items, "p1@example.com", { voucherCode: "PROMO20K" }))).status, 200);
+  assert.equal((await api("POST", "/api/merch/orders", merchBody(items, "p2@example.com", { voucherCode: "PROMO20K" }))).status, 200);
 
-  // Raise total below claimed (claimed=2) refused; raise to 5 succeeds
-  const below = await api("POST", `/api/admin/merch-campaigns/${id}/total`, { total: 1 }, deleH);
+  // Raise total below used (used=2) refused; raise to 5 succeeds
+  const below = await api("POST", `/api/admin/merch-campaigns/${id}/total`, { total: 1 }, promoH);
   assert.equal(below.status, 409);
-  assert.equal(below.json.code, "below_claimed");
-  const raised = await api("POST", `/api/admin/merch-campaigns/${id}/total`, { total: 5 }, deleH);
+  assert.equal(below.json.code, "below_used");
+  const raised = await api("POST", `/api/admin/merch-campaigns/${id}/total`, { total: 5 }, promoH);
   assert.equal(raised.status, 200);
   assert.equal(raised.json.campaign.total, 5);
+  assert.equal(raised.json.campaign.used, 2);
+  assert.equal(raised.json.campaign.remaining, 3);
 
-  // Extend end
-  const extended = await api("POST", `/api/admin/merch-campaigns/${id}/extend`, { endsAt: clock + 3600_000 }, deleH);
+  // Extend
+  const extended = await api("POST", `/api/admin/merch-campaigns/${id}/extend`, { endsAt: clock + 3600_000 }, promoH);
   assert.equal(extended.status, 200);
   assert.equal(extended.json.campaign.endsAt, clock + 3600_000);
-  // The validity moves with the end, also for vouchers already claimed
-  assert.equal(extended.json.campaign.voucherValidUntil, clock + 3600_000);
-  const held = (await db.query("SELECT DISTINCT expires_at FROM merch_vouchers WHERE campaign_id=$1", [id])).rows;
-  assert.deepEqual(held.map((r) => new Date(r.expires_at).getTime()), [clock + 3600_000]);
 
   // Stop
-  const stopped = await api("POST", `/api/admin/merch-campaigns/${id}/stop`, {}, deleH);
+  const stopped = await api("POST", `/api/admin/merch-campaigns/${id}/stop`, {}, promoH);
   assert.equal(stopped.status, 200);
   assert.equal(stopped.json.campaign.state, "stopped");
 
@@ -437,59 +591,54 @@ test("admin lifecycle, counts (taken, used, expired), RBAC, audit log, and no de
   const del = await api("DELETE", `/api/admin/merch-campaigns/${id}`, null, adminH);
   assert.ok([403, 404, 405].includes(del.status));
 
-  // Advance past voucherValidUntil so uExp's unused voucher becomes expired
-  clock += 3700_000;
-  const listRes = await api("GET", "/api/admin/merch-campaigns", null, deleH);
+  // List returns code, total, used, remaining, state, window, and recent audit log
+  const listRes = await api("GET", "/api/admin/merch-campaigns", null, promoH);
   assert.equal(listRes.status, 200);
   const found = listRes.json.campaigns.find((x) => x.id === id);
   assert.ok(found);
-  assert.deepEqual(found.counts, { taken: 2, used: 1, expired: 1 });
-
-  // Audit log recorded every admin action
-  const actions = (await db.query("SELECT action, actor FROM merch_voucher_campaign_log WHERE campaign_id=$1 ORDER BY id ASC", [id])).rows;
-  assert.deepEqual(actions.map((a) => a.action), ["create", "edit", "open", "raise_total", "extend", "stop"]);
-  assert.ok(actions.every((a) => a.actor === "Staff dele"));
+  assert.equal(found.code, "PROMO20K");
+  assert.equal(found.total, 5);
+  assert.equal(found.used, 2);
+  assert.equal(found.remaining, 3);
+  assert.equal(found.state, "stopped");
+  assert.ok(Array.isArray(found.log));
+  assert.deepEqual(found.log.map((l) => l.action).reverse(), ["create", "edit", "open", "raise_total", "extend", "stop"]);
+  assert.ok(found.log.every((l) => l.actor === "Staff promo"));
 });
 
 test("old merch orders without voucher keep subtotal === amount, discount === 0, voucherCode === null", async () => {
-  const res = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], "plain-merch@example.org"));
+  const res = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], "plain-merch@example.com"));
   assert.equal(res.status, 200);
   assert.equal(res.json.order.discount, 0);
   assert.equal(res.json.order.subtotal, res.json.order.amount);
   assert.equal(res.json.order.voucherCode, null);
 });
 
-test("a transfer that arrives after the order ran out can still be confirmed", async () => {
-  const late = await makeUserSession("late-transfer@example.org");
-  const c = await createAndOpenCampaign({ voucherValidUntil: clock + 30 * 86400_000, endsAt: clock + 86400_000 });
-  const code = (await api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, late.headers)).json.voucher.code;
-  const buy = (extra) => api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], late.email, extra), late.headers);
+test("a transfer that arrives after an order expired can still be confirmed if campaign has remaining quantity", async () => {
+  const c = await createAndOpenCampaign({ name: "Late Transfer", code: "LATECONF", total: 1, endsAt: clock + 86400_000 });
+  const buy = (email) => api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], email, { voucherCode: "LATECONF" }));
   const confirm = (order) => api("POST", `/api/admin/merch-orders/${order.json.order.code}/confirm`, {}, adminH);
-  const first = await buy({ voucherCode: code });
-  clock += 31 * 60_000;
-  const second = await buy({ voucherCode: code });
+
+  const first = await buy("late1@example.com");
+  assert.equal(first.status, 200);
+  clock += 31 * 60_000; // first expires, releasing the 1 slot
+  const second = await buy("late2@example.com");
   assert.equal(second.status, 200, second.text);
+
+  // While second holds the only slot, late confirm of first is refused (voucher_exhausted)
   const refused = await confirm(first);
   assert.equal(refused.status, 409);
-  assert.equal(refused.json.code, "voucher_used");
+  assert.equal(refused.json.code, "voucher_exhausted");
+
+  // Once second also expires, slot is free -> late confirm of first succeeds and re-takes the slot
   clock += 31 * 60_000;
   const paid = await confirm(first);
   assert.equal(paid.status, 200, paid.text);
   assert.equal(paid.json.order.status, "PAID");
-  assert.equal((await confirm(second)).json.code, "voucher_used");
+  assert.equal((await db.query("SELECT claimed FROM merch_voucher_campaigns WHERE id=$1", [c.id])).rows[0].claimed, 1);
 
-  const cancelled = await buy({});
-  await api("POST", `/api/admin/merch-orders/${cancelled.json.order.code}/cancel`, {}, adminH);
-  assert.equal((await confirm(cancelled)).json.code, "not_pending");
-});
-
-test("a voucher from a round that is over still comes with its terms", async () => {
-  const u = await makeUserSession("after-the-round@example.org");
-  const c = await createAndOpenCampaign({ name: "Short round", endsAt: clock + 60_000, voucherValidUntil: clock + 86400_000 });
-  await api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, u.headers);
-  clock += 120_000;
-  const r = await api("GET", "/api/merch/campaigns", undefined, u.headers);
-  assert.equal(r.json.myVoucher.campaignId, c.id);
-  assert.equal(r.json.myVoucher.campaign.value, c.value);
-  assert.equal(r.json.myVoucher.campaign.name, "Short round");
+  // Confirming second now fails because slot is taken again
+  const refusedSecond = await confirm(second);
+  assert.equal(refusedSecond.status, 409);
+  assert.equal(refusedSecond.json.code, "voucher_exhausted");
 });

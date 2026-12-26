@@ -115,3 +115,8 @@
   .wares { gap: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { .shop-btn { transition: none; } }
+
+/* Voucher code field in the order slip */
+.voucher-code { margin: 10px 0; }
+.voucher-row { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.voucher-row input { flex: 1; text-transform: uppercase; letter-spacing: 0.06em; }

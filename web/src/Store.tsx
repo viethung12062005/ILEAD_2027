@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import qrcode from 'qrcode-generator'
 import { ApiError, apiJson } from './api'
 import { Art } from './ui'
 import { SizeChart } from './SizeChart'
 import {
-  askForLink, basket, clearBasket, clock, dayClock, finishSignIn, forgetOrder, inBasket, keepOrder, mine, placed, preview, put, serverSaid, session, signOut, updateOrder, useSecond, vnd, worth,
-  type Campaign, type Campaigns, type Line, type Placed, type Product,
+  basket, clearBasket, dayClock, finishSignIn, forgetOrder, inBasket, keepOrder, mine, placed, put, session, signOut, updateOrder, vnd,
+  type Applied, type Line, type Placed, type Product,
 } from './shop'
 import './store.css'
 
@@ -97,97 +97,6 @@ function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
   )
 }
 
-/* ---------- vouchers ---------- */
-function Until({ to }: { to: number }) {
-  const left = Math.max(0, to - useSecond(true)), s = Math.floor(left / 1000), two = (n: number) => String(n).padStart(2, '0')
-  if (left > 86_400_000) return <>{dayClock(to)}</>
-  return <span className="until">{s >= 3600 && `${Math.floor(s / 3600)}:`}{two(Math.floor(s / 60) % 60)}:{two(s % 60)}</span>
-}
-
-function Lantern({ data, products, onChanged, onSignIn }: { data: Campaigns; products: Product[]; onChanged: () => void; onSignIn: () => void }) {
-  const me = session.use(), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const kept = data.myVoucher && !data.myVoucher.used && !data.myVoucher.expired ? data.myVoucher : null
-  /* The round that is on; else a voucher still to be used; else the next round. */
-  const c = data.current ?? kept?.campaign ?? data.next
-  if (!c) return null
-  const live = c !== data.next, own = c.myVoucher ?? (kept?.campaignId === c.id ? kept : null), names = c.productIds?.map((id) => products.find((p) => p.id === id)?.name ?? id)
-  const take = async () => {
-    if (!me) return onSignIn()
-    setBusy(true)
-    setError('')
-    try {
-      await apiJson('POST', `/api/merch/campaigns/${c.id}/claim`, {}, mine())
-    } catch (e) {
-      setError(said(e))
-    }
-    setBusy(false)
-    onChanged()
-  }
-  let answer: ReactNode
-  if (own?.used) answer = <p><strong>You used your voucher</strong> in order {own.usedOrder}.</p>
-  else if (own) answer = <p><strong>Your voucher is ready.</strong> It is taken off your order below, until {dayClock(own.expiresAt)}.</p>
-  else if (!live) answer = <>
-    <p className="lantern-when">Opens in <Until to={c.startsAt} /></p>
-    {me ? <p>You are signed in. The button appears here at {clock(c.startsAt)}.</p> : <button type="button" className="shop-btn shop-btn-gold" onClick={onSignIn}>Sign in to be ready</button>}
-  </>
-  else if (!c.remaining) answer = <p><strong>All {c.total} vouchers are taken.</strong>{data.next && ` The next round opens at ${dayClock(data.next.startsAt)}.`}</p>
-  else answer = <>
-    <button type="button" className="shop-btn shop-btn-gold lantern-take" disabled={busy} onClick={take}>{busy ? 'Taking it' : me ? 'Take a voucher' : 'Sign in to take a voucher'}</button>
-    <p className="lantern-left"><strong>{c.remaining} of {c.total}</strong> left. Closes in <Until to={c.endsAt} />.</p>
-  </>
-  return (
-    <section className={live ? 'lantern lantern-lit' : 'lantern'} aria-labelledby="lantern-title">
-      <Art name="lantern" className="lantern-art" style={{ position: 'static' }} />
-      <div className="lantern-what">
-        <h2 id="lantern-title">{c.name}</h2>
-        <p className="lantern-worth">{worth(c)}</p>
-        <p>{names ? `For ${names.join(', ')}` : 'For every item'}{c.minAmount ? `, from ${vnd(c.minAmount)}` : ''}. One voucher per person.</p>
-      </div>
-      <div className="lantern-do" aria-live="polite">{answer}{error && <p className="lantern-error" role="alert">{error}</p>}</div>
-    </section>
-  )
-}
-
-function SignIn({ onClose }: { onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null), me = session.use()
-  const [email, setEmail] = useState(''), [sent, setSent] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  useEffect(() => { if (!ref.current?.open) ref.current?.showModal() }, [])
-  /* The link was opened in another tab of this browser: this tab is signed in too. */
-  useEffect(() => { if (me) onClose() }, [me, onClose])
-  const send = async (e: FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      await askForLink(email.trim())
-      setSent(email.trim())
-    } catch (x) {
-      setError(said(x))
-    }
-    setBusy(false)
-  }
-  return (
-    <dialog ref={ref} className="shop-dialog" aria-labelledby="signin-title" onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose() }}>
-      <div>
-        <h2 id="signin-title">{sent ? 'Check your inbox' : 'Sign in for vouchers'}</h2>
-        {sent ? (
-          <>
-            <p>A sign-in link is on its way to <strong>{sent}</strong>. Open it in this browser. It works once, for 15 minutes.</p>
-            <div className="shop-row"><button type="button" className="shop-btn" onClick={onClose}>Back to the shop</button><button type="button" className="shop-link" onClick={() => setSent('')}>Use another e-mail</button></div>
-          </>
-        ) : (
-          <form onSubmit={send}>
-            <p>A voucher belongs to one e-mail address. There is no password: we send you a link.</p>
-            <label>E-mail<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-            {error && <p className="shop-error" role="alert">{error}</p>}
-            <div className="shop-row"><button className="shop-btn" disabled={busy}>{busy ? 'Sending' : 'Send me a link'}</button><button type="button" className="shop-link" onClick={onClose}>Not now</button></div>
-          </form>
-        )}
-      </div>
-    </dialog>
-  )
-}
-
 /* ---------- the order ---------- */
 function Copy({ text, what }: { text: string; what: string }) {
   const [done, setDone] = useState(false)
@@ -252,11 +161,32 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
   )
 }
 
-function Order({ lines, products, campaign, onSignIn, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {
+function Order({ lines, products, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[] }) {
   const me = session.use()
   const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [typed, setTyped] = useState(''), [applied, setApplied] = useState<Applied | null>(null), [codeError, setCodeError] = useState(''), [checking, setChecking] = useState(false)
   const full = lines.flatMap((l) => { const p = products.find((x) => x.id === l.id); return p ? [{ ...l, name: p.name, price: p.price }] : [] })
-  const sum = full.reduce((n, l) => n + l.price * l.qty, 0), cut = campaign && full.length ? preview(campaign.rule, full) : null
+  const sum = full.reduce((n, l) => n + l.price * l.qty, 0)
+  const sent = useRef<{ id: string; size?: string; qty: number }[]>([])
+  sent.current = full.map(({ id, size, qty }) => ({ id, size, qty }))
+  const basketKey = full.map((l) => `${l.id}:${l.size ?? ''}:${l.qty}`).join('|')
+  /* One small request when the buyer applies a code, and again when the basket changes. It takes nothing from the quantity: the order does. */
+  const check = useCallback(async (code: string) => {
+    if (!code) return
+    setChecking(true)
+    setCodeError('')
+    try {
+      const r = await apiJson<Applied>('POST', '/api/merch/voucher/check', { code, items: sent.current })
+      setApplied(r)
+      setTyped(r.code)
+    } catch (x) {
+      setApplied(null)
+      setCodeError(said(x))
+    }
+    setChecking(false)
+  }, [basketKey])
+  const applyKey = applied?.code
+  useEffect(() => { if (applyKey && basketKey) void check(applyKey) }, [basketKey, applyKey, check])
   const order = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
@@ -265,16 +195,14 @@ function Order({ lines, products, campaign, onSignIn, onChanged, onPlaced }: { o
       const r = await apiJson<{ order: Omit<Placed, 'token' | 'bank'>; pollToken: string; paymentInstructions: Placed['bank'] }>('POST', '/api/merch/orders', {
         customer: { name: name.trim(), email: me?.email ?? email.trim(), phone: phone.trim() },
         items: full.map(({ id, size, qty }) => ({ id, size, qty })),
-        ...(cut?.off ? { voucherCode: campaign!.code } : {}),
+        ...(applied ? { voucherCode: applied.code } : {}),
       }, mine())
       const { code, amount, subtotal, discount, status, expiresAt, items } = r.order
       keepOrder({ code, amount, subtotal, discount, status, expiresAt, items, token: r.pollToken, bank: r.paymentInstructions })
       clearBasket()
       onPlaced(code)
-      onChanged()
     } catch (x) {
       setError(said(x))
-      onChanged()
     }
     setBusy(false)
   }
@@ -287,9 +215,19 @@ function Order({ lines, products, campaign, onSignIn, onChanged, onPlaced }: { o
       <ul className="slip-lines">
         {full.map((l) => <li key={l.id + (l.size ?? '')}><span>{l.name}{l.size && <small>Size {l.size}</small>}</span><Count line={{ id: l.id, ...(l.size ? { size: l.size } : {}), qty: l.qty }} name={l.name} /><span className="slip-price">{vnd(l.price * l.qty)}</span></li>)}
       </ul>
-      {cut && cut.off > 0 && <p className="slip-sum"><span>Voucher, {worth(campaign!.rule)}</span><span>−{vnd(cut.off)}</span></p>}
-      {cut?.why && <p className="slip-note">{cut.why}</p>}
-      <p className="slip-sum slip-total"><span>Total</span><strong>{vnd(sum - (cut?.off ?? 0))}</strong></p>
+      <div className="voucher-code">
+        <label>Voucher code
+          <span className="voucher-row">
+            <input value={typed} maxLength={20} autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} onChange={(e) => { setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')); setCodeError('') }} />
+            {applied ? <button type="button" className="shop-link" onClick={() => { setApplied(null); setTyped('') }}>Remove</button>
+              : <button type="button" className="shop-btn" disabled={!typed || checking} onClick={() => void check(typed)}>{checking ? 'Checking' : 'Apply'}</button>}
+          </span>
+        </label>
+        {codeError && <p className="shop-error" role="alert">{codeError}</p>}
+        {applied && <p className="slip-note" role="status">{applied.name} applied. {applied.remaining} left right now.</p>}
+      </div>
+      {applied && applied.discount > 0 && <p className="slip-sum"><span>Voucher {applied.code}</span><span>−{vnd(applied.discount)}</span></p>}
+      <p className="slip-sum slip-total"><span>Total</span><strong>{vnd(applied ? applied.amount : sum)}</strong></p>
       <form onSubmit={order}>
         <label>Full name<input required maxLength={120} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /></label>
         {me ? <p className="slip-me"><span>{me.email}</span><button type="button" className="shop-link" onClick={signOut}>Sign out</button></p>
@@ -298,7 +236,6 @@ function Order({ lines, products, campaign, onSignIn, onChanged, onPlaced }: { o
         {error && <p className="shop-error" role="alert">{error}</p>}
         <button className="shop-btn shop-btn-wide" disabled={busy}>{busy ? 'Placing your order' : 'Place order'}</button>
         <p className="slip-note">You pay by bank transfer on the next step, and collect at Tam Chúc.</p>
-        {!me && <button type="button" className="shop-link" onClick={onSignIn}>I have a voucher</button>}
       </form>
     </section>
   )
@@ -307,34 +244,19 @@ function Order({ lines, products, campaign, onSignIn, onChanged, onPlaced }: { o
 /* ---------- the page ---------- */
 export function Shop() {
   const [goods, setGoods] = useState<{ sizes: string[]; products: Product[] } | null>(null), [failed, setFailed] = useState('')
-  const [offers, setOffers] = useState<Campaigns | null>(null)
-  const [signIn, setSignIn] = useState(false), [notice, setNotice] = useState('')
-  const lines = basket.use(), orders = placed.use(), [fresh, setFresh] = useState(''), me = session.use(), slip = useRef<HTMLDivElement>(null)
+  const [notice, setNotice] = useState('')
+  const lines = basket.use(), orders = placed.use(), [fresh, setFresh] = useState(''), slip = useRef<HTMLDivElement>(null)
 
   const load = useCallback(() => {
     setFailed('')
     apiJson<{ sizes: string[]; products: Product[] }>('GET', '/api/merch/catalog').then(setGoods).catch((e) => setFailed(said(e)))
   }, [])
-  const look = useCallback(() => apiJson<Campaigns>('GET', '/api/merch/campaigns', undefined, mine()).then((r) => {
-    serverSaid(r.serverTime)
-    setOffers(r)
-  }).catch(() => {}), [])
   useEffect(load, [load])
-  useEffect(() => { finishSignIn().then(() => look()).catch((e) => setNotice(said(e))) }, [look])
-  useEffect(() => { void look() }, [me, look])
-  /* Every 30 seconds while the page is open, and at the moment a round opens or closes (spread over 2 seconds, so not every visitor asks at once). */
-  const edge = offers?.current?.endsAt ?? offers?.next?.startsAt ?? 0
-  useEffect(() => {
-    const visible = () => { if (document.visibilityState === 'visible') void look() }
-    const i = window.setInterval(visible, 30_000), wait = edge && offers ? edge - offers.serverTime : 0
-    const once = wait > 0 && wait < 86_400_000 ? window.setTimeout(visible, wait + 200 + Math.random() * 1800) : 0
-    document.addEventListener('visibilitychange', visible)
-    return () => { window.clearInterval(i); window.clearTimeout(once); document.removeEventListener('visibilitychange', visible) }
-  }, [edge, offers, look])
+  /* A sign-in link from an older e-mail still works: it only fills in the buyer's address. */
+  useEffect(() => { finishSignIn().catch((e) => setNotice(said(e))) }, [])
 
   const count = lines.reduce((n, l) => n + l.qty, 0), total = lines.reduce((n, l) => n + l.qty * (goods?.products.find((p) => p.id === l.id)?.price ?? 0), 0)
-  const v = offers?.myVoucher, own = v && !v.used && !v.expired ? { rule: v.campaign, code: v.code } : null, unpaid = orders.find((o) => o.status === 'PENDING')
-  const close = useCallback(() => setSignIn(false), [])
+  const unpaid = orders.find((o) => o.status === 'PENDING')
   return (
     <section className="scene scene-market stall">
       <div className="wrap">
@@ -346,8 +268,7 @@ export function Shop() {
           </div>
           <Art name="market" className="stall-row" style={{ position: 'relative' }} />
         </div>
-        {notice && <p className="stall-notice" role="alert">{notice} Ask for a new link below.</p>}
-        {offers && <Lantern data={offers} products={goods?.products ?? []} onChanged={() => void look()} onSignIn={() => setSignIn(true)} />}
+        {notice && <p className="stall-notice" role="alert">{notice}</p>}
         {failed && <p className="stall-notice" role="alert">{failed} <button type="button" className="shop-link" onClick={load}>Try again</button></p>}
         {!goods && !failed && <p role="status">Opening the stalls</p>}
         {goods && (
@@ -358,7 +279,7 @@ export function Shop() {
               {goods.products.some((p) => p.type === 'sizes') && <SizeChart />}
             </div>
             <div className="slip-side" ref={slip}>
-              {(count > 0 || !orders.length) && <Order lines={lines} products={goods.products} campaign={own} onSignIn={() => setSignIn(true)} onChanged={() => void look()} onPlaced={setFresh} />}
+              {(count > 0 || !orders.length) && <Order lines={lines} products={goods.products} onPlaced={setFresh} />}
               {orders.map((o) => <Pay key={o.code} o={o} fresh={o.code === fresh} />)}
             </div>
           </div>
@@ -369,7 +290,6 @@ export function Shop() {
           <span>{count ? `${count} ${count === 1 ? 'item' : 'items'}, ${vnd(total)}` : `To transfer: ${vnd(unpaid!.amount)}`}</span><strong>{count ? 'View order' : 'View details'}</strong>
         </button>
       )}
-      {signIn && <SignIn onClose={close} />}
     </section>
   )
 }

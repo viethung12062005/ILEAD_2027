@@ -92,7 +92,7 @@ export function createApp(opts = {}) {
     siteUrl: env.SITE_URL || "http://localhost:5170"
   });
   const merch = createMerch({ db, env, now, orderTtlMin: Number(env.MERCH_ORDER_TTL_MIN) || undefined });
-  const merchVouchers = createMerchVouchers({ db, now, expireOrders: merch.expire });
+  const merchVouchers = createMerchVouchers({ db, now, expireOrders: merch.expire, priceItems: merch.price });
   const origins = (env.ALLOWED_ORIGINS || (prod ? "" : "http://localhost:5170,http://127.0.0.1:5170"))
     .split(",")
     .map((s) => s.trim())
