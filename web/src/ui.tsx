@@ -94,15 +94,16 @@ const jump = (part: string) => {
   window.setTimeout(() => document.getElementById(part)?.scrollIntoView({ block: 'start' }), 120)
 }
 
+const SHOP_OPEN = import.meta.env.VITE_STORE_OPEN === 'true'
 export const useRoute = () => {
   const [route, setRoute] = useState(() => parse()[0])
   useEffect(() => {
     // A key seen earlier in this tab goes back into the address of whatever page was opened (a typed address, the home button).
     const here = window.location.pathname + window.location.search + window.location.hash
     if (withAudience(here) !== here) window.history.replaceState(null, '', withAudience(here))
-    // A typed or pasted address of any page (`/register`, `/ilead`, `/store`...) opens the home page instead, keeping `?as=`; pages are reached from the menu and buttons. The admin page is left alone.
+    // A typed or pasted address of any page (`/register`, `/ilead`, `/store`...) opens the home page instead, keeping `?as=`; pages are reached from the menu and buttons. The admin page is left alone, and so is the open shop: a reload must keep the payment details on screen, and its address is shared during a megalive.
     const { pathname } = window.location
-    if (pathname !== '/' && !/^\/admin(\/|$)/.test(pathname)) {
+    if (pathname !== '/' && !/^\/admin(\/|$)/.test(pathname) && !(SHOP_OPEN && pathname === '/store')) {
       window.history.replaceState(null, '', '/' + window.location.search)
       setRoute(parse()[0])
     }

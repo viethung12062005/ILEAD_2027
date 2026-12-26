@@ -4,7 +4,8 @@ import { AdminPage } from './Admin'
 import { Home } from './Home'
 import { About, Ilead } from './Chapters'
 import { FaqPage, Register, Store } from './Pages'
-import { Footer, Header, NextStep, useMotion, useRoute } from './ui'
+import { Footer, Header, NextStep, go, useMotion, useRoute } from './ui'
+import { cameFromLink } from './shop'
 import { startTracking, trackView } from './track'
 import './styles.css'
 
@@ -21,6 +22,7 @@ function App() {
   useMotion(route)
   useEffect(() => {
     startTracking()
+    if (cameFromLink) go('/store')
   }, [])
   useEffect(() => {
     trackView()
