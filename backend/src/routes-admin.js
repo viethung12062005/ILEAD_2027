@@ -12,6 +12,8 @@ export function createAdminRoutes(deps) {
   return [
     ["GET", /^\/api\/admin\/merch-orders$/, { limiter: limitAdmin }, async () => ({ ok: true, orders: await merch.list() })],
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.confirm(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
+    ["GET", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/proof$/, { limiter: limitAdmin }, async ({ m }) => ({ ok: true, ...(await merch.proofLink(m[1])) })],
+    ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/complete$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m }) => ({ ok: true, order: await merch.complete(m[1], actorName(await requireAdmin(req)) || "admin") })],
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/cancel$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.cancel(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
     ["GET", /^\/api\/admin\/merch-combos$/, { limiter: limitAdmin }, async () => ({ ok: true, combos: await merch.combos(true) })],
     ["POST", /^\/api\/admin\/merch-combos$/, { jsonOnly: true, limiter: limitAdmin, status: 201 }, async ({ req, body }) => ({ ok: true, combo: await merch.comboSave(null, body, actorName(await requireAdmin(req)) || "admin") })],

@@ -45,7 +45,7 @@ test("an order takes the combo price, the sizes and a readable detail", async ()
   assert.equal((await order([{ id: c.id, qty: 1, sizes: ["M"] }, { id: c.id, qty: 1, sizes: ["M"] }], "c2@example.org")).status, 400);
 });
 
-test("slots run out, and come back when an order is cancelled or expires", async () => {
+test("slots run out, and come back when an order is cancelled", async () => {
   const c = (await make({ name: "Limited", slots: 2, items: [{ id: "keychain", qty: 2 }] })).json.combo; await on(c.id);
   const a = await order([{ id: c.id, qty: 1 }], "s1@example.org");
   const b = await order([{ id: c.id, qty: 1 }], "s2@example.org");
@@ -57,7 +57,8 @@ test("slots run out, and come back when an order is cancelled or expires", async
   assert.equal((await catalog()).combos.find((x) => x.id === c.id).left, 1);
   assert.equal((await order([{ id: c.id, qty: 1 }], "s3@example.org")).status, 200);
   clock += 31 * 60000;
-  assert.equal((await order([{ id: c.id, qty: 1 }], "s4@example.org")).status, 200, "expired holds free their slots");
+  const held = await order([{ id: c.id, qty: 1 }], "s4@example.org");
+  assert.equal(held.json.code, "sold_out", "an unpaid order keeps its slot until an admin cancels it");
   clock -= 31 * 60000;
 });
 

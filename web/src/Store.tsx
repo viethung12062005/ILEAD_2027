@@ -7,6 +7,7 @@ import { SizeTable } from './SizeChart'
 import {
   askForLink, basket, clearBasket, clock, dayClock, finishSignIn, forgetOrder, inBasket, isCombo, keepOrder, mine, placed, preview, put, serverSaid, session, signOut, updateOrder, useSecond, vnd, worth,
   type Campaign, type Campaigns, type Combo, type Line, type Placed, type Product,
+  type Stage,
 } from './shop'
 import './store.css'
 
@@ -320,51 +321,82 @@ function Qr({ data }: { data: string }) {
   return <svg className="pay-qr" viewBox={`-4 -4 ${n + 8} ${n + 8}`} role="img" aria-label="VietQR code for this transfer" shapeRendering="crispEdges"><path d={`M-4-4h${n + 8}v${n + 8}h-${n + 8}z`} fill="#fff" /><path d={d} fill="#081F33" /></svg>
 }
 
-const STATUS: Record<string, string> = { PENDING: 'Waiting for payment', PAID: 'Paid', EXPIRED: 'Ran out', CANCELLED: 'Cancelled' }
+const LABEL: Record<Stage, string> = { awaiting: 'Awaiting transfer', proof: 'Proof received', paid: 'Paid', completed: 'Order placed', cancelled: 'Cancelled' }
 /** An order is named by what is in it, so no one has to remember a code. */
 const mineName = (o: Placed) => { const n = o.items.map((l) => l.name); return n.length > 1 ? `${n[0]} and ${n.length - 1} more` : n[0] ?? 'Order' }
+const STEPS: { stage: Stage; label: string }[] = [{ stage: 'awaiting', label: 'Awaiting transfer' }, { stage: 'proof', label: 'Proof received' }, { stage: 'paid', label: 'Paid' }, { stage: 'completed', label: 'Order placed' }]
+const stageOf = (o: Placed): Stage => o.stage ?? (o.status === 'PAID' ? 'paid' : o.status === 'PENDING' ? 'awaiting' : 'cancelled')
+const SAY: Record<Stage, string> = { awaiting: 'Transfer the amount below, then send us a photo of the receipt.', proof: 'We have your receipt. We confirm it by hand, usually within a day.', paid: 'Payment confirmed. We are placing your order.', completed: 'Your order is placed. Collect it at the merchandise desk during the conference.', cancelled: 'This order was cancelled.' }
+/** Photos from a phone are large: one over 1.5 MB is shrunk to a 1600 px JPEG before it is sent. */
+async function shrink(f: File): Promise<Blob> {
+  if (!f.type.startsWith('image/') || f.size < 1_500_000) return f
+  try {
+    const bmp = await createImageBitmap(f), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas')
+    c.width = Math.round(bmp.width * k)
+    c.height = Math.round(bmp.height * k)
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height)
+    return await new Promise<Blob>((ok) => c.toBlob((b) => ok(b ?? f), 'image/jpeg', 0.82))
+  } catch { return f }
+}
 
 function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
   const head = useRef<HTMLHeadingElement>(null)
   useEffect(() => { if (fresh) head.current?.focus() }, [fresh])
-  const waiting = o.status === 'PENDING', code = o.code, token = o.token
+  const code = o.code, token = o.token, stage = stageOf(o), cancelled = stage === 'cancelled'
+  const [sending, setSending] = useState(false), [problem, setProblem] = useState('')
+  const take = (r: { order: Pick<Placed, 'status' | 'stage' | 'hasProof'> }) => {
+    const cur = placed.get().find((x) => x.code === code)
+    if (cur && (cur.status !== r.order.status || cur.stage !== r.order.stage || cur.hasProof !== r.order.hasProof)) updateOrder(code, { status: r.order.status, stage: r.order.stage, hasProof: r.order.hasProof })
+  }
   const check = useCallback(async () => {
-    try {
-      const r = await apiJson<{ order: Pick<Placed, 'status' | 'expiresAt'> }>('GET', `/api/merch/orders/${code}/status`, undefined, { 'X-Order-Token': token })
-      if (placed.get().some((x) => x.code === code && x.status !== r.order.status)) updateOrder(code, { status: r.order.status, expiresAt: r.order.expiresAt })
-    } catch { /* the next look answers */ }
+    try { take(await apiJson('GET', `/api/merch/orders/${code}/status`, undefined, { 'X-Order-Token': token })) } catch { /* the next look answers */ }
   }, [code, token])
-  /* A late transfer can still be confirmed, so an order that ran out is looked at too. */
   useEffect(() => {
-    if (o.status === 'PAID') return
+    if (stage === 'completed' || cancelled) return
     const look = () => { if (document.visibilityState === 'visible') void check() }
     look()
     const i = window.setInterval(look, 45_000)
     document.addEventListener('visibilitychange', look)
     return () => { window.clearInterval(i); document.removeEventListener('visibilitychange', look) }
-  }, [check, o.status])
+  }, [check, stage, cancelled])
+  const send = async (f: File | undefined) => {
+    if (!f) return
+    setSending(true)
+    setProblem('')
+    try { take(await apiJson('POST', `/api/merch/orders/${code}/proof`, await shrink(f), { 'X-Order-Token': token })) } catch (x) { setProblem(said(x)) }
+    setSending(false)
+  }
+  const at = STEPS.findIndex((s) => s.stage === stage)
+  const details = o.bank.accountNo ? (
+    <>
+      {o.bank.vietQrPayload && <Qr data={o.bank.vietQrPayload} />}
+      <dl className="slip-rows">
+        <div><dt>Transfer content</dt><dd><strong>{o.bank.memo}</strong></dd><Copy text={o.bank.memo} what="transfer content" /></div>
+        <div><dt>Amount</dt><dd>{vnd(o.amount)}</dd><Copy text={String(o.amount)} what="amount" /></div>
+        <div><dt>Account</dt><dd>{o.bank.accountNo}<small>{o.bank.bankId}, {o.bank.accountName}</small></dd><Copy text={o.bank.accountNo} what="account number" /></div>
+      </dl>
+      <p className="slip-note">Keep the transfer content as it is: it is how we find your payment.</p>
+    </>
+  ) : <p>Your order is saved. Write to <a href={`mailto:${HELP}?subject=${o.code}`}>{HELP}</a> for the payment details.</p>
   return (
     <section className="slip" aria-labelledby={`pay-${code}`}>
-      <h2 className="pay-title" id={`pay-${code}`} ref={head} tabIndex={-1}>{o.status === 'PAID' ? 'Paid. See you at Tam Chúc' : waiting ? `Transfer ${vnd(o.amount)}` : 'This order ran out'}</h2>
-      {o.status === 'PAID' && <p>Show your name{o.bank.memo && <> and <strong>{o.bank.memo}</strong></>} at the merchandise desk during the conference to collect your items.</p>}
-      {o.status === 'EXPIRED' && <p>Nobody confirmed a transfer in time. If you did transfer, write to <a href={`mailto:${HELP}?subject=${encodeURIComponent(o.bank.memo || 'Merchandise order')}`}>{HELP}</a> with the transfer content {o.bank.memo}. Your payment can still be matched.</p>}
-      {waiting && (o.bank.accountNo ? (
-        <>
-          <p>Scan with your banking app, or copy the details. We hold this order until {dayClock(o.expiresAt)}.</p>
-          {o.bank.vietQrPayload && <Qr data={o.bank.vietQrPayload} />}
-          <dl className="slip-rows">
-            <div><dt>Transfer content</dt><dd><strong>{o.bank.memo}</strong></dd><Copy text={o.bank.memo} what="transfer content" /></div>
-            <div><dt>Amount</dt><dd>{vnd(o.amount)}</dd><Copy text={String(o.amount)} what="amount" /></div>
-            <div><dt>Account</dt><dd>{o.bank.accountNo}<small>{o.bank.bankId}, {o.bank.accountName}</small></dd><Copy text={o.bank.accountNo} what="account number" /></div>
-          </dl>
-          <p className="slip-note" role="status">Keep the transfer content as it is: it is how we find your payment. We check transfers by hand, and this page then says “Paid”.</p>
-        </>
-      ) : <p>Your order is saved. Write to <a href={`mailto:${HELP}?subject=${o.code}`}>{HELP}</a> for the payment details.</p>)}
+      <h2 className="pay-title" id={`pay-${code}`} ref={head} tabIndex={-1}>{cancelled ? 'Cancelled' : STEPS[at].label}</h2>
+      {!cancelled && <ol className="pay-steps" aria-label="Order progress">{STEPS.map((s, i) => <li key={s.stage} aria-current={i === at ? 'step' : undefined} data-done={i <= at}>{s.label}</li>)}</ol>}
+      <p role="status">{SAY[stage]}</p>
+      {stage === 'awaiting' && details}
+      {(stage === 'awaiting' || stage === 'proof') && (
+        <div className="pay-proof">
+          <label className="shop-link">{sending ? 'Sending…' : stage === 'proof' ? 'Send another photo' : 'Send the receipt'}<input type="file" accept="image/*,application/pdf" hidden disabled={sending} onChange={(e) => { void send(e.target.files?.[0]); e.target.value = '' }} /></label>
+          {problem && <p className="slip-note" role="alert">{problem}</p>}
+        </div>
+      )}
+      {stage === 'proof' && <details className="slip-items"><summary>Transfer again</summary>{details}</details>}
+      {(stage === 'paid' || stage === 'completed') && <details className="slip-items"><summary>Show the transfer details again</summary>{details}</details>}
       <details className="slip-items">
         <summary>What is in this order</summary>
         <ul>{o.items.map((l, i) => <li key={i}><span>{l.qty} × {l.name}{l.size && `, ${l.size}`}{l.detail && <small>{l.detail}</small>}</span><span>{vnd(l.price * l.qty)}</span></li>)}{o.discount > 0 && <li><span>Voucher</span><span>−{vnd(o.discount)}</span></li>}</ul>
       </details>
-      <button type="button" className="shop-link" onClick={() => { if (!waiting || window.confirm('This order stays valid, but this page stops showing its payment details. Note the transfer content first.')) forgetOrder(o.code) }}>Hide this order</button>
+      <button type="button" className="shop-link" onClick={() => { if (stage !== 'awaiting' || window.confirm('This order stays valid, but this page stops showing its payment details. Note the transfer content first.')) forgetOrder(o.code) }}>Hide this order</button>
     </section>
   )
 }
@@ -403,8 +435,8 @@ function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }
         items: full.map(({ id, size, sizes, qty }) => ({ id, size, sizes, qty })),
         ...(cut?.off ? { voucherCode: campaign!.code } : {}),
       }, mine())
-      const { code, amount, subtotal, discount, status, expiresAt, items } = r.order
-      keepOrder({ code, amount, subtotal, discount, status, expiresAt, items, token: r.pollToken, bank: r.paymentInstructions })
+      const { code, amount, subtotal, discount, status, stage, items } = r.order
+      keepOrder({ code, amount, subtotal, discount, status, stage, items, token: r.pollToken, bank: r.paymentInstructions })
       clearBasket()
       setApplied(null)
       setChecked(false)
@@ -565,7 +597,7 @@ export function Shop() {
               {panel === 'orders' && !orders.length && <p className="slip-note">No orders yet. Once you place one, it appears here with its transfer details.</p>}
               {panel === 'orders' && orders.map((o) => (
                 <details key={o.code} className="mine" open={o.status === 'PENDING' || o.code === fresh}>
-                  <summary><span>{mineName(o)}</span><span className="mine-end"><b>{vnd(o.amount)}</b><i className={`mine-chip mine-${o.status.toLowerCase()}`}>{STATUS[o.status] ?? o.status}</i></span></summary>
+                  <summary><span>{mineName(o)}</span><span className="mine-end"><b>{vnd(o.amount)}</b><i className={`mine-chip mine-${stageOf(o)}`}>{LABEL[stageOf(o)]}</i></span></summary>
                   <Pay o={o} fresh={o.code === fresh} />
                 </details>
               ))}

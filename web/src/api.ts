@@ -79,8 +79,8 @@ export async function apiJson<T>(method: string, path: string, body?: unknown, h
   try {
     res = await fetch(`${API_ORIGIN}${path}`, {
       method,
-      headers: { ...regionHeaders(), ...headers, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers: { ...regionHeaders(), ...headers, ...(body !== undefined ? { 'Content-Type': body instanceof Blob ? body.type : 'application/json' } : {}) },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
       cache: 'no-store',
     })
   } catch {

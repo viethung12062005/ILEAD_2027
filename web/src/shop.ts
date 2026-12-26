@@ -17,7 +17,8 @@ export type Campaign = {
 }
 export type Campaigns = { serverTime: number; current: Campaign | null; next: Campaign | null; myVoucher: (Voucher & { campaign: Campaign }) | null }
 export type Bank = { bankId: string | null; accountNo: string | null; accountName: string | null; memo: string; vietQrPayload: string | null }
-type OrderFacts = { code: string; amount: number; subtotal: number; discount: number; status: 'PENDING' | 'PAID' | 'EXPIRED'; expiresAt: number }
+type OrderFacts = { code: string; amount: number; subtotal: number; discount: number; status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED'; stage?: Stage; hasProof?: boolean }
+export type Stage = 'awaiting' | 'proof' | 'paid' | 'completed' | 'cancelled'
 export type Placed = OrderFacts & { token: string; bank: Bank; items: { name: string; size?: string; detail?: string; qty: number; price: number }[] }
 
 export const vnd = (n: number) => `${new Intl.NumberFormat('en-US').format(n)} VND`

@@ -5,12 +5,14 @@ import { HttpError, normEmail } from "./service.js";
 import { normalizeContent, buildMerchContent, merchType } from "./transfer.js";
 import { vietqrConfig, vietQrPayload, qrMemo } from "./vietqr.js";
 import { computeVoucherDiscount } from "./merch-vouchers.js";
+import { detectType } from "./uploads.js";
 
 const bad = (message) => new HttpError(400, message, "bad_request");
 const missing = () => new HttpError(404, "Merch order not found.", "not_found");
 const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-const cols = `*, ${ms("created_at")} AS created_ms, ${ms("expires_at")} AS expires_ms, ${ms("paid_at")} AS paid_ms`;
+const cols = `*, ${ms("created_at")} AS created_ms, ${ms("expires_at")} AS expires_ms, ${ms("paid_at")} AS paid_ms, ${ms("proof_at")} AS proof_ms, ${ms("completed_at")} AS completed_ms`;
+const MAX_PROOF_BYTES = 5 * 1024 * 1024, PROOF_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 const one = async (q, sql, params) => (await q.query(sql, params)).rows[0];
 export const MERCH_FUNCTIONS = ["YE (Youth Engagement)", "iGV (incoming Global Volunteer)", "iGT (incoming Global Talent/Teacher)", "oGV (outgoing Global Volunteer)", "oGTa (outgoing Global Talent)", "F&L (Finance & Legality)", "TM (Talent Management)", "ER/BD/BrD/PD (External Relations)", "EwA (Engagement with AIESEC)", "LC/OE President", "Conference Team / MC Vietnam"];
 const COMBO_ID = /^combo_[a-z0-9]{6,20}$/;
@@ -47,11 +49,11 @@ function comboInput(body, old) {
   return { name, blurb, price, items: JSON.stringify(items), slots, image };
 }
 
-export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin = 30, dealTtlMin = 30 }) {
+export function createMerch({ db, storage = null, env = {}, now = () => Date.now() }) {
   const view = (o, admin = false) => {
     const discount = Number(o.discount || 0);
     const subtotal = o.amount + discount;
-    return { code: o.code, kind: "merch", ...(admin ? { name: o.name, email: o.email, phone: o.phone, lc: o.lc, aiesecFunction: o.aiesec_function, facebook: o.facebook, registered: o.registered, vatInvoice: !!o.vat_invoice, vatAddress: o.vat_address, vatCompany: o.vat_company, vatTaxCode: o.vat_tax_code, vatEmail: o.vat_email, remark: o.remark, cancelled: !!o.cancelled_at, confirmedBy: o.confirmed_by, paidReference: o.paid_reference, paidNote: o.paid_note } : {}), items: JSON.parse(o.items_json), subtotal, discount, amount: o.amount, amountMinor: o.amount, voucherCode: o.voucher_code || null, orderCurrency: "VND", status: o.status, paymentMethod: o.payment_method, provider: o.provider, currency: o.provider_currency, chargeAmount: o.provider_amount ?? o.amount, transferContent: o.transfer_content || o.code, awaitingConfirmation: o.status === "PENDING", note: o.note, createdAt: o.created_ms, expiresAt: o.expires_ms, paidAt: o.paid_ms };
+    return { code: o.code, kind: "merch", ...(admin ? { name: o.name, email: o.email, phone: o.phone, lc: o.lc, aiesecFunction: o.aiesec_function, facebook: o.facebook, registered: o.registered, vatInvoice: !!o.vat_invoice, vatAddress: o.vat_address, vatCompany: o.vat_company, vatTaxCode: o.vat_tax_code, vatEmail: o.vat_email, remark: o.remark, cancelled: !!o.cancelled_at, confirmedBy: o.confirmed_by, paidReference: o.paid_reference, paidNote: o.paid_note } : {}), items: JSON.parse(o.items_json), subtotal, discount, amount: o.amount, amountMinor: o.amount, voucherCode: o.voucher_code || null, orderCurrency: "VND", status: o.status, paymentMethod: o.payment_method, provider: o.provider, currency: o.provider_currency, chargeAmount: o.provider_amount ?? o.amount, transferContent: o.transfer_content || o.code, awaitingConfirmation: o.status === "PENDING", stage: o.status === "PAID" ? (o.completed_at ? "completed" : "paid") : o.status === "PENDING" ? (o.proof_at ? "proof" : "awaiting") : "cancelled", hasProof: !!o.proof_key, note: o.note, createdAt: o.created_ms, proofAt: o.proof_ms ?? null, paidAt: o.paid_ms, completedAt: o.completed_ms ?? null };
   };
   const comboRows = async (q, ids) => ids.length ? (await q.query("SELECT * FROM merch_combos WHERE id = ANY($1::text[])", [ids])).rows : [];
   const price = async (items) => {
@@ -95,9 +97,6 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     for (const id of [...deals.keys()].sort()) await q.query("UPDATE deal_slots SET sold=GREATEST(sold-$2::int,0) WHERE deal_id=$1", [id, deals.get(id)]);
     if (orderCodes.length) await q.query("UPDATE merch_vouchers SET used_order=NULL WHERE used_order = ANY($1::text[])", [orderCodes]);
   }
-  async function expire() {
-    await db.tx(async (q) => { const rows = (await q.query(`UPDATE merch_orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)} RETURNING code, items_json`, [now()])).rows; await release(q, rows); });
-  }
   async function create(body) {
     const method = String(body?.paymentMethod || "vietqr").toLowerCase();
     if (!["vietqr", "bank"].includes(method)) throw bad("Invalid payment method.");
@@ -128,7 +127,6 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
       if (lines.some((l) => l.combo)) throw new HttpError(409, "Vouchers cannot be combined with a combo.", "voucher_with_combo");
       if (lines.some((l) => l.deal)) throw new HttpError(409, "Vouchers cannot be combined with a promotion deal.", "voucher_with_deal");
     }
-    await expire();
     const token = crypto.randomBytes(32).toString("hex"), t = now();
     const o = await db.tx(async (q) => {
       const deals = lines.filter((l) => l.deal);
@@ -165,7 +163,7 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
       let content = buildMerchContent({ type: merchType(lines), name, lc: lcText }).content;
       const open = (await q.query("SELECT match_keys FROM merch_orders WHERE status='PENDING'")).rows.flatMap((r) => { try { return JSON.parse(r.match_keys); } catch { return []; } });
       if (open.includes(normalizeContent(content))) content = `${content} ${code}`;
-      await q.query(`INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys,voucher_code,discount,lc,aiesec_function,facebook,registered,vat_invoice,vat_address,remark,vat_company,vat_tax_code,vat_email) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`, [code,email,name,String(customer.phone || "").slice(0,30),JSON.stringify(lines),finalAmount,t,t+(deals.length ? Math.min(dealTtlMin, orderTtlMin) : orderTtlMin)*60000,hash(token),content,JSON.stringify([normalizeContent(content)]),appliedVoucher,discount,lcText || null,fn || null,facebook || null,typeof customer.registered === "boolean" ? customer.registered : null,vat,vat ? vatAddress : null,remark || null,vat ? vatCompany : null,vat ? vatTaxCode : null,vat ? vatEmail : null]);
+      await q.query(`INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys,voucher_code,discount,lc,aiesec_function,facebook,registered,vat_invoice,vat_address,remark,vat_company,vat_tax_code,vat_email) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`, [code,email,name,String(customer.phone || "").slice(0,30),JSON.stringify(lines),finalAmount,t,t,hash(token),content,JSON.stringify([normalizeContent(content)]),appliedVoucher,discount,lcText || null,fn || null,facebook || null,typeof customer.registered === "boolean" ? customer.registered : null,vat,vat ? vatAddress : null,remark || null,vat ? vatCompany : null,vat ? vatTaxCode : null,vat ? vatEmail : null]);
       if (appliedVoucher) await q.query("UPDATE merch_vouchers SET used_order=$1 WHERE code=$2", [code, appliedVoucher]);
       return one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [code]);
     });
@@ -185,17 +183,61 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     let productIds = v.product_ids; if (typeof productIds === "string") { try { productIds = JSON.parse(productIds); } catch { productIds = null; } }
     return { code: v.code, rule: { kind: v.kind, value: Number(v.value), maxDiscount: v.max_discount == null ? null : Number(v.max_discount), minAmount: Number(v.min_amount || 0), productIds: productIds?.length ? productIds : null } };
   }
-  async function status(code, token) {
-    await expire();
-    const o = await one(db, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [String(code || "").toUpperCase()]);
+  /* The poll token is the buyer's key to an order; a wrong code and a wrong token answer alike. */
+  async function owned(code, token, q = db, lock = false) {
+    const o = await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1${lock ? " FOR UPDATE" : ""}`, [String(code || "").toUpperCase()]);
     if (!o || !o.poll_token_hash || !/^[0-9a-f]{64}$/i.test(String(token || ""))) throw missing();
     const a = Buffer.from(o.poll_token_hash, "hex"), b = Buffer.from(hash(token), "hex");
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw missing();
-    const { items, ...result } = view(o); return result;
+    return o;
   }
-  async function list() { await expire(); return (await db.query(`SELECT ${cols} FROM merch_orders ORDER BY created_at DESC`)).rows.map((o) => view(o, true)); }
+  async function status(code, token) {
+    const { items, ...result } = view(await owned(code, token)); return result;
+  }
+  /* The buyer's proof of transfer: a photo or a PDF of the receipt, kept until an admin has looked at it. A new one replaces the old. */
+  async function proof(code, token, buf, declaredType) {
+    if (!storage) throw new HttpError(503, "File storage not configured.", "unconfigured");
+    if (!buf?.length) throw new HttpError(400, "The file is empty.", "empty_file");
+    if (buf.length > MAX_PROOF_BYTES) throw new HttpError(413, "File too large (5 MB maximum).", "file_too_large");
+    const found = detectType(buf);
+    if (!found || !PROOF_TYPES.includes(found.type)) throw new HttpError(415, "Send a photo or a PDF of the transfer receipt.", "unsupported_media_type");
+    if (String(declaredType || "").split(";")[0].trim().toLowerCase() !== found.type) throw new HttpError(415, "File content does not match its Content-Type.", "type_mismatch");
+    const key = `merch-proof/${crypto.randomBytes(24).toString("hex")}.${found.ext}`;
+    const before = await owned(code, token);
+    if (before.status !== "PENDING") throw new HttpError(409, "This order no longer takes a proof.", "not_pending");
+    await storage.put(key, buf, found.type);
+    let old = null;
+    try {
+      old = await db.tx(async (q) => {
+        const o = await owned(code, token, q, true);
+        if (o.status !== "PENDING") throw new HttpError(409, "This order no longer takes a proof.", "not_pending");
+        await q.query(`UPDATE merch_orders SET proof_key=$2, proof_type=$3, proof_at=${ts(4)} WHERE code=$1`, [o.code, key, found.type, now()]);
+        return o.proof_key;
+      });
+    } catch (e) { await storage.delete(key).catch(() => {}); throw e; }
+    if (old) await storage.delete(old).catch(() => {});
+    return status(code, token);
+  }
+  /* Admin: a short-lived link to the proof. */
+  async function proofLink(code) {
+    if (!storage) throw new HttpError(503, "File storage not configured.", "unconfigured");
+    const o = await one(db, "SELECT code, proof_key, proof_type FROM merch_orders WHERE code=$1", [String(code || "").toUpperCase()]);
+    if (!o) throw missing();
+    if (!o.proof_key) throw new HttpError(404, "No proof was uploaded for this order.", "not_found");
+    return { url: await storage.signedGetUrl(o.proof_key, 300, `${o.code}-proof`, { inline: true, contentType: o.proof_type }), contentType: o.proof_type, expiresInSeconds: 300 };
+  }
+  /* Admin: a paid order is handed over and closed. */
+  async function complete(code, actor) {
+    return db.tx(async (q) => {
+      const o = await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
+      if (!o) throw missing();
+      if (o.status !== "PAID") throw new HttpError(409, "Only a paid order can be completed.", "not_paid");
+      if (!o.completed_at) await q.query(`UPDATE merch_orders SET completed_at=${ts(2)}, completed_by=$3 WHERE code=$1`, [o.code, now(), actor]);
+      return view(await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [o.code]), true);
+    });
+  }
+  async function list() { return (await db.query(`SELECT ${cols} FROM merch_orders ORDER BY created_at DESC`)).rows.map((o) => view(o, true)); }
   async function change(code, body, actor, cancel) {
-    await expire();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("Send a JSON object.");
     for (const k of Object.keys(body)) if (!["by", "reference", "note"].includes(k)) throw bad(`Unknown field "${k.slice(0, 40)}".`);
     for (const [k, max] of [["reference",120],["note",500]]) if (body[k] != null && (typeof body[k] !== "string" || body[k].trim().length > max)) throw bad(`Invalid ${k}.`);
@@ -227,5 +269,5 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     if (!c) throw new HttpError(404, "Combo not found.", "not_found");
     return comboView(c, true);
   }
-  return { combos: comboList, comboSave, comboActive, create, voucherRule, status, list, expire, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
+  return { combos: comboList, comboSave, comboActive, create, voucherRule, status, list, proof, proofLink, complete, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
 }
