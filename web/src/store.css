@@ -225,3 +225,6 @@
 .mine-paid { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
 .mine-expired, .mine-cancelled { opacity: .7; }
 .mine > .slip { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+
+/* Store text is set in Plus Jakarta Sans; headings keep their display faces. */
+.stall, .stall button, .stall input, .stall select, .stall textarea { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
