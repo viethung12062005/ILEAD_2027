@@ -209,7 +209,7 @@ window.SITE = {
     { id: "tshirt",   name: "Standard T-shirt", price: 150000, type: "sizes" },
     { id: "jersey",          name: "Jersey",             price: 199000, type: "sizes", image: "/merch/jersey.webp" },
     { id: "premium",  name: "Premium T-shirt",  price: 210000, type: "sizes", tag: "OUR PICK" },
-    { id: "keychain",        name: "Clicker keychain",   price: 45000,  type: "simple", image: "/merch/keychain.webp", tag: "FAN FAVORITE" },
+    { id: "keychain",        name: "Clicker keychain",   price: 45000,  type: "simple", image: "/merch/keychain.webp", tag: "AIESECER'S CHOICE" },
     { id: "lanyard-premium", name: "Lanyard Premium",    price: 49000,  type: "simple", blurb: "Cardholder and lanyard set.", image: "/merch/lanyard.webp", tag: "CONFERENCE ESSENTIAL" },
     { id: "wristband",       name: "Wristband",          price: 25000,  type: "simple", image: "/merch/wristband.webp" },
     { id: "badge",           name: "Badge",              price: 15000,  type: "simple", image: "/merch/badge.webp" },
