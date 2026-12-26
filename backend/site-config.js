@@ -212,7 +212,7 @@ window.SITE = {
     { id: "wristband",       name: "Wristband",          price: 25000,  type: "simple" },
     { id: "keychain",        name: "Clicker keychain",   price: 45000,  type: "simple", image: "/merch/keychain.webp" },
     { id: "sticker",         name: "Sticker set",        price: 19000,  type: "simple", image: "/merch/stickers.webp" },
-    { id: "notepad",         name: "Tear-off notepad",   price: 42000,  type: "simple", image: "/merch/notebook.webp" },
+    { id: "notepad",         name: "Notepad",            price: 42000,  type: "simple", image: "/merch/notebook.webp" },
     { id: "jersey",          name: "Jersey",             price: 199000, type: "sizes" },
     { id: "badge",           name: "Badge",              price: 15000,  type: "simple", image: "/merch/badge.webp" }
   ],
