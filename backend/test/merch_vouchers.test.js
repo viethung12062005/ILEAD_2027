@@ -300,40 +300,6 @@ test("voucher redemption: ownership, percent cap, minimum, product eligibility, 
   assert.equal(zeroTotal.json.code, "voucher_exceeds_total");
 });
 
-test("voucher release on order expiry and on admin cancel, still subject to voucher expiry", async () => {
-  const u = await makeUserSession("release@example.org");
-  const c = await createAndOpenCampaign({
-    name: "Release Test",
-    kind: "amount",
-    value: 15_000,
-    endsAt: clock + 3600_000,
-    voucherValidUntil: clock + 90 * 60_000,
-    total: 5
-  });
-  const vcode = (await api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, u.headers)).json.voucher.code;
-
-  // Order 1 -> cancel by admin -> voucher released
-  const o1 = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "L", qty: 1 }], u.email, { voucherCode: vcode }), u.headers);
-  assert.equal(o1.status, 200);
-  const cancelled = await api("POST", `/api/admin/merch-orders/${o1.json.order.code}/cancel`, {}, adminH);
-  assert.equal(cancelled.status, 200);
-
-  // Reuse immediately in Order 2
-  const o2 = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "L", qty: 1 }], u.email, { voucherCode: vcode }), u.headers);
-  assert.equal(o2.status, 200, o2.text);
-
-  // Let Order 2 expire (31 min) while voucher is still valid (90 min)
-  clock += 31 * 60_000;
-  const o3 = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "L", qty: 1 }], u.email, { voucherCode: vcode }), u.headers);
-  assert.equal(o3.status, 200, o3.text);
-
-  // Let Order 3 expire AND pass voucher expiry (another 70 min -> total 101 min > 90 min)
-  clock += 70 * 60_000;
-  const o4 = await api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "L", qty: 1 }], u.email, { voucherCode: vcode }), u.headers);
-  assert.equal(o4.status, 409);
-  assert.equal(o4.json.code, "voucher_expired");
-});
-
 test("no double use in two parallel orders", async () => {
   const u = await makeUserSession("parallel-order@example.org");
   const c = await createAndOpenCampaign({ name: "No Double Use", kind: "amount", value: 10_000, total: 5 });
@@ -455,30 +421,6 @@ test("old merch orders without voucher keep subtotal === amount, discount === 0,
   assert.equal(res.json.order.voucherCode, null);
 });
 
-test("a transfer that arrives after the order ran out can still be confirmed", async () => {
-  const late = await makeUserSession("late-transfer@example.org");
-  const c = await createAndOpenCampaign({ voucherValidUntil: clock + 30 * 86400_000, endsAt: clock + 86400_000 });
-  const code = (await api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, late.headers)).json.voucher.code;
-  const buy = (extra) => api("POST", "/api/merch/orders", merchBody([{ id: "tshirt", size: "M", qty: 1 }], late.email, extra), late.headers);
-  const confirm = (order) => api("POST", `/api/admin/merch-orders/${order.json.order.code}/confirm`, {}, adminH);
-  const first = await buy({ voucherCode: code });
-  clock += 31 * 60_000;
-  const second = await buy({ voucherCode: code });
-  assert.equal(second.status, 200, second.text);
-  const refused = await confirm(first);
-  assert.equal(refused.status, 409);
-  assert.equal(refused.json.code, "voucher_used");
-  clock += 31 * 60_000;
-  const paid = await confirm(first);
-  assert.equal(paid.status, 200, paid.text);
-  assert.equal(paid.json.order.status, "PAID");
-  assert.equal((await confirm(second)).json.code, "voucher_used");
-
-  const cancelled = await buy({});
-  await api("POST", `/api/admin/merch-orders/${cancelled.json.order.code}/cancel`, {}, adminH);
-  assert.equal((await confirm(cancelled)).json.code, "not_pending");
-});
-
 test("a voucher from a round that is over still comes with its terms", async () => {
   const u = await makeUserSession("after-the-round@example.org");
   const c = await createAndOpenCampaign({ name: "Short round", endsAt: clock + 60_000, voucherValidUntil: clock + 86400_000 });
@@ -488,4 +430,28 @@ test("a voucher from a round that is over still comes with its terms", async () 
   assert.equal(r.json.myVoucher.campaignId, c.id);
   assert.equal(r.json.myVoucher.campaign.value, c.value);
   assert.equal(r.json.myVoucher.campaign.name, "Short round");
+});
+
+test("voucher release on admin cancel, still subject to voucher expiry; unpaid orders never expire by themselves", async () => {
+  const u = await makeUserSession("release@example.org");
+  const c = await createAndOpenCampaign({ name: "Release Test", kind: "amount", value: 15_000, endsAt: clock + 3600_000, voucherValidUntil: clock + 90 * 60_000, total: 5 });
+  const vcode = (await api("POST", `/api/merch/campaigns/${c.id}/claim`, {}, u.headers)).json.voucher.code;
+  const body = () => merchBody([{ id: "tshirt", size: "L", qty: 1 }], u.email, { voucherCode: vcode });
+  const o1 = await api("POST", "/api/merch/orders", body(), u.headers);
+  assert.equal(o1.status, 200);
+  assert.equal((await api("POST", `/api/admin/merch-orders/${o1.json.order.code}/cancel`, {}, adminH)).status, 200);
+  const o2 = await api("POST", "/api/merch/orders", body(), u.headers);
+  assert.equal(o2.status, 200, o2.text);
+  // The unpaid order keeps holding the voucher however much time passes.
+  clock += 31 * 60_000;
+  const again = await api("POST", "/api/merch/orders", body(), u.headers);
+  assert.notEqual(again.status, 200);
+  // Cancelling it frees the voucher while it is still valid, and not after the voucher ran out.
+  assert.equal((await api("POST", `/api/admin/merch-orders/${o2.json.order.code}/cancel`, {}, adminH)).status, 200);
+  const o3 = await api("POST", "/api/merch/orders", body(), u.headers);
+  assert.equal(o3.status, 200, o3.text);
+  assert.equal((await api("POST", `/api/admin/merch-orders/${o3.json.order.code}/cancel`, {}, adminH)).status, 200);
+  clock += 60 * 60_000;
+  const late = await api("POST", "/api/merch/orders", body(), u.headers);
+  assert.notEqual(late.status, 200);
 });

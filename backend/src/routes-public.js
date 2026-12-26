@@ -32,6 +32,10 @@ export function createPublicRoutes(deps) {
       return { ok: true, ...(await merch.create(body, { user })) };
     }],
     ["POST", /^\/api\/merch\/vouchers\/check$/, { jsonOnly: true, limiter: limitCheck }, async ({ body }) => ({ ok: true, ...(await merch.voucherRule(body?.code)) })],
+    /* Raw bytes like the registration files: Content-Type is the file's type; X-Order-Token is the order's poll token. */
+    ["POST", /^\/api\/merch\/orders\/([A-Za-z0-9]+)\/proof$/, { rawBody: 5 * 1024 * 1024, limiter: limitUpload }, async ({ req, m, raw }) => ({
+      ok: true, order: await merch.proof(m[1], req.headers["x-order-token"], raw, req.headers["content-type"])
+    })],
     ["GET", /^\/api\/merch\/orders\/([A-Za-z0-9]+)\/status$/, { limiter: limitLookup }, async ({ req, m }) => ({ ok: true, order: await merch.status(m[1], req.headers["x-order-token"]) })],
     ["GET", /^\/api\/merch\/campaigns$/, { auth: true, limiter: limitVoucherIp }, async ({ user }) => {
       if (user) limitVoucherUser(user); /* without a session the answer has no voucher of anyone */

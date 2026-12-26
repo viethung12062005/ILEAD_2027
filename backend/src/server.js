@@ -91,8 +91,6 @@ export function createApp(opts = {}) {
     now,
     siteUrl: env.SITE_URL || "http://localhost:5170"
   });
-  const merch = createMerch({ db, env, now, orderTtlMin: Number(env.MERCH_ORDER_TTL_MIN) || undefined });
-  const merchVouchers = createMerchVouchers({ db, now, expireOrders: merch.expire });
   const origins = (env.ALLOWED_ORIGINS || (prod ? "" : "http://localhost:5170,http://127.0.0.1:5170"))
     .split(",")
     .map((s) => s.trim())
@@ -102,6 +100,9 @@ export function createApp(opts = {}) {
   /* Private file storage: R2 when configured, an in-memory fake outside production, none (uploads answer 503) in production without R2. */
   const storage = opts.storage !== undefined ? opts.storage : createStorage(env, { prod });
   const uploads = createUploads({ db, storage, svc, now });
+  /* Merch orders do not run out: an unpaid one stays until an admin cancels it. Buyers upload a transfer proof into the same private storage. */
+  const merch = createMerch({ db, storage, env, now });
+  const merchVouchers = createMerchVouchers({ db, now });
   const attachments = createAttachments({ db, storage, now });
   const analytics = createAnalytics({ db, now, HttpError, salt: String(env.ANALYTICS_SALT || env.REGION_SECRET || env.ADMIN_TOKEN || "ilead-dev-salt") });
 

@@ -36,6 +36,8 @@ const RULES = [
   ["GET", /^\/api\/admin\/merch-orders$/, "orders.manage"],
   ["POST", new RegExp(`^/api/admin/merch-orders/${P}/cancel$`), "orders.manage"],
   ["POST", new RegExp(`^/api/admin/merch-orders/${P}/confirm$`), "payments.manage"],
+  ["GET", new RegExp(`^/api/admin/merch-orders/${P}/proof$`), "payments.manage"],
+  ["POST", new RegExp(`^/api/admin/merch-orders/${P}/complete$`), "payments.manage"],
   ["GET", /^\/api\/admin\/merch-combos$/, "orders.manage"],
   ["POST", /^\/api\/admin\/merch-combos$/, "orders.manage"],
   ["PATCH", /^\/api\/admin\/merch-combos\/combo_[a-z0-9]+$/, "orders.manage"],

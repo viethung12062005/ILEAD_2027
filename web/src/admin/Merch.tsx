@@ -7,8 +7,8 @@ import { CopyButton, Field, Modal, Status } from './ui'
 
 type MerchOrder = {
   code: string; name: string; email: string; phone: string; items: { id: string; name: string; size?: string; detail?: string; qty: number; price: number }[]
-  subtotal: number; discount: number; amount: number; voucherCode: string | null; status: 'PENDING' | 'PAID' | 'EXPIRED'; cancelled: boolean
-  transferContent: string; createdAt: number; expiresAt: number; paidAt: number | null; confirmedBy: string | null; paidReference: string | null; paidNote: string | null
+  subtotal: number; discount: number; amount: number; voucherCode: string | null; status: 'PENDING' | 'PAID' | 'EXPIRED'; cancelled: boolean; stage: 'awaiting' | 'proof' | 'paid' | 'completed' | 'cancelled'; hasProof: boolean; proofAt: number | null; completedAt: number | null
+  transferContent: string; createdAt: number; paidAt: number | null; confirmedBy: string | null; paidReference: string | null; paidNote: string | null
 }
 type Round = {
   id: string; name: string; startsAt: number; endsAt: number; kind: 'amount' | 'percent'; value: number; maxDiscount: number | null; minAmount: number; total: number
@@ -18,7 +18,7 @@ type Product = { id: string; name: string; price: number }
 type Say = (kind: 'error' | 'ok', text: string) => void
 
 const stateOf = (o: MerchOrder): [string, string] =>
-  o.status === 'PAID' ? ['Paid', 'adm-chip-ok'] : o.status === 'PENDING' ? ['Waiting for transfer', 'adm-chip-warn'] : o.cancelled ? ['Cancelled', 'adm-chip-off'] : ['Ran out', 'adm-chip-off']
+  o.stage === 'completed' ? ['Completed', 'adm-chip-ok'] : o.stage === 'paid' ? ['Paid, not completed', 'adm-chip-ok'] : o.stage === 'proof' ? ['Proof received', 'adm-chip-warn'] : o.stage === 'awaiting' ? ['Waiting for transfer', 'adm-chip-warn'] : ['Cancelled', 'adm-chip-off']
 const roundState = (r: Round): [string, string] => {
   const t = Date.now()
   if (r.state === 'draft') return ['Draft', '']
@@ -49,7 +49,7 @@ export function MerchTab({ me }: { me: Me }) {
 }
 
 /* ---------- orders ---------- */
-const FILTERS = { waiting: 'Waiting for transfer', paid: 'Paid', out: 'Ran out or cancelled', all: 'All' } as const
+const FILTERS = { waiting: 'Waiting for transfer or proof', paid: 'Paid, to complete', done: 'Completed', out: 'Cancelled', all: 'All' } as const
 function MerchOrders({ pay, say }: { pay: boolean; say: Say }) {
   const [orders, setOrders] = useState<MerchOrder[] | null>(null), [show, setShow] = useState<keyof typeof FILTERS>('waiting'), [q, setQ] = useState(''), [open, setOpen] = useState('')
   const load = useCallback(async () => {
@@ -65,7 +65,7 @@ function MerchOrders({ pay, say }: { pay: boolean; say: Say }) {
     const words = q.trim().toLowerCase()
     /* A search looks in every status: a late transfer often belongs to an order that ran out. */
     if (words) return all.filter((o) => [o.code, o.transferContent, o.name, o.email, o.phone, o.voucherCode ?? '', String(o.amount)].some((v) => v.toLowerCase().includes(words)))
-    return all.filter((o) => show === 'all' || (show === 'waiting' ? o.status === 'PENDING' : show === 'paid' ? o.status === 'PAID' : o.status === 'EXPIRED'))
+    return all.filter((o) => show === 'all' || (show === 'waiting' ? o.status === 'PENDING' : show === 'paid' ? o.stage === 'paid' : show === 'done' ? o.stage === 'completed' : o.stage === 'cancelled'))
   }, [all, q, show])
   /* What to buy: pieces per item and size in paid orders. */
   const pieces = useMemo(() => {
@@ -116,14 +116,17 @@ function MerchOrders({ pay, say }: { pay: boolean; say: Say }) {
 
 function OrderDialog({ o, pay, onClose, onDone }: { o: MerchOrder; pay: boolean; onClose: () => void; onDone: (text: string) => void }) {
   const [reference, setReference] = useState(''), [note, setNote] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const waiting = o.status === 'PENDING', late = o.status === 'EXPIRED' && !o.cancelled
-  const act = async (what: 'confirm' | 'cancel') => {
+  const waiting = o.status === 'PENDING', toComplete = o.stage === 'paid'
+  const look = async () => {
+    try { window.open((await api<{ url: string }>('GET', `/api/admin/merch-orders/${o.code}/proof`)).url, '_blank', 'noopener') } catch (x) { setError(errText(x)) }
+  }
+  const act = async (what: 'confirm' | 'cancel' | 'complete') => {
     if (what === 'cancel' && !window.confirm(`Cancel order ${o.code}? This cannot be undone.${o.voucherCode ? ' The buyer can use the voucher again.' : ''}`)) return
     setBusy(true)
     setError('')
     try {
       await api('POST', `/api/admin/merch-orders/${o.code}/${what}`, { ...(what === 'confirm' && reference.trim() ? { reference: reference.trim() } : {}), ...(note.trim() ? { note: note.trim() } : {}) })
-      onDone(what === 'confirm' ? `Order ${o.code} is paid.` : `Order ${o.code} is cancelled.`)
+      onDone(what === 'confirm' ? `Order ${o.code} is paid.` : what === 'complete' ? `Order ${o.code} is completed.` : `Order ${o.code} is cancelled.`)
     } catch (x) {
       setError(errText(x))
       setBusy(false)
@@ -131,26 +134,26 @@ function OrderDialog({ o, pay, onClose, onDone }: { o: MerchOrder; pay: boolean;
   }
   return (
     <Modal title={`Order ${o.code}`} onClose={onClose} wide>
-      <p className="adm-sub"><span className={`adm-chip ${stateOf(o)[1]}`}>{stateOf(o)[0]}</span>{waiting && ` until ${when(o.expiresAt)}`}{o.paidAt ? ` ${when(o.paidAt)}, confirmed by ${o.confirmedBy ?? 'unknown'}` : ''}</p>
+      <p className="adm-sub"><span className={`adm-chip ${stateOf(o)[1]}`}>{stateOf(o)[0]}</span>{o.completedAt ? ` ${when(o.completedAt)}` : ''}{o.paidAt ? ` ${when(o.paidAt)}, confirmed by ${o.confirmedBy ?? 'unknown'}` : ''}</p>
       <dl className="adm-dl">
         <dt>Buyer</dt><dd>{o.name}, {o.email}{o.phone && `, ${o.phone}`}</dd>
         <dt>Transfer content</dt><dd><strong>{o.transferContent}</strong> <CopyButton text={o.transferContent} label="transfer content" /></dd>
         <dt>Items</dt><dd>{o.items.map((l, i) => <div key={i}>{l.qty} × {l.name}{l.size && `, ${l.size}`}{l.detail && ` (${l.detail})`} = {vnd(l.qty * l.price)}</div>)}</dd>
         {o.discount > 0 && <><dt>Voucher {o.voucherCode}</dt><dd>−{vnd(o.discount)}</dd></>}
         <dt>Amount</dt><dd><strong>{vnd(o.amount)}</strong></dd>
+        {o.hasProof && <><dt>Proof of transfer</dt><dd>Sent {when(o.proofAt ?? o.createdAt)} <button type="button" className="adm-btn adm-small" onClick={() => void look()}>View</button></dd></>}
         {o.paidReference && <><dt>Bank reference</dt><dd>{o.paidReference}</dd></>}
         {o.paidNote && <><dt>Note</dt><dd>{o.paidNote}</dd></>}
       </dl>
-      {(waiting || late) && (
+      {(waiting || toComplete) && (
         <>
-          {late && <p className="adm-help">The time for the transfer has passed. If the money did arrive, you can still confirm it.</p>}
-          {pay && <div className="adm-form-grid">
+          {waiting && pay && <div className="adm-form-grid">
             <Field id="mo-r" label="Bank reference, optional"><input id="mo-r" maxLength={120} value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
             <Field id="mo-n" label="Note, optional"><input id="mo-n" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
           </div>}
           {error && <Status kind="error">{error}</Status>}
           <div className="adm-actions">
-            {pay ? <button type="button" className="adm-btn adm-primary" disabled={busy} onClick={() => act('confirm')}>{vnd(o.amount)} arrived, confirm</button> : <p className="adm-help">Only OC F&amp;L and Admins confirm payments.</p>}
+            {!pay ? <p className="adm-help">Only OC F&amp;L and Admins confirm payments.</p> : toComplete ? <button type="button" className="adm-btn adm-primary" disabled={busy} onClick={() => act('complete')}>Mark as completed</button> : <button type="button" className="adm-btn adm-primary" disabled={busy} onClick={() => act('confirm')}>{vnd(o.amount)} arrived, confirm</button>}
             {waiting && <button type="button" className="adm-btn" disabled={busy} onClick={() => act('cancel')}>Cancel this order</button>}
           </div>
         </>

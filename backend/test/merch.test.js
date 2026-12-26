@@ -55,20 +55,6 @@ test("order lookup needs the matching e-mail", async () => {
   assert.equal((await api("GET", `/api/orders/${o.code}`)).status, 404);
 });
 
-test("promo deal: slots enforced, max 1 pending per email, released on expiry", async () => {
-  const deal = [{ id: "deal-spark", qty: 1 }];
-  assert.equal((await api("POST", "/api/merch/orders", merch(deal, "d0@example.org"))).status, 200);
-  // Second pending promo order for same email blocked
-  assert.equal((await api("POST", "/api/merch/orders", merch(deal, "d0@example.org"))).status, 409);
-  for (let i = 1; i < 5; i++) assert.equal((await api("POST", "/api/merch/orders", merch(deal, `d${i}@example.org`))).status, 200);
-  const sold = await api("POST", "/api/merch/orders", merch(deal, "late@example.org"));
-  assert.equal(sold.status, 409);
-  assert.equal(sold.json.code, "sold_out");
-  clock += 31 * 60000; // holds expire
-  assert.equal((await api("POST", "/api/merch/orders", merch(deal, "again@example.org"))).status, 200);
-  clock -= 31 * 60000;
-});
-
 test("promo deal outside its window is refused", async () => {
   const saved = clock;
   clock = Date.parse(SITE.promo.startsAt) - 7 * 86400000;
@@ -117,4 +103,30 @@ test("buyer details are checked, and a VAT invoice needs every detail", async ()
   assert.equal((await place({ ...base, email: "bd6@example.org", vatInvoice: true, vatIndividual: true, vatCompany: "Nguyen Van A", vatTaxCode: "", vatAddress: "15 D5, HCMC" })).status, 200);
   const plain = await place({ ...base, email: "bd5@example.org" });
   assert.equal(plain.status, 200);
+});
+
+test("an order does not expire; the buyer uploads a proof, an admin confirms paid, then completes", async () => {
+  const placed = await api("POST", "/api/merch/orders", merch([{ id: "badge", qty: 1 }], "proof@example.org"));
+  assert.equal(placed.status, 200);
+  const { order, pollToken } = placed.json, token = { "X-Order-Token": pollToken }, admin = { "X-Admin-Token": "test-admin" };
+  assert.equal(order.stage, "awaiting");
+  clock += 10 * 86400_000;
+  const status = () => api("GET", `/api/merch/orders/${order.code}/status`, null, token);
+  assert.deepEqual([(await status()).json.order.status, (await status()).json.order.stage], ["PENDING", "awaiting"]);
+  const send = (headers, bytes, type) => fetch(`${base}/api/merch/orders/${order.code}/proof`, { method: "POST", headers: { "Content-Type": type, ...headers }, body: bytes }).then(async (r) => ({ status: r.status, json: await r.json() }));
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
+  assert.equal((await send({}, png, "image/png")).status, 404);
+  assert.equal((await send(token, Buffer.from("not an image at all"), "image/png")).status, 415);
+  assert.equal((await send(token, png, "image/jpeg")).status, 415);
+  const sent = await send(token, png, "image/png");
+  assert.equal(sent.status, 200);
+  assert.deepEqual([sent.json.order.stage, sent.json.order.hasProof], ["proof", true]);
+  assert.equal((await api("GET", `/api/admin/merch-orders/${order.code}/proof`, null, admin)).json.contentType, "image/png");
+  assert.equal((await api("POST", `/api/admin/merch-orders/${order.code}/complete`, {}, admin)).status, 409);
+  assert.equal((await api("POST", `/api/admin/merch-orders/${order.code}/confirm`, {}, admin)).status, 200);
+  assert.equal((await status()).json.order.stage, "paid");
+  assert.equal((await send(token, png, "image/png")).status, 409);
+  const done = await api("POST", `/api/admin/merch-orders/${order.code}/complete`, {}, admin);
+  assert.equal(done.status, 200);
+  assert.equal((await status()).json.order.stage, "completed");
 });
