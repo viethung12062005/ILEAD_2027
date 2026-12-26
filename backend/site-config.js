@@ -113,6 +113,16 @@ window.SITE = {
   /* OC contact list and OC phone number printed in the result mails (PRIVATE.vn.contactUrl, PRIVATE.vn.ocPhone). */
   contactUrlVn: PV.contactUrl || "",
   ocPhone: PV.ocPhone || "",
+  /* Also printed in the mails, all from the private config and empty when not set: the official delegates group (PRIVATE.vn.delegateGroupUrl)
+     and the folder for the newbies' HR Approval letters (PRIVATE.vn.hrLetterFolderUrl). */
+  delegateGroupUrlVn: PV.delegateGroupUrl || "",
+  /* The same mail goes to both audiences, each with its own group link: PRIVATE.idg.delegateGroupUrl for international delegates,
+     falling back to the Vietnam link when it is not set (see resultMailVars in catalog.js). */
+  delegateGroupUrlIdg: PI.delegateGroupUrl || "",
+  hrLetterFolderUrlVn: PV.hrLetterFolderUrl || "",
+  /* Sender name of the pass mail (PRIVATE.vn.ocRepresentative) and the folder where delegates upload their payment proof (PRIVATE.vn.paymentProofFolderUrl, https only). Both private, empty when not set. */
+  ocRepresentative: PV.ocRepresentative || "",
+  paymentProofFolderUrlVn: PV.paymentProofFolderUrl || "",
 
   /* Suggestions for the OC admin page (late fines and cancellations are recorded BY HAND, nothing is charged or refunded automatically).
      Values come from the private config (PRIVATE.vn.lateFine, PRIVATE.*.cancellation, PRIVATE.cancellationKeepPercent). The OC can
@@ -226,10 +236,10 @@ window.SITE = {
   packageDefs: [
     { id: "full",   name: "Individual Package (Full Delegate)",  group: "full",   prices: PRICES.full, tshirt: true,
       rounds: ["round1", "round2", "extra"],
-      note: "T-shirt and welcome kit, meals and accommodation for 5 days 4 nights, Hanoi to venue transport" },
+      note: "T-shirt and Welcome Kit, meals and accommodation for 5 days 4 nights, transportation from Hanoi to the venue and back" },
     { id: "half",   name: "Half Delegate",  group: "half",   prices: PRICES.half, tshirt: false, halfChoice: true,
       rounds: ["round2", "extra"],
-      note: "Welcome kit, 2 days 2 nights, one-way Hanoi transport. No T-shirt" },
+      note: "Welcome Kit, meals and accommodation for 2 days 2 nights, one-way transportation between Hanoi and the venue. No T-shirt" },
     { id: "early",  name: "Early Bird",     group: "early",  prices: PRICES.early, tshirt: true,
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
@@ -245,17 +255,39 @@ window.SITE = {
   ],
   packages: [],
 
-  /* Half Delegate: the delegate picks one half when registering (order field "half"). Fee policy, slide 5. */
+  /* Half Delegate: the delegate picks one half when registering (order field "half"). The included and notIncluded lines are the
+     Domestic Delegation Fee Policy wording for that half; the result mails print them (mail_facts.js). The Fee page and the
+     registration form keep the same wording in web/src/inclusions.ts. */
   halves: [
     { id: "half1", name: "First half",  from: "2027-01-27", to: "2027-01-29", nights: 2,
       dates: "27 to 29 January 2027 (Day 1 to Day 3)",
-      transport: "Hanoi to the venue on Day 1 (27 January). Return to Hanoi on Day 3 (29 January) is not included." },
+      included: [
+        "Delegate Welcome Kit",
+        "Meals & Accommodation for 2 days 2 nights during the conference on-site (lunch and dinner for day 1, three meals for day 2, breakfast and lunch for day 3)",
+        "Transportation from Hanoi to the venue on Day 1",
+        "New friends and unforgettable memories"
+      ],
+      notIncluded: [
+        "Other personal services at the venue",
+        "Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)",
+        "Other damages in your room or at the venue"
+      ] },
     { id: "half2", name: "Second half", from: "2027-01-29", to: "2027-01-31", nights: 2,
       dates: "29 to 31 January 2027 (Day 3 to Day 5)",
-      transport: "Venue back to Hanoi on Day 5 (31 January). Hanoi to the venue on Day 3 (29 January) is not included." }
+      included: [
+        "Delegate Welcome Kit",
+        "Meals & Accommodation for 2 days 2 nights during the conference on-site (dinner for day 3, three meals for day 4, breakfast and lunch for day 5)",
+        "Transportation from the venue back to Hanoi on Day 5",
+        "New friends and unforgettable memories"
+      ],
+      notIncluded: [
+        "Other personal services at the venue",
+        "Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)",
+        "Other damages in your room or at the venue"
+      ] }
   ],
 
-  /* Transfer content (fee policy, "Noi dung chuyen khoan"). Placeholders: {prefix} {label} {name} {lc} {function} {nation} {region}.
+  /* Transfer content (fee policy, "Noi dung chuyen khoan"). Placeholders: {prefix} {label} {name} {lc} {function} {nation}.
      Missing parts are left out. Matching ignores case, accents and punctuation. The Award Night has no format in the policy:
      it uses the order code only. Both policy documents spell the IDG label "Standard IDG"; the older "Standard IDG Package" is still accepted when matching. */
   transfer: {
@@ -265,17 +297,12 @@ window.SITE = {
     lateVn: "{prefix} Late {label} {name} {lc} {function}",
     refundVn: "{prefix} {label} Refund {name} {lc} {function}",
     refundIdg: "{prefix} {label} Refund {name} {nation} {lc}",
-    labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate {region}", half: "Half Delegate {region}", idg: "Standard IDG" }, PI.transferLabels || {}),
+    labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate", half: "Half Delegate", idg: "Standard IDG" }, PI.transferLabels || {}),
     labelAliases: { idg: ["Standard IDG Package"] },
     regionNames: { north: "North", south: "South" },
     qrMaxLength: 50
   },
 
-  includes: {
-    full: ["T-shirt and welcome kit", "Meals and accommodation, 5 days 4 nights", "Hanoi to venue transport"],
-    half: ["Welcome kit", "2 days 2 nights", "One-way Hanoi transport", "No T-shirt"],
-    notIncluded: ["Personal services", "Damages"]
-  },
   regions: { north: "North", south: "Other regions (Ho Chi Minh City, Da Nang, Can Tho)" },
 
   /* Facts. No delegate or committee counts until the organising committee confirms them. */

@@ -1,13 +1,13 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { OrderAdjustments } from '../Adjustments'
 import { ANSWER_LABELS, CORE_FIELDS, DISCOUNT_LABELS, HIDE_FIELDS, LONG_FIELDS, WARN_TEXT } from '../constants'
-import { answerText, labelOf, money, pkgName, vnd, when } from '../format'
+import { answerText, labelOf, mailCount, money, pkgName, vnd, when } from '../format'
 import { OrderActions } from './Actions'
 import { MemberPayments } from './Members'
 import { OrderAttachments, OrderFiles, OrderUpload } from './Files'
 import { api, errText, may } from '../session'
 import { DiscountTierId, EditChoices, HowFound, Order, Visit } from '../types'
-import { CopyButton, Field, MailChip, Modal, PaidMailChip, StageChip, Status } from '../ui'
+import { CopyButton, Field, MailChip, ManualMarks, Modal, PaidMailChip, StageChip, Status } from '../ui'
 
 export function OrderFacts({ o }: { o: Order }) {
   return (
@@ -51,7 +51,8 @@ export function OrderFacts({ o }: { o: Order }) {
           <dt>Pass mail</dt>
           <dd>
             <MailChip o={o} />
-            {o.paymentMail?.lastAt ? <span className="adm-sub"> Last sent {when(o.paymentMail.lastAt)}{o.paymentMail.lastBy ? ` by ${o.paymentMail.lastBy}` : ''}</span> : null}
+            {o.paymentMail?.lastAt ? <span className="adm-sub"> Sent by system, {mailCount(o)} {mailCount(o) === 1 ? 'time' : 'times'}, last {when(o.paymentMail.lastAt)}{o.paymentMail.lastBy ? ` by ${o.paymentMail.lastBy}` : ''}</span> : null}
+            <ManualMarks o={o} kind="result_pass" />
           </dd>
         </>
       )}
@@ -69,13 +70,20 @@ export function OrderFacts({ o }: { o: Order }) {
       {!o.members && (o.paidMailAt || o.stage === 'paid') && (
         <>
           <dt>Payment confirmed mail</dt>
-          <dd>{o.paidMailAt ? `Sent ${when(o.paidMailAt)}` : <PaidMailChip o={o} />}</dd>
+          <dd>
+            {o.paidMailAt ? `Sent by system, ${when(o.paidMailAt)}` : <PaidMailChip o={o} />}
+            <ManualMarks o={o} kind="payment_confirmed" />
+          </dd>
         </>
       )}
       {o.rejectedAt ? (
         <>
           <dt>Failed</dt>
-          <dd>{when(o.rejectedAt)}</dd>
+          <dd>
+            {when(o.rejectedAt)}
+            {o.resultMailAt ? <span className="adm-sub"> Fail mail sent by system, {when(o.resultMailAt)}</span> : null}
+            <ManualMarks o={o} kind="result_fail" />
+          </dd>
         </>
       ) : null}
       {o.cancelledAt ? (

@@ -69,7 +69,7 @@ export function createPricing({ db, one, ruleNow, now, rounds }) {
     if (!pkg.tshirt && !isIdgPkg(pkg)) delete data.tshirt_size;
     if (pkg.halfChoice) {
       if (!SITE.halves.some((h) => h.id === data.half)) throw new HttpError(400, "Choose the first half or the second half.", "half_required");
-    } else delete data.half;
+    } else { delete data.half; delete data.half_transport; }
     if (groupRegistration) { delete data.group_code; delete data.group_members; }
     else if (pkg.groupSize) await checkGroup(data);
     else { delete data.group_code; delete data.group_members; }

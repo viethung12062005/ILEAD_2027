@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { STAGE_LABEL } from './constants'
-import { mailCount } from './format'
-import { Order, Split } from './types'
+import { mailCount, marksOf, when } from './format'
+import { MailKind, Order, Split } from './types'
 
 /* ---------- small pieces ---------- */
 export function Status({ kind, children }: { kind: 'error' | 'ok' | 'info'; children: ReactNode }) {
@@ -72,17 +72,38 @@ export function Brand({ large }: { large?: boolean }) {
 export function MailChip({ o }: { o: Order }) {
   const n = mailCount(o)
   if (o.members) {
-    const sent = o.members.filter((m) => m.paymentMailAt).length
+    /* A member counts as mailed when the system sent it or the OC marked it as sent by hand. */
+    const sent = o.members.filter((m) => m.paymentMailAt || marksOf(o, 'result_pass', m.position)).length
     return <span className={sent === o.members.length ? 'adm-chip adm-chip-ok' : 'adm-chip adm-chip-warn'}>Pass mail sent {sent}/{o.members.length}</span>
   }
-  return n > 0 ? <span className="adm-chip adm-chip-ok">Pass mail sent ×{n}</span> : <span className="adm-chip adm-chip-warn">Pass mail not sent</span>
+  if (n > 0) return <span className="adm-chip adm-chip-ok">Pass mail sent ×{n}</span>
+  if (marksOf(o, 'result_pass')) return <span className="adm-chip adm-chip-ok">Pass mail sent by hand</span>
+  return <span className="adm-chip adm-chip-warn">Pass mail not sent</span>
+}
+
+/* "Marked as sent manually by <admin>, date": a mail the OC sent outside the system. It never replaces the system's own "Sent" line. */
+export function ManualMarks({ o, kind }: { o: Order; kind: MailKind }) {
+  const marks = (o.mailMarks ?? []).filter((m) => m.kind === kind)
+  if (!marks.length) return null
+  return (
+    <>
+      {marks.map((m) => (
+        <span key={m.position} className="adm-sub">
+          {' '}
+          {m.position ? `Member ${m.position}: ` : ''}Marked as sent manually by {m.lastBy}, {when(m.lastAt)}
+          {m.marks > 1 ? ` (marked ${m.marks} times)` : ''}
+          {m.note ? `, ${m.note}` : ''}
+        </span>
+      ))}
+    </>
+  )
 }
 
 /* Paid people who still have no "payment confirmed" mail: confirming never sends it. */
 export function unmailedPaid(o: Order) {
   if (o.stage !== 'paid' && o.stage !== 'awaiting_payment') return 0
-  if (o.members) return o.members.filter((m) => m.paid && !m.paidMailAt).length
-  return o.stage === 'paid' && !o.paidMailAt ? 1 : 0
+  if (o.members) return o.members.filter((m) => m.paid && !m.paidMailAt && !marksOf(o, 'payment_confirmed', m.position)).length
+  return o.stage === 'paid' && !o.paidMailAt && !marksOf(o, 'payment_confirmed') ? 1 : 0
 }
 
 export function PaidMailChip({ o }: { o: Order }) {

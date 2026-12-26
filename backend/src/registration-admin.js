@@ -5,6 +5,8 @@ import { buildTransferContent } from "./transfer.js";
 import { qrGif, vietQrPayload, vietqrConfig, idgBankConfig, qrMemo } from "./vietqr.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import { needsHrLetter } from "./hr-approval.js";
+import { mailFacts } from "./mail_facts.js";
+import { loadMailMarks } from "./mail_marks.js";
 import { membersByCode, membersOf, paidSum } from "./group-payments.js";
 import { DISCOUNT_FIELDS, GROUP_SIZE, HttpError, MEMBER_FIELDS, REG_FIELDS, bad, normId } from "./registration-validation.js";
 import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName, vatRequested, tierOfItems } from "./registration-helpers.js";
@@ -48,6 +50,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     if (filters.vat) rows = rows.filter((o) => vatOf(o).filter === filters.vat);
     const counts = await adjustments.adjustmentCounts(rows.map((o) => o.code));
     const groups = await membersByCode(db, rows.map((o) => o.code));
+    const marks = await loadMailMarks(db, rows.map((o) => o.code));
     return Promise.all(rows.map(async (o) => {
       const data = forms.get(o.code) ? JSON.parse(forms.get(o.code)) : {};
       const vat = vatOf(o);
@@ -62,6 +65,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         ...(o.package_id === "idg" ? { earlyBird: JSON.parse(o.items_json).some((l) => l.earlyBird === true), discountTier: tierOfItems(o.items_json), discountApplied: data.discount_apply === "Yes" } : {}),
         ...(groups.has(o.code) ? { members: groups.get(o.code), paidAmount: paidSum(groups.get(o.code)) } : {}),
         adjustments: counts.get(o.code) || { total: 0, active: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
+        resultMailAt: isoOrNull(o.result_mail_sent_at), mailMarks: marks.get(o.code) || [],
         ...opsFields(o), vatRequested: vat.requested, vatAttached: vat.attached, vatDocumentAt: isoOrNull(o.vat_document_at)
       };
     }));
@@ -113,26 +117,34 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     return needsHrLetter(JSON.parse(row?.data_json || "{}"), packageById(o.package_id)?.delegateType, o.position);
   }
 
+  /* The facts of one payer that the mail defaults print (package contents, round, LC/OE, transfer format): from the registration, never typed. */
+  async function factsOf(o) {
+    const row = (await db.query("SELECT data_json FROM registration_forms WHERE registration_code=$1", [o.code])).rows[0];
+    return mailFacts({ o, pkg: o.package_id ? packageById(o.package_id) : null, form: JSON.parse(row?.data_json || "{}"), site: SITE });
+  }
+
   /* The mails of one payer: the registration, or one Combo 3 member (their name, share and transfer content in place of the group's). */
   async function paymentMail(o, templateKey) {
     /* The QR is built here from our own bank account, the amount and the transfer content. No network call, no gateway. */
     const { cfg, extra } = payee(o.package_id);
-    const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
+    const facts = await factsOf(o);
+    const memo = qrMemo(facts.transfer_format || o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
     const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
     const bank = cfg.bankId, account = cfg.accountNo;
     const tpl = await mailTemplates.get(templateKey);
-    const stage = templateKey === "payment_request" ? {} : resultMailVars();
-    const mail = renderMail(tpl, { ...stage, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, hr_letter: await hrLetter(o), ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey });
+    const stage = templateKey === "payment_request" ? {} : resultMailVars({ idg: Boolean(extra.idg) });
+    const mail = renderMail(tpl, { ...stage, ...facts, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, hr_letter: await hrLetter(o), ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey, now });
     return { mail, memo };
   }
   async function paidMail(o) {
     const tpl = await mailTemplates.get("payment_confirmed");
-    return renderMail(tpl, { ...resultMailVars(), name: o.name, code: o.code }, { siteUrl, templateKey: "payment_confirmed" });
+    const idg = Boolean(o.package_id && packageById(o.package_id)?.delegateType === "idg");
+    return renderMail(tpl, { ...resultMailVars({ idg }), ...(await factsOf(o)), name: o.name, code: o.code, amount: formatVnd(o.amount) }, { siteUrl, templateKey: "payment_confirmed", now });
   }
   const deliver = (to, mail) => mailer.send({ to, subject: mail.subject, text: mail.text, html: mail.html, images: mail.images });
   const logMail = (q, code, at, by, kind, changes) => q.query(`INSERT INTO registration_edits (registration_code, at, by_user, kind, changes) VALUES ($1,${ts(2)},$3,'${kind}',$4)`,
     [code, at, String(by || "admin").slice(0, 80), JSON.stringify(changes)]);
-  const RESULT_COLS = () => `code, status, name, email, amount, package_id, transfer_content, ${ms("created_at")} AS created_at, ${ms("reviewed_at")} AS reviewed_at, ${ms("paid_at")} AS paid_at`;
+  const RESULT_COLS = () => `code, status, name, email, amount, package_id, half_choice, transfer_content, ${ms("created_at")} AS created_at, ${ms("reviewed_at")} AS reviewed_at, ${ms("paid_at")} AS paid_at`;
 
   /* Combo 3: one transaction per member, so a failed send keeps the members already mailed marked, and a retry mails only the rest. The row lock
      makes a double click wait and then find nothing left. `only` limits it to one member (after their confirmation). */
@@ -187,7 +199,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       });
     }
     return tx(async (q) => {
-      const o = await one(q, "SELECT code, status, reviewed_at, name, email, amount, package_id, transfer_content FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+      const o = await one(q, `SELECT code, status, ${ms("reviewed_at")} AS reviewed_at, ${ms("created_at")} AS created_at, name, email, amount, package_id, half_choice, transfer_content FROM registrations WHERE code=$1 FOR UPDATE`, [c]);
       check(o);
       const { mail, memo } = await paymentMail(o, templateKey);
       await deliver(o.email, mail);
@@ -233,7 +245,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
       });
     }
     return tx(async (q) => {
-      const o = await one(q, "SELECT code, status, name, email, paid_mail_at FROM registrations WHERE code=$1 FOR UPDATE", [c]);
+      const o = await one(q, `SELECT ${RESULT_COLS()}, paid_mail_at FROM registrations WHERE code=$1 FOR UPDATE`, [c]);
       if (!o) throw new HttpError(404, "Registration not found.", "not_found");
       if (o.paid_mail_at) throw new HttpError(409, "Payment confirmation was already sent.", "already_sent");
       if (o.status !== "PAID") throw new HttpError(409, "Only a paid registration can receive the payment confirmed e-mail.", "not_paid");
@@ -670,21 +682,22 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const tpl = await mailTemplates.get(templateKey);
     const isIdg = o.package_id && packageById(o.package_id)?.delegateType === "idg";
     const feePolicyUrl = isIdg ? (env.IDG_FEE_POLICY_URL || SITE.idg?.feePolicyUrl || "") : (SITE.feePolicyUrlVn || (siteUrl ? `${siteUrl.replace(/\/+$/, "")}/fees` : ""));
+    const facts = await factsOf(o);
     let vars, qr = null;
     if (pass) {
       const { cfg, extra } = payee(o.package_id);
-      const memo = qrMemo(o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
+      const memo = qrMemo(facts.transfer_format || o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
       const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
       qr = qrData ? qrGif(qrData) : null;
       const dueIso = opsFields(o).dueAt;
       const dueDate = dueIso ? new Date(Date.parse(dueIso) + 7 * 3600e3).toISOString().slice(0, 10) : "";
       const pkg = o.package_id ? packageById(o.package_id) : null;
       const fineVnd = pkg?.delegateType === "idg" ? SITE.idg?.lateFineVnd : SITE.adjustments?.lateFine?.vn?.baseVnd;
-      vars = { result: "pass", name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "", fee_policy_url: feePolicyUrl, ...extra };
+      vars = { result: "pass", ...facts, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank: cfg.bankId, account: cfg.accountNo, holder: cfg.accountName, due_date: dueDate, late_fine: Number.isSafeInteger(fineVnd) && fineVnd > 0 ? formatVnd(fineVnd) : "", fee_policy_url: feePolicyUrl, ...extra };
     } else {
-      vars = { result: "fail", name: o.name, code: o.code, amount: formatVnd(o.amount), memo: o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl, ...(isIdg ? { idg: {} } : {}) };
+      vars = { result: "fail", ...facts, name: o.name, code: o.code, amount: formatVnd(o.amount), memo: facts.transfer_format || o.transfer_content || o.code, bank: "", account: "", holder: "", due_date: "", fee_policy_url: feePolicyUrl, ...(isIdg ? { idg: {} } : {}) };
     }
-    const mail = renderMail(tpl, { ...resultMailVars(), ...vars, package_name: packageById(o.package_id)?.name || "Registration", hr_letter: pass && await hrLetter(o), ...(pass && o.member ? { member_fee: formatVnd(o.amount) } : {}) }, { qr, siteUrl, templateKey });
+    const mail = renderMail(tpl, { ...resultMailVars({ idg: Boolean(isIdg) }), ...vars, hr_letter: pass && await hrLetter(o), ...(pass && o.member ? { member_fee: formatVnd(o.amount) } : {}) }, { qr, siteUrl, templateKey, now });
     return { templateKey, mail };
   }
   /* `only` (a Combo 3 position) sends or resends that one member's pass mail: unpaid members of an approved group, with a short pause between sends. */

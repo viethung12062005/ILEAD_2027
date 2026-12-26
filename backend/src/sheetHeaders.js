@@ -8,7 +8,9 @@ const COMMON = {
   function: "Function", role: "Role", gender: "Gender", tshirt_size: "T-shirt size", food_preference: "Food preference", room_arrangement: "Room arrangement",
   consent_at: "Consent given at (UTC)", date_of_birth: "Date of birth", emergency_contact: "Emergency contact (name - phone - relationship)",
   medical: "Medical conditions", paidMethod: "Payment method", dueAt: "Payment due at (UTC)", overdue: "Overdue", latePaid: "Paid late", vat_requested: "VAT requested", vat_attached: "VAT document attached", paid_amount_vnd: "Paid (VND)",
-  facebook: "Social account link"
+  facebook: "Social account link",
+  logistics_needs: "Do you have any specific logistical needs or arrangements that OC team should know about?",
+  arrival_departure: "Do you have any specific arrival or departure arrangements that may fall outside the OC's scheduled transportation plan?"
 };
 
 export const HEADERS = {
@@ -21,9 +23,10 @@ export const HEADERS = {
     agenda_expectation: `What are your current expectations towards ${EVENT} agenda?`,
     tribe_expectation: `What are your expectations for tribe activities at ${EVENT}?`,
     organizing_expectation: `What are your current expectations towards ${EVENT} organizing?`,
-    night_expectation: "What do you expect from the night programme?",
-    night_suggestion: "Any suggestion for the night programme?",
+    night_expectation: "What do you expect from the night activities?",
+    night_suggestion: "Any suggestion for the night activities?",
     message: "Message to the OC",
+    half_transport: "Transport between Hanoi and the venue (Half Delegate; first half: back to Hanoi on Day 3, second half: to the venue on Day 3)",
     vat_invoice: "VAT invoice", vat_information: "VAT information"
   },
   idg: {

@@ -49,17 +49,17 @@ Registrations wait `SITE.reviewHoldDays` (60) days for the OC review, then `expi
 
 ### Transfer content and the QR memo
 
-The transfer content follows the OC convention (`SITE.transfer` in `site-config.js`, prefix `ILEAD 2027`, built by `src/transfer.js`). The QR memo (EMV tag 62/08) is that content as ASCII (no accents, `d` for the d-bar), at most 50 characters (`SITE.transfer.qrMaxLength`). When it is longer, the head is kept and the rest cut, so the memo retains the start of the transfer content; when the content ends with ` <order code>` (added only to tell two equal contents apart) the code is kept and the middle is cut instead. When VAT is requested, `VAT` is appended and retained in the QR memo alongside any collision code. Combo 3 uses each member’s VAT answer when present, otherwise the registration answer. The registration code stays the first matching key.
+The transfer content follows the OC convention (`SITE.transfer` in `site-config.js`, prefix `ILEAD 2027`, built by `src/transfer.js`). Every mail (text and QR memo) shows the transfer content rebuilt from the current registration data, also for orders created earlier; the stored string (which may carry a region word) is used only when the rebuilt one would show a `[...]` placeholder, and the stored value and matching keys are not changed. The QR memo (EMV tag 62/08) is that content as ASCII (no accents, `d` for the d-bar), at most 50 characters (`SITE.transfer.qrMaxLength`). When it is longer, the head is kept and the rest cut, so the memo retains the start of the transfer content; when the content ends with ` <order code>` (added only to tell two equal contents apart) the code is kept and the middle is cut instead. When VAT is requested, `VAT` is appended and retained in the QR memo alongside any collision code. Combo 3 uses each member’s VAT answer when present, otherwise the registration answer. The registration code stays the first matching key.
 
 | Kind | Memo (example, name `Nguyen Van A`, LC `Hanoi`, function `OCP`, nation `Laos`) |
 |---|---|
 | Early Bird / Combo 3 / OCIP | `ILEAD 2027 Early Bird Nguyen Van A Hanoi OCP`, `ILEAD 2027 Combo 3 ...`, `ILEAD 2027 OCIP ...` |
-| Full / Half Delegate | `ILEAD 2027 Full Delegate North Nguyen Van A Hanoi OCP` (`South` for the south price), `ILEAD 2027 Half Delegate North ...` |
-| VAT requested | `ILEAD 2027 Full Delegate North Nguyen Van A Hanoi OCP VAT` |
+| Full / Half Delegate | `ILEAD 2027 Full Delegate Nguyen Van A Hanoi OCP`, `ILEAD 2027 Half Delegate Nguyen Van A Hanoi OCP` (no region word) |
+| VAT requested | `ILEAD 2027 Full Delegate Nguyen Van A Hanoi OCP VAT` |
 | IDG standard | `ILEAD 2027 Standard IDG Nguyen Van A Laos` |
 | IDG Early Bird | `ILEAD 2027 DISC25 Nguyen Van A Laos` (`DISC15` is a label only) |
-| Late (VN) | `ILEAD 2027 Late Full Delegate North Nguyen Van A Hanoi OCP` |
-| Refund (VN) | `ILEAD 2027 Full Delegate North Refund Nguyen Van A Hanoi OCP` |
+| Late (VN) | `ILEAD 2027 Late Full Delegate Nguyen Van A Hanoi OCP` |
+| Refund (VN) | `ILEAD 2027 Full Delegate Refund Nguyen Van A Hanoi OCP` |
 | Refund (IDG) | `ILEAD 2027 Standard IDG Refund Nguyen Van A Laos Hanoi` |
 
 Merch formats (`ILEAD 2027 Merch [Type] ...`) are not built: merch orders keep their own flow.
@@ -357,14 +357,15 @@ The website sends `registration.form = "v2"` with `POST /api/orders` (`kind: "re
 |---|---|---|---|
 | `customer.name` (full name), `customer.email` | required | required | e-mail is checked for format; only the members of one group must differ |
 | `phone` | required | required | `customer.phone` or `registration.phone` |
-| `date_of_birth`, `gender` (+ `gender_other` for "Other"), `id_number`, `social_link`, `function`, `role`, `expected_role` | required | required | IDG: `id_number` is the passport number |
+| `date_of_birth`, `gender` (+ `gender_other` for "Other"), `id_number`, `social_link`, `function`, `role`, `expected_role` | required | required | IDG: `id_number` is the passport number. `social_link` must be a Facebook profile link (facebook.com, www/m/web.facebook.com, fb.com, www.fb.com, fb.me); the IDG `social_platform` is stored as "Facebook" |
 | `entity` (Vietnam) / `nation` (IDG) | required | required | |
 | `tshirt_size` | required for Vietnam | required when the package has a T-shirt | not asked for IDG |
 | `why_attend`, `contribution`, `agenda_expectation`, `tribe_expectation` | required | required | |
 | `food_preference`, `medical` ("N/A" if none), `room_arrangement`, `emergency_contact`, `night_expectation` | required | required | |
 | `consent`, `ack_english` | required | required | `true` |
 | ID photos (front and back, or passport photo page and one more page for IDG) | required, per person | not enforced at registration time | uploaded after the registration exists (`id_front`, `id_back`, `id_front_2` ...) |
-| `organizing_expectation`, `night_suggestion`, `message` | optional | optional | |
+| `organizing_expectation`, `night_suggestion`, `message`, `logistics_needs`, `arrival_departure` | optional | optional | `logistics_needs` and `arrival_departure` are on the Vietnam and IDG forms |
+| `half_transport` | required for Half Delegate | required when the package has a half choice, max 2000; dropped for other packages | Deploy backend before web; added as the last Sheet column |
 | `id_issue_date` | required for Vietnam, per person | required, valid date not in the future | National ID issue date |
 | `vat_invoice`, `vat_information` | required once per Vietnam registration | `Yes` / `No`; details required for `Yes` | Individual invoice: name, address, e-mail; no tax code |
 | `half` | required for the Half package | same | |
@@ -414,7 +415,13 @@ Tables `track_daily` (counts per day, hour, path, link, country, UTM words), `tr
 
 ## Payment mail templates (migration 021)
 
-The mail is a fixed branded frame in code plus an OC-editable subject and body (stored in `mail_templates`, every save kept in a history table). Placeholders: `{name}` `{code}` `{amount}` `{memo}` `{bank}` `{account}` `{holder}` `{qr}`. The result pass default also uses `{fee_lines}`, `{bank_extra}` and `{transfer_example}`, which change for international delegates. Set optional `BANK_ACCOUNT_NAME` to show the account holder. The `{qr}` card includes the transfer details even if a QR cannot be built. Existing saved templates are unchanged; reset or edit them in the admin Mail tab to use the new default card without duplicated details. Admin routes (all behind the admin session and `limitAdmin`):
+The mail is a fixed branded frame in code plus an OC-editable subject and body (stored in `mail_templates`, every save kept in a history table). Placeholders: `{name}` `{code}` `{amount}` `{memo}` `{bank}` `{account}` `{holder}` `{qr}`. The result pass default also uses `{fee_lines}`, `{bank_extra}` and `{transfer_example}`, which change for international delegates. Set optional `BANK_ACCOUNT_NAME` to show the account holder. The `{qr}` card includes the transfer details even if a QR cannot be built. Saved templates are unchanged, except `result_pass` and `payment_confirmed`: migration 043 removes their saved copies on this deploy, so both return to the shipped defaults (like the admin Reset). Earlier OC edits of these two remain only in the history table (the migration copies an unsaved one there first); other templates keep their saved text, and can be reset or edited in the admin Mail tab.
+
+When `SITE_URL` uses HTTPS, mail links the banner (`PAVE THE WAY.jpg`) and partner strip (`Our National Partners.gif`) at `/mail/pave-the-way.jpg` and `/mail/our-national-partners.gif` on that origin. **Deploy the web before the backend** so both URLs are live before mail goes out. **Never rename or delete either file in `web/public/mail/`** because previously sent messages depend on those URLs.
+
+Without an HTTPS `SITE_URL`, both images fall back to inline `cid:` attachments. The payment QR (`Payment QR.gif`) and signature logo (`AIESEC.png`) stay inline whenever included.
+
+Admin routes (all behind the admin session and `limitAdmin`):
 
 | Method | Path | Notes |
 |---|---|---|
@@ -425,6 +432,31 @@ The mail is a fixed branded frame in code plus an OC-editable subject and body (
 | POST | `/api/admin/mail-templates/:key/preview` | Rendered HTML with sample data, 2 MB limit |
 | POST | `/api/admin/mail-templates/:key/test` | Sends a test mail to the signed-in admin, 2 MB limit |
 | POST | `/api/admin/orders/:code/payment-mail` | Sends or resends the payment mail with `{ "confirm": true }` |
+
+### Result and payment confirmed mail defaults (follow the OC's reference mails)
+
+The built-in `result_pass`, `result_fail` and `payment_confirmed` bodies follow the OC's reference mails section by section. Every order-specific fact is filled from the registration and the (private) config, never typed per round or person. A round name only appears through `{round_name}` (the subject uses it), so Round 2, Extra and later rounds use the same defaults. Extra placeholders, all shown in the admin editor help:
+
+| Placeholder | Source |
+|---|---|
+| `{package_name}`, `{lc}`, `{round_name}` | the registration's package, LC/OE answer and the round it was placed in (`SITE.rounds`) |
+| `{included_lines}`, `{not_included_lines}`, `{per_person}` | the package definition, in the words of the Domestic Delegation Fee Policy: Full, Early Bird, OCIP and Combo 3 share one list (T-shirt and Welcome Kit, meals and accommodation for 5 days 4 nights, transport, "New friends and unforgettable memories"); a Half Delegate gets the lines of the half chosen on the order (`half_choice`, `SITE.halves[].included` and `notIncluded` in `site-config.js`, a neutral two-day list when the half is unknown); Award Night entry without a delegate pass; Combo 3 "(per person)". International delegates keep their own list. The same wording is in `web/src/inclusions.ts` for the Fee page and the registration form |
+| `{due_line}`, `{late_fine_notice}` | the registration's due date and the late fine; both lines are dropped when the round has no deadline or no fine, and the MC bank sentence is dropped for international delegates |
+| `{newbie_notice}` | newbies only. The deadline is the mail send date plus 2 calendar days in Vietnam time (`DD/MM/YYYY`); the folder link comes from `vn.hrLetterFolderUrl`, otherwise the line asks to reply with the letter attached |
+| `{transfer_format}` | the delegate's own transfer content built from `SITE.transfer` without Vietnamese diacritics (for example `ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV`, or `ILEAD 2027 Standard IDG ...` for IDG), falling back to the bracketed pattern when required data is missing; `{transfer_example}` renders the same filled string for older saved templates |
+| `{oc_representative}` | `vn.ocRepresentative` (private config). It fills the sender line "My name is <b>…</b>, representative from OC Delegation of ILEAD 2027." right after "Dear {name},"; the whole paragraph is dropped when the value is empty |
+| `{proof_bullet}` | the last bullet of the "To be officially recognized..." list in the Vietnam (domestic) `result_pass` mail: upload the payment proof to the designated folder and name the file using the delegate's filled `{transfer_format}` string (falling back to the literal `"ILEAD 2027 [Package] [Full Name] [LC] [Function]"` pattern when data is missing). The folder link comes from `vn.paymentProofFolderUrl` (private config, never commit the real URL; `https://` only, same as `vn.hrLetterFolderUrl`). The whole bullet is left out when the link is unset or invalid, and it is never added to the international (IDG) mail |
+| `{group_url}` | The Official Delegates Group link. One shared mail, one key per audience in the private config: `vn.delegateGroupUrl` for Vietnam orders and `idg.delegateGroupUrl` for IDG orders (example shape: `https://www.facebook.com/share/g/EXAMPLE/`). If `idg.delegateGroupUrl` is unset, IDG orders use `vn.delegateGroupUrl`, so a single value works for both. Only `https://` links are used. When no link resolves, the whole button block is left out of the mail (never a button without a link), and the admin mail preview returns a `warnings` entry naming the missing key. The URL is never logged |
+| `{register_url}` | `SITE_URL` + `/register` |
+| `{stay_days}` | `3` for a Half Delegate package (first or second half, North or South), `5` for every other package. The built-in `payment_confirmed` says "these upcoming {stay_days} days". A template saved in the database is not changed by code: an OC-edited `payment_confirmed` keeps its literal "5 days" until someone edits it or uses Reset in the admin Mail tab. A saved template that does not use `{stay_days}` renders exactly as before |
+
+Phone numbers, e-mail addresses, bank details and fees are never in the defaults: they come from the private config, the bank env variables or text the OC edits. Default wording changes never touch a saved template (a saved row always wins); a template without `{newbie_notice}` keeps the older generic HR letter block. The package lines are placeholders (`{included_lines}`, `{not_included_lines}`), so a saved `result_pass` that still uses them prints the new policy lines with no Reset. Only a saved template whose package lines were typed by hand keeps the old wording. **To get a new default on production, open Settings, Mail, pick the template and press Reset** (`POST /api/admin/mail-templates/:key/reset`); a key with no saved row already uses the new default. Reset removes the OC's own edits of that template, so copy them first (the history table keeps earlier saves).
+
+### Mark a mail as sent manually (migration 042)
+
+`POST /api/admin/orders/:code/mail-sent` with `{ "kind": "result_pass" | "result_fail" | "payment_confirmed" | "payment_request", "confirm": true, "note"?: string (max 500), "member"?: 1 | 2 | 3 }`. It records who and when in `registration_mail_marks` (`via = manual`), writes a `mail_marked` line in `registration_edits`, and **sends nothing**. Permission is the one of sending that mail: `orders.manage` for the result mails, `payments.manage` for the payment mails (403 `forbidden` otherwise; the route has no other access rule). `confirm` must be `true` (400 `confirmation_required`). The status must fit the mail (409 `mail_not_applicable`): pass needs a passed or paid registration, fail needs a failed one, payment confirmed needs a paid one. A Combo 3 is marked per member (all members the mail applies to when `member` is omitted). A second mark adds a log line and `marks + 1` but does not count as a second sent mail. The mark never touches `payment_mail_count`, `paid_mail_at` or `result_mail_sent_at`, so a real send later is never blocked. Admin rows carry `mailMarks: [{ kind, position, via, marks, firstAt, firstBy, lastAt, lastBy, note }]` and `resultMailAt`; the admin web counts a mark as "sent" in the Pass mail chip and the "Confirmed mail not sent" chip and shows "Marked as sent manually by <admin>, date" next to "Sent by system".
+
+Runbook, "the mail was already sent by hand": open the registration, press **Mark as sent manually** next to the send button, add an optional note (where it was sent from) and confirm. Nothing is mailed. If the delegate needs another copy later, the normal send button still works and its dialog says when the mail was already sent. The admin list has no bulk selection, so marks are per registration.
 
 The admin website currently hides the payment request and payment reminder (their template tabs and send buttons; `SHOW_PAYMENT_MAILS` in `web/src/admin/constants.ts`). The endpoints are unchanged.
 

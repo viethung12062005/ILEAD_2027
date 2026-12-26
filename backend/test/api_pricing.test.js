@@ -181,10 +181,10 @@ test("Group of 3: needs a group code or exactly 3 different names", async () => 
 
 test("transfer content follows the fee policy formats", () => {
   const c = (id, extra = {}, earlyTag) => buildTransferContent({ pkg: pkgOf(id), earlyTag, name: "Nguyen Van A", lc: "Hanoi", fn: "OCP", nation: "Vietnam", ...extra });
-  assert.equal(c("full").content, "ILEAD 2027 Full Delegate North Nguyen Van A Hanoi OCP");
-  assert.equal(c("full-south").content, "ILEAD 2027 Full Delegate South Nguyen Van A Hanoi OCP");
-  assert.equal(c("half").content, "ILEAD 2027 Half Delegate North Nguyen Van A Hanoi OCP");
-  assert.equal(c("half-south").content, "ILEAD 2027 Half Delegate South Nguyen Van A Hanoi OCP");
+  assert.equal(c("full").content, "ILEAD 2027 Full Delegate Nguyen Van A Hanoi OCP");
+  assert.equal(c("full-south").content, "ILEAD 2027 Full Delegate Nguyen Van A Hanoi OCP");
+  assert.equal(c("half").content, "ILEAD 2027 Half Delegate Nguyen Van A Hanoi OCP");
+  assert.equal(c("half-south").content, "ILEAD 2027 Half Delegate Nguyen Van A Hanoi OCP");
   assert.equal(c("early").content, "ILEAD 2027 Early Bird Nguyen Van A Hanoi OCP");
   assert.equal(c("ocip-south").content, "ILEAD 2027 OCIP Nguyen Van A Hanoi OCP");
   assert.equal(c("group3").content, "ILEAD 2027 Combo 3 Nguyen Van A Hanoi OCP");
@@ -193,8 +193,8 @@ test("transfer content follows the fee policy formats", () => {
   assert.equal(c("idg", {}, "DISC25").content, "ILEAD 2027 DISC25 Nguyen Van A Vietnam");
   assert.equal(c("idg", {}, "DISC15").content, "ILEAD 2027 DISC15 Nguyen Van A Vietnam");
   assert.equal(c("night"), null);
-  assert.equal(c("full", { lc: "", fn: "" }).content, "ILEAD 2027 Full Delegate North Nguyen Van A");
-  assert.equal(buildTransferContent({ pkg: pkgOf("full"), name: "Nguyen Van A", lc: "Hanoi", fn: "OCP" }, "late").content, "ILEAD 2027 Late Full Delegate North Nguyen Van A Hanoi OCP");
+  assert.equal(c("full", { lc: "", fn: "" }).content, "ILEAD 2027 Full Delegate Nguyen Van A");
+  assert.equal(buildTransferContent({ pkg: pkgOf("full"), name: "Nguyen Van A", lc: "Hanoi", fn: "OCP" }, "late").content, "ILEAD 2027 Late Full Delegate Nguyen Van A Hanoi OCP");
   assert.equal(normalizeContent("Nguyễn Văn Đạt - Hà Nội"), "NGUYENVANDATHANOI");
 });
 

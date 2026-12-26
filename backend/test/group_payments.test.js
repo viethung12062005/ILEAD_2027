@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createApp } from "../src/server.js";
 import { SITE } from "../src/catalog.js";
-import { qrMemo } from "../src/vietqr.js";
 import { openDbForTest, closeTestDbs } from "./helpers.js";
 
 /* Combo 3: one registration and one review, three payers. Fake data only. */
@@ -119,7 +118,8 @@ test("payment details can be sent to one unpaid member, not twice within a minut
   assert.match(mailText(sent[0]), SHARE);
   assert.doesNotMatch(mailText(sent[0]), TOTAL);
   const members = (await row(g)).members;
-  assert.ok(mailText(sent[0]).includes(qrMemo(members[1].transferContent, Number(SITE.transfer?.qrMaxLength) || 50, g.code)), "own transfer content");
+  assert.ok(members[1].transferContent, "the stored content stays as it is");
+  assert.match(mailText(sent[0]), new RegExp(`ILEAD 2027 .*${g.names[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), "own rebuilt transfer content");
   assert.deepEqual(members.map((m) => m.paymentMailAt != null), [false, true, false]);
   assert.equal((await send(2)).json.code, "just_sent");
   assert.equal((await send(3)).status, 200, "the pause is per member");
@@ -223,7 +223,7 @@ test("the payment confirmed mail of one paid member is sent once, while others a
   const both = await Promise.all([send(2), send(2)]);
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], "a double click sends once");
   assert.deepEqual(sent.map((m) => m.to), [g.emails[1]]);
-  assert.match(sent[0].subject, /Payment confirmed/);
+  assert.match(sent[0].subject, /OFFICIAL DELEGATES ANNOUNCEMENT/);
   assert.ok(mailText(sent[0]).includes(g.names[1]));
   assert.equal((await send(2)).json.code, "already_sent");
   assert.deepEqual((await row(g)).members.map((m) => m.paidMailAt != null), [false, true, false]);

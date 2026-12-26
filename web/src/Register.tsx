@@ -3,13 +3,14 @@ import { flushSync } from 'react-dom'
 import { ApiError, apiJson, apiUpload, preCheckPersonal } from './api'
 import { loadRegionConfig, useRegion } from './region'
 import { SizeChart } from './SizeChart'
-import { fixLink, showFirstError } from './formHelp'
+import { FACEBOOK_HINT, facebookLinkError, fixLink, showFirstError } from './formHelp'
 import { PhoneInput } from './PhoneInput'
 import { PaymentStep, Received, SESSION_KEY, Submitting, PrepareNotice, ShareJourney, HrLetterReminder, sniffType, uploadMessage, type PendingFile, type PlanItem, type Session, type VnPayment } from './RegisterPayment'
 import { RegisterArt, Scene } from './ui'
 import { DatePicker } from './DatePicker'
 import { RegisterIdg } from './RegisterIdg'
 import { journeyToShare, resetSteps, trackStep } from './track'
+import { HALVES } from './inclusions'
 
 /* Public Register page. Options, packages and rounds come from GET /api/registration/config. Every price shown is the server's:
    POST /api/quote on the Package and Payment steps, and the order response after Register. The client never computes a price.
@@ -47,7 +48,7 @@ const PAY_STEP = 5
 const DONE_STEP = 6
 const PERSON_STEPS = [1, 3, 4]
 const GROUP_PERSONAL = ['food_preference', 'medical', 'room_arrangement', 'emergency_contact']
-const GROUP_SHARED = ['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'night_expectation', 'night_suggestion', 'message']
+const GROUP_SHARED = ['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'night_expectation', 'night_suggestion', 'logistics_needs', 'arrival_departure', 'message']
 const DRAFT_KEY = 'ilead27.draft'
 const GROUP = 3
 /* The packages offered on the Introduction step (package ids full / ocip / half / night, each with a -south price variant). */
@@ -60,22 +61,22 @@ const PACKAGE_CHOICES = [
 /* Packages that have one price for every entity (no -south variant). */
 const SINGLE_PRICE = ['night']
 /* Every typed answer is kept in the draft on this device, ID number and medical notes included, so a reload or a later visit loses nothing. Files are never kept. */
-const DRAFT_FIELDS = ['full_name', 'email', 'phone', 'date_of_birth', 'id_number', 'id_issue_date', 'medical', 'emergency_contact', 'social_link', 'gender', 'entity', 'nation', 'function', 'role', 'expected_role', 'tshirt_size', 'why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'food_preference', 'room_arrangement', 'night_expectation', 'night_suggestion', 'organizing_expectation', 'message']
+const DRAFT_FIELDS = ['full_name', 'email', 'phone', 'date_of_birth', 'id_number', 'id_issue_date', 'medical', 'emergency_contact', 'social_link', 'gender', 'entity', 'nation', 'function', 'role', 'expected_role', 'tshirt_size', 'why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'food_preference', 'room_arrangement', 'night_expectation', 'night_suggestion', 'organizing_expectation', 'half_transport', 'logistics_needs', 'arrival_departure', 'message']
 const SHARED_FIELDS = ['delegate', 'base', 'half', 'mode', 'vat_invoice', 'vat_information']
-const PERSON_KEYS = ['gender', 'gender_other', 'social_link', 'entity', 'nation', 'function', 'role', 'expected_role', 'tshirt_size', 'why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'food_preference', 'room_arrangement', 'night_expectation', 'night_suggestion', 'organizing_expectation', 'message']
+const PERSON_KEYS = ['gender', 'gender_other', 'social_link', 'entity', 'nation', 'function', 'role', 'expected_role', 'tshirt_size', 'why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'food_preference', 'room_arrangement', 'night_expectation', 'night_suggestion', 'organizing_expectation', 'half_transport', 'logistics_needs', 'arrival_departure', 'message']
 
 const FIELD_STEP: Record<string, number> = {
   ack_english: 0, consent: 0,
   full_name: 1, email: 1, phone: 1, date_of_birth: 1, gender: 1, gender_other: 1, id_number: 1, id_issue_date: 1, social_link: 1, entity: 1, nation: 1, function: 1, role: 1, expected_role: 1, id_photos: 1, portrait: 1,
   why_attend: 3, contribution: 3, agenda_expectation: 3, tribe_expectation: 3, organizing_expectation: 4,
-  food_preference: 4, medical: 4, room_arrangement: 4, emergency_contact: 4, night_expectation: 4, night_suggestion: 4, message: 4,
+  food_preference: 4, medical: 4, room_arrangement: 4, emergency_contact: 4, night_expectation: 4, night_suggestion: 4, half_transport: 4, logistics_needs: 4, arrival_departure: 4, message: 4,
   package: 0, half: 2, vat_invoice: 2, vat_information: 2, members: 2, tshirt_size: PKG_STEP,
 }
 const LABELS: Record<string, string> = {
   full_name: 'Full name', email: 'Email', phone: 'Phone number', date_of_birth: 'Date of birth', gender: 'Gender', gender_other: 'Gender, in your own words', id_number: 'National ID number', id_issue_date: 'Date of issue of your National ID No.', vat_invoice: 'VAT invoice', vat_information: 'Invoice details',
-  social_link: 'Facebook link', entity: 'LC / OE', nation: 'Nation', function: 'Function', role: 'Current role', expected_role: 'Expected role', tshirt_size: 'T-shirt size',
+  social_link: 'Facebook profile link', entity: 'LC / OE', nation: 'Nation', function: 'Function', role: 'Current role', expected_role: 'Expected role', tshirt_size: 'T-shirt size',
   why_attend: 'Why you attend', contribution: 'Your contribution', agenda_expectation: 'Agenda expectations', tribe_expectation: 'Tribe expectations', organizing_expectation: 'Organizing expectations',
-  food_preference: 'Food preference', medical: 'Medical conditions', room_arrangement: 'Room arrangement', emergency_contact: 'Emergency contact', night_expectation: 'Night expectations',
+  food_preference: 'Food preference', medical: 'Medical conditions', room_arrangement: 'Room arrangement', emergency_contact: 'Emergency contact', night_expectation: 'Night activities expectations', half_transport: 'Transport', logistics_needs: 'Logistical needs', arrival_departure: 'Arrival or departure',
   consent: 'Consent', ack_english: 'English acknowledgement', package: 'Package', half: 'Which half', id_photos: 'ID card photos', portrait: 'Portrait photo', members: 'Combo 3',
 }
 const REQUIRED: Record<number, string[]> = {
@@ -290,6 +291,10 @@ function RegisterVn() {
   const m3Entity = ppl[2]?.entity || ''
   const half = sh.half || ''
   const needsHalf = !!pkg?.halfChoice
+  /* The first half is the first entry of config.halves (the server's order). */
+  const firstHalf = !!half && cfg?.halves[0]?.id === half
+  /* What the chosen half includes (Domestic Delegation Fee Policy wording); nothing until a half is chosen. */
+  const chosenHalf = HALVES.find((h) => h.id === half)
   const quoteReady = !!pkgId && !!cfg && !(needsHalf && !half)
   useEffect(() => {
     if (phase !== 'form' || (step !== PKG_STEP && step !== PAY_STEP)) return
@@ -341,11 +346,14 @@ function RegisterVn() {
         const p = ppl[i]
         const put = (k: string, m: string) => { e[ek(k, i)] = m }
         for (const k of (group ? s === 1 ? [...REQUIRED[1], ...GROUP_PERSONAL] : REQUIRED[s].filter((k) => !GROUP_PERSONAL.includes(k)) : REQUIRED[s])) if (!(p[k] || '').trim()) put(k, REQUIRED_MSG)
+        /* Half Delegate only: how the person travels on the leg the OC does not cover. */
+        if (s === 4 && i === 0 && !idg && pkg?.halfChoice && !(p.half_transport || '').trim()) put('half_transport', REQUIRED_MSG)
         if (s === 1) {
           if (p.id_issue_date && p.id_issue_date > new Date().toISOString().slice(0, 10)) put('id_issue_date', 'The issue date cannot be in the future.')
           if (p.email && !isEmail(p.email.trim())) put('email', 'Enter a valid email address.')
           if (p.phone && !/^\+?[0-9 ().-]{7,20}$/.test(p.phone)) put('phone', 'Enter a valid phone number.')
           if (p.gender === 'Other' && !(p.gender_other || '').trim()) put('gender_other', 'Describe your gender in your own words.')
+          if ((p.social_link || '').trim()) { const m = facebookLinkError(fixLink(p.social_link)); if (m) put('social_link', m) }
           if (idg ? !(p.nation || '').trim() : !p.entity) put(idg ? 'nation' : 'entity', REQUIRED_MSG)
           if (!idFiles.some((x) => x.person === i && x.side === 'front')) put('id_photos', idg ? 'Add a photo or scan of your passport photo page.' : 'Add a photo or scan of the front of your ID card.')
           else if (!idFiles.some((x) => x.person === i && x.side === 'back')) put('id_photos', idg ? 'Add a second photo or scan of your passport (any other page).' : 'Add a photo or scan of the back of your ID card.')
@@ -405,6 +413,7 @@ function RegisterVn() {
       if (k === 'nation' && !idg) continue
       if (k === 'tshirt_size' && (idg || !pkg?.tshirt)) continue
       if (k === 'gender_other' && p.gender !== 'Other') continue
+      if (k === 'half_transport' && (forMember || !pkg?.halfChoice)) continue
       if ((p[k] || '').trim()) r[k] = k === 'social_link' ? fixLink(p[k]) : p[k].trim()
     }
     if (forMember) {
@@ -704,6 +713,21 @@ function RegisterVn() {
             </p>
           )}
         </div>
+        {!idg && (
+          <div className="full intro-section">
+            <p className="intro-subhead">Tips for your application</p>
+            <p className="intro-prose">To help you prepare a stronger application, here are a few tips to consider:</p>
+            <p className="intro-prose">
+              <strong>Explain your motivation in detail:</strong> Explain why you want to join ILEAD 2027 and how it relates to your personal interests and goals, rather than relying on generic statements.
+            </p>
+            <p className="intro-prose">
+              <strong>Set specific expectations:</strong> Clearly state what you hope to gain from ILEAD 2027 and what you wish to achieve through this experience.
+            </p>
+            <p className="intro-prose">
+              <strong>Be authentic:</strong> Support your answers with relevant personal experiences and make sure your answers genuinely reflect your own thoughts.
+            </p>
+          </div>
+        )}
         {!preview && !idg && (
           <fieldset className="full intro-section delegate">
             <legend>Package<Req /></legend>
@@ -761,7 +785,7 @@ function RegisterVn() {
         {value('gender') === 'Other' && text({ k: 'gender_other', label: 'Gender, in your own words' })}
         {text({ k: 'id_number', label: idg ? 'Passport number' : 'National ID number' })}
         {!idg && text({ k: 'id_issue_date', label: 'Date of issue of your National ID No.', type: 'date' })}
-        {text({ k: 'social_link', label: 'Facebook link', type: 'url', hint: 'Paste the link to your profile.' })}
+        {text({ k: 'social_link', label: 'Facebook profile link', type: 'url', hint: FACEBOOK_HINT })}
         {idg ? text({ k: 'nation', label: 'Nation' }) : pick({ k: 'entity', label: 'LC / OE', options: cfg.form.entities })}
         {pick({ k: 'function', label: 'Function', options: cfg.form.functions })}
         {pick({ k: 'role', label: 'Current role', options: cfg.form.roles })}
@@ -829,8 +853,13 @@ function RegisterVn() {
         {pick({ k: 'room_arrangement', label: 'Room arrangement', options: cfg.form.rooms })}
         {text({ k: 'emergency_contact', label: 'Emergency contact', hint: 'Name - phone - relationship' })}
         </>}
-        {long({ k: 'night_expectation', label: 'What do you expect from the night programme?' })}
-        {long({ k: 'night_suggestion', label: 'Any suggestion for the night programme?', optional: true })}
+        {long({ k: 'night_expectation', label: 'What do you expect from the night activities?' })}
+        {long({ k: 'night_suggestion', label: 'Any suggestion for the night activities?', optional: true })}
+        {!group && pkg?.halfChoice && sh.half && (firstHalf
+          ? long({ k: 'half_transport', label: 'How do you plan to arrange your transportation from the venue back to Hanoi on Day 3?', hint: 'Please note that your delegate fee already includes transportation from Hanoi to the venue on Day 1. Transportation from the venue back to Hanoi is not covered by the OC.' })
+          : long({ k: 'half_transport', label: 'How do you plan to arrange your transportation from Hanoi to the venue on Day 3?', hint: 'Please note that your delegate fee already includes transportation from the venue back to Hanoi on Day 5. Transportation from Hanoi to the venue is not covered by the OC.' }))}
+        {long({ k: 'logistics_needs', label: 'Do you have any specific logistical needs or arrangements that OC team should know about?', optional: true })}
+        {long({ k: 'arrival_departure', label: 'Do you have any specific arrival or departure arrangements that may fall outside the OC\'s scheduled transportation plan?', hint: '(If yes, please specify your expected arrival/departure time and transportation arrangements so that we can take them into consideration.)', optional: true })}
         {long({ k: 'message', label: 'Message to the OC', optional: true })}
       </div>
     )
@@ -855,6 +884,14 @@ function RegisterVn() {
             )}
             {group && <p className="hint block">Each member pays their own share based on their LC / OE region.</p>}
             {pkg?.note && <p className="hint block">{pkg.note}</p>}
+            {pkg?.halfChoice && chosenHalf && (
+              <div className="hint block">
+                <p><strong>{chosenHalf.name}: included</strong></p>
+                <ul>{chosenHalf.included.map((t) => <li key={t}>{t}</li>)}</ul>
+                <p><strong>Not included</strong></p>
+                <ul>{chosenHalf.notIncluded.map((t) => <li key={t}>{t}</li>)}</ul>
+              </div>
+            )}
             {sh.base === 'ocip' && <p className="hint block">The OC will check OCIP status during form review.</p>}
             {!ppl[0].entity && <p className="hint">Choose the LC / OE{group ? ' of each member' : ''} on the Personal Information step so we can show the price for your region.</p>}
             <p className="hint">To change the package, go <button type="button" className="link-btn" onClick={() => go(0)}>back to the Introduction step</button>.</p>

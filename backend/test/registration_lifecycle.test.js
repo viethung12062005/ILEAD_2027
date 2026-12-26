@@ -213,7 +213,7 @@ test("confirm sends nothing; paid-mail sends once and records it", async () => {
   assert.equal(pm.status, 409, pm.text);
   assert.equal(pm.json.code, "already_sent");
   assert.equal(sent.length, before + 1);
-  assert.match(sent.at(-1).subject, /Payment confirmed/); assert.doesNotMatch(sent.at(-1).text, /ILEAD27:|check-in/i);
+  assert.match(sent.at(-1).subject, /OFFICIAL DELEGATES ANNOUNCEMENT/); assert.doesNotMatch(sent.at(-1).text, /ILEAD27:|check-in/i);
   const row = (await app.db.query("SELECT paid_mail_at, paid_mail_by, paid_mail_count FROM registrations WHERE code=$1", [c])).rows[0];
   assert.ok(row.paid_mail_at); assert.equal(row.paid_mail_by, "admin"); assert.equal(row.paid_mail_count, 1);
   assert.equal((await app.db.query("SELECT count(*)::int AS n FROM registration_edits WHERE registration_code=$1 AND kind='paid_mail'", [c])).rows[0].n, 1);

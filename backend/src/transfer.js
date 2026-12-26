@@ -16,14 +16,32 @@ function fill(template, vars) {
   return template.replace(/\{(\w+)\}/g, (_, k) => clean(vars[k])).replace(/\s+/g, " ").trim();
 }
 
-/* Delegate-facing label for a package ("Full Delegate North", "Early Bird", "DISC25", ...). */
+/* Drop {region} and any leading/trailing region word ("North"/"South", or configured regionNames)
+   so transfer labels stay compact even when a private config still includes a region. */
+export function stripRegionLabel(label, regionNames = SITE.transfer?.regionNames) {
+  let out = String(label ?? "").replace(/\{region\}/gi, " ");
+  const words = ["North", "South", ...Object.values(regionNames || {})]
+    .map((w) => String(w || "").trim())
+    .filter(Boolean);
+  const uniq = [...new Set(words.map((w) => w.toLowerCase()))]
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (uniq.length) {
+    const pat = uniq.join("|");
+    out = out
+      .replace(new RegExp(`^(?:${pat})\\b\\s*`, "i"), "")
+      .replace(new RegExp(`\\s*\\b(?:${pat})$`, "i"), "");
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/* Delegate-facing label for a package ("Full Delegate", "Half Delegate", "Early Bird", "DISC25", ...). */
 export function packageLabel(pkg, earlyTag) {
   const T = SITE.transfer;
-  const region = pkg.region === "south" ? T.regionNames.south : T.regionNames.north;
   let label;
   if (pkg.id === "idg" && earlyTag) label = String(earlyTag); // IDG Early Bird: the OC policy tag (PRIVATE.idg.earlyBird.transferLabel, DISC25)
   else label = T.labels[pkg.base];
-  return label ? fill(label, { region }).replace(/Group 3/gi, "Combo 3") : null;
+  const cleaned = label ? stripRegionLabel(label, T.regionNames).replace(/Group 3/gi, "Combo 3") : "";
+  return cleaned || null;
 }
 
 /* Returns { content, keys } or null when the policy has no format for the package (the registration code is then the only key).

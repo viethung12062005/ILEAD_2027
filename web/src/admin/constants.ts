@@ -32,14 +32,15 @@ export const ANSWER_LABELS: [string, string][] = [
   ['date_of_birth', 'Date of birth'], ['gender', 'Gender'], ['gender_other', 'Gender (own words)'], ['id_number', 'National ID number'], ['id_issue_date', 'Date of issue of your National ID No.'], ['vat_invoice', 'VAT invoice requested'], ['vat_information', 'VAT invoice details'], ['social_link', 'Facebook link'],
   ['function', 'Function'], ['role', 'Role'], ['expected_role', 'Expected role'], ['why_attend', 'Why attend'], ['contribution', 'Contribution'],
   ['agenda_expectation', 'Agenda expectations'], ['tribe_expectation', 'Tribe expectations'], ['food_preference', 'Food preference'], ['medical', 'Medical conditions'],
-  ['room_arrangement', 'Room arrangement'], ['emergency_contact', 'Emergency contact'], ['night_expectation', 'Night expectations'], ['night_suggestion', 'Night suggestion'],
+  ['room_arrangement', 'Room arrangement'], ['emergency_contact', 'Emergency contact'], ['night_expectation', 'Night activities expectations'], ['night_suggestion', 'Night activities suggestion'],
+  ['half_transport', 'Transport to or from the venue (Half Delegate)'], ['logistics_needs', 'Logistical needs'], ['arrival_departure', 'Arrival or departure arrangements'],
   ['message', 'Message to the OC'], ['consent_at', 'Consent recorded at'],
 ]
 
 /* The order window: everything about one order in one dialog. Facts, actions, files (with upload), answers (editable) and adjustments. */
 export const CORE_FIELDS = ['full_name', 'email', 'phone', 'entity', 'nation', 'role', 'tshirt_size', 'arrival', 'departure']
 
-export const LONG_FIELDS = new Set(['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'medical', 'emergency_contact', 'night_expectation', 'night_suggestion', 'join_fully_reason', 'newbie_letter', 'vat_information', 'message'])
+export const LONG_FIELDS = new Set(['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'medical', 'emergency_contact', 'night_expectation', 'night_suggestion', 'half_transport', 'logistics_needs', 'arrival_departure', 'join_fully_reason', 'newbie_letter', 'vat_information', 'message'])
 
 export const HIDE_FIELDS = new Set(['consent', 'members', 'arrive_at', 'leave_at', 'form', 'ack_english', 'package', 'voucher_code', 'half', 'group_code'])
 
@@ -82,6 +83,9 @@ export const ACT_TITLE: Record<Act, string> = {
   unapprove: 'Send back to review',
   confirm: 'Confirm payment',
   'paid-mail': 'Send payment confirmed mail',
+  'mark-result': 'Mark the result mail as sent manually',
+  'mark-paid': 'Mark the payment confirmed mail as sent manually',
+  'mark-request': 'Mark the payment mail as sent manually',
   cancel: 'Cancel registration',
   unconfirm: 'Send back to awaiting payment',
 }
@@ -98,6 +102,9 @@ export const ACT_HELP: Record<Act, string> = {
   unapprove: 'Moves the registration back to review. The delegate can no longer pay until you pass it again.',
   confirm: 'Marks the registration paid and records your name, reference and note. No e-mail is sent: use “Send payment confirmed mail” afterwards.',
   'paid-mail': 'Sends the delegate a payment confirmation e-mail (Combo 3: paid members still waiting for it). Nothing is sent until you press the button below.',
+  'mark-result': 'Use this when you already sent this mail yourself, outside the system. It records who marked it and when. Nothing is sent, and you can still send the mail from here later.',
+  'mark-paid': 'Use this when you already sent this mail yourself, outside the system. It records who marked it and when. Nothing is sent, and you can still send the mail from here later.',
+  'mark-request': 'Use this when you already sent this mail yourself, outside the system. It records who marked it and when. Nothing is sent, and you can still send the mail from here later.',
   cancel: 'Moves the registration to Cancelled and frees its ID number and held slots. For a paid registration, a pending refund entry is added to Adjustments. No e-mail is sent.',
   unconfirm: UNCONFIRM_HELP,
 }
@@ -143,6 +150,21 @@ export const MAIL_TOKENS: [string, string][] = [
   ['{fee_policy_here}', 'Fee policy HERE link'],
   ['{critical_notice}', 'Critical notice block'],
   ['{signature}', 'OC signature'],
+  ['{package_name}', 'Package name (for example Full, Half)'],
+  ['{round_name}', 'Registration round name'],
+  ['{lc}', 'LC/OE of the delegate'],
+  ['{included_lines}', 'What the package includes (list items)'],
+  ['{not_included_lines}', 'What the package does not include (list items)'],
+  ['{per_person}', '" (per person)" for Combo 3, empty otherwise'],
+  ['{due_line}', 'Payment deadline line (empty without a deadline)'],
+  ['{late_fine_notice}', 'Late fine line of the critical notice (empty without fine or deadline)'],
+  ['{newbie_notice}', 'HR approval letter line (newbies only)'],
+  ['{transfer_format}', 'Transfer content format'],
+  ['{oc_representative}', 'Sender name line (removed when not set)'],
+  ['{proof_bullet}', 'Payment proof upload bullet (Vietnam delegates only, removed when no folder link is set)'],
+  ['{group_url}', 'Official Delegates Group link'],
+  ['{register_url}', 'Registration page link'],
+  ['{stay_days}', 'Number of conference days: 3 for Half Delegate, 5 for every other package'],
 ]
 
 export const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other', package_refund: 'Package change: refund', package_topup: 'Package change: extra payment', refund: 'Refund', package_diff: 'Package change: extra payment', cancellation_fee: 'Cancellation fee', package_change: 'Package change (log only)' }

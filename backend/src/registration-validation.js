@@ -25,6 +25,8 @@ export const REG_FIELDS = [
   "first_name", "surname", "social_platform", "social_platform_other", "aiesec_country", "citizenship", "lc_oe_ig", "commission", "newbie_letter",
   "join_fully", "join_fully_reason", "transport_support", "needs_visa", "needs_invitation_letter", "visa_apply_place", "accompany_preference",
   "arrive_date", "arrive_time", "leave_date", "leave_time",
+  /* Transport and logistics answers (all additive and optional here; half_transport is required only for a Half Delegate, see formErrors) */
+  "half_transport", "logistics_needs", "arrival_departure",
   "discount_apply", "discount_reason", "discount_support", "discount_learning", "discount_contribution", "discount_regular_fee"
 ];
 /* IDG only: the optional 15% discount application (the discount itself is granted by hand in admin). */
@@ -36,7 +38,7 @@ export function cleanDiscount(d, idgForm) {
   for (const k of !idgForm ? DISCOUNT_FIELDS : d.discount_apply === "Yes" ? [] : DISCOUNT_DETAILS) delete d[k];
 }
 /* Answers that describe one person; each extra member of a group carries them (same rules as the lead). */
-export const MEMBER_FIELDS = REG_FIELDS.filter((k) => !["package", "group_code", "form", "half", "vat_invoice", "vat_information", "message", "discount_apply", "discount_reason", "discount_support",
+export const MEMBER_FIELDS = REG_FIELDS.filter((k) => !["package", "group_code", "form", "half", "half_transport", "vat_invoice", "vat_information", "message", "discount_apply", "discount_reason", "discount_support",
   "discount_learning", "discount_contribution", "discount_regular_fee"].includes(k));
 
 /* Full registration form (form: "v2", sent by the website): required fields, option lists from SITE.registrationForm.
@@ -56,6 +58,18 @@ function dobError(v) {
 }
 /* The page shows each message after the field's own label, so no message repeats a name. */
 const REQUIRED_MSG = "This field is required.";
+/* Both forms ask for a Facebook profile link only (no other platform). */
+const FACEBOOK_HOSTS = new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "fb.com", "www.fb.com", "fb.me"]);
+export const FACEBOOK_MSG = "Please enter your Facebook profile link";
+export function facebookLinkError(v) {
+  const s = String(v ?? "").trim();
+  if (!s) return REQUIRED_MSG;
+  let u;
+  try { u = new URL(s); } catch { return FACEBOOK_MSG; }
+  if (!/^https?:$/.test(u.protocol) || !FACEBOOK_HOSTS.has(u.hostname.toLowerCase())) return FACEBOOK_MSG;
+  if ((u.pathname === "/" || u.pathname === "") && !u.search) return FACEBOOK_MSG;
+  return "";
+}
 export function formErrors(d, pkg, customer) {
   const f = {};
   const req = (k) => { if (!String(d[k] ?? "").trim()) f[k] = REQUIRED_MSG; };
@@ -68,7 +82,7 @@ export function formErrors(d, pkg, customer) {
   if (!/^\+?[0-9 ().-]{7,20}$/.test(String(customer.phone || d.phone || ""))) f.phone = "Enter a valid phone number.";
   if (!/^[A-Za-z0-9][A-Za-z0-9 .-]{3,29}$/.test(String(d.id_number || ""))) f.id_number = "Enter your national ID number (4 to 30 letters or digits).";
   if (!validDate(d.id_issue_date) || d.id_issue_date > new Date().toISOString().slice(0, 10)) f.id_issue_date = "Enter a valid issue date that is not in the future.";
-  if (!/^https?:\/\/[^\s]{4,}$/i.test(String(d.social_link || ""))) f.social_link = "Enter the link to your Facebook profile (starting with https://).";
+  { const m = facebookLinkError(d.social_link); if (m) f.social_link = m; }
   oneOf("function", FORM.functions || []);
   oneOf("role", FORM.roles || []);
   oneOf("expected_role", expectedRoleList());
@@ -76,6 +90,8 @@ export function formErrors(d, pkg, customer) {
   if (pkg.delegateType === "idg") req("nation");
   else oneOf("entity", SITE.entities || []);
   for (const k of ["why_attend", "contribution", "agenda_expectation", "tribe_expectation", "food_preference", "medical", "night_expectation", "emergency_contact"]) req(k);
+  /* Half Delegate only: how the person gets between Hanoi and the venue on the leg the OC does not cover. */
+  if (pkg.halfChoice) req("half_transport");
   oneOf("room_arrangement", FORM.rooms || []);
   if (d.consent !== true) f.consent = "You need to accept the consent notice.";
   if (d.ack_english !== true) f.ack_english = "Please confirm that you filled in the form in English.";
@@ -97,10 +113,8 @@ function idgErrors(d, customer) {
   req("first_name"); req("surname");
   const dm = dobError(d.date_of_birth); if (dm) f.date_of_birth = dm;
   oneOf("gender", IDG_FORM.genders || ["Male", "Female"]);
-  const platforms = String(d.social_platform || "").split(",").map((x) => x.trim()).filter(Boolean);
-  if (!platforms.length || platforms.some((x) => !(IDG_FORM.socialPlatforms || []).includes(x))) f.social_platform = "Choose at least one valid social media platform.";
-  if (platforms.includes("Other")) req("social_platform_other");
-  req("social_link");
+  /* Facebook only: the platform answer is no longer asked; the server stores "Facebook" in social_platform (createRegistration). */
+  { const m = facebookLinkError(d.social_link); if (m) f.social_link = m; }
   if (!/^\+?[0-9 ().-]{7,20}$/.test(String(customer.phone || d.phone || ""))) f.phone = "Enter a valid phone number.";
   req("aiesec_country"); req("citizenship"); req("lc_oe_ig");
   oneOf("function", IDG_FORM.functions || []);

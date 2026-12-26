@@ -223,7 +223,7 @@ export function createApp(opts = {}) {
   /* Route entries: [method, regex, { auth, jsonOnly, limiter, rawBody (max bytes; body is not parsed) }, handler] */
   const routes = [
     ...createPublicRoutes({ svc, merch, merchVouchers, uploads, analytics, limitLookup, limitRegistration, limitCheck, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, limitVoucherIp, limitVoucherUser, requireRegion, env, now, clientIp, isTest, prod, bearer }),
-    ...createAdminRoutes({ svc, merch, merchVouchers, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker })
+    ...createAdminRoutes({ svc, merch, merchVouchers, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, now, clientIp, syncWorker })
   ];
 
   const server = http.createServer(async (req, res) => {

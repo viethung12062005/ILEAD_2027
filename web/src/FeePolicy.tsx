@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Head } from './Pages'
 import { useRegion } from './region'
 import { Art, Scene } from './ui'
+import { HALVES, INCLUDED_VN, NOT_INCLUDED } from './inclusions'
 
 /* Fee Policy page. Every price, round, deadline and fine is the server's answer for this visitor's audience (GET /api/registration/config
    returns one audience only), so no amount or date lives in this bundle. What is written here are the rules and the steps: durations and
@@ -16,26 +17,18 @@ type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: 
 const REGION_LABEL: Record<string, string> = { north: 'North Region', south: 'Other regions (Ho Chi Minh, Da Nang, Can Tho)', all: 'All regions', intl: 'International Delegate Fee' }
 const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US').format(n)} ${cur}`
 
-const INCLUDED_VN = [
-  'A T-shirt of ILEAD 2027 and the Delegate Welcome Kit',
-  'Meals and accommodation for 5 days 4 nights at the venue (lunch and dinner on day 1, three meals a day from day 2 to day 4, breakfast and lunch on day 5)',
-  'Transportation from Hanoi to the venue on day 1 and back to Hanoi on day 5',
-]
 const INCLUDED_INTL = [
   'The Delegate Welcome Kit',
   'Meals and accommodation for 5 days 4 nights at the venue (lunch and dinner on day 1, three meals a day from day 2 to day 4, breakfast and lunch on day 5)',
   'Transportation from Hanoi to the venue on day 1 and back to Hanoi on day 5',
   'New friends and unforgettable memories',
 ]
-/** What one package includes: the shared list plus the line only that package carries. */
-const includedFor = (base: string, vn: boolean) => [
-  ...(vn ? INCLUDED_VN : INCLUDED_INTL),
-  ...(vn && base === 'early' ? ['Exclusive Early Bird Delegate fee benefit'] : []),
-  ...(vn && base === 'ocip' ? ['New friends and unforgettable memories'] : []),
-]
-const NOT_INCLUDED = ['Other personal services at the venue', 'Other damages in your room or at the venue']
+/** What one package includes. Vietnam packages share the Domestic Delegation Fee Policy list (Early Bird, OCIP and Combo 3 carry it unchanged); the international list is its own. */
+const includedFor = (vn: boolean) => (vn ? INCLUDED_VN : INCLUDED_INTL)
 /** Packages that carry the full programme. The others (half, award night) describe themselves in their own note. */
 const FULL_BASES = ['full', 'early', 'ocip', 'group3', 'idg']
+/** Packages that show an Included / Not included sheet (the price note under the tiles is then redundant). */
+const hasSheet = (base: string) => FULL_BASES.includes(base) || base === 'half'
 
 /** The Vietnam delegate page shows this round while no other round is open; once the OC opens a later round (or its dates arrive) the page follows it. */
 const PINNED_ROUND = 'round1'
@@ -159,11 +152,21 @@ function Rounds({ cfg, rounds, round, vn, pinned, onPick }: { cfg: Cfg; rounds: 
                 </div>
               ))}
             </div>
-            {g.note && <p className="fine">{g.note}</p>}
-            {FULL_BASES.includes(g.base) && (
+            {g.note && !hasSheet(g.base) && <p className="fine">{g.note}</p>}
+            {g.base === 'half' &&
+              HALVES.map((h) => (
+                <div key={h.id} className="fee-sheet">
+                  <h3>{h.name}</h3>
+                  <h4>Included</h4>
+                  <ul>{h.included.map((t) => <li key={t}>{t}</li>)}</ul>
+                  <h4>Not included</h4>
+                  <ul>{h.notIncluded.map((t) => <li key={t}>{t}</li>)}</ul>
+                </div>
+              ))}
+            {hasSheet(g.base) && g.base !== 'half' && (
               <div className="fee-sheet">
                 <h4>Included</h4>
-                <ul>{includedFor(g.base, vn).map((t) => <li key={t}>{t}</li>)}</ul>
+                <ul>{includedFor(vn).map((t) => <li key={t}>{t}</li>)}</ul>
                 <h4>Not included</h4>
                 <ul>{NOT_INCLUDED.map((t) => <li key={t}>{t}</li>)}</ul>
               </div>

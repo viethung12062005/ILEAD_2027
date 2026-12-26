@@ -131,9 +131,7 @@ for (const pkg of SITE.packages.filter((p) => p.delegateType !== "idg" && !p.gro
       const entity = south ? "Danang" : "Hanoi";
       const { full_name: name, email } = person(entity);
       const registration = { package: pkg.id, entity, role: "Member", half };
-      const label = pkg.halfChoice || pkg.base === "full"
-        ? `${labels[pkg.base]} ${south ? "South" : "North"}`
-        : labels[pkg.base];
+      const label = labels[pkg.base];
       const priced = await quote(registration, pkg);
       const memo = label ? `ILEAD 2027 ${label} ${name} ${entity} Member` : null;
       const { order: savedRegistration, stored } = await place({ name, email }, registration, priced, memo);

@@ -1,12 +1,14 @@
 import { HttpError } from "./service.js";
-import { SITE, resultMailVars } from "./catalog.js";
+import { SITE, packageById, resultMailVars } from "./catalog.js";
+import { mailFacts } from "./mail_facts.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import { renderMail, formatVnd } from "./mail_template.js";
 import { can, permissionsOf, ROLE_LABEL } from "./rbac.js";
+import { MARK_KINDS } from "./mail_marks.js";
 import { NOT_MAILED } from "./registration-admin.js";
 
 export function createAdminRoutes(deps) {
-  const { svc, merch, merchVouchers, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, clientIp, syncWorker } = deps;
+  const { svc, merch, merchVouchers, uploads, attachments, analytics, limitAdmin, limitAdminLogin, limitAdminLoginEmail, requireAdmin, requireCan, requireOwner, withBy, actorName, adminUserView, adminAuth, mailTemplates, mailer, env, now = () => Date.now(), clientIp, syncWorker } = deps;
   return [
     ["GET", /^\/api\/admin\/merch-orders$/, { limiter: limitAdmin }, async () => ({ ok: true, orders: await merch.list() })],
     ["POST", /^\/api\/admin\/merch-orders\/([A-Za-z0-9]+)\/confirm$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => ({ ok: true, order: await merch.confirm(m[1], body, actorName(await requireAdmin(req)) || "admin") })],
@@ -184,6 +186,12 @@ export function createAdminRoutes(deps) {
       if (body?.confirm !== true) throw new HttpError(400, "Confirm before sending the result e-mail.", "confirmation_required");
       return { ok: true, ...(await svc.sendResultMail(m[1], actorName(admin))) };
     }],
+    /* Records a mail the OC sent by hand. Sends nothing; the permission is the one of sending that mail. */
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/mail-sent$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const rule = MARK_KINDS[body?.kind];
+      const admin = await requireCan(req, rule ? rule.permission : "orders.manage");
+      return { ok: true, ...(await svc.markMailSent(m[1], actorName(admin), body)) };
+    }],
     ["GET", /^\/api\/admin\/mail-templates\/([a-z_]{1,40})$/, { limiter: limitAdmin }, async ({ req, m }) => {
       await requireAdmin(req);
       return { ok: true, template: await mailTemplates.get(m[1]) };
@@ -210,11 +218,13 @@ export function createAdminRoutes(deps) {
       };
       const sample = {
         ...resultMailVars(),
+        ...mailFacts({ o: { package_id: "full", created_at: now(), name: "Nguyen Van A" }, pkg: packageById("full"), form: { full_name: "Nguyen Van A", entity: "Hanoi", function: "oGV" }, site: SITE }),
+        hr_letter: true,
         result: m[1] === "result_fail" ? "fail" : "pass",
         name: "Nguyen Van A",
         code: "ILDSAMPLE01",
         amount: formatVnd(2500000),
-        memo: "ILEAD2027SAMPLE01",
+        memo: "ILEAD 2027 Full Delegate Nguyen Van A Hanoi oGV",
         due_date: "2026-12-24",
         late_fine: formatVnd(500000),
         fee_policy_url: SITE.feePolicyUrlVn || (env.SITE_URL ? `${env.SITE_URL.replace(/\/+$/, "")}/fees` : ""),
@@ -222,11 +232,17 @@ export function createAdminRoutes(deps) {
         account: env.BANK_ACCOUNT_NO || "",
         holder: env.BANK_ACCOUNT_NAME || ""
       };
-      const mail = renderMail(draft, sample, { qr: null, siteUrl: env.SITE_URL || "", templateKey: m[1] });
+      const mail = renderMail(draft, sample, { qr: null, siteUrl: env.SITE_URL || "", templateKey: m[1], now });
       if (m[2] === "preview") {
         /* A browser cannot open cid: links, so the preview carries the pictures inline. */
         const inline = new Map(mail.images.map((i) => [i.cid, `data:${i.type};base64,${i.data.toString("base64")}`]));
-        return { ok: true, subject: mail.subject, html: mail.html.replace(/cid:([A-Za-z0-9._-]+)/g, (_c, cid) => inline.get(cid) || "#") };
+        /* The group button is left out of a mail whose audience has no https link, so the preview says which one is missing. */
+        const warnings = [];
+        if (draft.body_html.includes("{group_url}")) {
+          if (!/^https:\/\//i.test(resultMailVars().group_url)) warnings.push("No Official Delegates Group link for Vietnam delegates (vn.delegateGroupUrl): the button is left out of their mail.");
+          if (!/^https:\/\//i.test(resultMailVars({ idg: true }).group_url)) warnings.push("No Official Delegates Group link for IDG delegates (idg.delegateGroupUrl, or vn.delegateGroupUrl as fallback): the button is left out of their mail.");
+        }
+        return { ok: true, subject: mail.subject, html: mail.html.replace(/cid:([A-Za-z0-9._-]+)/g, (_c, cid) => inline.get(cid) || "#"), warnings };
       }
       const to = typeof body?.to === "string" ? body.to.trim() : "";
       if (!/^[^\s@<>",;]{1,64}@[^\s@<>",;]{1,120}\.[A-Za-z]{2,}$/.test(to)) throw new HttpError(400, "\"to\" must be one e-mail address.", "bad_request");
