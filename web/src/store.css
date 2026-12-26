@@ -249,21 +249,14 @@
 @media (min-width: 1100px) { .wares { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 44px 22px; } }
 .ware .ware-art, .ware > :first-child img { max-height: 260px; }
 
-/* A woven scarf down each side of the shelf: a lattice of diamonds in the site's coral, gold and teal. */
+/* Patterned silk ribbons from the art direction drift down each side, partly tucked behind the shelf. */
 @media (min-width: 1100px) {
   .stall > .wrap::before, .stall > .wrap::after {
-    content: ""; position: absolute; top: 0; bottom: 0; width: var(--band); pointer-events: none;
-    background:
-      radial-gradient(circle at 50% 50%, #7cc6d8 0 14%, transparent 15%) 0 0 / 24px 24px,
-      linear-gradient(135deg, transparent 40%, #f2b544 40% 60%, transparent 60%) 0 0 / 24px 24px,
-      linear-gradient(45deg, transparent 40%, #f2b544 40% 60%, transparent 60%) 0 0 / 24px 24px,
-      #b93850;
-    box-shadow: inset 5px 0 0 #fffaf1, inset 9px 0 0 #f2b544, inset -5px 0 0 #fffaf1, inset -9px 0 0 #f2b544, 0 10px 30px rgb(4 16 28 / .35);
-    opacity: .92;
-    -webkit-mask-image: linear-gradient(#000 calc(100% - 40px), transparent); mask-image: linear-gradient(#000 calc(100% - 40px), transparent);
+    content: ""; position: absolute; top: 600px; bottom: 120px; width: 190px; z-index: -1; pointer-events: none;
+    background: url(/art/side-ribbon-a.webp) center 0 / 190px auto no-repeat, url(/art/side-ribbon-b.webp) center 62% / 190px auto no-repeat;
   }
-  .stall > .wrap::before { left: calc(-1 * (var(--band) + 12px)); }
-  .stall > .wrap::after { right: calc(-1 * (var(--band) + 12px)); }
+  .stall > .wrap::before { left: calc(-1 * (var(--band) + 96px)); }
+  .stall > .wrap::after { right: calc(-1 * (var(--band) + 96px)); transform: scaleX(-1); }
 }
 
 /* The cart: one pill at the corner opens a drawer with the order slip and earlier orders. */
@@ -275,13 +268,12 @@
 .cart-fab i { position: absolute; top: -3px; right: 6px; width: 14px; height: 14px; border-radius: 50%; background: #e0556f; border: 2px solid #0b1a28; }
 .cart-veil { position: fixed; inset: 0; z-index: 41; background: rgb(4 16 28 / 0.6); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 .cart-veil.is-open { opacity: 1; pointer-events: auto; }
-.cart-root .slip-side { position: fixed; top: 0; right: 0; bottom: 0; z-index: 42; width: min(440px, 100%); margin: 0; padding: 18px 18px 96px; overflow-y: auto; overscroll-behavior: contain; background: #0b1a28; border-left: 2px solid #c98e22; box-shadow: -18px 0 40px rgb(4 16 28 / 0.5); transform: translateX(105%); visibility: hidden; transition: transform 0.25s, visibility 0s 0.25s; }
-.cart-root .slip-side.is-open { transform: none; visibility: visible; transition: transform 0.25s; }
+.cart-root .slip-side { position: fixed; top: 50%; left: 50%; z-index: 42; width: min(500px, 100% - 24px); max-height: min(86vh, 780px); margin: 0; padding: 16px 16px 20px; overflow-y: auto; overscroll-behavior: contain; background: #0b1a28; border: 1.5px solid #c98e22; border-radius: 18px; box-shadow: 0 24px 60px rgb(4 16 28 / 0.6); transform: translate(-50%, -46%) scale(0.97); opacity: 0; visibility: hidden; transition: transform 0.2s, opacity 0.2s, visibility 0s 0.2s; }
+.cart-root .slip-side.is-open { transform: translate(-50%, -50%); opacity: 1; visibility: visible; transition: transform 0.2s, opacity 0.2s; }
 .cart-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .cart-top h2 { font-size: 28px; }
 .cart-top .shop-link { min-height: 44px; padding: 0 8px; color: var(--color-ivory); }
 @media (max-width: 420px) { .cart-fab { padding-left: 16px; gap: 8px; font-size: 13px; } }
-@media (max-width: 900px) { .cart-root .slip-side { position: fixed; } }
 @media (prefers-reduced-motion: reduce) { .cart-fab, .cart-veil, .cart-root .slip-side { transition: none; } .cart-fab:hover { transform: none; } }
 
 /* The welcome text runs wider, and the heading starts well below the roof. */
@@ -290,3 +282,6 @@
 .stall-lead { max-width: 64em; }
 @media (max-width: 760px) { .scene.stall { padding-top: clamp(120px, 26vw, 170px) !important; } }
 .stall .ware-group { font-size: clamp(1.9rem, 2.6vw, 2.6rem); margin-bottom: 22px; }
+.cart-root .slip-side { display: block; }
+.cart-root .slip-side > * + * { margin-top: 12px; }
+.cart-root .cart-top { margin-bottom: 8px; padding: 0 4px; }
