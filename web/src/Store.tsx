@@ -471,7 +471,13 @@ export function Shop() {
           <div>
             <p className="eyebrow">Store</p>
             <h1>The night market</h1>
-            <p className="stall-lead">Order here, pay by bank transfer and collect your items at Tam{'\u00a0'}Chúc.</p>
+            <div className="stall-lead">
+              <p>Welcome to the official ILEAD 2027 Merchandise Store!</p>
+              <p>We believe that some of the best things we take away from a conference are the memories, the people we meet, and the little moments that stay with us long after it ends. And sometimes, it's the little things that help us hold on to those memories.</p>
+              <p>Here, you'll find a collection of ILEAD 2027 merchandise made for you to bring a little piece of this journey home. Take your time to explore, find something you love, and place your order ahead of the conference. We'd love for you to have something that reminds you of the five days we get to share together.</p>
+              <p>A little reminder before you check out: please double-check your selections, as all confirmed orders are final and cannot be modified or cancelled.</p>
+              <p>We can't wait to welcome you home at ILEAD 2027!</p>
+            </div>
           </div>
         </div>
         {notice && <p className="stall-notice" role="alert">{notice} Ask for a new link below.</p>}
