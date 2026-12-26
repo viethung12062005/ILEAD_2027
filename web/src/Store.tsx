@@ -369,6 +369,8 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
   )
 }
 
+/* The same list the registration uses (site-config entities). */
+const LCS = ['Hanoi', 'FHN', 'NEU', 'Danang', 'HCMC', 'FHCMC', 'HCME', 'HCMS', 'Cantho', 'International entity']
 const FUNCTIONS = ['YE (Youth Engagement)', 'iGV (incoming Global Volunteer)', 'iGT (incoming Global Talent/Teacher)', 'oGV (outgoing Global Volunteer)', 'oGTa (outgoing Global Talent)', 'F&L (Finance & Legality)', 'TM (Talent Management)', 'ER/BD/BrD/PD (External Relations)', 'EwA (Engagement with AIESEC)', 'LC/OE President', 'Conference Team / MC Vietnam']
 
 function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; combos: Combo[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {
@@ -387,7 +389,7 @@ function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }
     setVBusy(false)
   }
   const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [lc, setLc] = useState(''),
-    [facebook, setFacebook] = useState(''), [fn, setFn] = useState(''), [registered, setRegistered] = useState<'' | 'yes' | 'no'>(''), [vat, setVat] = useState(false),
+    [facebook, setFacebook] = useState(''), [fn, setFn] = useState(''), [registered, setRegistered] = useState<'' | 'yes' | 'no'>(''), [vat, setVat] = useState(false), [vatKind, setVatKind] = useState<'person' | 'company'>('person'),
     [vatCompany, setVatCompany] = useState(''), [vatTaxCode, setVatTaxCode] = useState(''), [vatAddress, setVatAddress] = useState(''), [vatEmail, setVatEmail] = useState(''), [remark, setRemark] = useState(''), [checked, setChecked] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const full = lines.flatMap((l) => { const p = products.find((x) => x.id === l.id) ?? combos.find((x) => x.id === l.id); return p ? [{ ...l, name: p.name, price: p.price }] : [] })
   const hasCombo = full.some((l) => isCombo(l.id))
@@ -399,7 +401,7 @@ function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }
     try {
       const r = await apiJson<{ order: Omit<Placed, 'token' | 'bank'>; pollToken: string; paymentInstructions: Placed['bank'] }>('POST', '/api/merch/orders', {
         customer: { name: name.trim(), email: me?.email ?? email.trim(), phone: phone.trim(), lc: lc.trim(), facebook: facebook.trim(), function: fn, registered: registered === 'yes', remark: remark.trim(), vatInvoice: vat,
-          ...(vat ? { vatCompany: vatCompany.trim(), vatTaxCode: vatTaxCode.trim(), vatAddress: vatAddress.trim(), vatEmail: (vatEmail || me?.email || email).trim() } : {}) },
+          ...(vat ? { vatIndividual: vatKind === 'person', vatCompany: vatCompany.trim(), vatTaxCode: vatKind === 'company' ? vatTaxCode.trim() : '', vatAddress: vatAddress.trim(), vatEmail: (vatEmail || me?.email || email).trim() } : {}) },
         items: full.map(({ id, size, sizes, qty }) => ({ id, size, sizes, qty })),
         ...(cut?.off ? { voucherCode: campaign!.code } : {}),
       }, mine())
@@ -431,7 +433,7 @@ function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }
       <p className="slip-sum slip-total"><span>Total</span><strong>{vnd(sum - (cut?.off ?? 0))}</strong></p>
       <form onSubmit={order}>
         <label>Full name<input required maxLength={120} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <label>Local committee (LC)<input required maxLength={60} value={lc} onChange={(e) => setLc(e.target.value)} /></label>
+        <label>Local committee (LC)<select required value={lc} onChange={(e) => setLc(e.target.value)}><option value="">Choose one</option>{LCS.map((c) => <option key={c}>{c}</option>)}</select></label>
         {me ? <p className="slip-me"><span>{me.email}</span><button type="button" className="shop-link" onClick={signOut}>Sign out</button></p>
           : <label>E-mail<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>}
         <label>Phone number<input type="tel" required maxLength={30} autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
@@ -448,8 +450,12 @@ function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }
         {vat && (
           <div className="vat-box">
             <p className="slip-note">An invoice cannot be changed once issued, so fill in complete and accurate details, in Vietnamese.</p>
-            <label>Company or buyer name<input required maxLength={160} value={vatCompany} onChange={(e) => setVatCompany(e.target.value)} /></label>
-            <label>Tax code (MST)<input required inputMode="numeric" pattern="[0-9 .\-]{10,20}" maxLength={20} value={vatTaxCode} onChange={(e) => setVatTaxCode(e.target.value)} /><small>10 digits, or 13 digits for a branch.</small></label>
+            <fieldset className="choice"><legend>The invoice is for</legend>
+              <label><input type="radio" name="vatkind" checked={vatKind === 'person'} onChange={() => setVatKind('person')} />An individual</label>
+              <label><input type="radio" name="vatkind" checked={vatKind === 'company'} onChange={() => setVatKind('company')} />A company</label>
+            </fieldset>
+            <label>{vatKind === 'person' ? 'Full name on the invoice' : 'Company name'}<input required maxLength={160} value={vatCompany} onChange={(e) => setVatCompany(e.target.value)} /></label>
+            {vatKind === 'company' && <label>Tax code (MST)<input required inputMode="numeric" pattern="[0-9 .\-]{10,20}" maxLength={20} value={vatTaxCode} onChange={(e) => setVatTaxCode(e.target.value)} /><small>10 digits, or 13 digits for a branch.</small></label>}
             <label>Address<textarea required rows={2} maxLength={300} value={vatAddress} onChange={(e) => setVatAddress(e.target.value)} /><small>The full address after the administrative merger. Example: 15 D5, Thanh My Tay Ward, HCMC.</small></label>
             <label>E-mail for the invoice<input type="email" required maxLength={120} placeholder={me?.email ?? (email || 'name@example.com')} value={vatEmail} onChange={(e) => setVatEmail(e.target.value)} /><small>Left empty, it goes to your e-mail above.</small></label>
           </div>

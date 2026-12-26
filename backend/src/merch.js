@@ -114,7 +114,8 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     const vatCompany = text(customer.vatCompany, 160), vatTaxCode = text(customer.vatTaxCode, 20).replace(/[\s.]/g, ""), vatEmail = normEmail(customer.vatEmail || customer.email);
     if (vat) {
       if (!vatCompany) throw bad("The company or buyer name is required for a VAT invoice.");
-      if (!/^\d{10}(-?\d{3})?$/.test(vatTaxCode)) throw bad("Enter the tax code: 10 digits, or 13 digits for a branch.");
+      /* An individual invoice, as in the registration, has no tax code; a company invoice needs one. */
+      if (customer.vatIndividual !== true && !/^\d{10}(-?\d{3})?$/.test(vatTaxCode)) throw bad("Enter the tax code: 10 digits, or 13 digits for a branch.");
       if (!vatAddress) throw bad("An address is required for a VAT invoice.");
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vatEmail)) throw bad("A valid e-mail to send the VAT invoice to is required.");
     }

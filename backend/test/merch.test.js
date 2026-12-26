@@ -113,6 +113,8 @@ test("buyer details are checked, and a VAT invoice needs every detail", async ()
   assert.equal((await place({ ...base, email: "bd3@example.org", vatInvoice: true, vatCompany: "ACME", vatTaxCode: "0123456789", vatAddress: "" })).status, 400);
   const ok = await place({ ...base, email: "bd4@example.org", vatInvoice: true, vatCompany: "ACME", vatTaxCode: "0123 456 789", vatAddress: "15 D5, Thanh My Tay Ward, HCMC" });
   assert.equal(ok.status, 200);
+  /* An individual invoice needs no tax code, as in the registration. */
+  assert.equal((await place({ ...base, email: "bd6@example.org", vatInvoice: true, vatIndividual: true, vatCompany: "Nguyen Van A", vatTaxCode: "", vatAddress: "15 D5, HCMC" })).status, 200);
   const plain = await place({ ...base, email: "bd5@example.org" });
   assert.equal(plain.status, 200);
 });
