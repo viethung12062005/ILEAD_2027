@@ -214,7 +214,7 @@ window.SITE = {
     { id: "wristband",       name: "Wristband",          price: 25000,  type: "simple", image: "/merch/wristband.webp" },
     { id: "badge",           name: "Badge",              price: 15000,  type: "simple", image: "/merch/badge.webp" },
     { id: "sticker",         name: "Sticker set",        price: 18000,  type: "simple", image: "/merch/stickers.webp" },
-    { id: "notepad",         name: "Notepad",            price: 45000,  type: "simple", image: "/merch/notebook.webp" }
+    { id: "notepad",         name: "Notebook",           price: 45000,  type: "simple", image: "/merch/notebook.webp" }
   ],
 
   /* Vietnam delegate packages, VAT inclusive, in VND. The prices come from PRIVATE.vn.prices (placeholders in PRICES above).
