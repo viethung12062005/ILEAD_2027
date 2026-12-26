@@ -86,7 +86,7 @@ function Topics() {
   useEffect(() => { void send<{ off: string[] }>("GET", "/notify").then((r) => setOff(r.off), () => undefined); }, []);
   if (!off) return null;
   const flip = (t: string) => { const next = off.includes(t) ? off.filter((x) => x !== t) : [...off, t]; setOff(next); void send("PUT", "/notify", { off: next }).catch((e) => { setOff(off); toast(message(e), true); }); };
-  return <fieldset className="topics"><legend>Tell me about</legend>{TOPIC_LABEL.map(([t, l]) => <label key={t}><input type="checkbox" checked={!off.includes(t)} onChange={() => flip(t)} />{l}</label>)}</fieldset>;
+  return <fieldset className="topics"><legend>Tell me about</legend>{TOPIC_LABEL.map(([t, l]) => <label key={t}><input type="checkbox" checked={!off.includes(t)} onChange={() => flip(t)} />{l}</label>)}<p className="hint">Urgent messages and changes to your plan always reach you.</p></fieldset>;
 }
 function PhoneReady() {
   const { boot } = useApp(), key = boot!.pushKey, standalone = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true, ios = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);

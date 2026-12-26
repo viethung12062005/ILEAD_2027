@@ -4,13 +4,15 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
+import webpush from "web-push";
 import { createApp } from "../src/app.ts";
 import { createDb, migrate, type Db } from "../src/platform/db.ts";
 import { sha } from "../src/platform/auth.ts";
 import { COOKIE } from "../src/platform/http.ts";
-import type { Note, Push } from "../src/platform/push.ts";
+import { createPush, type Note, type Push } from "../src/platform/push.ts";
 import { careAlert } from "../src/modules/care.ts";
 import { runJobs } from "../src/modules/jobs.ts";
+import { postMessage } from "../src/modules/messages.ts";
 import { csv } from "../src/modules/records.ts";
 import { at } from "../../shared/conference.ts";
 import type { Checkpoint, RosterEntry } from "../../shared/types.ts";
@@ -298,6 +300,36 @@ test("8b. agenda reminders: once, 15 minutes before, never at night, grouped by 
   assert.equal((await call("PUT", "/notify", delegate.cookie, { off: ["bogus"] })).status, 400);
   assert.deepEqual((await call("PUT", "/notify", delegate.cookie, { off: ["meal", "meal"] })).body.off, ["meal"]);
   assert.deepEqual((await call("GET", "/notify", delegate.cookie)).body.off, ["meal"]);
+});
+
+test("8c. a topic that is switched off does not reach that phone; urgent news and plan changes always do", async (t) => {
+  const got: { who: string; title: string; tag?: string }[] = [];
+  t.mock.method(webpush, "sendNotification", async (s: { endpoint: string }, payload: string) => { const m = JSON.parse(payload); got.push({ who: s.endpoint, title: m.title, tag: m.tag }); return {}; });
+  for (const [name, p] of [["off", delegate], ["on", other]] as const) await db.query("INSERT INTO push_subscriptions (endpoint, participant_id, p256dh, auth) VALUES ($1,$2,'k','a')", [name, p.id]);
+  const push = createPush(db, { publicKey: "pub", privateKey: "priv", subject: "mailto:test@example.com" });
+  const audience = [`person:${delegate.id}`, `person:${other.id}`];
+  /* Both phones are in one batch, so once "on" has the note, "off" has it too or never gets it. */
+  const phones = async (title: string) => {
+    for (let i = 0; i < 200 && !got.some((g) => g.title === title && g.who === "on"); i++) await new Promise((r) => setTimeout(r, 10));
+    return got.filter((g) => g.title === title).map((g) => g.who).sort();
+  };
+  const message = async (title: string, more: object = {}) => { const m = await postMessage(db, { title, body: "Text", audience, author: "Test", ...more }, T, null); push.send(m.note!); return phones(title); };
+  assert.equal((await call("PUT", "/notify", delegate.cookie, { off: ["meal", "news"] })).status, 200);
+  push.send({ title: "Dinner", body: "", audience, link: "/agenda", topic: "meal" });
+  assert.deepEqual(await phones("Dinner"), ["on"]);
+  push.send({ title: "Plenary", body: "", audience, link: "/agenda", topic: "session" });
+  assert.deepEqual(await phones("Plenary"), ["off", "on"]);
+  assert.deepEqual(await message("Plain news"), ["on"]);
+  assert.deepEqual(await message("Breakfast", { link: `/breakfast/${D4}` }), ["on"]);
+  assert.deepEqual(await message("Urgent news", { urgent: true }), ["off", "on"]);
+  assert.deepEqual(await message("Please confirm", { ack: true }), ["off", "on"]);
+  assert.deepEqual(await message("New time", { link: "/agenda/lunch" }), ["off", "on"]);
+  /* Reminders of one topic replace each other on the phone; news never does. */
+  assert.equal(got.find((g) => g.title === "Plenary")!.tag, "session");
+  assert.equal(got.find((g) => g.title === "Plain news")!.tag, undefined);
+  assert.equal((await call("PUT", "/notify", delegate.cookie, { off: [] })).status, 200);
+  await db.query("DELETE FROM push_subscriptions WHERE endpoint IN ('off','on')");
+  await db.query("DELETE FROM messages WHERE author='Test'");
 });
 
 test("9. messages wait out the quiet hours, urgent goes at once, cancel and seen", async () => {

@@ -64,7 +64,8 @@ self.addEventListener("fetch", (e) => {
 
 self.addEventListener("push", (e) => {
   const m = e.data ? e.data.json() : {};
-  e.waitUntil(self.registration.showNotification(m.title || "ILEAD 2027", { body: m.body || "", icon: "/icon-192.png", badge: "/icon-192.png", tag: m.tag, data: { link: m.link } }));
+  /* A reminder that replaces an older one still makes itself heard. */
+  e.waitUntil(self.registration.showNotification(m.title || "ILEAD 2027", { body: m.body || "", icon: "/icon-192.png", badge: "/icon-192.png", tag: m.tag, renotify: Boolean(m.tag), data: { link: m.link } }));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
