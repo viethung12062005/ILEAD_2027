@@ -10,6 +10,10 @@ export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail", "
 const OC_FRAME_KEYS = new Set(["result_pass", "result_fail", "payment_reminder", "payment_confirmed"]);
 export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "oc_representative", "proof_bullet", "group_url", "register_url", "stay_days"];
 const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
+const PUBLIC_IMAGE_PATHS = new Map([
+  ["PAVE THE WAY.jpg", "/mail/pave-the-way.jpg"],
+  ["Our National Partners.gif", "/mail/our-national-partners.gif"]
+]);
 const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
 
@@ -298,10 +302,20 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0;border:1px solid #cdd8e3;border-radius:8px;background:#ffffff"><tr><td style="padding:16px"><div align="center" style="font-size:13px;font-weight:bold;font-style:italic;letter-spacing:0.6px;color:#123f65;text-transform:uppercase;margin-bottom:12px">BANK ACCOUNT INFORMATION</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${qr ? '<td width="210" valign="top" style="padding:0 16px 8px 0"><img src="cid:qr" alt="Payment QR code" width="195" style="display:block;width:195px;max-width:100%;height:auto;border:1px solid #e1e8f0;border-radius:6px"></td>' : ""}<td valign="top">${details}</td></tr></table></td></tr></table>`;
   });
   const EXT = { jpeg: "jpg", png: "png", gif: "gif" };
+  let imageOrigin = "";
+  try {
+    const parsed = new URL(String(siteUrl || "").trim());
+    if (parsed.protocol === "https:") imageOrigin = parsed.origin;
+  } catch { /* Non-URL or non-https siteUrl keeps the inline cid attachment. */ }
   let n = 0, other = 0;
   body = body.replace(/<img src="(data:image\/(png|jpeg|gif);base64,([A-Za-z0-9+/=]+))"/g, (_m, uri, kind, data) => {
+    const knownName = INLINE_ASSET_NAMES.get(uri);
+    const publicPath = PUBLIC_IMAGE_PATHS.get(knownName);
+    if (imageOrigin && publicPath) {
+      return `<img src="${esc(imageOrigin + publicPath)}"`;
+    }
     const cid = `pic${++n}`;
-    const filename = INLINE_ASSET_NAMES.get(uri) || `Image ${++other}.${EXT[kind]}`;
+    const filename = knownName || `Image ${++other}.${EXT[kind]}`;
     images.push({ cid, filename, type: `image/${kind}`, data: Buffer.from(data, "base64") });
     return `<img src="cid:${cid}"`;
   });
