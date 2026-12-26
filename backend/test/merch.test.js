@@ -20,6 +20,16 @@ test("price comes from the server, not from the browser", async () => {
   assert.equal(r.json.order.provider, "manual");
 });
 
+test("the jersey has no 3XL while the T-shirts keep it", async () => {
+  const cat = await api("GET", "/api/merch/catalog");
+  assert.deepEqual(cat.json.products.find((p) => p.id === "jersey").sizes, ["S", "M", "L", "XL", "2XL"]);
+  assert.deepEqual(cat.json.products.find((p) => p.id === "tshirt").sizes, cat.json.sizes);
+  const bad = await api("POST", "/api/merch/orders", merch([{ id: "jersey", size: "3XL", qty: 1 }], "jersey3xl@example.org"));
+  assert.equal(bad.status, 400);
+  assert.equal((await api("POST", "/api/merch/orders", merch([{ id: "jersey", size: "2XL", qty: 1 }], "jersey2xl@example.org"))).status, 200);
+  assert.equal((await api("POST", "/api/merch/orders", merch([{ id: "tshirt", size: "3XL", qty: 1 }], "tee3xl@example.org"))).status, 200);
+});
+
 test("manual merch orders have no checkout and gateway endpoints are absent", async () => {
   const created = await api("POST", "/api/merch/orders", merch([{ id: "sticker", qty: 1 }], "transfer-merch@example.org", { paymentMethod: "bank" }));
   assert.equal(created.status, 200);

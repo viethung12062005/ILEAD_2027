@@ -98,7 +98,8 @@ function Lens({ children }: { children: ReactNode }) {
 /* Taken off the shelf for now. Add an id here to hide a product, remove it to bring it back. The catalog and the cart still know them. */
 const HIDDEN = ['tshirt', 'premium']
 
-function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
+function Ware({ p, sizes: all, qty }: { p: Product; sizes: string[]; qty: number }) {
+  const sizes = p.sizes ?? all
   const [size, setSize] = useState(''), [ask, setAsk] = useState(false), [added, setAdded] = useState(''), [chart, setChart] = useState(false), sized = p.type === 'sizes'
   useEffect(() => {
     if (!added) return
@@ -199,7 +200,7 @@ function ComboCard({ c, products, sizes, taken }: { c: Combo; products: Product[
         <div className="sizes" key={n}>
           <div className="sizes-head"><span id={`cs-${c.id}-${n}`}>{shirts.length > 1 ? `${s.name} ${n + 1}, size` : `${s.name}, size`}{picked[n] && <>: <b>{picked[n]}</b></>}</span></div>
           <div role="radiogroup" aria-labelledby={`cs-${c.id}-${n}`} className="size-tiles">
-            {sizes.map((z) => (
+            {(products.find((x) => x.id === s.id)?.sizes ?? sizes).map((z) => (
               <label key={z}><input type="radio" name={`cs-${c.id}-${n}`} checked={picked[n] === z} onChange={() => { setPicked(picked.map((x, k) => (k === n ? z : x))); setAsk(false) }} /><span>{z}</span></label>
             ))}
           </div>
