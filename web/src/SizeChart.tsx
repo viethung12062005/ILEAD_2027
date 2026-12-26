@@ -10,18 +10,29 @@ const ROWS = [
   ['3XL', '>80', '>180', '76', '62', '28', '24'],
 ]
 
+/* The baseball jersey is cut differently from the T-shirts, so it has its own measurements. */
+const JERSEY_HEAD = ['Size', 'Weight (kg)', 'Height (cm)', 'Shirt length (cm)', 'Chest width (cm)']
+const JERSEY_ROWS = [
+  ['S', '<50', '<155', '69', '53'],
+  ['M', '50-60', '155-165', '71', '55'],
+  ['L', '60-75', '165-175', '73', '57'],
+  ['XL', '75-85', '>170', '75', '59'],
+  ['2XL', '85-99', '>180', '77', '61'],
+]
+
 /** The table alone, for the shop's "Sizing" dialog; `mark` highlights the row of the chosen size. */
-export function SizeTable({ mark }: { mark?: string }) {
+export function SizeTable({ mark, jersey }: { mark?: string; jersey?: boolean }) {
+  const head = jersey ? JERSEY_HEAD : HEAD, rows = jersey ? JERSEY_ROWS : ROWS, label = jersey ? 'Jersey size chart' : 'T-shirt size chart'
   return (
-    <div className="size-chart-scroll" role="region" aria-label="T-shirt size chart" tabIndex={0}>
+    <div className="size-chart-scroll" role="region" aria-label={label} tabIndex={0}>
       <table>
-        <caption>T-shirt size chart</caption>
+        <caption>{label}</caption>
         <colgroup>
           <col className="size-col" />
-          {HEAD.slice(1).map((x) => <col key={x} />)}
+          {head.slice(1).map((x) => <col key={x} />)}
         </colgroup>
-        <thead><tr>{HEAD.map((x) => <th scope="col" key={x}>{x}</th>)}</tr></thead>
-        <tbody>{ROWS.map(([size, ...values]) => <tr key={size} className={size === mark ? 'is-mine' : undefined}><th scope="row">{size}</th>{values.map((value, i) => <td key={i}>{value}</td>)}</tr>)}</tbody>
+        <thead><tr>{head.map((x) => <th scope="col" key={x}>{x}</th>)}</tr></thead>
+        <tbody>{rows.map(([size, ...values]) => <tr key={size} className={size === mark ? 'is-mine' : undefined}><th scope="row">{size}</th>{values.map((value, i) => <td key={i}>{value}</td>)}</tr>)}</tbody>
       </table>
     </div>
   )

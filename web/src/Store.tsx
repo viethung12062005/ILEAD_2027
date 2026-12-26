@@ -156,8 +156,8 @@ function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
         <Modal title="Size Guide" onClose={() => setChart(false)} className="drawer">
           <div className="size-chart sizing-sheet">
             <h2>Size Guide</h2>
-            <p>{size ? `Your size ${size} is marked.` : 'Find your size by height and weight.'} Shirt measurements in cm.</p>
-            <SizeTable mark={size} />
+            <p>{size ? `Your size ${size} is marked.` : 'Find your size by height and weight.'} {p.id === 'jersey' ? 'Jersey' : 'Shirt'} measurements in cm.</p>
+            <SizeTable mark={size} jersey={p.id === 'jersey'} />
           </div>
         </Modal>
       )}
