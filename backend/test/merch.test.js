@@ -104,3 +104,15 @@ test("the transfer content follows the finance template and hides the order code
   const again = await api("POST", "/api/merch/orders", { kind: "merch", customer: { name: "Chi", email: "tc4@example.org" }, items: [{ id: "badge", qty: 1 }] });
   assert.equal(again.json.paymentInstructions.memo, `ILEAD 2027 Merch Badge Chi ${again.json.order.code}`);
 });
+
+test("buyer details are checked, and a VAT invoice needs every detail", async () => {
+  const base = { name: "Dung", email: "bd1@example.org", lc: "Hue", phone: "0900000000", facebook: "https://facebook.com/dung", function: "iGV (incoming Global Volunteer)", registered: true };
+  const place = (customer) => api("POST", "/api/merch/orders", { kind: "merch", customer, items: [{ id: "badge", qty: 1 }] });
+  assert.equal((await place({ ...base, function: "Astronaut" })).status, 400);
+  assert.equal((await place({ ...base, email: "bd2@example.org", vatInvoice: true, vatCompany: "ACME", vatTaxCode: "12345", vatAddress: "15 D5, HCMC" })).status, 400);
+  assert.equal((await place({ ...base, email: "bd3@example.org", vatInvoice: true, vatCompany: "ACME", vatTaxCode: "0123456789", vatAddress: "" })).status, 400);
+  const ok = await place({ ...base, email: "bd4@example.org", vatInvoice: true, vatCompany: "ACME", vatTaxCode: "0123 456 789", vatAddress: "15 D5, Thanh My Tay Ward, HCMC" });
+  assert.equal(ok.status, 200);
+  const plain = await place({ ...base, email: "bd5@example.org" });
+  assert.equal(plain.status, 200);
+});

@@ -227,3 +227,15 @@
 
 /* The welcome text is set in Plus Jakarta Sans. */
 .stall-lead { font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif; }
+
+.voucher-box { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: end; }
+.voucher-box label { margin: 0; }
+.voucher-box .shop-error { grid-column: 1 / -1; margin: 0; }
+
+.slip form select, .slip form textarea { width: 100%; font: inherit; }
+.slip form small { display: block; opacity: .75; margin-top: .25rem; }
+.slip .choice { border: 0; padding: 0; margin: 0 0 .9rem; display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; }
+.slip .choice legend { padding: 0; margin-bottom: .4rem; }
+.slip .choice label, .slip label.check { display: flex; align-items: center; gap: .5rem; }
+.slip label.check { align-items: flex-start; margin: .6rem 0; }
+.vat-box { border-left: 2px solid currentColor; padding-left: .9rem; margin: 0 0 .9rem; }

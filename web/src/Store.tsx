@@ -377,9 +377,26 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
   )
 }
 
-function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; combos: Combo[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {
+const FUNCTIONS = ['YE (Youth Engagement)', 'iGV (incoming Global Volunteer)', 'iGT (incoming Global Talent/Teacher)', 'oGV (outgoing Global Volunteer)', 'oGTa (outgoing Global Talent)', 'F&L (Finance & Legality)', 'TM (Talent Management)', 'ER/BD/BrD/PD (External Relations)', 'EwA (Engagement with AIESEC)', 'LC/OE President', 'Conference Team / MC Vietnam']
+
+function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; combos: Combo[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {
   const me = session.use()
-  const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [lc, setLc] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  /* A voucher is taken from the code alone: typed once, it is looked up and applied. One taken while signed in is applied by itself. */
+  const [typed, setTyped] = useState(''), [applied, setApplied] = useState<{ rule: Campaign; code: string } | null>(null), [vBusy, setVBusy] = useState(false), [vError, setVError] = useState('')
+  const campaign = applied ?? owned
+  const useCode = async () => {
+    setVBusy(true)
+    setVError('')
+    try {
+      const r = await apiJson<{ code: string; rule: Campaign }>('POST', '/api/merch/vouchers/check', { code: typed.trim() })
+      setApplied({ code: r.code, rule: r.rule })
+      setTyped('')
+    } catch (x) { setVError(said(x)) }
+    setVBusy(false)
+  }
+  const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [lc, setLc] = useState(''),
+    [facebook, setFacebook] = useState(''), [fn, setFn] = useState(''), [registered, setRegistered] = useState<'' | 'yes' | 'no'>(''), [vat, setVat] = useState(false),
+    [vatCompany, setVatCompany] = useState(''), [vatTaxCode, setVatTaxCode] = useState(''), [vatAddress, setVatAddress] = useState(''), [vatEmail, setVatEmail] = useState(''), [remark, setRemark] = useState(''), [checked, setChecked] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const full = lines.flatMap((l) => { const p = products.find((x) => x.id === l.id) ?? combos.find((x) => x.id === l.id); return p ? [{ ...l, name: p.name, price: p.price }] : [] })
   const hasCombo = full.some((l) => isCombo(l.id))
   const sum = full.reduce((n, l) => n + l.price * l.qty, 0), cut = campaign && full.length && !hasCombo ? preview(campaign.rule, full) : null
@@ -389,13 +406,16 @@ function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlace
     setError('')
     try {
       const r = await apiJson<{ order: Omit<Placed, 'token' | 'bank'>; pollToken: string; paymentInstructions: Placed['bank'] }>('POST', '/api/merch/orders', {
-        customer: { name: name.trim(), email: me?.email ?? email.trim(), phone: phone.trim(), lc: lc.trim() },
+        customer: { name: name.trim(), email: me?.email ?? email.trim(), phone: phone.trim(), lc: lc.trim(), facebook: facebook.trim(), function: fn, registered: registered === 'yes', remark: remark.trim(), vatInvoice: vat,
+          ...(vat ? { vatCompany: vatCompany.trim(), vatTaxCode: vatTaxCode.trim(), vatAddress: vatAddress.trim(), vatEmail: (vatEmail || me?.email || email).trim() } : {}) },
         items: full.map(({ id, size, sizes, qty }) => ({ id, size, sizes, qty })),
         ...(cut?.off ? { voucherCode: campaign!.code } : {}),
       }, mine())
       const { code, amount, subtotal, discount, status, expiresAt, items } = r.order
       keepOrder({ code, amount, subtotal, discount, status, expiresAt, items, token: r.pollToken, bank: r.paymentInstructions })
       clearBasket()
+      setApplied(null)
+      setChecked(false)
       onPlaced(code)
       onChanged()
     } catch (x) {
@@ -422,11 +442,38 @@ function Order({ lines, products, combos, campaign, onSignIn, onChanged, onPlace
         <label>Local committee (LC)<input required maxLength={60} value={lc} onChange={(e) => setLc(e.target.value)} /></label>
         {me ? <p className="slip-me"><span>{me.email}</span><button type="button" className="shop-link" onClick={signOut}>Sign out</button></p>
           : <label>E-mail<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>}
-        <label>Phone, optional<input type="tel" maxLength={30} autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+        <label>Phone number<input type="tel" required maxLength={30} autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+        <label>Facebook profile link<input type="url" required maxLength={200} placeholder="https://facebook.com/…" value={facebook} onChange={(e) => setFacebook(e.target.value)} /></label>
+        <label>Your function in AIESEC<select required value={fn} onChange={(e) => setFn(e.target.value)}><option value="">Choose one</option>{FUNCTIONS.map((f) => <option key={f}>{f}</option>)}</select><small>Alumni: choose your last function.</small></label>
+        <fieldset className="choice"><legend>Have you registered for ILEAD 2027?</legend>
+          <label><input type="radio" name="registered" required checked={registered === 'yes'} onChange={() => setRegistered('yes')} />Yes</label>
+          <label><input type="radio" name="registered" required checked={registered === 'no'} onChange={() => setRegistered('no')} />No</label>
+        </fieldset>
+        <fieldset className="choice"><legend>Do you want a VAT invoice?</legend>
+          <label><input type="radio" name="vat" checked={!vat} onChange={() => setVat(false)} />No</label>
+          <label><input type="radio" name="vat" checked={vat} onChange={() => setVat(true)} />Yes</label>
+        </fieldset>
+        {vat && (
+          <div className="vat-box">
+            <p className="slip-note">An invoice cannot be changed once issued, so fill in complete and accurate details, in Vietnamese.</p>
+            <label>Company or buyer name<input required maxLength={160} value={vatCompany} onChange={(e) => setVatCompany(e.target.value)} /></label>
+            <label>Tax code (MST)<input required inputMode="numeric" pattern="[0-9 .\-]{10,20}" maxLength={20} value={vatTaxCode} onChange={(e) => setVatTaxCode(e.target.value)} /><small>10 digits, or 13 digits for a branch.</small></label>
+            <label>Address<textarea required rows={2} maxLength={300} value={vatAddress} onChange={(e) => setVatAddress(e.target.value)} /><small>The full address after the administrative merger. Example: 15 D5, Thanh My Tay Ward, HCMC.</small></label>
+            <label>E-mail for the invoice<input type="email" required maxLength={120} placeholder={me?.email ?? (email || 'name@example.com')} value={vatEmail} onChange={(e) => setVatEmail(e.target.value)} /><small>Left empty, it goes to your e-mail above.</small></label>
+          </div>
+        )}
+        <label>Anything to tell the Conference Team?<textarea rows={2} maxLength={1000} value={remark} onChange={(e) => setRemark(e.target.value)} /></label>
+        <label className="check"><input type="checkbox" required checked={checked} onChange={(e) => setChecked(e.target.checked)} />I have checked my items. An order cannot be altered or cancelled once placed.</label>
         {error && <p className="shop-error" role="alert">{error}</p>}
         <button className="shop-btn shop-btn-wide" disabled={busy}>{busy ? 'Placing your order' : 'Place order'}</button>
         <p className="slip-note">You pay by bank transfer on the next step, and collect at Tam Chúc.</p>
-        {!me && <button type="button" className="shop-link" onClick={onSignIn}>I have a voucher</button>}
+        {campaign ? <p className="slip-me"><span>Voucher {campaign.code} applied</span>{applied && <button type="button" className="shop-link" onClick={() => setApplied(null)}>Remove</button>}</p> : (
+          <div className="voucher-box">
+            <label>Voucher code<input value={typed} maxLength={40} autoCapitalize="characters" autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (typed.trim()) void useCode() } }} /></label>
+            <button type="button" className="shop-btn" disabled={vBusy || !typed.trim()} onClick={() => void useCode()}>{vBusy ? 'Checking' : 'Apply'}</button>
+            {vError && <p className="shop-error" role="alert">{vError}</p>}
+          </div>
+        )}
       </form>
     </section>
   )
