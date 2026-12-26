@@ -10,6 +10,7 @@
   "dependencies": {
     "dompurify": "^3.5.1",
     "libphonenumber-js": "^1.13.18",
+    "qrcode-generator": "^2.0.4",
     "react": "^19",
     "react-dom": "^19"
   },

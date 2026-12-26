@@ -1,9 +1,10 @@
 import { HttpError, normEmail } from "./service.js";
 import { resolveRegion } from "./region.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
+import { SITE } from "./catalog.js";
 
 export function createPublicRoutes(deps) {
-  const { svc, merch, uploads, analytics, limitLookup, limitRegistration, limitCheck, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, requireRegion, env, now, clientIp, isTest, prod, bearer } = deps;
+  const { svc, merch, merchVouchers, uploads, analytics, limitLookup, limitRegistration, limitCheck, limitTrack, limitUpload, limitDocsAccess, limitAuthIp, limitVoucherIp, limitVoucherUser, requireRegion, env, now, clientIp, isTest, prod, bearer } = deps;
   return [
     ["GET", /^\/api\/health$/, {}, async () => ({ ok: true })],
     ["GET", /^\/api\/slots$/, { limiter: limitLookup }, async () => ({ ok: true, slots: await svc.slots() })],
@@ -21,11 +22,24 @@ export function createPublicRoutes(deps) {
     ["POST", /^\/api\/orders\/check$/, { jsonOnly: true, limiter: limitCheck }, async ({ req, body }) => ({
       ok: true, ...(await svc.checkPersonal(body, requireRegion(req)))
     })],
+    /* The onsite app sells and hands over by this list. It says what exists, not whether the shop is open. */
+    ["GET", /^\/api\/merch\/catalog$/, { limiter: limitLookup }, async () => ({
+      ok: true, sizes: SITE.sizes, products: SITE.products.map(({ id, name, price, type, image, blurb }) => ({ id, name, price, type, image: image ?? null, blurb: blurb ?? "" }))
+    })],
     ["POST", /^\/api\/merch\/orders$/, { auth: true, jsonOnly: true, limiter: limitRegistration }, async ({ body, user }) => {
       if (user && body?.customer?.email && normEmail(body.customer.email) !== user) throw new HttpError(403, "E-mail does not match your account.", "forbidden");
-      return { ok: true, ...(await merch.create(body)) };
+      return { ok: true, ...(await merch.create(body, { user })) };
     }],
     ["GET", /^\/api\/merch\/orders\/([A-Za-z0-9]+)\/status$/, { limiter: limitLookup }, async ({ req, m }) => ({ ok: true, order: await merch.status(m[1], req.headers["x-order-token"]) })],
+    ["GET", /^\/api\/merch\/campaigns$/, { auth: true, limiter: limitVoucherIp }, async ({ user }) => {
+      if (user) limitVoucherUser(user); /* without a session the answer has no voucher of anyone */
+      return { ok: true, ...(await merchVouchers.publicCampaigns(user)) };
+    }],
+    ["POST", /^\/api\/merch\/campaigns\/([A-Za-z0-9_]+)\/claim$/, { auth: true, jsonOnly: true, limiter: limitVoucherIp }, async ({ m, user }) => {
+      if (!user) throw new HttpError(401, "Sign in required.", "unauthorized");
+      limitVoucherUser(`claim:${user}`); /* own budget: refreshing the page must not block a claim */
+      return { ok: true, ...(await merchVouchers.claim(m[1], user)) };
+    }],
     /* Visit counter: the country is trusted only when the Pages Function signed the request (same signature as the audience split). Nothing identifying is stored. */
     ["POST", /^\/api\/track$/, { jsonOnly: true, limiter: limitTrack }, async ({ req, body }) => {
       const signed = resolveRegion(req, env, now());

@@ -10,22 +10,29 @@ const ROWS = [
   ['3XL', '>80', '>180', '76', '62', '28', '24'],
 ]
 
+/** The table alone, for the shop's "Sizing" dialog; `mark` highlights the row of the chosen size. */
+export function SizeTable({ mark }: { mark?: string }) {
+  return (
+    <div className="size-chart-scroll" role="region" aria-label="T-shirt size chart" tabIndex={0}>
+      <table>
+        <caption>T-shirt size chart</caption>
+        <colgroup>
+          <col className="size-col" />
+          {HEAD.slice(1).map((x) => <col key={x} />)}
+        </colgroup>
+        <thead><tr>{HEAD.map((x) => <th scope="col" key={x}>{x}</th>)}</tr></thead>
+        <tbody>{ROWS.map(([size, ...values]) => <tr key={size} className={size === mark ? 'is-mine' : undefined}><th scope="row">{size}</th>{values.map((value, i) => <td key={i}>{value}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+  )
+}
+
 export function SizeChart() {
   return (
     <details className="full size-chart">
       <summary>Size chart</summary>
       <p className="hint">Scroll horizontally to see all sizes.</p>
-      <div className="size-chart-scroll" role="region" aria-label="T-shirt size chart" tabIndex={0}>
-        <table>
-          <caption>T-shirt size chart</caption>
-          <colgroup>
-            <col className="size-col" />
-            {HEAD.slice(1).map((x) => <col key={x} />)}
-          </colgroup>
-          <thead><tr>{HEAD.map((x) => <th scope="col" key={x}>{x}</th>)}</tr></thead>
-          <tbody>{ROWS.map(([size, ...values]) => <tr key={size}><th scope="row">{size}</th>{values.map((value, i) => <td key={i}>{value}</td>)}</tr>)}</tbody>
-        </table>
-      </div>
+      <SizeTable />
     </details>
   )
 }

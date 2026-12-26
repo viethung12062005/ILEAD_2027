@@ -165,9 +165,12 @@ Registrations are paid by bank transfer after the OC emails the VietQR. The OC c
 | GET | `/api/slots` | Remaining promo slots |
 | POST | `/api/orders` | Registration only: `{kind:"registration", customer, registration}`. Merch requests receive 400 directing clients to `/api/merch/orders`. |
 | POST | `/api/merch/orders` | `{customer, items, paymentMethod?}`; server-priced. Returns `{ok, order, pollToken, paymentInstructions, next}`. Instructions contain `bankId`, `accountNo`, `accountName`, `memo`, `vietQrPayload` (null if the bank configuration is incomplete). No creation email. |
+| GET | `/api/merch/campaigns` | Public: the voucher round that is on, the next one, and the server time. With a signed-in customer also `myVoucher` with the terms of its round. |
+| POST | `/api/merch/campaigns/:id/claim` | Signed-in customer. One voucher per person and round; repeating it returns the same voucher. 409 `not_started`, `ended`, `stopped` or `sold_out`. |
+| GET, POST, PATCH | `/api/admin/merch-campaigns...` | `orders.manage`; list, create, edit a draft, open, stop, add vouchers or time. |
 | GET | `/api/merch/orders/:code/status` | `X-Order-Token` required; returns `{ok, order}` with status and payment amounts, without customer details. |
 | GET | `/api/admin/merch-orders` | `orders.manage`; returns `{ok, orders}`. |
-| POST | `/api/admin/merch-orders/:code/confirm` | `payments.manage`; JSON `{reference?, note?}`. Confirms a pending bank transfer and returns `{ok, order}`. |
+| POST | `/api/admin/merch-orders/:code/confirm` | `payments.manage`; JSON `{reference?, note?}`. Confirms a pending bank transfer and returns `{ok, order}`. An order that ran out can still be confirmed when the transfer came late; not after a cancellation, not with a promotion deal (409 `not_pending`), and not when its voucher was used elsewhere since (409 `voucher_used`). |
 | POST | `/api/admin/merch-orders/:code/cancel` | `orders.manage`; JSON `{}`. Cancels a pending order and releases any promotion slot. |
 | GET | `/api/orders/:code?email=` | Guest lookup + live polling status + check-in QR once `PAID`. Also on `GET /api/orders/:code/status` (`X-Order-Token`): `review: { state, reviewedAt }`, `state` = `in_review`, `approved` (reviewed, not paid) or `paid` (`PAID` and `submitted_to_host`), `reviewedAt` ISO or null |
 | POST | `/api/orders/lookup` | Two bodies. `{ orders:[{ code, token }] }` (max 20, else 400 `too_many_orders`) is the device order list, no login: each pair is checked with the poll token (constant time); a pair that does not match is dropped silently. Needs the audience (`X-Region`, else 403 `region_required`); rows of the other audience and merch orders are dropped. Per-IP limit, `no-store`. Answer `{ ok, orders:[{ code, state (the stage), createdAt, reviewedAt (ISO or null), packageName, people, names:[1 to 3 full names], email }] }` and nothing else. `{ code, email }` is the older single guest lookup (`{ ok, order }`) |
@@ -268,6 +271,7 @@ The `user` in the `POST /api/admin/login` reply includes `roleLabel` and `permis
 | `SITE_URL` | `http://localhost:5170` | Used in e-mails |
 | `DATABASE_URL` | — (required) | Postgres connection string, e.g. `postgres://user:pass@host:5432/ilead` |
 | `TEST_DATABASE_URL` | `postgres://ilead:ilead@localhost:5433/ilead_test` | Used by `npm test` only |
+| `MERCH_ORDER_TTL_MIN` | `2880` | How long an unpaid merch order waits for its transfer. Orders with a promotion deal wait 30 minutes at most, because they hold a slot |
 | `MAIL_OUTBOX_FILE` | — | Optional: append every e-mail as a JSON line (dev/test) |
 | `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | — | The conference bank account. `BANK_ACCOUNT_NO` is required to e-mail a VietQR code (the payment e-mail is refused with 409 `bank_unconfigured` without it); `BANK_ACCOUNT_NAME` is optional and shown in the mail. Never in a public response. Development and test fall back to an obviously fake account |
 | `BANK_ID` | `BANK_CODE`, then `TCB` | Bank of the VietQR code: a bank code (`TCB`, `VCB`, `ACB`, `MB`, `BIDV`, `CTG`, `TPB`, `OCB`, `STB`, ...) or the 6-digit BIN itself. `BANK_CODE` is the older name and still read when `BANK_ID` is empty |

@@ -79,6 +79,14 @@ test("a signed-in user cannot register under someone else's e-mail", async () =>
   assert.equal(r.status, 403);
 });
 
+test("the merch catalogue is public and carries only what the onsite app needs", async () => {
+  const r = await api("GET", "/api/merch/catalog");
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.sizes, [...SITE.sizes]);
+  assert.deepEqual(r.json.products.map((p) => [p.id, p.price]), [...SITE.products].map((p) => [p.id, p.price]));
+  assert.deepEqual(Object.keys(r.json.products[0]).sort(), ["blurb", "id", "image", "name", "price", "type"]);
+});
+
 test("sign-in requests are rate limited", async () => {
   let last;
   for (let i = 0; i < 6; i++) last = await api("POST", "/api/auth/request", { email: "spam@example.org" });

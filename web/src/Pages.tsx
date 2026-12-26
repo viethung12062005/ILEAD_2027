@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import { Suspense, lazy, type ReactNode } from 'react'
 import { Art, Scene } from './ui'
 import { Register as RegisterForm } from './Register'
+import { STORE_OPEN } from './shop'
 
 export function Head({ tone, eyebrow, title, children, art }: { tone: string; eyebrow: string; title: string; children: ReactNode; art?: ReactNode }) {
   return (
@@ -39,7 +40,10 @@ export const Cards = ({ items }: { items: [string, string][] }) => (
   </div>
 )
 
+const Shop = lazy(() => import('./Store').then((m) => ({ default: m.Shop })))
+/** The shop opens when the items, photos and prices are final: VITE_STORE_OPEN=true at build time. Until then the page says so. */
 export function Store() {
+  if (STORE_OPEN) return <Suspense fallback={<section className="scene scene-market" style={{ minHeight: '100svh' }} />}><Shop /></Suspense>
   return (
     <>
       <Head

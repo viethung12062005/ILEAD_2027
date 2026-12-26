@@ -4,6 +4,7 @@ import { ts, ms } from "./db.js";
 import { HttpError, normEmail } from "./service.js";
 import { normalizeContent } from "./transfer.js";
 import { vietqrConfig, vietQrPayload, qrMemo } from "./vietqr.js";
+import { computeVoucherDiscount } from "./merch-vouchers.js";
 
 const bad = (message) => new HttpError(400, message, "bad_request");
 const missing = () => new HttpError(404, "Merch order not found.", "not_found");
@@ -12,8 +13,12 @@ const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const cols = `*, ${ms("created_at")} AS created_ms, ${ms("expires_at")} AS expires_ms, ${ms("paid_at")} AS paid_ms`;
 const one = async (q, sql, params) => (await q.query(sql, params)).rows[0];
 
-export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin = 30 }) {
-  const view = (o, admin = false) => ({ code: o.code, kind: "merch", ...(admin ? { name: o.name, email: o.email, phone: o.phone, confirmedBy: o.confirmed_by, paidReference: o.paid_reference, paidNote: o.paid_note } : {}), items: JSON.parse(o.items_json), amount: o.amount, amountMinor: o.amount, orderCurrency: "VND", status: o.status, paymentMethod: o.payment_method, provider: o.provider, currency: o.provider_currency, chargeAmount: o.provider_amount ?? o.amount, transferContent: o.transfer_content || o.code, awaitingConfirmation: o.status === "PENDING", note: o.note, createdAt: o.created_ms, expiresAt: o.expires_ms, paidAt: o.paid_ms });
+export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin = 48 * 60, dealTtlMin = 30 }) {
+  const view = (o, admin = false) => {
+    const discount = Number(o.discount || 0);
+    const subtotal = o.amount + discount;
+    return { code: o.code, kind: "merch", ...(admin ? { name: o.name, email: o.email, phone: o.phone, cancelled: !!o.cancelled_at, confirmedBy: o.confirmed_by, paidReference: o.paid_reference, paidNote: o.paid_note } : {}), items: JSON.parse(o.items_json), subtotal, discount, amount: o.amount, amountMinor: o.amount, voucherCode: o.voucher_code || null, orderCurrency: "VND", status: o.status, paymentMethod: o.payment_method, provider: o.provider, currency: o.provider_currency, chargeAmount: o.provider_amount ?? o.amount, transferContent: o.transfer_content || o.code, awaitingConfirmation: o.status === "PENDING", note: o.note, createdAt: o.created_ms, expiresAt: o.expires_ms, paidAt: o.paid_ms };
+  };
   const price = (items) => {
     if (!Array.isArray(items) || !items.length || items.length > 30) throw bad("Cart is empty or too large.");
     let amount = 0, deals = 0; const lines = [];
@@ -36,19 +41,34 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
   };
   async function release(q, rows) {
     const deals = new Map();
-    for (const row of rows) for (const line of JSON.parse(row.items_json)) if (line.deal) deals.set(line.id, (deals.get(line.id) || 0) + 1);
+    const orderCodes = [];
+    for (const row of rows) {
+      if (row.code) orderCodes.push(row.code);
+      for (const line of JSON.parse(row.items_json)) if (line.deal) deals.set(line.id, (deals.get(line.id) || 0) + 1);
+    }
     for (const id of [...deals.keys()].sort()) await q.query("UPDATE deal_slots SET sold=GREATEST(sold-$2::int,0) WHERE deal_id=$1", [id, deals.get(id)]);
+    if (orderCodes.length) await q.query("UPDATE merch_vouchers SET used_order=NULL WHERE used_order = ANY($1::text[])", [orderCodes]);
   }
   async function expire() {
-    await db.tx(async (q) => { const rows = (await q.query(`UPDATE merch_orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)} RETURNING items_json`, [now()])).rows; await release(q, rows); });
+    await db.tx(async (q) => { const rows = (await q.query(`UPDATE merch_orders SET status='EXPIRED' WHERE status='PENDING' AND expires_at < ${ts(1)} RETURNING code, items_json`, [now()])).rows; await release(q, rows); });
   }
-  async function create(body) {
+  async function create(body, { user = null } = {}) {
     const method = String(body?.paymentMethod || "vietqr").toLowerCase();
     if (!["vietqr", "bank"].includes(method)) throw bad("Invalid payment method.");
     const customer = body?.customer || {}, email = normEmail(customer.email), name = String(customer.name || "").trim().slice(0, 120);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad("A valid e-mail is required.");
     if (!name) throw bad("Name is required.");
-    const { amount, lines } = price(body?.items); await expire();
+    let voucherCode = null;
+    if (body?.voucherCode !== undefined && body?.voucherCode !== null && body?.voucherCode !== "") {
+      if (typeof body.voucherCode !== "string") throw bad("Invalid voucher code.");
+      voucherCode = body.voucherCode.trim().toUpperCase() || null;
+    }
+    const { amount, lines } = price(body?.items);
+    if (voucherCode) {
+      if (!user) throw new HttpError(401, "Sign in required to use a voucher.", "unauthorized");
+      if (lines.some((l) => l.deal)) throw new HttpError(409, "Vouchers cannot be combined with a promotion deal.", "voucher_with_deal");
+    }
+    await expire();
     const token = crypto.randomBytes(32).toString("hex"), t = now();
     const o = await db.tx(async (q) => {
       const deals = lines.filter((l) => l.deal);
@@ -58,13 +78,33 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
         if (active) throw new HttpError(409, "You already have a pending promotion order.", "promo_pending");
         for (const l of deals) if (!(await q.query("UPDATE deal_slots SET sold=sold+1 WHERE deal_id=$1 AND sold < total RETURNING deal_id", [l.id])).rowCount) throw new HttpError(409, "This deal is sold out.", "sold_out");
       }
+      let finalAmount = amount, discount = 0, appliedVoucher = null;
+      if (voucherCode) {
+        const v = await one(q, `
+          SELECT v.code, v.campaign_id, v.email, ${ms("v.expires_at")} AS expires_ms, v.used_order,
+                 c.kind, c.value, c.max_discount, c.min_amount, c.product_ids
+          FROM merch_vouchers v
+          JOIN merch_voucher_campaigns c ON c.id = v.campaign_id
+          WHERE v.code = $1
+          FOR UPDATE OF v
+        `, [voucherCode]);
+        if (!v) throw new HttpError(404, "Voucher not found.", "voucher_not_found");
+        if (v.email !== normEmail(user)) throw new HttpError(403, "This voucher belongs to another account.", "voucher_not_yours");
+        if (v.used_order) throw new HttpError(409, "This voucher has already been used.", "voucher_used");
+        if (t >= v.expires_ms) throw new HttpError(409, "This voucher has expired.", "voucher_expired");
+        const calc = computeVoucherDiscount(v, lines);
+        discount = calc.discount;
+        finalAmount = calc.amount;
+        appliedVoucher = v.code;
+      }
       let code; do { code = "ILM" + Array.from(crypto.randomBytes(8), (b) => alphabet[b % alphabet.length]).join(""); } while (await one(q, "SELECT 1 FROM merch_orders WHERE code=$1", [code]));
       const content = code;
-      await q.query(`INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11)`, [code,email,name,String(customer.phone || "").slice(0,30),JSON.stringify(lines),amount,t,t+orderTtlMin*60000,hash(token),content,JSON.stringify([normalizeContent(content)])]);
+      await q.query(`INSERT INTO merch_orders (code,email,name,phone,items_json,amount,status,created_at,expires_at,payment_method,provider,provider_currency,provider_amount,poll_token_hash,transfer_content,match_keys,voucher_code,discount) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',${ts(7)},${ts(8)},'bank','manual','vnd',$6,$9,$10,$11,$12,$13)`, [code,email,name,String(customer.phone || "").slice(0,30),JSON.stringify(lines),finalAmount,t,t+(deals.length ? Math.min(dealTtlMin, orderTtlMin) : orderTtlMin)*60000,hash(token),content,JSON.stringify([normalizeContent(content)]),appliedVoucher,discount]);
+      if (appliedVoucher) await q.query("UPDATE merch_vouchers SET used_order=$1 WHERE code=$2", [code, appliedVoucher]);
       return one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [code]);
     });
     const bank = vietqrConfig(env, SITE), memo = qrMemo(o.transfer_content || o.code, undefined, o.code);
-    return { order: view(o, true), pollToken: token, paymentInstructions: { bankId: bank.bankId, accountNo: bank.accountNo, accountName: bank.accountName, memo, vietQrPayload: vietQrPayload({ bankId: bank.bankId, accountNo: bank.accountNo, amount, memo }) }, next: "Your order is awaiting payment confirmation." };
+    return { order: view(o, true), pollToken: token, paymentInstructions: { bankId: bank.bankId, accountNo: bank.accountNo, accountName: bank.accountName, memo, vietQrPayload: vietQrPayload({ bankId: bank.bankId, accountNo: bank.accountNo, amount: o.amount, memo }) }, next: "Your order is awaiting payment confirmation." };
   }
   async function status(code, token) {
     await expire();
@@ -83,11 +123,14 @@ export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin 
     return db.tx(async (q) => {
       const o = await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1 FOR UPDATE`, [String(code || "").toUpperCase()]);
       if (!o) throw missing();
-      if (o.status !== "PENDING") throw new HttpError(409, "This order is no longer pending.", "not_pending");
+      /* A transfer can arrive after the order ran out: it can still be confirmed, unless someone cancelled it or its deal slot went back on sale. */
+      const late = !cancel && o.status === "EXPIRED" && !o.cancelled_at && !JSON.parse(o.items_json).some((l) => l.deal);
+      if (o.status !== "PENDING" && !late) throw new HttpError(409, "This order is no longer pending.", "not_pending");
+      if (late && o.voucher_code && !(await q.query("UPDATE merch_vouchers SET used_order=$1 WHERE code=$2 AND used_order IS NULL", [o.code, o.voucher_code])).rowCount) throw new HttpError(409, "The voucher of this order was used in another order since.", "voucher_used");
       if (cancel) { await q.query(`UPDATE merch_orders SET status='EXPIRED', cancelled_at=${ts(2)}, cancelled_by=$3, note='Cancelled by an admin.' WHERE code=$1`, [o.code, now(), actor]); await release(q, [o]); }
       else await q.query(`UPDATE merch_orders SET status='PAID', paid_at=${ts(2)}, confirmed_by=$3, paid_method='manual', paid_reference=$4, paid_note=$5 WHERE code=$1`, [o.code,now(),actor,body.reference?.trim() || null,body.note?.trim() || null]);
       return view(await one(q, `SELECT ${cols} FROM merch_orders WHERE code=$1`, [o.code]), true);
     });
   }
-  return { create, status, list, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
+  return { create, status, list, expire, confirm: (code, body, actor) => change(code, body, actor, false), cancel: (code, body, actor) => change(code, body, actor, true) };
 }
