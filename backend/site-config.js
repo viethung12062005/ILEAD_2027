@@ -206,8 +206,8 @@ window.SITE = {
 
   sizes: ["S", "M", "L", "XL", "2XL", "3XL"],
   products: [
-    { id: "tshirt",   name: "Standard T-shirt", price: 150000, type: "sizes",  blurb: "Official conference tee." },
-    { id: "premium",  name: "Premium T-shirt",  price: 210000, type: "sizes",  blurb: "Heavier cotton, embroidered logo.", tag: "OUR PICK" },
+    { id: "tshirt",   name: "Standard T-shirt", price: 150000, type: "sizes" },
+    { id: "premium",  name: "Premium T-shirt",  price: 210000, type: "sizes", tag: "OUR PICK" },
     { id: "jersey",          name: "Jersey",             price: 199000, type: "sizes", image: "/merch/jersey.webp" },
     { id: "notepad",         name: "Notepad",            price: 42000,  type: "simple", image: "/merch/notebook.webp" },
     { id: "sticker",         name: "Sticker set",        price: 19000,  type: "simple", image: "/merch/stickers.webp" },
