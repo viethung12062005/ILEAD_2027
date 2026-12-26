@@ -43,4 +43,3 @@ export const savedGates = () => read<Checkpoint[]>("il27.oc.gates", []);
 export async function loadGates() { const r = await get<{ checkpoints: Checkpoint[] }>("/oc/checkpoints"); localStorage.setItem("il27.oc.gates", JSON.stringify(r.checkpoints)); return r.checkpoints; }
 /* What was scanned here and is not in the downloaded list yet. */
 export const doneHere = (cp: string) => new Map(waiting.filter((w) => w.checkpoint === cp).map((w) => [w.personId, w.at]));
-export async function hash(v: string) { return [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))].map((b) => b.toString(16).padStart(2, "0")).join(""); }
