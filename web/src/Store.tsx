@@ -129,10 +129,10 @@ function Ware({ p, sizes, qty }: { p: Product; sizes: string[]; qty: number }) {
       <span className="ware-peg" aria-hidden="true" />
       <Lens name={p.name}>{p.image ? <img className="ware-photo" src={p.image} alt="" loading="lazy" draggable={false} /> : <Drawing p={p} />}</Lens>
       <h3>{p.name}</h3>
-      <p className="ware-tags">
-        <span>{sized ? `Sizes ${sizes[0]} to ${sizes[sizes.length - 1]}` : 'One size'}</span>
+      {(sized || qty > 0) && <p className="ware-tags">
+        {sized && <span>{`Sizes ${sizes[0]} to ${sizes[sizes.length - 1]}`}</span>}
         {qty > 0 && <span className="ware-mine">In your order: {qty}</span>}
-      </p>
+      </p>}
       {p.blurb && <p className="ware-blurb">{p.blurb}</p>}
       {sized && (
         <div className="sizes">
