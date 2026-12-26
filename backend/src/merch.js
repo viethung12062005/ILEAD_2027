@@ -13,7 +13,7 @@ const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const cols = `*, ${ms("created_at")} AS created_ms, ${ms("expires_at")} AS expires_ms, ${ms("paid_at")} AS paid_ms`;
 const one = async (q, sql, params) => (await q.query(sql, params)).rows[0];
 
-export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin = 48 * 60, dealTtlMin = 30 }) {
+export function createMerch({ db, env = {}, now = () => Date.now(), orderTtlMin = 30, dealTtlMin = 30 }) {
   const view = (o, admin = false) => {
     const discount = Number(o.discount || 0);
     const subtotal = o.amount + discount;
