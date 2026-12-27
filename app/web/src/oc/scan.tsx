@@ -1,7 +1,7 @@
 /* The gate. One look at the answer is enough: a color, a word and the name. It works without signal. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Checkpoint, Roster, RosterEntry, Verdict } from "../../../shared/types.ts";
-import { codeValue, judge, PASS_PREFIX } from "../../../shared/verdict.ts";
+import { codeValue, judge, passHash, PASS_PREFIX } from "../../../shared/verdict.ts";
 import { dayOf, timeOf } from "../../../shared/conference.ts";
 import { Camera } from "../camera.tsx";
 import { Button, Dialog, Icon, useAwake } from "../ui.tsx";
@@ -9,7 +9,7 @@ import { message, toast } from "../lib/store.ts";
 import { useHold } from "../lib/release.ts";
 import { now, send } from "../lib/api.ts";
 import { Entry, Field, matches, Screen, Search, Thread, useAsk, useId, when } from "./kit.tsx";
-import { device, doneHere, flush, hash, loadGates, loadRoster, record, savedGates, savedRoster, useScans } from "./scans.ts";
+import { device, doneHere, flush, loadGates, loadRoster, record, savedGates, savedRoster, useScans } from "./scans.ts";
 
 const SAY: Record<Verdict, string> = { ok: "Welcome", late: "Welcome, late", repeat: "Already here", wrong: "Not on this list", unknown: "Not a valid pass" };
 let audio: AudioContext | null = null;
@@ -65,7 +65,7 @@ function Gate({ gate, parent = "/oc/scan" }: { gate: Checkpoint; parent?: string
     if (raw === last.current.raw && Date.now() - last.current.at < 4000) { last.current.at = Date.now(); return; }
     last.current = { raw, at: Date.now() };
     const value = codeValue(raw, PASS_PREFIX);
-    decide(value && roster ? byHash.get(await hash(value)) ?? null : null);
+    decide(value && roster ? byHash.get(await passHash(value)) ?? null : null);
   };
   const shut = !!gate.strict && !gate.mayAdmit;
   const byHand = (p: RosterEntry) => !p.expected && shut ? ask({ title: `${p.name} is not on this list`, text: `${p.note ? `${p.note}. ` : ""}Do not let this person in yourself. Call the door lead.`, yes: "I am calling", run: () => true }) : ask({ title: p.name, text: p.expected ? `${p.committee}. Check the name card first.` : `${p.name} is not expected here. ${p.note ?? ""}`, yes: p.expected ? "Check in" : "Let in anyway", danger: !p.expected, reasons: ["Phone is empty", "No phone", "Pass does not scan", ...(p.expected ? [] : ["Change agreed with OC"])], run: (why) => { decide(p, why); setFind(false); setQ(""); } });
