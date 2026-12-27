@@ -149,7 +149,8 @@ window.SITE = {
     { id: "round1",    name: "Round 1",     from: "2026-12-18", to: "2026-12-22", label: "18 to 22 December 2026" },
     { id: "idg",       name: "IDG window",  from: "2026-12-12", to: "2026-12-31", label: "12 to 31 December 2026" },
     { id: "round2",    name: "Round 2",     from: "2026-12-25", to: "2026-12-29", label: "25 to 29 December 2026" },
-    { id: "extra",     name: "Extra Round", from: "2027-01-01", to: "2027-01-05", label: "1 to 5 January 2027" }
+    { id: "round3",    name: "Round 3",     from: "2027-01-01", to: "2027-01-05", label: "1 to 5 January 2027" },
+    { id: "extra",     name: "Extra Round", from: "2027-01-09", to: "2027-01-10", label: "9 to 10 January 2027" }
   ],
   /* Payment deadline lines for delegates in Vietnam, from PRIVATE.vn.paymentDeadlines. */
   paymentDeadlines: PV.paymentDeadlines || [],
@@ -236,26 +237,27 @@ window.SITE = {
      openPackages: on sale all the time, whatever the rounds say (only IDG). Every other package is on sale when some round is open
      (by its dates, or switched on by the OC) and lists the package. The default list of each round is packageDefs[].rounds below.
      Do NOT edit a round by hand to open or close it: use the admin app (Rounds). Registrations already made are never affected.
-     Combo 3 (group3) is listed only in Round 1, so it stays closed unless an admin adds it to a round in the admin app. */
+     Combo 3 (group3) is listed only in Round 1, so it stays closed unless an admin adds it to a round in the admin app.
+     Award Night (night) is sold on its own from Round 3 on, not in Round 2. */
   openPackages: ["idg"],
   packageDefs: [
     { id: "full",   name: "Individual Package (Full Delegate)",  group: "full",   prices: PRICES.full, tshirt: true,
-      rounds: ["round1", "round2", "extra"],
+      rounds: ["round1", "round2", "round3", "extra"],
       note: "T-shirt and Welcome Kit, meals and accommodation for 5 days 4 nights, transportation from Hanoi to the venue and back" },
     { id: "half",   name: "Half Delegate",  group: "half",   prices: PRICES.half, tshirt: false, halfChoice: true,
-      rounds: ["round2", "extra"],
+      rounds: ["round2", "round3", "extra"],
       note: "Welcome Kit, meals and accommodation for 2 days 2 nights, one-way transportation between Hanoi and the venue. No T-shirt" },
     { id: "early",  name: "Early Bird",     group: "early",  prices: PRICES.early, tshirt: true,
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
     { id: "ocip",   name: "OCIP Discount Package", group: "ocip",   prices: PRICES.ocip, tshirt: true,
-      rounds: ["earlybird", "round1", "round2", "extra"],
+      rounds: ["earlybird", "round1", "round2", "round3", "extra"],
       note: "Full delegate programme for OCIP members" },
     { id: "group3", name: "Combo 3",        group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
       rounds: ["round1"],
       note: "Full delegate programme for three delegates registering together" },
     { id: "night",  name: "Award Night",    group: "night",  prices: PRICES.night, tshirt: false, standalone: true,
-      rounds: ["round2", "extra"],
+      rounds: ["round3", "extra"],
       note: "The award night only. Registered on its own, no delegate pass needed" }
   ],
   packages: [],
@@ -450,6 +452,11 @@ window.SITE = {
     if (pkg.delegateType === "idg") return (pkg.rounds || [])[0] || id;
     return id || (S.openPackages.indexOf(pkg.base) >= 0 ? (pkg.rounds || [])[0] || null : null);
   };
+  /* A fee deadline before the last day of its round belongs to an older calendar (the dates live in the private config): it is not used for
+     that round, so nobody is shown a past deadline or counted as overdue on the day they register. */
+  S.feeDeadlines = Object.assign({}, S.feeDeadlines, { rounds: (S.feeDeadlines.rounds || []).map((f) => Object.assign({}, f, {
+    roundIds: (f.roundIds || []).filter((id) => { const r = S.rounds.find((x) => x.id === id); return !r || !(Date.parse(f.deadline) < day(r.to)); })
+  })).filter((f) => f.roundIds.length) });
   S.dayStart = function (d) { return day(d); };
   S.dayEnd = function (d) { return day(d, true); };
   /* Packages on sale at time `now` for a region ("north" or "south"). who = { voucher: bool, group: bool } filters by eligibility (who.ocip is an alias of who.voucher). */

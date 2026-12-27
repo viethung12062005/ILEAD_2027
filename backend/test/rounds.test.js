@@ -12,7 +12,8 @@ import { openDbForTest, closeTestDbs } from "./helpers.js";
 const at = (iso) => Date.parse(iso);
 const QUIET = at("2026-12-23T10:00:00+07:00"); // between Round 1 and Round 2: no round is open
 const R2 = at("2026-12-26T10:00:00+07:00");
-const EXTRA = at("2027-01-02T10:00:00+07:00");
+const R3 = at("2027-01-02T10:00:00+07:00");
+const EXTRA = at("2027-01-09T10:00:00+07:00");
 const LEGACY = "legacy-admin-token-for-tests";
 const owner = { Authorization: `Bearer ${LEGACY}` };
 const PW = "correct horse battery";
@@ -51,12 +52,16 @@ const staff = async (role) => {
 /* ---------- the resolution rule (pure) ---------- */
 test("resolution: defaults follow the round dates; Combo 3 and Early Bird stay closed in Round 2; IDG is always open", () => {
   const on = (base, t, ov) => SITE.packageOnSale(SITE.packages.find((p) => p.base === base), t, ov);
-  for (const b of ["full", "half", "ocip", "night"]) {
+  for (const t of [QUIET, R2, at("2026-12-30T00:00:00+07:00"), at("2027-01-07T10:00:00+07:00")]) assert.equal(on("night", t), false);
+  for (const t of [R3, EXTRA]) assert.equal(on("night", t), true);
+  for (const b of ["full", "half", "ocip"]) {
     assert.equal(on(b, QUIET), false, b);
     assert.equal(on(b, at("2026-12-24T23:59:59+07:00")), false, b);
     assert.equal(on(b, at("2026-12-25T00:00:00+07:00")), true, b);
     assert.equal(on(b, at("2026-12-29T23:59:59+07:00")), true, b);
     assert.equal(on(b, at("2026-12-30T00:00:00+07:00")), false, b);
+    assert.equal(on(b, R3), true, `round3 ${b}`);
+    assert.equal(on(b, at("2027-01-06T00:00:00+07:00")), false, b);
     assert.equal(on(b, EXTRA), true, `extra ${b}`);
   }
   for (const b of ["group3", "early"]) assert.equal(on(b, R2), false, b);
@@ -96,6 +101,7 @@ test("resolution: open and closed modes, date overrides, package lists, states a
 test("resolution: the round stored on a new registration; an OC-opened round wins over a round open only by its dates", () => {
   const pkg = (b) => SITE.packages.find((p) => p.base === b);
   assert.equal(SITE.roundFor(pkg("full"), R2, null), "round2");
+  assert.equal(SITE.roundFor(pkg("full"), R3, null), "round3");
   assert.equal(SITE.roundFor(pkg("full"), EXTRA, null), "extra");
   assert.equal(SITE.roundFor(pkg("idg"), QUIET, null), "idg");
   assert.equal(SITE.roundFor(pkg("full"), R2, new Map([["extra", { mode: "open" }]])), "extra");
@@ -170,12 +176,12 @@ test("a round follows its dates again after the admin switches it back to auto; 
   const x = await call("POST", "/api/orders", vnReg("ocip"));
   assert.equal(x.status, 200, x.text);
   assert.equal((await app.db.query("SELECT round_id FROM registrations WHERE code=$1", [x.json.order.code])).rows[0].round_id, "extra");
-  rules = at("2027-01-07T10:00:00+07:00"); // after Extra ended
+  rules = at("2027-01-12T10:00:00+07:00"); // after Extra ended
   assert.equal((await quote("full")).code, "round_closed");
-  assert.equal((await put("extra", { mode: "auto", to: "2027-01-09" })).status, 200);
+  assert.equal((await put("extra", { mode: "auto", to: "2027-01-13" })).status, 200);
   assert.equal((await quote("full")).ok, true);
   const r = (await call("POST", "/api/admin/rounds/extra/reset", {}, owner)).json.round;
-  assert.equal(r.source, "default"); assert.equal(r.to, "2027-01-05");
+  assert.equal(r.source, "default"); assert.equal(r.to, "2027-01-10");
   assert.equal((await quote("full")).code, "round_closed");
   rules = QUIET;
 });
@@ -215,7 +221,7 @@ test("public config: old fields are still there; every round has id, name, label
   rules = R2;
   const c = await config();
   assert.ok(Array.isArray(c.openPackages)); assert.ok(c.serverTime); assert.equal(c.registrationOpen, true);
-  assert.deepEqual([...c.openPackages].sort(), ["full", "full-south", "half", "half-south", "night", "ocip", "ocip-south"]);
+  assert.deepEqual([...c.openPackages].sort(), ["full", "full-south", "half", "half-south", "ocip", "ocip-south"]);
   const r2 = c.rounds.find((r) => r.id === "round2");
   for (const k of ["id", "name", "from", "label", "open", "packages", "state", "onSale"]) assert.ok(k in r2, k);
   assert.equal(r2.state, "open"); assert.equal(r2.open, true); assert.equal(r2.label, "25 to 29 December 2026");
@@ -266,7 +272,7 @@ test("admin API: GET shows effective settings, source, state and counts; PUT val
 
 test("admin API: counts per round and package use the stored round, and old rows fall back to the date rule", async () => {
   rules = R2;
-  await put("round2", { mode: "auto" }); // no-op: equals the defaults
+  await put("round2", { mode: "auto", packages: ["full", "night"] });
   const made = await call("POST", "/api/orders", vnReg("night"));
   assert.equal(made.status, 200, made.text);
   await app.db.query("UPDATE registrations SET round_id=NULL WHERE code=$1", [made.json.order.code]); // an old row

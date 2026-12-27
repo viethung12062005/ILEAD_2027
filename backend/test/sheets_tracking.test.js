@@ -89,7 +89,8 @@ const ids = {};
 test("roundOf assigns by package and day; parseGoals reads only whole numbers", () => {
   assert.equal(roundOf(Date.parse("2026-12-20T10:00:00+07:00"), "full"), "round1");
   assert.equal(roundOf(Date.parse("2026-12-26T10:00:00+07:00"), "full"), "round2");
-  assert.equal(roundOf(Date.parse("2027-01-02T10:00:00+07:00"), "full"), "extra");
+  assert.equal(roundOf(Date.parse("2027-01-02T10:00:00+07:00"), "full"), "round3");
+  assert.equal(roundOf(Date.parse("2027-01-09T10:00:00+07:00"), "full"), "extra");
   assert.equal(roundOf(Date.parse("2026-12-12T10:00:00+07:00"), "early"), "earlybird");
   assert.equal(roundOf(Date.parse("2026-12-12T10:00:00+07:00"), "ocip"), "earlybird");
   assert.equal(roundOf(Date.parse("2026-12-19T10:00:00+07:00"), "group3"), "round1");
@@ -114,7 +115,7 @@ test("the first sync creates every tracking tab and leaves a tab it does not kno
   assert.equal((await admin(ids.g.code, "members/2/confirm", { reference: "m2", by: "Finance Two" })).status, 200);
   assert.equal(await app.syncWorker.runOnce(), "synced");
   for (const name of trackingTabNames()) assert.ok(fake.tabs.has(name), `tab ${name} exists`);
-  assert.deepEqual(trackingTabNames().slice(2, 7), ["Early Bird", "Round 1", "IDG Orders", "Round 2", "Extra Round"], "round tabs follow the round names");
+  assert.deepEqual(trackingTabNames().slice(2, 8), ["Early Bird", "Round 1", "IDG Orders", "Round 2", "Round 3", "Extra Round"], "round tabs follow the round names");
   assert.deepEqual(fake.tabs.get("Notes"), [["OC private note"], ["do not touch"]]);
   assert.ok(fake.requests.every((r) => !JSON.stringify(r).includes("Notes")));
 });
@@ -163,7 +164,7 @@ test("Live Update counts people per LC and round; a paid Combo 3 member is offic
   assert.equal(hanoi["Revenue confirmed (VND)"], hanoi["Revenue Round 1"]);
   const byRound = rows.slice(rows.findIndex((r) => r[0] === "Round"));
   assert.deepEqual(byRound[0], ["Round", "SU", "QSU", "Official", "Revenue confirmed (VND)"]);
-  assert.deepEqual(byRound.slice(1, 6).map((r) => r[0]), [...SITE.rounds.map((r) => r.name)]);
+  assert.deepEqual(byRound.slice(1, 1 + SITE.rounds.length).map((r) => r[0]), [...SITE.rounds.map((r) => r.name)]);
   assert.equal(byRound.find((r) => r[0] === "Round 1")[1], 7);
 });
 

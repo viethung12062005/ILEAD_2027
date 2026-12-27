@@ -45,6 +45,15 @@
           ],
           "deadline": "2026-12-30T23:59:00+07:00",
           "label": "before 23:59 on 30 December 2026"
+        },
+        {
+          "id": "extra",
+          "name": "Extra Round (older calendar, ignored)",
+          "roundIds": [
+            "extra"
+          ],
+          "deadline": "2027-01-07T23:59:00+07:00",
+          "label": "before 23:59 on 7 January 2027"
         }
       ],
       "lateFineVnd": 400000
