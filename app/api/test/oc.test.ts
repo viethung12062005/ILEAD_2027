@@ -2,17 +2,26 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import { registerHooks } from "node:module";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
+import webpush from "web-push";
 import { createApp } from "../src/app.ts";
 import { createDb, migrate, type Db } from "../src/platform/db.ts";
 import { sha } from "../src/platform/auth.ts";
 import { COOKIE } from "../src/platform/http.ts";
-import type { Note, Push } from "../src/platform/push.ts";
+import { createPush, type Note, type Push } from "../src/platform/push.ts";
 import { careAlert } from "../src/modules/care.ts";
 import { runJobs } from "../src/modules/jobs.ts";
+import { postMessage } from "../src/modules/messages.ts";
 import { csv } from "../src/modules/records.ts";
 import { at } from "../../shared/conference.ts";
+import { pinOf } from "../../shared/maps.ts";
+import { calendar } from "../../web/src/lib/ics.ts";
+import { keepsakePage } from "../../web/src/lib/keepfile.ts";
+import { judge } from "../../shared/verdict.ts";
+import type { Checkpoint, Roster, RosterEntry } from "../../shared/types.ts";
 
 const url = process.env.TEST_DATABASE_URL || "postgres://ilead:ilead@127.0.0.1:5433/ilead_test";
 const tag = crypto.randomBytes(4).toString("hex"), site = createDb(url, `octest_site_${tag}`, "public", 2), db: Db = createDb(url, `octest_${tag}`, site.schema);
@@ -76,13 +85,13 @@ test("every OC route refuses a delegate and an OC member without the duty", asyn
   const routes: [string, string][] = [
     ["GET", "/oc/overview"], ["GET", "/oc/people"], ["GET", `/oc/people/${id}`], ["GET", "/oc/people/find?pass=x"], ["POST", "/oc/people"], ["PATCH", `/oc/people/${id}`],
     ["POST", `/oc/people/${id}/withdraw`], ["POST", `/oc/people/${id}/restore`], ["POST", `/oc/people/${id}/replace-qr`], ["POST", `/oc/people/${id}/presence`],
-    ["POST", `/oc/people/${id}/exceptions`], ["DELETE", `/oc/people/${id}/exceptions/${id}`], ["GET", "/oc/desk"], ["POST", "/oc/checkins/undo"], ["GET", "/oc/rooms"],
+    ["POST", `/oc/people/${id}/exceptions`], ["DELETE", `/oc/people/${id}/exceptions/${id}`], ["PUT", `/oc/people/${id}/travel`], ["PUT", `/oc/people/${id}/buddy`], ["GET", "/oc/guests"], ["GET", "/oc/desk"], ["POST", "/oc/checkins/undo"], ["GET", "/oc/rooms"],
     ["POST", "/oc/rooms/room-1"], ["POST", "/oc/rooms/room-1/key"], ["POST", "/oc/rooms/room-1/checkout"], ["POST", "/oc/unlisted"], ["GET", "/oc/unlisted"], ["POST", `/oc/unlisted/${id}`],
     ["POST", "/oc/devices"], ["GET", "/oc/buses"], ["POST", "/oc/buses/bus-1"], ["POST", "/oc/groups/bus-1/move"], ["POST", "/oc/groups/bus-1/leader"], ["GET", "/me/shift"], ["GET", "/oc/shifts"],
     ["PUT", `/oc/shifts/${id}`], ["DELETE", `/oc/shifts/${id}`], ["POST", "/oc/shifts/import"], ["GET", "/oc/messages"], ["POST", "/oc/messages"], ["POST", "/oc/messages/1/cancel"],
-    ["GET", "/oc/help"], ["POST", `/oc/help/${id}`], ["GET", "/oc/incidents"], ["POST", "/oc/incidents"], ["POST", `/oc/incidents/${id}/notes`], ["POST", "/oc/agenda/import"],
+    ["GET", "/oc/help"], ["GET", `/oc/help/${id}/photo`], ["GET", "/oc/maps"], ["PUT", `/oc/maps/${id}`], ["DELETE", `/oc/maps/${id}`], ["POST", `/oc/help/${id}`], ["GET", "/oc/incidents"], ["POST", "/oc/incidents"], ["POST", `/oc/incidents/${id}/notes`], ["POST", "/oc/agenda/import"],
     ["PUT", "/oc/agenda/items/morning"], ["DELETE", "/oc/agenda/items/morning"], ["GET", "/oc/meals"], ["POST", "/oc/meals/lunch"], ["PUT", `/oc/breakfast/${D2}`],
-    ["POST", `/oc/breakfast/${D2}/order`], ["GET", "/oc/attention"], ["GET", "/oc/settings"], ["PUT", "/oc/contacts"], ["GET", "/oc/audit"], ["GET", "/oc/export/people"], ["POST", "/oc/privacy/erase"]
+    ["POST", `/oc/breakfast/${D2}/order`], ["POST", `/oc/breakfast/${D2}/release`], ["GET", "/oc/lists/rooms"], ["GET", "/oc/attention"], ["GET", "/oc/settings"], ["PUT", "/oc/contacts"], ["GET", "/oc/audit"], ["GET", "/oc/export/people"], ["POST", "/oc/privacy/erase"]
   ];
   for (const [method, path] of routes) assert.equal((await call(method, path, other.cookie)).status, 403, `delegate ${method} ${path}`);
   const open = ["/me/shift", "/oc/shifts", "/oc/attention"];
@@ -192,6 +201,21 @@ test("checkpoints say where and when", async () => {
   assert.deepEqual([of("arrival").place, of("arrival").startsAt, of("bus:bus-1").startsAt], [null, null, null]);
 });
 
+test("the dining room has a gate for each meal: everybody once, nobody late, breakfast only by its order", async () => {
+  await item("early", D2, "07:00", "meal");
+  try {
+    const list = (await call("GET", "/oc/checkpoints", scanner.cookie)).body.checkpoints, of = (id: string) => list.find((c: Checkpoint) => c.id === id);
+    assert.deepEqual([of("session:lunch").startsAt, of("session:lunch").lateAt, of("session:lunch").once], [at(D2, "12:00"), null, true]);
+    assert.equal(of("session:early"), undefined);
+    assert.deepEqual([of(`breakfast:${D2}`).startsAt, of(`breakfast:${D2}`).place], [at(D2, "07:00"), "Hall"]);
+    const p = await add("delegate"), now = at(D2, "12:50"), entry = async () => (await call("GET", "/oc/roster/session:lunch", scanner.cookie, undefined, now)).body.people.find((x: RosterEntry) => x.id === p.id);
+    assert.deepEqual([(await entry()).expected, (await entry()).doneAt], [true, null]);
+    for (const later of [0, 60_000]) assert.equal((await scan(scanner, "session:lunch", p, { now: now + later })).body.results[0].status, "stored");
+    assert.equal((await entry()).doneAt, now);
+    assert.equal(await count("checkins WHERE checkpoint='session:lunch' AND participant_id=$1 AND NOT late", [p.id]), 1);
+  } finally { await db.query("DELETE FROM agenda_items WHERE id='early'"); }
+});
+
 test("a gate id with a colon opens the same list when the app encodes it", async () => {
   const r = await call("GET", `/oc/roster/${encodeURIComponent("bus:bus-1")}`, scanner.cookie);
   assert.equal(r.status, 200); assert.equal(r.body.checkpoint.id, "bus:bus-1");
@@ -282,6 +306,36 @@ test("8b. agenda reminders: once, 15 minutes before, never at night, grouped by 
   assert.equal((await call("PUT", "/notify", delegate.cookie, { off: ["bogus"] })).status, 400);
   assert.deepEqual((await call("PUT", "/notify", delegate.cookie, { off: ["meal", "meal"] })).body.off, ["meal"]);
   assert.deepEqual((await call("GET", "/notify", delegate.cookie)).body.off, ["meal"]);
+});
+
+test("8c. a topic that is switched off does not reach that phone; urgent news and plan changes always do", async (t) => {
+  const got: { who: string; title: string; tag?: string }[] = [];
+  t.mock.method(webpush, "sendNotification", async (s: { endpoint: string }, payload: string) => { const m = JSON.parse(payload); got.push({ who: s.endpoint, title: m.title, tag: m.tag }); return {}; });
+  for (const [name, p] of [["off", delegate], ["on", other]] as const) await db.query("INSERT INTO push_subscriptions (endpoint, participant_id, p256dh, auth) VALUES ($1,$2,'k','a')", [name, p.id]);
+  const push = createPush(db, { publicKey: "pub", privateKey: "priv", subject: "mailto:test@example.com" });
+  const audience = [`person:${delegate.id}`, `person:${other.id}`];
+  /* Both phones are in one batch, so once "on" has the note, "off" has it too or never gets it. */
+  const phones = async (title: string) => {
+    for (let i = 0; i < 200 && !got.some((g) => g.title === title && g.who === "on"); i++) await new Promise((r) => setTimeout(r, 10));
+    return got.filter((g) => g.title === title).map((g) => g.who).sort();
+  };
+  const message = async (title: string, more: object = {}) => { const m = await postMessage(db, { title, body: "Text", audience, author: "Test", ...more }, T, null); push.send(m.note!); return phones(title); };
+  assert.equal((await call("PUT", "/notify", delegate.cookie, { off: ["meal", "news"] })).status, 200);
+  push.send({ title: "Dinner", body: "", audience, link: "/agenda", topic: "meal" });
+  assert.deepEqual(await phones("Dinner"), ["on"]);
+  push.send({ title: "Plenary", body: "", audience, link: "/agenda", topic: "session" });
+  assert.deepEqual(await phones("Plenary"), ["off", "on"]);
+  assert.deepEqual(await message("Plain news"), ["on"]);
+  assert.deepEqual(await message("Breakfast", { link: `/breakfast/${D4}` }), ["on"]);
+  assert.deepEqual(await message("Urgent news", { urgent: true }), ["off", "on"]);
+  assert.deepEqual(await message("Please confirm", { ack: true }), ["off", "on"]);
+  assert.deepEqual(await message("New time", { link: "/agenda/lunch" }), ["off", "on"]);
+  /* Reminders of one topic replace each other on the phone; news never does. */
+  assert.equal(got.find((g) => g.title === "Plenary")!.tag, "session");
+  assert.equal(got.find((g) => g.title === "Plain news")!.tag, undefined);
+  assert.equal((await call("PUT", "/notify", delegate.cookie, { off: [] })).status, 200);
+  await db.query("DELETE FROM push_subscriptions WHERE endpoint IN ('off','on')");
+  await db.query("DELETE FROM messages WHERE author='Test'");
 });
 
 test("9. messages wait out the quiet hours, urgent goes at once, cancel and seen", async () => {
@@ -489,4 +543,253 @@ test("18. a whole venue behind one address can sign in", async () => {
     assert.equal((await call("POST", "/auth/verify", "", { email, code: codes.get(email) })).status, 200, `verify ${i}`);
   }
   for (let i = 0; i < 10; i++) assert.equal((await call("POST", "/auth/oc", "", { user: `oc${i}`, password: "right" })).status, 200, `oc ${i}`);
+});
+
+/* What the tests below replace on the global object to stand in for a phone. */
+interface PhoneGlobal { fetch: typeof fetch; setInterval: unknown; addEventListener: unknown; AudioContext: unknown; localStorage?: unknown }
+const phoneGlobal = globalThis as unknown as PhoneGlobal;
+interface ScanFile { loadGates(): Promise<Checkpoint[]>; loadRoster(id: string): Promise<Roster>; savedGates(): Checkpoint[]; savedRoster(id: string): Roster | null; record(s: { checkpoint: string; personId: string }): boolean; unsent(): number; doneHere(id: string): Map<string, number> }
+
+test("19. the phone at the gate: scans without signal, says Already here, keeps them after a restart and sends them once", async () => {
+  const door = await oc("scan"), p = await add("delegate", { groups: ["track-a", "bus-1"] }), gates = ["session:morning", "session:lunch", "session:party", "bus:bus-1"];
+  /* The real files of the web app, in a pretend phone: storage, signal, timers and the "online" event belong to the test. */
+  const store = new Map<string, string>(), online: (() => void)[] = [], g = phoneGlobal, realFetch = g.fetch, realTimer = g.setInterval, realListen = g.addEventListener, realStore = Object.getOwnPropertyDescriptor(g, "localStorage");
+  let signal = true, lost = false, posts = 0;
+  const hooks = registerHooks({ load(u, c, next) { const r = next(u, c); return u.includes("/web/src/lib/api.ts") ? { ...r, source: String(r.source).replaceAll("import.meta.env.DEV", "false") } : r; } });
+  const start = async (k: number) => {
+    const api: { setDemo(ms: number): void } = await import(new URL("../../web/src/lib/api.ts", import.meta.url).href), phone: ScanFile = await import(new URL(`../../web/src/oc/scans.ts?start=${k}`, import.meta.url).href);
+    if (k === 1) api.setDemo(T); /* The clock keeps running over a restart. */
+    return phone;
+  };
+  const settle = async (done: () => boolean) => { for (let i = 0; i < 300 && !done(); i++) await new Promise((r) => setTimeout(r, 10)); };
+  const doneAt = async (gate: string) => (await call("GET", `/oc/roster/${encodeURIComponent(gate)}`, door.cookie)).body.people.find((x: RosterEntry) => x.id === p.id).doneAt;
+  try {
+    Object.defineProperty(g, "localStorage", { configurable: true, value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) } });
+    g.setInterval = () => 0; g.addEventListener = (kind: string, fn: () => void) => { if (kind === "online") online.push(fn); };
+    g.fetch = async (u, o = {}) => {
+      if (!String(u).startsWith("/")) return realFetch(u, o);
+      if (!signal) throw new TypeError("Failed to fetch");
+      const r = await realFetch(base + u, { method: o.method, body: o.body, headers: { ...(o.headers as Record<string, string>), Cookie: door.cookie } });
+      if (o.method === "POST") { posts++; if (lost) { lost = false; await r.arrayBuffer(); throw new TypeError("The answer was lost"); } }
+      return r;
+    };
+    const a = await start(1), list: Checkpoint[] = await a.loadGates();
+    for (const id of gates) await a.loadRoster(id);
+
+    signal = false;
+    /* The same decision as the gate screen: the saved list, plus what this phone has scanned. */
+    const look = (phone: ScanFile, id: string) => { const e = phone.savedRoster(id)!.people.find((x) => x.id === p.id)!; return judge(list.find((c) => c.id === id)!, { expected: e.expected, doneAt: e.doneAt ?? phone.doneHere(id).get(p.id) ?? null }, T); };
+    for (const id of gates) {
+      assert.equal(look(a, id), "ok", id); assert.equal(a.record({ checkpoint: id, personId: p.id }), true);
+      assert.equal(look(a, id), "repeat", id); assert.equal(await doneAt(id), null, id);
+    }
+    await settle(() => false); assert.equal(a.unsent(), 4);
+
+    const b = await start(2), first = new Map(gates.map((id) => [id, b.doneHere(id).get(p.id)]));
+    assert.equal(b.unsent(), 4); assert.deepEqual(b.savedGates(), list);
+    for (const id of gates) assert.equal(look(b, id), "repeat", id);
+
+    /* Signal returns, the server stores the scans, but its first answer gets lost: the phone sends again and nothing doubles. */
+    signal = true; lost = true; online.at(-1)!(); await settle(() => posts === 1 && !lost); await new Promise((r) => setTimeout(r, 50));
+    assert.equal(b.unsent(), 4);
+    online.at(-1)!(); await settle(() => b.unsent() === 0);
+    assert.equal(b.unsent(), 0); assert.equal(posts, 2);
+    for (const id of gates) { assert.equal(await doneAt(id), first.get(id), id); assert.equal(look(b, id), "repeat", id); }
+    assert.equal(await count("checkins WHERE participant_id=$1", [p.id]), 4); assert.equal(await count("scans WHERE participant_id=$1", [p.id]), 4);
+  } finally {
+    hooks.deregister(); g.fetch = realFetch; g.setInterval = realTimer; g.addEventListener = realListen;
+    if (realStore) Object.defineProperty(g, "localStorage", realStore); else Reflect.deleteProperty(g, "localStorage");
+  }
+});
+
+test("20. the gate sound: two rising notes and a short buzz for yes, one low note and a long buzz for look again", async () => {
+  const felt: unknown[] = [], heard: number[] = [], g = phoneGlobal, nav = Object.getOwnPropertyDescriptor(g, "navigator"), real = g.AudioContext;
+  const link = { connect: (x: unknown) => x };
+  try {
+    Object.defineProperty(g, "navigator", { configurable: true, value: { vibrate: (x: unknown) => felt.push(x) } });
+    g.AudioContext = class { currentTime = 0; destination = {}; resume = async () => undefined; createGain = () => ({ ...link, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} } }); createOscillator = () => { const o = { ...link, frequency: { value: 0 }, type: "", start: () => void heard.push(o.frequency.value), stop() {} }; return o; }; };
+    const { sound } = await import(new URL("../../web/src/oc/sound.ts", import.meta.url).href);
+    sound(true); assert.deepEqual([heard.splice(0), felt.splice(0)], [[660, 990], [60]]);
+    sound(false); assert.deepEqual([heard.splice(0), felt.splice(0)], [[196], [[120, 80, 120]]]);
+    /* A phone without vibration or sound must not stop the gate. */
+    Object.defineProperty(g, "navigator", { configurable: true, value: {} }); assert.doesNotThrow(() => sound(true));
+  } finally { if (nav) Object.defineProperty(g, "navigator", nav); g.AudioContext = real; }
+});
+
+test("21. paper lists: one page for each room, bus and breakfast, one session at a time, and every print is recorded", async () => {
+  const boss = await oc("logistics"), guest = await add("delegate", { diet: "Vegan", groups: ["room-2", "bus-3"] });
+  const pages = async (what: string) => (await call("GET", `/oc/lists/${what}`, boss.cookie)).body.pages as { title: string; note: string; head: string[]; rows: string[][] }[];
+  const name = (await db.query("SELECT name FROM participants WHERE id=$1", [guest.id])).rows[0].name;
+  assert.ok((await pages("rooms")).find((p) => p.title === "Room 2")!.rows.some((r) => r[0] === name));
+  assert.ok((await pages("buses")).find((p) => p.title === "Bus 3")!.rows.some((r) => r[1] === name));
+  await db.query("INSERT INTO breakfast_orders (day, participant_id, choice, updated_at) VALUES ($1,$2,'Rice',$3)", [D2, guest.id, new Date(T)]);
+  const [kitchen, first] = await pages("meals");
+  assert.ok(!JSON.stringify(kitchen).includes(name), "the kitchen gets numbers, not names");
+  assert.match(JSON.stringify(kitchen), /Vegan: 1/);
+  assert.deepEqual(first.rows.find((r) => r[1] === name), ["", name, "Hanoi", "Rice"]);
+  const before = await count("audit WHERE action='paper_list'"), none = (await call("GET", "/oc/lists/attendance", boss.cookie)).body;
+  assert.deepEqual([none.pages.length, none.choices.some((c: { id: string }) => c.id === "morning"), await count("audit WHERE action='paper_list'")], [0, true, before]);
+  assert.equal((await scan(await oc("scan"), "session:morning", guest)).status, 200);
+  const one = (await call("GET", "/oc/lists/attendance?item=morning", boss.cookie)).body.pages;
+  assert.deepEqual(one[0].rows.find((r: string[]) => r[1] === name), ["08:20", name, "Hanoi"]);
+  assert.equal(await count("audit WHERE action='paper_list'"), before + 1);
+  assert.equal((await call("GET", "/oc/lists/secrets", boss.cookie)).status, 404);
+});
+
+test("22. breakfast that nobody collected can be released, once, and a late person is told at the scan", async () => {
+  const boss = await oc("logistics"), gate = await oc("scan"), late = await add("delegate"), came = await add("delegate"), skip = await add("delegate"), noon = at(D2, "12:30");
+  for (const [w, c] of [[late, "Pho"], [came, "Rice"], [skip, "skip"]] as const) await db.query("INSERT INTO breakfast_orders (day, participant_id, choice, updated_at) VALUES ($1,$2,$3,$4)", [D2, w.id, c, new Date(T)]);
+  assert.equal((await scan(gate, `breakfast:${D2}`, came)).status, 200);
+  const left = async () => ((await call("GET", "/oc/meals", boss.cookie, undefined, noon)).body.breakfast.find((b: { day: string }) => b.day === D2).left as { id: string; released: boolean }[]).filter((p) => [late.id, came.id, skip.id].includes(p.id)).map((p) => [p.id, p.released]);
+  const release = async (ids: string[], undo = false, now = noon) => { const r = await call("POST", `/oc/breakfast/${D2}/release`, gate.cookie, { personIds: ids, undo }, now); return r.status === 200 ? r.body.count : r.status; };
+  assert.deepEqual(await left(), [[late.id, false]]);
+  assert.equal(await release([late.id], false, at(D2, "11:00")), 409, "ordering is still open");
+  assert.equal(await release([]), 400);
+  const audits = await count("audit WHERE action='breakfast_release'");
+  assert.deepEqual((await Promise.all([1, 2, 3].map(() => release([late.id, came.id, skip.id])))).sort(), [0, 0, 1], "only the portion nobody took, and only once");
+  assert.equal(await count("audit WHERE action='breakfast_release'"), audits + 1);
+  assert.deepEqual(await left(), [[late.id, true]]);
+  const note = async () => (await call("GET", `/oc/roster/${encodeURIComponent(`breakfast:${D2}`)}`, gate.cookie, undefined, noon)).body.people.find((p: { id: string }) => p.id === late.id).note;
+  assert.match(await note(), /given away/);
+  assert.equal(await release([late.id], true), 1);
+  assert.equal(await note(), "Pho");
+  await release([late.id]);
+  assert.equal((await call("POST", `/oc/breakfast/${D2}/order`, boss.cookie, { personId: late.id, choice: "Pho", reason: "Came late, new portion" }, noon)).status, 200);
+  assert.deepEqual(await left(), [[late.id, false]], "a new order at the desk is a new portion");
+});
+
+test("23. a help request nobody takes is passed on once: urgent after 3 minutes also at night, others after 10 and not at night", async () => {
+  await db.query("DELETE FROM help_requests");
+  const boss = await oc("admin"), who = await add("delegate"), night = at(D2, "02:00"), { notes, push } = fakePush();
+  const ask = async (category: string, when: number, taken: string | null = null) => { const id = uid(); await db.query("INSERT INTO help_requests (id, participant_id, category, body, at, taken_by) VALUES ($1,$2,$3,'PRIVATE',$4,$5)", [id, who.id, category, new Date(when), taken]); return id; };
+  const passed = async (now: number) => { notes.length = 0; await runJobs(db, push, now); return notes.filter((x) => x.link === "/oc/help").map((x) => x.title); };
+  await ask("health", night); await ask("other", night); await ask("safety", night, "Somebody");
+  assert.deepEqual(await passed(night + 2 * 60_000), []);
+  assert.deepEqual(await passed(night + 4 * 60_000), ["Nobody has taken an urgent request"]);
+  assert.ok(notes.some((x) => x.audience.includes(`person:${boss.id}`)) && !JSON.stringify(notes).includes("PRIVATE"));
+  assert.deepEqual(await passed(night + 30 * 60_000), []);
+  assert.deepEqual(await passed(at(D2, "09:00")), ["A help request is waiting"]);
+  assert.deepEqual(await passed(at(D2, "09:30")), []);
+  await db.query("DELETE FROM help_requests");
+});
+
+test("24. settings show if notifications work, and small committees stay hidden in the answer rate", async () => {
+  const boss = await oc("admin"), fan = await add("delegate", { committee: "Danang" }), real = webpush.sendNotification, keys = webpush.generateVAPIDKeys(), push = createPush(db, { ...keys, subject: "mailto:test@example.com" });
+  await db.query("DELETE FROM push_health");
+  await db.query("INSERT INTO push_subscriptions (endpoint, participant_id, p256dh, auth) VALUES ('https://fcm.googleapis.com/x',$1,'k','a')", [fan.id]);
+  const health = async () => (await call("GET", "/oc/settings", boss.cookie)).body.push, until = async (n: number) => { for (let i = 0; i < 200 && (await health()).failing !== n; i++) await new Promise((r) => setTimeout(r, 5)); return health(); };
+  const send = () => push.send({ title: "a", body: "b", audience: [`person:${fan.id}`], link: "/" });
+  try {
+    webpush.sendNotification = async () => { throw Object.assign(new Error("no"), { statusCode: 500 }); };
+    for (let i = 1; i <= 5; i++) { send(); assert.equal((await until(i)).failing, i); }
+    assert.equal((await health()).lastError, "The push service answered 500");
+    assert.ok((await call("GET", "/oc/attention", boss.cookie)).body.items.some((i: { kind: string }) => i.kind === "push"));
+    webpush.sendNotification = async () => ({ statusCode: 201, body: "", headers: {} });
+    send(); const ok = await until(0);
+    assert.deepEqual([ok.failing, ok.people, typeof ok.lastOkAt], [0, 1, "number"]);
+  } finally { webpush.sendNotification = real; }
+  await db.query("INSERT INTO feedback (day, participant_id, energy, clarity, value, at) VALUES ($1,$2,5,5,5,$3)", [D2, fan.id, new Date(T)]);
+  const day = (await call("GET", "/oc/feedback", boss.cookie)).body.days.find((d: { day: string }) => d.day === D2);
+  assert.ok(day.present >= day.n && day.n >= 1);
+  assert.ok(!day.committees.some((c: { committee: string; present: number }) => c.committee === "Danang"));
+  assert.equal(day.committees.reduce((a: number, c: { n: number }) => a + c.n, 0), day.n);
+});
+
+test("25. travel: the person writes it, the desk sees who is coming, and a flight too close to the bus is raised", async () => {
+  await db.query("INSERT INTO groups (id,kind,name) VALUES ('back-1','bus_return','Bus home 1')");
+  const desk = await oc("people"), road = await oc("logistics"), late = await add("delegate", { half: "half2", committee: "Travel", groups: ["back-1"] }), quiet = await add("delegate", { half: "half2", committee: "Travel" }), full = await add("delegate", { committee: "Travel" });
+  const trip = { arrivesAt: at("2027-01-29", "10:30"), arrivesHow: "taxi", flightIn: "vn 123", leavesAt: at("2027-01-31", "17:00"), flightOut: "VN 456", whatsapp: "+84 912 345 678" };
+  assert.equal((await call("PUT", "/me/travel", late.cookie, trip)).status, 200);
+  assert.deepEqual((await call("GET", "/bootstrap", late.cookie)).body.travel, { ...trip, flightIn: "VN 123", whatsapp: "+84912345678" });
+  for (const wrong of [{ ...trip, whatsapp: "0912345678" }, { ...trip, arrivesHow: "rocket" }, { ...trip, leavesAt: trip.arrivesAt - 1 }, { ...trip, arrivesAt: at("2026-01-29", "10:30") }]) assert.equal((await call("PUT", "/me/travel", late.cookie, wrong)).status, 400);
+  /* The OC corrects the time and cannot touch the number the person shared. */
+  assert.equal((await call("PUT", `/oc/people/${late.id}/travel`, desk.cookie, { ...trip, arrivesAt: at("2027-01-29", "11:30"), whatsapp: "+84900000000" })).status, 200);
+  const seen = (await call("GET", `/oc/people/${late.id}`, desk.cookie)).body.travel;
+  assert.deepEqual([seen.arrivesAt, seen.whatsapp], [at("2027-01-29", "11:30"), "+84912345678"]);
+  const here = (await call("GET", "/oc/desk", desk.cookie)).body.arrivals.filter((g: { committee: string }) => g.committee === "Travel").flatMap((g: { people: unknown[] }) => g.people) as { id: string; asked: boolean; comesAt?: number }[];
+  const of = (w: Who) => here.find((x) => x.id === w.id)!;
+  assert.deepEqual([of(late).comesAt, of(quiet).asked, of(quiet).comesAt, of(full).asked], [at("2027-01-29", "11:30"), true, undefined, false]);
+  const raised = async () => (await call("GET", "/oc/attention", road.cookie)).body.items.filter((i: { kind: string }) => i.kind === "flight").length;
+  await db.query("INSERT INTO bus_state (group_id, departs_at) VALUES ('back-1',$1)", [new Date(at("2027-01-31", "13:00"))]);
+  assert.equal(await raised(), 0);
+  await db.query("UPDATE bus_state SET departs_at=$1 WHERE group_id='back-1'", [new Date(at("2027-01-31", "13:30"))]);
+  assert.equal(await raised(), 1);
+  const csv = (await call("GET", "/oc/export/travel", (await oc("admin")).cookie)).text;
+  assert.ok(csv.includes("VN 456") && !csv.includes("+84912345678"));
+});
+
+test("26. an international guest and the buddies find each other, nobody else sees the numbers", async () => {
+  const desk = await oc("people"), guest = await add("idg"), buddy = await add("delegate"), backup = await add("faci"), stranger = await add("delegate");
+  const alone = async () => (await call("GET", "/oc/attention", desk.cookie)).body.items.filter((i: { kind: string }) => i.kind === "guest").length;
+  assert.equal(await alone(), 1);
+  const put = (body: unknown, id = guest.id) => call("PUT", `/oc/people/${id}/buddy`, desk.cookie, body);
+  for (const wrong of [{ buddyId: guest.id }, { buddyId: buddy.id, backupId: buddy.id }, { buddyId: uid() }]) assert.equal((await put(wrong)).status, 400);
+  assert.equal((await put({ buddyId: buddy.id }, stranger.id)).status, 400);
+  assert.equal((await put({ buddyId: buddy.id, backupId: backup.id })).status, 200);
+  await call("PUT", "/me/travel", buddy.cookie, { whatsapp: "+84 911 111 111" });
+  await call("PUT", "/me/travel", guest.cookie, { arrivesAt: at(D1, "09:00"), flightIn: "SQ 176" });
+  const sees = async (w: Who) => (await call("GET", "/bootstrap", w.cookie)).body.buddies.map((b: { id: string; role: string; whatsapp: string | null; travel?: { flightIn: string } }) => [b.id, b.role, b.whatsapp, b.travel?.flightIn ?? null]);
+  assert.deepEqual(await sees(guest), [[buddy.id, "buddy", "+84911111111", null], [backup.id, "backup", null, null]]);
+  assert.deepEqual(await sees(buddy), [[guest.id, "guest", null, "SQ 176"]]);
+  assert.deepEqual(await sees(stranger), []);
+  const row = (await call("GET", "/oc/guests", desk.cookie)).body.guests.find((g: { id: string }) => g.id === guest.id);
+  assert.deepEqual([row.buddy.id, row.backup.id, row.travel.flightIn], [buddy.id, backup.id, "SQ 176"]);
+  await db.query("UPDATE participants SET state='LEFT' WHERE id=$1", [buddy.id]);
+  assert.deepEqual((await sees(guest)).map((x: string[]) => x[1]), ["backup"]);
+});
+
+test("27. a facilitator types the headcount of the own track; an older count from the outbox does not win", async () => {
+  await db.query("INSERT INTO groups (id,kind,name) VALUES ('track-z','track','Z') ON CONFLICT DO NOTHING");
+  await item("track-z-1", D2, "08:00", "track", ["track-z"]);
+  const faci = await add("faci", { groups: ["track-z"] }), member = await add("delegate", { groups: ["track-z"] }), outsider = await add("faci"), boss = await oc("agenda");
+  const send = (w: Who, count: number, when = T) => call("POST", "/me/session/track-z-1/count", w.cookie, { count, at: when });
+  assert.deepEqual([(await send(member, 5)).status, (await send(outsider, 5)).status, (await send(faci, -1)).status], [403, 403, 400]);
+  assert.equal((await call("POST", "/me/session/track-z-1/count", faci.cookie, { count: 5, at: at(D2, "07:00") })).status, 409);
+  assert.equal((await send(faci, 21)).status, 200);
+  assert.equal((await send(faci, 9, T - 60_000)).status, 200);
+  assert.equal((await call("GET", "/me/shift", faci.cookie)).body.sessions.find((x: { itemId: string }) => x.itemId === "track-z-1").count, 21);
+  const seen = (await call("GET", "/oc/overview", boss.cookie)).body.items.find((x: { id: string }) => x.id === "track-z-1");
+  assert.deepEqual([seen.counted, seen.expected], [21, 3 - 1]);
+});
+
+const lake = fs.readFileSync(new URL("../scripts/demo-photos/locket.jpg", import.meta.url)).toString("base64");
+test("28. maps: the OC marks places, every phone gets them, and a new picture has a new address", async () => {
+  const boss = await oc("logistics"), someone = await add("delegate"), id = uid(), pins = [{ label: "Hall", x: 200, y: 300 }, { label: "Main hall", x: 500, y: 500 }];
+  const put = (body: unknown, m = id) => call("PUT", `/oc/maps/${m}`, boss.cookie, body), mine = async () => (await call("GET", "/bootstrap", someone.cookie)).body.maps;
+  assert.equal((await put({ title: "Venue", pins })).status, 400);
+  assert.equal((await put({ title: "Venue", pins, image: lake })).status, 200);
+  const [map] = await mine();
+  assert.deepEqual([map.title, map.pins, map.image], ["Venue", pins, undefined]);
+  const img = await call("GET", `/maps/${id}/${map.version}`, someone.cookie);
+  assert.deepEqual([img.status, img.headers.get("content-type")], [200, "image/jpeg"]);
+  assert.equal((await call("GET", `/maps/${id}/${map.version}`)).status, 401);
+  assert.equal((await put({ title: "Venue map", pins: pins.slice(1) })).status, 200);
+  assert.deepEqual([(await mine())[0].title, (await mine())[0].version], ["Venue map", map.version]);
+  await put({ title: "Venue map", pins, image: lake });
+  assert.ok((await mine())[0].version > map.version);
+  for (const wrong of [{ title: "x", pins: [{ label: "A", x: 1001, y: 0 }] }, { title: "x", pins: [pins[0], pins[0]] }, { title: "x", image: "bm90IGEganBlZw==" }]) assert.equal((await put(wrong)).status, 400);
+  assert.deepEqual([pinOf([map], "Main hall, floor 1")?.pin.x, pinOf([map], "Hall")?.pin.x, pinOf([map], "Hallway"), pinOf([map], null)], [500, 200, null, null]);
+  await call("DELETE", `/oc/maps/${id}`, boss.cookie);
+  assert.deepEqual(await mine(), []);
+});
+
+test("29. a lost item can carry a photo that only the care team sees", async () => {
+  const who = await add("delegate"), desk = await oc("care"), lost = uid(), food = uid();
+  assert.equal((await call("PUT", `/requests/${lost}`, who.cookie, { category: "lost item", text: "Black bottle", photo: lake })).status, 200);
+  assert.equal((await call("PUT", `/requests/${food}`, who.cookie, { category: "food", text: "No nuts please", photo: lake })).status, 200);
+  assert.equal((await call("PUT", `/requests/${uid()}`, who.cookie, { category: "lost item", text: "Black bottle", photo: "x" })).status, 400);
+  const seen = (await call("GET", "/oc/help", desk.cookie)).body.requests.filter((h: { person: { id: string } }) => h.person.id === who.id).map((h: { id: string; photo: boolean }) => [h.id, h.photo]);
+  assert.deepEqual(new Map(seen), new Map([[lost, true], [food, false]]));
+  assert.equal((await call("GET", `/oc/help/${lost}/photo`, desk.cookie)).headers.get("content-type"), "image/jpeg");
+  assert.equal((await call("GET", `/oc/help/${food}/photo`, desk.cookie)).status, 404);
+  assert.equal((await call("GET", `/oc/help/${lost}/photo`, who.cookie)).status, 403);
+});
+
+test("30. files made on the phone: a calendar other apps can read, and a page where a name stays text", () => {
+  const start = Date.UTC(2027, 0, 28, 1, 30), file = calendar([{ id: "d2-1", startsAt: start, endsAt: start + 3_600_000, title: "Talk, part 1; hope", about: "One\nTwo", place: "Tam Chúc ".repeat(12), kind: "plenary", mine: true, wear: null, bring: "A\\B", gate: false, change: null }], start);
+  assert.ok(file.includes("DTSTART:20270128T013000Z\r\nDTEND:20270128T023000Z\r\nSUMMARY:Talk\\, part 1\\; hope\r\n"));
+  assert.ok(file.includes("DESCRIPTION:One\\nTwo\\nBring: A\\\\B\r\n"));
+  assert.ok(file.split("\r\n").every((l) => Buffer.byteLength(l) <= 75) && file.replace(/\r\n /g, "").includes("Tam Chúc ".repeat(12)));
+  const page = keepsakePage("<img src=x>", [{ kind: "commitment", label: "<script>1</script>", detail: null, at: start, id: "a" }], "");
+  assert.ok(!/<img|<script/.test(page) && page.includes("&#60;script&#62;"));
 });

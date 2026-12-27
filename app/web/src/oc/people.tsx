@@ -8,6 +8,7 @@ import { Camera } from "../camera.tsx";
 import { Button, Dialog, Icon, Link, Section } from "../ui.tsx";
 import { get } from "../lib/api.ts";
 import { message, toast } from "../lib/store.ts";
+import { TravelOf } from "./guests.tsx";
 import { Board, can, copy, Entry, Field, HALVES, KINDS, matches, Nothing, open, PasteTable, plural, PRESENCE, Say, Screen, Search, State, stay, useAct, useAsk, useId, useLoad, useMe, when } from "./kit.tsx";
 
 export const GROUP: Record<string, string> = { room: "Room", tribe: "Tribe", track: "Track", commission: "Commission", bus_out: "Bus there", bus_return: "Bus back", bus_visit: "Company visit bus" };
@@ -41,6 +42,7 @@ function One({ id, reloadList }: { id: string; reloadList: () => Promise<void> }
     {d.diet && <Section title="Food"><p className="lead"><b>{d.diet}</b></p></Section>}
     {d.openHelp > 0 && <Section title="Help"><Link to="/oc/help" className="text-link">{plural(d.openHelp, "open request")}</Link></Section>}
     <Section title="Groups">{d.groups.length ? d.groups.map((g) => { const t = g.kind === "room" ? "rooms" : g.kind.startsWith("bus") ? "buses" : null, line = <span className="row-main"><span className="row-title">{g.name}</span><span className="row-sub">{GROUP[g.kind]}{g.leader && ", leader"}</span></span>; return t ? <Link key={g.id} to={`/oc/${t}/${encodeURIComponent(g.id)}`} className="row">{line}<Icon n="next" size={18} /></Link> : <div key={g.id} className="row">{line}</div>; }) : <p className="hint">No room, tribe, track or bus yet.</p>}</Section>
+    <TravelOf d={d} act={act} busy={busy} people={list.data?.people ?? []} />
     <Section title="Breakfast">{d.breakfast.length ? <ul className="log">{d.breakfast.map((b) => <li key={b.day}><time>{dateLabel(Date.parse(b.day))}</time><span><b>{b.choice ?? "No choice"}</b>{b.collected && ", collected"}</span></li>)}</ul> : <p className="hint">This package has no breakfast.</p>}</Section>
     <Section title="Exceptions" end={!gone && <button className="text-link" onClick={() => setExtra(true)}>Add</button>}>{d.exceptions.length ? d.exceptions.map((x) => <div className="row" key={x.id}><span className="row-main"><span className="row-title">{x.kind === "stay" ? "Stay" : "Breakfast"} on {dateLabel(Date.parse(x.day))}: {x.allow ? "allowed" : "not included"}</span><span className="row-sub">{x.reason}. {x.by}</span></span><button className="text-link" onClick={() => ask({ title: "Remove this exception?", yes: "Remove", danger: true, run: () => act("DELETE", `${url}/exceptions/${x.id}`, undefined, "Removed") })}>Remove</button></div>) : <p className="hint">The package rules apply without changes.</p>}</Section>
     <Section title="Scans">{d.checkins.length ? <ul className="log">{d.checkins.map((c) => <li key={c.checkpoint}><time>{when(c.at)}</time><span>{c.label}{c.late && <Say tone="soon"> late</Say>}</span></li>)}</ul> : <p className="hint">Not scanned yet.</p>}</Section>

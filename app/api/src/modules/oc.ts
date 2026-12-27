@@ -106,14 +106,18 @@ async function notify(q: Q, items: Row[], words: { title: string; body: string; 
 
 export function ocRoutes(db: Db, auth: Auth, push: Push): Route[] {
   async function checkpoints(): Promise<Checkpoint[]> {
-    const items = (await db.query("SELECT * FROM agenda_items WHERE late_after_min IS NOT NULL ORDER BY starts_at")).rows;
+    /* Meals and evenings have a gate too, but without a late limit nobody is late for them. */
+    const all = (await db.query("SELECT * FROM agenda_items WHERE late_after_min IS NOT NULL OR kind IN ('meal','evening') ORDER BY starts_at")).rows;
     const buses = (await db.query("SELECT g.id, g.name, s.place, s.departs_at FROM groups g LEFT JOIN bus_state s ON s.group_id=g.id WHERE g.kind = ANY($1) ORDER BY g.id", [BUS_KINDS])).rows;
     const days = (await db.query("SELECT day FROM breakfast_days ORDER BY day")).rows;
+    /* A morning meal on a day with breakfast orders uses the breakfast gate, which knows who ordered what. */
+    const morning = (i: Row) => i.kind === "meal" && timeOf(+i.starts_at) < "10:00" && days.some((d) => d.day === dayOf(+i.starts_at));
+    const items = all.filter((i) => !morning(i)), served = (day: string) => all.find((i) => morning(i) && dayOf(+i.starts_at) === day);
     return [
       { id: "arrival", label: "Arrival at the venue", place: null, startsAt: null, lateAt: null, closesAt: null, once: true },
-      ...items.map((i) => ({ id: `session:${i.id}`, label: `${i.title}, ${timeOf(+i.starts_at)}`, place: i.place, startsAt: +i.starts_at, lateAt: +i.starts_at + i.late_after_min * MIN, closesAt: +i.ends_at, once: true, ...(i.kind === "evening" ? { strict: true } : {}) })),
+      ...items.map((i) => ({ id: `session:${i.id}`, label: `${i.title}, ${timeOf(+i.starts_at)}`, place: i.place, startsAt: +i.starts_at, lateAt: i.late_after_min === null ? null : +i.starts_at + i.late_after_min * MIN, closesAt: +i.ends_at, once: true, ...(i.kind === "evening" ? { strict: true } : {}) })),
       ...buses.map((b) => ({ id: `bus:${b.id}`, label: `Boarding ${b.name}`, place: b.place, startsAt: b.departs_at ? +b.departs_at : null, lateAt: null, closesAt: null, once: true })),
-      ...days.map((d) => ({ id: `breakfast:${d.day}`, label: `Breakfast, day ${DAYS.findIndex((x) => x.date === d.day) + 1}`, place: null, startsAt: null, lateAt: null, closesAt: null, once: true }))
+      ...days.map((d) => { const m = served(d.day); return { id: `breakfast:${d.day}`, label: `Breakfast, day ${DAYS.findIndex((x) => x.date === d.day) + 1}`, place: m?.place ?? null, startsAt: m ? +m.starts_at : null, lateAt: null, closesAt: m ? +m.ends_at : null, once: true }; })
     ];
   }
   const find = async (id: string) => {
@@ -142,10 +146,11 @@ export function ocRoutes(db: Db, auth: Auth, push: Push): Route[] {
       };
     }
     if (type === "breakfast") {
-      const orders = new Map((await db.query("SELECT participant_id, choice FROM breakfast_orders WHERE day=$1", [ref])).rows.map((o) => [o.participant_id, o.choice]));
+      const orders = new Map((await db.query("SELECT participant_id, choice, released_at FROM breakfast_orders WHERE day=$1", [ref])).rows.map((o) => [o.participant_id, o]));
       return (p) => {
-        const c = orders.get(p.id);
+        const o = orders.get(p.id), c = o?.choice;
         if (!breakfastFor(p).includes(ref)) return { expected: false, note: "Breakfast not included today" };
+        if (o?.released_at) return { expected: true, note: `${c}. This portion was given away, see what is left` };
         return c && c !== "skip" ? { expected: true, note: c } : { expected: false, note: c ? "Chose to skip" : "Did not order" };
       };
     }
@@ -195,8 +200,9 @@ export function ocRoutes(db: Db, auth: Auth, push: Push): Route[] {
       const feedback = (await db.query("SELECT day, count(*) AS n, round(avg(energy),1)::float AS energy, round(avg(clarity),1)::float AS clarity, round(avg(value),1)::float AS value, coalesce(array_agg(change ORDER BY at DESC) FILTER (WHERE change IS NOT NULL), '{}') AS notes FROM feedback GROUP BY day ORDER BY day")).rows;
       const help = (await db.query("SELECT h.id, h.category, h.body, h.at, p.name, p.committee FROM help_requests h JOIN participants p ON p.id=h.participant_id WHERE h.answer IS NULL ORDER BY h.at")).rows;
       const conflicts = (await db.query("SELECT s.checkpoint, s.at, s.device, p.name, p.committee FROM scans s JOIN participants p ON p.id=s.participant_id WHERE s.conflict AND s.undone_at IS NULL ORDER BY s.at DESC LIMIT 50")).rows;
+      const counts = new Map((await db.query("SELECT item_id, sum(count)::int AS n FROM track_counts GROUP BY 1")).rows.map((c) => [c.item_id, c.n as number]));
       return { body: {
-        people: people.length, active, arrived, version, items: items.map((i) => ({ ...toItem(i, false), audience: i.audience, lateAfter: i.late_after_min, expected: people.filter((p) => attends(i, p)).length })),
+        people: people.length, active, arrived, version, items: items.map((i) => ({ ...toItem(i, false), audience: i.audience, lateAfter: i.late_after_min, expected: people.filter((p) => attends(i, p)).length, counted: counts.get(i.id) ?? null })),
         history: history.map((h) => ({ ...h, at: +h.at })),
         breakfast: breakfast.map((b) => ({ day: b.day, closesAt: +b.closes_at, eligible: people.filter((p) => breakfastFor(p).includes(b.day)).length, totals: b.totals })),
         feedback: only(has("care", "admin"), feedback), help: only(has("care"), help).map((h) => ({ ...h, at: +h.at })), conflicts: only(has("people", "scan"), conflicts).map((c) => ({ ...c, at: +c.at })),

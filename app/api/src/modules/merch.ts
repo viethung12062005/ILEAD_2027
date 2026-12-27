@@ -7,8 +7,8 @@ import { audit } from "./oc.ts";
 import { createCatalog, skusOf, storedCatalog, type Sku } from "./merch-catalog.ts";
 import { boardItems, bundleList, webLines, left, loadOrders, lock, move, once, short, stockOf, toOrder, websiteOrders, type Order } from "./merch-data.ts";
 import { merchSaleRoutes } from "./merch-sales.ts";
-import { dayOf, timeOf } from "../../../shared/conference.ts";
-import type { CashClose, MerchBoard, MyMerch } from "../../../shared/oc.ts";
+import { at, DAYS, dayOf, timeOf } from "../../../shared/conference.ts";
+import { HOLD_MAX, type CashClose, type MerchBoard, type MerchHold, type MyMerch } from "../../../shared/oc.ts";
 
 const CODE = /^[A-Z0-9-]{3,40}$/;
 const SKU = /^[A-Za-z0-9_-]{1,80}$/;
@@ -28,6 +28,21 @@ export function lineList(v: unknown): { sku: string; qty: number }[] {
     out.set(sku, (out.get(sku) ?? 0) + int(l?.qty, "qty", 1, 100));
   }
   return [...out].map(([sku, qty]) => ({ sku, qty }));
+}
+
+/* Until ten in the evening; what is asked for after six, until ten the next day. Nothing outlives the last day. */
+function keepUntil(now: number): number {
+  const evening = at(dayOf(now), "18:00"), last = at(DAYS[DAYS.length - 1].date, "22:00");
+  if (now >= last) throw new HttpError(409, "The desk is closed.", "closed");
+  return Math.min(last, at(dayOf(now >= evening ? now + 86_400_000 : now), "22:00"));
+}
+async function holds(db: Db, now: number, skus: Map<string, Sku>, person: string | null = null): Promise<MerchHold[]> {
+  const rows = (await db.query(`SELECT h.person_id, h.lines, h.until, p.name, p.committee FROM merch_holds h JOIN participants p ON p.id=h.person_id
+    WHERE h.until > $1 AND ($2::uuid IS NULL OR h.person_id=$2) ORDER BY h.at, h.person_id`, [new Date(now), person])).rows;
+  return rows.map((h) => {
+    const lines = (h.lines as { sku: string; qty: number }[]).flatMap((l) => { const s = skus.get(l.sku); return s ? [{ sku: l.sku, name: s.name, size: s.size, qty: l.qty, price: s.price }] : []; });
+    return { person: h.person_id, name: h.name, committee: h.committee, until: +h.until, lines, total: lines.reduce((n, l) => n + l.qty * l.price, 0) };
+  }).filter((h) => h.lines.length);
 }
 
 export async function cashState(db: Db): Promise<{ since: number; expected: number }> {
@@ -92,7 +107,8 @@ export function merchRoutes(db: Db, auth: Auth, env: Record<string, string | und
       const desk = (await db.query("SELECT place, hours FROM merch_settings WHERE id=1")).rows[0] as MerchBoard["desk"] ?? null;
       const board: MerchBoard = {
         desk, bundles: await bundleList(db, web),
-        items: await boardItems(db, orders, skus),
+        items: await boardItems(db, orders, skus, r.now),
+        holds: await holds(db, r.now, skus),
         cash: await cashState(db),
         waitingTransfers: (await db.query("SELECT count(*)::int AS n FROM merch_sales WHERE state='waiting'")).rows[0].n,
         closes: (await db.query("SELECT * FROM merch_closes ORDER BY at DESC, id")).rows.map(toClose),
@@ -310,16 +326,46 @@ export function merchRoutes(db: Db, auth: Auth, env: Record<string, string | und
 
     route("GET", "/me/merch", async (r) => {
       const me = await auth.participant(r);
-      const { skus, web } = await outside(r.now);
-      const orders = await loadOrders(db, web, skus), of = await stockOf(db, orders);
-      const body: MyMerch = {
-        orders: orders.filter((o) => o.people.includes(me)).map((o) => ({ code: o.code, paid: o.paid, lines: o.lines.map(({ name, size, qty, given }) => ({ name, size, qty, given })) })),
-        desk: (await db.query("SELECT place, hours FROM merch_settings WHERE id=1")).rows[0] as MyMerch["desk"] ?? null,
-        items: [...skus.values()].map((s) => ({ name: s.name, size: s.size, price: s.price, image: s.image, soldOut: of(s.sku).available <= 0 }))
-      };
-      return { body };
+      return { body: await mine(me, r.now, await outside(r.now)) };
+    }),
+    /* The whole list each time, so a repeated request changes nothing. The first time limit stays while things are added. */
+    route("PUT", "/me/merch/hold", async (r) => {
+      const me = await auth.participant(r), lines = lineList(r.body.lines), out = await outside(r.now), until = keepUntil(r.now);
+      if (lines.reduce((n, l) => n + l.qty, 0) > HOLD_MAX) throw bad(`The desk keeps up to ${HOLD_MAX} pieces for you.`);
+      if (lines.some((l) => !out.skus.has(l.sku))) throw new HttpError(400, "Unknown item.", "unknown_item");
+      await db.tx(async (q) => {
+        await lock(q, [`hold:${me}`, ...lines.map((l) => `sku:${l.sku}`)]);
+        const of = await stockOf(q, await loadOrders(q, out.web, out.skus), r.now, me);
+        if (lines.some((l) => of(l.sku).available < l.qty)) throw new HttpError(409, "Somebody was faster: this is no longer free. Choose another one.", "not_available");
+        await q.query(`INSERT INTO merch_holds (person_id, lines, until, at) VALUES ($1,$2,$3,$4)
+          ON CONFLICT (person_id) DO UPDATE SET lines=$2, at=$4, until=CASE WHEN merch_holds.until > $4 THEN merch_holds.until ELSE $3 END`, [me, JSON.stringify(lines), new Date(until), new Date(r.now)]);
+      });
+      return { body: await mine(me, r.now, out) };
+    }),
+    route("DELETE", "/me/merch/hold", async (r) => {
+      const me = await auth.participant(r);
+      await db.tx(async (q) => { await lock(q, [`hold:${me}`]); await q.query("DELETE FROM merch_holds WHERE person_id=$1", [me]); });
+      return { body: await mine(me, r.now, await outside(r.now)) };
+    }),
+    route("DELETE", "/oc/merch/holds/:person", async (r) => {
+      const who = await auth.duty(r, "merch"), person = uuid(r.params[0], "person");
+      await db.tx(async (q) => {
+        await lock(q, [`hold:${person}`]);
+        if ((await q.query("DELETE FROM merch_holds WHERE person_id=$1", [person])).rowCount) await audit(q, who.actor, "merch_release", person, r.now);
+      });
+      return { body: { ok: true } };
     })
   ];
+
+  async function mine(me: string, now: number, { skus, web }: Awaited<ReturnType<typeof outside>>): Promise<MyMerch> {
+    const orders = await loadOrders(db, web, skus), of = await stockOf(db, orders, now, me), held = (await holds(db, now, skus, me))[0];
+    return {
+      orders: orders.filter((o) => o.people.includes(me)).map((o) => ({ code: o.code, paid: o.paid, lines: o.lines.map(({ name, size, qty, given }) => ({ name, size, qty, given })) })),
+      desk: (await db.query("SELECT place, hours FROM merch_settings WHERE id=1")).rows[0] as MyMerch["desk"] ?? null,
+      hold: held ? { until: held.until, total: held.total, lines: held.lines } : null,
+      items: [...skus.values()].map((s) => ({ sku: s.sku, name: s.name, size: s.size, price: s.price, image: s.image, soldOut: of(s.sku).available <= 0 }))
+    };
+  }
 
   async function give(q: Parameters<typeof move>[0], orderCode: string, committee: string | null, receiver: string, lines: { sku: string; qty: number }[], actor: string, now: number): Promise<string> {
     const h = (await q.query("INSERT INTO merch_handovers (order_code,committee,receiver,actor,at) VALUES ($1,$2,$3,$4,$5) RETURNING id", [orderCode, committee, receiver, actor, new Date(now)])).rows[0];

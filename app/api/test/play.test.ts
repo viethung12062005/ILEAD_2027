@@ -86,6 +86,9 @@ test("a Locket to another committee ends the mission", async () => {
 });
 test("the board shows averages of committees with three people or more, once a minute", async () => {
   for (const n of ["binh", "chi", "em", "gia", "solo", "staff", "guest"]) await scan(n, "arrival");
+  /* A meal has a gate but no late limit, so it gives no points. */
+  await db.query("INSERT INTO agenda_items (id, starts_at, ends_at, title, place, kind, audience) VALUES ('lunch',$1,$2,'Lunch','Hall','meal','{all}')", [new Date(at("2027-01-28", "12:00")), new Date(at("2027-01-28", "13:00"))]);
+  await scan("chi", "session:lunch");
   /* anh: one session on time 2, em and gia met 2, one Locket friend 1. */
   const now = T + 5 * MIN, b = (await play("anh", now)).body;
   assert.deepEqual(b.board, [{ committee: "Danang", people: 3, points: 1.7 }]);

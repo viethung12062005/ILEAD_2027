@@ -48,6 +48,11 @@ export function presentAt(p: Packaged, at: number): boolean {
   const [from, to] = presence(p);
   return at >= from && at < to;
 }
+/* At the venue at some time of this day: the days daily feedback is asked for. */
+export function onDay(p: Packaged, day: string): boolean {
+  const [from, to] = presence(p);
+  return p.ex?.stay[day] ?? (day >= dayOf(from) && day <= dayOf(to));
+}
 export const breakfastFor = (p: Packaged): string[] => {
   const usual = breakfastDays(p);
   return DAYS.map((d) => d.date as string).filter((d) => p.ex?.breakfast[d] ?? usual.includes(d));

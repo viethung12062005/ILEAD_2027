@@ -3,13 +3,16 @@ import type { Db, Row } from "../platform/db.ts";
 import { limiter, type Auth } from "../platform/auth.ts";
 import { pushHost, TOPICS, type Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/http.ts";
-import { attends, breakfastFor, exceptionsOf, reaches, running, wordsOf, type Attendee } from "./audience.ts";
+import { attends, breakfastFor, exceptionsOf, onDay, reaches, running, wordsOf, type Attendee } from "./audience.ts";
 import { careAlert, helpState } from "./care.ts";
 import { flagsFor } from "./flags.ts";
 import { cardOf } from "./cards.ts";
 import { chatBriefs } from "./chat.ts";
 import { albums, photoNews } from "./photos.ts";
 import { experimentsFor } from "./experiments.ts";
+import { buddiesOf, toTravel } from "./travel.ts";
+import { venueMaps } from "./maps.ts";
+import { cleanJpeg } from "../platform/jpeg.ts";
 import { liveNow } from "./live.ts";
 import { dayOf, presence } from "../../../shared/conference.ts";
 import { URGENT, type LiveBrief } from "../../../shared/oc.ts";
@@ -19,6 +22,7 @@ import type { Bootstrap, BreakfastDay, Group, Item, Thread } from "../../../shar
 /* BR-21: an answer made before the cutoff may arrive up to 10 minutes late. */
 const CUTOFF_GRACE = 10 * 60_000;
 const CATEGORIES = ["my details", "room", "bus", "health", "lost item", "app", "other", "food", "session", "payment", "evening", "report", "safety"];
+const HELP_PHOTO = 300_000;
 const isDay = (v: string) => /^2027-01-(2[7-9]|3[01])$/.test(v);
 const ms = (v: Date | null) => (v ? +v : null);
 
@@ -39,7 +43,7 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
     const loading = load(id), rows = async (text: string, params: unknown[]) => (await db.query(text, params)).rows;
     const same = (name: string, tables: string[], text: string) => db.shared(name, tables, async () => (await db.query(text)).rows);
     /* What depends on the person waits for the person; everything else is asked at the same time. */
-    const [p, groups, orders, checkins, notes, met, sent, requests, messages, own, items, version, days, changes, contacts, live, links] = await Promise.all([
+    const [p, groups, orders, checkins, notes, met, sent, requests, messages, own, items, version, days, changes, contacts, live, links, trip, buddies, maps] = await Promise.all([
       loading,
       rows(`SELECT g.*, me.leader AS mine, coalesce((SELECT json_agg(json_build_object('name', o.name, 'committee', o.committee, 'leader', m.leader) ORDER BY m.leader DESC, o.name)
           FROM group_members m JOIN participants o ON o.id = m.participant_id AND o.state <> 'WITHDRAWN'
@@ -64,7 +68,8 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
       same("breakfast", ["breakfast_days"], "SELECT * FROM breakfast_days ORDER BY day"),
       same("changes", ["feedback_replies"], "SELECT said, did, at FROM feedback_replies ORDER BY at DESC LIMIT 5"),
       same("contacts", ["contacts"], "SELECT name, role, phone FROM contacts ORDER BY position"),
-      liveNow(db), albums(db)
+      liveNow(db), albums(db),
+      rows("SELECT * FROM travel WHERE participant_id=$1", [id]), buddiesOf(db, id), venueMaps(db)
     ]), { flags, pictures, chats } = own;
     const eligible = breakfastFor(p as any), choice = new Map(orders.map((o) => [o.day, o.choice])), taken = new Set(checkins.map((c) => c.checkpoint));
     const threads: Thread[] = [
@@ -97,7 +102,7 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
       changes: changes.map((c) => ({ said: c.said, did: c.did, at: +c.at })), contacts: contacts as any,
       live: moment ? { id: moment.id, kind: moment.kind, title: moment.title } : null, pushKey: push.publicKey,
       lives: moments.slice().reverse().map((m) => ({ id: m.id, kind: m.kind, title: m.title, ballot: m.ballot, closesAt: ms(m.closes_at) })),
-      ...(pictures ? { photos: pictures } : {}), albums: links, ...(chats ? { chats } : {})
+      ...(pictures ? { photos: pictures } : {}), albums: links, travel: toTravel(trip[0]), buddies, maps, ...(chats ? { chats } : {})
     };
   }
 
@@ -150,8 +155,7 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
     route("PUT", "/feedback/:day", async (r) => {
       const id = await auth.participant(r), day = r.params[0];
       if (!isDay(day) || day > dayOf(r.now)) throw new HttpError(409, "This feedback form is not open.", "not_open");
-      const p = await load(id), [from, to] = presence(p as any);
-      if (!(p.ex.stay[day] ?? (day >= dayOf(from) && day <= dayOf(to)))) throw new HttpError(403, "You were not at the conference on this day.", "not_eligible");
+      if (!onDay((await load(id)) as unknown as Attendee, day)) throw new HttpError(403, "You were not at the conference on this day.", "not_eligible");
       const change = r.body.change ? text(r.body.change, "change", 1000) : null;
       const done = await db.query("INSERT INTO feedback (day, participant_id, energy, clarity, value, change, at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
         [day, id, int(r.body.energy, "energy", 1, 5), int(r.body.clarity, "clarity", 1, 5), int(r.body.value, "value", 1, 5), change, new Date(r.now)]);
@@ -210,14 +214,18 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
       if (gone.rowCount) await db.query("UPDATE experiment_exposures SET push_off=true WHERE participant_id=$1 AND day=$2", [id, dayOf(r.now)]);
       return { body: { ok: true } };
     }),
-    route("PUT", "/requests/:id", async (r) => {
+    { ...route("PUT", "/requests/:id", async (r) => {
       const id = await auth.participant(r), category = text(r.body.category, "category", 30);
       if (!CATEGORIES.includes(category)) throw bad("Unknown category.");
       asking(id);
-      const added = await db.query("INSERT INTO help_requests (id, participant_id, category, body, at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING",
-        [uuid(r.params[0], "id"), id, category, text(r.body.text, "text", 1000, 3), new Date(r.now)]);
+      const request = uuid(r.params[0], "id"), said = text(r.body.text, "text", 1000, 3), photo = category === "lost item" && r.body.photo ? cleanJpeg(r.body.photo, "photo", HELP_PHOTO, 1200) : null;
+      const added = await db.tx(async (q) => {
+        const x = await q.query("INSERT INTO help_requests (id, participant_id, category, body, at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING", [request, id, category, said, new Date(r.now)]);
+        if (x.rowCount && photo) await q.query("INSERT INTO help_photos VALUES ($1,$2,$3)", [request, photo, new Date(r.now)]);
+        return x;
+      });
       if (added.rowCount && URGENT.includes(category)) await careAlert(db, push, category);
       return { body: { ok: true } };
-    })
+    }), maxBody: HELP_PHOTO * 1.5 }
   ];
 }

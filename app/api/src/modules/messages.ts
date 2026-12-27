@@ -1,18 +1,20 @@
 /* Messages from the OC: now, later, or held until the venue wakes up. */
 import type { Db, Q, Row } from "../platform/db.ts";
 import type { Auth } from "../platform/auth.ts";
-import type { Note, Push } from "../platform/push.ts";
+import type { Note, Push, Topic } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, type Route } from "../platform/http.ts";
 import { attendees, readAudience, reaches, resolveStations } from "./audience.ts";
 import { audit } from "./oc.ts";
-import { APP_CLOSES, quietUntil } from "../../../shared/conference.ts";
+import { APP_CLOSES, dayOf, quietUntil } from "../../../shared/conference.ts";
 import type { SentMessage } from "../../../shared/oc.ts";
 
 export { quietUntil };
 
 interface Draft { title: string; body: string; audience: string[]; exclude?: string[]; urgent?: boolean; ack?: boolean; link?: string | null; author: string; asked?: string[]; askedExclude?: string[] }
 const recipients = async (q: Q, audience: string[], exclude: string[]) => (await attendees(q)).filter((p) => reaches(audience, p.words) && !reaches(exclude, p.words));
-const noteOf = (m: Row): Note => ({ title: m.title, body: m.body, audience: m.audience, exclude: m.exclude, link: m.link || "/messages" });
+/* Urgent messages, messages to confirm and changes of the plan have no topic, so nobody can switch them off. */
+const topicOf = (m: Row): Topic | undefined => (m.urgent || m.ack || m.link?.startsWith("/agenda") ? undefined : m.link?.startsWith("/breakfast") ? "meal" : "news");
+const noteOf = (m: Row): Note => ({ title: m.title, body: m.body, audience: m.audience, exclude: m.exclude, link: m.link || "/messages", topic: topicOf(m) });
 
 /* Stores a message. With sendAt it waits (at = infinity, so nobody sees it) until the sender job releases it.
    Returns the note to push once the transaction is committed. */
@@ -86,7 +88,10 @@ export function messageRoutes(db: Db, auth: Auth, push: Push): Route[] {
       if (morning !== null) sendAt = morning;
       if (b.preview === true) {
         const to = await recipients(db, audience, exclude);
-        return { body: { count: to.length, sample: to.slice(0, 5).map((p) => p.name), quiet: morning !== null } };
+        /* What the same people already got today, so one more message is a decision. */
+        const today = (await db.query("SELECT audience, exclude FROM messages WHERE state='sent' AND NOT urgent AND at >= $1 AND at <= $2", [new Date(Date.parse(`${dayOf(r.now)}T00:00:00+07:00`)), new Date(r.now)])).rows;
+        const most = to.reduce((n, p) => Math.max(n, today.filter((m) => reaches(m.audience, p.words) && !reaches(m.exclude ?? [], p.words)).length), 0);
+        return { body: { today: most, count: to.length, sample: to.slice(0, 5).map((p) => p.name), quiet: morning !== null } };
       }
       const link = b.link ? text(b.link, "link", 200) : null;
       if (link && !/^\/(?![/\\])/.test(link)) throw bad("The link must be a page of this app.");

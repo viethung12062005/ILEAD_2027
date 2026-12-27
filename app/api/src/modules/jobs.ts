@@ -2,17 +2,19 @@
 import type { Db } from "../platform/db.ts";
 import type { Note, Push, Topic } from "../platform/push.ts";
 import { logError } from "../platform/log.ts";
-import { attendees, breakfastFor } from "./audience.ts";
+import { attendees, breakfastFor, GONE } from "./audience.ts";
 import { postMessage, sendDue } from "./messages.ts";
 import { syncParticipants } from "./participants.ts";
 import { deleteOldChat } from "./chat.ts";
 import { deleteOldPhotos } from "./photos.ts";
 import type { SheetSync } from "./sheets.ts";
+import { URGENT } from "../../../shared/oc.ts";
 import { APP_CLOSES, dateLabel, quietUntil, timeOf } from "../../../shared/conference.ts";
 
 const MIN = 60_000, EVERY = 30_000;
 
 async function breakfastReminder(db: Db, push: Push, now: number) {
+  if (quietUntil(now) !== null) return;
   const notes = await db.tx(async (q) => {
     /* Claiming the day first means one reminder, also after a restart. */
     const days = (await q.query("UPDATE breakfast_days SET reminded_at=$1 WHERE reminded_at IS NULL AND opens_at <= $1 AND closes_at > $1 AND closes_at <= $2 RETURNING day, closes_at",
@@ -46,6 +48,19 @@ async function agendaReminder(db: Db, push: Push, now: number) {
   for (const a of due) push.send({ title: `${a.title} at ${timeOf(+a.starts_at)}`, body: `${a.place}. Starts in about ${Math.max(1, Math.round((+a.starts_at - now) / MIN))} minutes.`, audience: a.audience, link: "/agenda", topic: topicOf(a.kind) });
 }
 
+/* A request nobody takes goes one step up, once: health and safety after 3 minutes at any hour, the rest after 10 minutes and not at night. */
+async function helpEscalation(db: Db, push: Push, now: number) {
+  const due = (await db.query(`UPDATE help_requests SET escalated_at=$1 WHERE escalated_at IS NULL AND answer IS NULL AND taken_by IS NULL
+    AND ((category = ANY($2) AND at <= $3) OR ($5 AND category <> ALL($2) AND at <= $4)) RETURNING category = ANY($2) AS urgent`,
+    [new Date(now), URGENT, new Date(now - 3 * MIN), new Date(now - 10 * MIN), quietUntil(now) === null])).rows;
+  if (!due.length) return;
+  const urgent = due.some((h) => h.urgent);
+  const ids = (await db.query("SELECT id FROM participants WHERE state <> ALL($1) AND duties && ARRAY['admin','care']", [GONE])).rows;
+  /* It says nothing about the person: it can be read on a locked phone. */
+  if (ids.length) push.send({ title: urgent ? "Nobody has taken an urgent request" : due.length === 1 ? "A help request is waiting" : `${due.length} help requests are waiting`,
+    body: urgent ? "Open the help desk now, or call the person on duty." : "Nobody has taken it for 10 minutes. Open the help desk.", audience: ids.map((p) => `person:${p.id}`), link: "/oc/help" });
+}
+
 export async function runJobs(db: Db, push: Push, now: number, sheets: SheetSync | null = null): Promise<void> {
   await db.tx(async (lock) => {
     if (!(await lock.query("SELECT pg_try_advisory_xact_lock(hashtext('app:jobs:' || current_schema())) AS ok")).rows[0].ok) return;
@@ -55,6 +70,7 @@ export async function runJobs(db: Db, push: Push, now: number, sheets: SheetSync
       ["agenda_reminder", 0, () => agendaReminder(db, push, now)],
       ["shift_reminder", 0, () => shiftReminder(db, push, now)],
       ["participant_sync", 5 * MIN, async () => { if (now < APP_CLOSES) await syncParticipants(db); }],
+      ["help_escalation", 0, () => helpEscalation(db, push, now)],
       ["photo_cleanup", 60 * MIN, () => deleteOldPhotos(db, now)],
       ["chat_cleanup", 60 * MIN, () => deleteOldChat(db, now)],
       /* Last, because it waits for Google: the reminders above are never late because of it. */

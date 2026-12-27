@@ -1,5 +1,6 @@
 /* Contract between the OC screens and the API. Paths are relative to /api/app. The duty is in brackets.
    Every write that a phone may repeat carries a client-made uuid `id` and is safe to send twice. */
+import type { Buddy, Travel, Way } from "./travel.ts";
 import type { GroupKind, Half, Kind, LiveKind } from "./types.ts";
 
 /* ---- People ----
@@ -20,7 +21,7 @@ export interface PersonDetail extends PersonBrief {
   groups: { id: string; kind: GroupKind; name: string; leader: boolean; meta: Record<string, string> }[];
   checkins: { checkpoint: string; label: string; at: number; late: boolean }[];
   breakfast: { day: string; choice: string | null; collected: boolean }[];
-  exceptions: StayException[]; openHelp: number;
+  exceptions: StayException[]; openHelp: number; travel?: Travel; buddies?: Buddy[];
   log: { actor: string; action: string; at: number }[];
 }
 
@@ -37,7 +38,8 @@ export interface PersonDetail extends PersonBrief {
    POST /oc/unlisted/:id           [people] { outcome }
    POST /oc/devices                [scan] { device, checkpoint, unsent }     sent by each scanner every minute */
 export interface DeskBoard {
-  arrivals: { committee: string; half: Half; expected: number; arrived: number; people: { id: string; name: string; arrivedAt: number | null }[] }[];
+  arrivals: { committee: string; half: Half; expected: number; arrived: number; /* comesAt, how: what the person told us; asked: we asked, so no answer is worth a call. */
+    people: { id: string; name: string; arrivedAt: number | null; asked?: boolean; comesAt?: number | null; how?: Way | null; flight?: string | null }[] }[];
   devices: { device: string; operator: string; checkpoint: string; unsent: number; seenAt: number }[];
 }
 export interface Room {
@@ -61,7 +63,8 @@ export interface Bus {
   id: string; kind: "bus_out" | "bus_return" | "bus_visit"; name: string; capacity: number | null; departsAt: number | null; place: string | null; plate: string | null;
   state: BusState; note: string | null; leaders: { id: string; name: string }[]; expected: number; boarded: number;
   report: { count: number; note: string | null; by: string; at: number } | null; missing: { id: string; name: string; committee: string }[];
-  people: { id: string; name: string; committee: string }[];
+  /* flightAt: only on the way home. The app warns when the bus leaves too late for it. */
+  people: { id: string; name: string; committee: string; flightAt?: number | null }[];
 }
 
 /* ---- Roster of the OC ----
@@ -75,7 +78,7 @@ export interface Shift {
   id: string; station: string; place: string; role: string; startsAt: number; endsAt: number; brief: string;
   personId: string | null; person: string | null; backupId: string | null; backup: string | null;
 }
-export interface MyShift { shifts: Shift[]; sessions: { itemId: string; title: string; place: string; startsAt: number; endsAt: number; expected: number }[] }
+export interface MyShift { shifts: Shift[]; sessions: { itemId: string; title: string; place: string; startsAt: number; endsAt: number; expected: number; /* The number a facilitator typed. */ count?: number | null }[] }
 
 /* ---- Messages ----
    audience words: all, idg, faci, oc, night, half1, half2, <group id>, committee:<name>, person:<id>, station:<name>
@@ -101,7 +104,7 @@ export const urgentFirst = (a: { category: string; at: number }, b: { category: 
 export interface HelpItem {
   chat?: { id: string; there: boolean } | null;
   id: string; category: string; body: string; at: number; person: PersonBrief; room: string | null; state: HelpState; team: string;
-  takenBy: string | null; answer: string | null; answeredBy: string | null; reopened: number;
+  takenBy: string | null; answer: string | null; answeredBy: string | null; reopened: number; photo?: boolean;
 }
 
 /* ---- Incidents ----
@@ -125,17 +128,25 @@ export interface AgendaDiff { added: string[]; removed: string[]; changed: { id:
    PUT  /oc/breakfast/:day         [logistics] { opensAt, closesAt, options }
    POST /oc/breakfast/:day/order   [logistics|scan] { personId, choice, reason }     also after the cutoff */
 export interface Meal { itemId: string; title: string; startsAt: number; place: string; expected: number; diets: Record<string, number>; confirmed: { count: number; note: string | null; by: string; at: number } | null }
-export interface BreakfastBoard { day: string; opensAt: number; closesAt: number; options: string[]; eligible: number; totals: Record<string, number>; collected: number; noAnswer: { id: string; name: string; committee: string }[] }
+export interface BreakfastBoard { day: string; opensAt: number; closesAt: number; options: string[]; eligible: number; totals: Record<string, number>; collected: number; /* Ordered and not collected; released: given to somebody else. */ left: { id: string; name: string; committee: string; choice: string; released: boolean }[]; noAnswer: { id: string; name: string; committee: string }[] }
 
 /* ---- Attention, settings, records ----
    GET  /oc/attention              any OC member -> { items: Attention[] }     only what the caller's duties can act on
    GET  /oc/settings               [admin] -> Settings
    PUT  /oc/contacts               [admin] { contacts: { name, role, phone }[] }
    GET  /oc/audit?before=&q=       [admin] -> { entries: AuditEntry[] }
-   GET  /oc/export/:what           [admin] text/csv: people, attendance, breakfast, rooms, buses, feedback (no names), merch
+   GET  /oc/export/:what           [admin] text/csv: people, attendance, breakfast, rooms, buses, travel, feedback (no names), merch
    POST /oc/privacy/erase          [admin] { confirm: "ERASE" }  refused before APP_CLOSES; removes personal data, keeps totals */
 export interface Attention { id: string; kind: string; level: "now" | "soon"; title: string; detail: string; since: number | null; link: string }
-export interface Settings { contacts: { name: string; role: string; phone: string }[]; jobs: { name: string; lastRunAt: number | null; lastError: string | null }[]; sync: { lastAt: number | null; pending: number } }
+export interface Settings { contacts: { name: string; role: string; phone: string }[]; jobs: { name: string; lastRunAt: number | null; lastError: string | null }[]; sync: { lastAt: number | null; pending: number };
+  devices: { device: string; operator: string; checkpoint: string; unsent: number; seenAt: number }[]; push: { people: number; lastOkAt: number | null; lastFailedAt: number | null; lastError: string | null; /* Failures since the last one that worked. */ failing: number } }
+
+/* ---- Paper lists ----
+   GET  /oc/lists/:what             [logistics|people|admin] what = rooms | buses | meals | attendance (?item=<session>) -> PaperList
+   POST /oc/breakfast/:day/release  [logistics|scan] { personIds, undo? } -> { count } */
+export interface PaperPage { title: string; note: string; head: string[]; rows: string[][] }
+export interface PaperChoice { id: string; title: string }
+export interface PaperList { at: number; pages: PaperPage[]; choices: PaperChoice[] }
 export interface AuditEntry { id: number; actor: string; action: string; target: string; detail: unknown; at: number }
 
 /* ---- Live moments ----
@@ -159,13 +170,19 @@ export interface LiveBrief { id: number; kind: LiveKind; title: string; ballot: 
    POST /oc/merch/close/:id/confirm [finance] {}      never the person who closed
    PUT  /oc/merch/settings         [merch] { place, hours }             what delegates see
    PUT  /oc/merch/bundles/:dealId  [merch] { lines: { sku, qty }[] }    what is inside a bundle sold on the website; none removes it
+   DELETE /oc/merch/holds/:person  [merch] {}           the things go back on sale. A sale with this buyerId also ends the hold
    GET  /me/merch                  -> MyMerch
-   Money is whole VND. Available = in stock - owed to paid orders. A sale or handover locks its products, so the last item is sold once. */
+   PUT  /me/merch/hold             { lines: { sku, qty }[] } -> MyMerch      409 "not_available"; DELETE gives it back
+   Money is whole VND. Available = in stock - owed to paid orders - kept for people. A sale or handover locks its products, so the last item is sold once. */
 export interface MerchItem { sku: string; productId: string; name: string; size: string | null; price: number; image: string | null; stock: number; owed: number; available: number }
 export interface MerchOrder { code: string; source: "website" | "import"; name: string; committee: string; personId: string | null; paid: boolean; lines: { sku: string; name: string; size: string | null; qty: number; given: number }[]; handovers: { id: string; receiver: string; by: string; at: number; undone: boolean; lines: { sku: string; qty: number }[] }[] }
 export interface Sale { id: string; at: number; by: string; method: "cash" | "transfer"; total: number; state: "done" | "waiting" | "confirmed" | "undone"; memo: string; buyer: string | null; enteredLater: boolean; lines: { sku: string; name: string; size: string | null; qty: number; price: number; returned: number }[] }
 export interface CashClose { id: string; by: string; at: number; from: number; expected: number; counted: number; difference: number; reason: string | null; confirmedBy: string | null }
+export const HOLD_MAX = 5;
+export interface HoldLine { sku: string; name: string; size: string | null; qty: number; price: number }
+export interface MerchHold { person: string; name: string; committee: string; until: number; total: number; lines: HoldLine[] }
 export interface MerchBoard {
+  holds?: MerchHold[];
   items: MerchItem[]; cash: { since: number; expected: number }; waitingTransfers: number; closes: CashClose[];
   movements: { id: string; sku: string; kind: "count" | "in" | "damaged" | "correction" | "sale" | "handover" | "return"; qty: number; reason: string | null; by: string; at: number }[];
   report: { day: string; sku: string; name: string; soldOnsite: number; revenue: number; given: number }[]; notCollected: number;
@@ -173,7 +190,9 @@ export interface MerchBoard {
   /* Bundles seen in website orders. Without contents an order cannot be handed over. */
   bundles: { dealId: string; name: string; orders: number; lines: { sku: string; qty: number }[] }[];
 }
-export interface MyMerch { orders: { code: string; paid: boolean; lines: { name: string; size: string | null; qty: number; given: number }[] }[]; desk: { place: string; hours: string } | null; items: { name: string; size: string | null; price: number; image: string | null; soldOut: boolean }[] }
+export interface MyMerch { orders: { code: string; paid: boolean; lines: { name: string; size: string | null; qty: number; given: number }[] }[]; desk: { place: string; hours: string } | null; items: { name: string; size: string | null; price: number; image: string | null; soldOut: boolean; sku?: string }[];
+  /* Missing from an older API, as is sku. */
+  hold?: { until: number; total: number; lines: HoldLine[] } | null }
 
 /* ---- Google Sheets, both ways ----
    GET  /oc/sheets                 [admin|logistics] -> SheetStatus

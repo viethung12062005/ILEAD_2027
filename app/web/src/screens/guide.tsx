@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { dateLabel, dayOf, timeOf } from "../../../shared/conference.ts";
 import type { Bootstrap, HelpRequest } from "../../../shared/types.ts";
 import { URGENT } from "../../../shared/oc.ts";
@@ -8,17 +8,18 @@ import { useHold } from "../lib/release.ts";
 import { newsOf, plain } from "../lib/places.ts";
 import { kindName } from "./mine.tsx";
 import { flag, message, queue, refresh, signOut, toast, useApp, waiting } from "../lib/store.ts";
-import { usePhotos } from "../lib/photos.ts";
+import { open, whole } from "../lib/picture.ts";
+import { dataUrl, usePhotos } from "../lib/photos.ts";
 import { applyTheme, themeChoice, type Theme } from "../theme.ts";
 import { Button, Choice, Dialog, Empty, Icon, Page, Row, Section } from "../ui.tsx";
 
 const TOPICS: { id: string; title: string; sub: string; body: (string | string[])[] }[] = [
   { id: "packing", title: "What to pack", sub: "Warm layers, shoes, papers", body: ["Tam Chúc lies between a lake and limestone hills. In late January the evenings are cold and the air is damp.", ["Your ID card or passport", "A warm jacket and one more layer for the evening", "Shoes you can walk in all day", "A small umbrella or rain jacket", "Your own medicine", "Phone charger and power bank", "A water bottle", "Your best pyjamas for the Sleepover Party", "Something from home to share"]] },
-  { id: "place", title: "The venue", sub: "Khách Xá Tam Chúc", body: ["The conference stays at Khách Xá Tam Chúc in Ba Sao, Kim Bang, Ha Nam.", "Part of the area is a pagoda. Please keep your voice low there, cover shoulders and knees, and take off your shoes where others do.", "The site map is added here before you travel."] },
+  { id: "place", title: "The venue", sub: "Khách Xá Tam Chúc", body: ["The conference stays at Khách Xá Tam Chúc in Ba Sao, Kim Bang, Ha Nam.", "Part of the area is a pagoda. Please keep your voice low there, cover shoulders and knees, and take off your shoes where others do.", "Coming by taxi? The address to show is under Mine, Getting there and home.", "The map also opens without signal, once this phone has loaded it."] },
   { id: "phone", title: "Get your phone ready", sub: "Home screen and news", body: [] },
   { id: "food", title: "Food", sub: "Meals, breakfast and allergies", body: ["Lunch and dinner are served in the dining hall. Breakfast is different: you choose it the day before, from 08:00 to 12:00.", "Show your pass when you collect breakfast.", "If you have an allergy, tell the OC desk in person as well as in the app."] },
   { id: "manners", title: "Being together", sub: "Respect, photos and quiet hours", body: ["Be on time. When you arrive after the door has closed, wait for the OC to let you in at a good moment.", "Ask before you take a photo of a person. At the schools, take no photos of children unless the school has agreed.", "After the last gathering, keep the corridors quiet. Others may sleep.", "If anything makes you feel unsafe, talk to any OC member. You do not need to explain it in the app."] },
-  { id: "privacy", title: "Your data", sub: "What the app keeps, and until when", body: ["The app uses your name, committee, package, room, bus and food needs from your registration. The OC needs them to run the five days.", ["Your pass is read at doors, buses and breakfast. The OC sees where and when.", "A friend who scans your hello code sees your name and committee, nothing else.", "My Weave notes are yours. The OC does not read them.", "Daily feedback is shown to the OC without your name.", "Votes are counted. No screen shows who chose what."], "The app closes when 14 February 2027 begins. After that the OC removes your personal data from it.", "Something is wrong, or you want your data removed? Write to the OC under Guide."] },
+  { id: "privacy", title: "Your data", sub: "What the app keeps, and until when", body: ["The app uses your name, committee, package, room, bus and food needs from your registration. The OC needs them to run the five days.", ["Your pass is read at doors, buses and breakfast. The OC sees where and when.", "A friend who scans your hello code sees your name and committee, nothing else.", "My Weave notes are yours. The OC does not read them.", "Daily feedback is shown to the OC without your name.", "Votes are counted. No screen shows who chose what.", "Travel times and flights you type are seen by the OC. A WhatsApp number is seen by the OC and by your buddy or guest, and you can remove it any time."], "The app closes when 14 February 2027 begins. After that the OC removes your personal data from it.", "Something is wrong, or you want your data removed? Write to the OC under Guide."] },
   { id: "words", title: "A few words of Vietnamese", sub: "For our international friends", body: [["Xin chào: hello", "Cảm ơn: thank you", "Xin lỗi: sorry, excuse me", "Ngon quá: so tasty", "Bao nhiêu tiền?: how much is it?", "Nước: water", "Nhà vệ sinh ở đâu?: where is the toilet?", "Hẹn gặp lại: see you again"], "People are happy when you try, even when it comes out wrong."] }
 ];
 /* Looks through the guide, the person's own plan and places. All of it is on the phone, so it also works without signal. */
@@ -33,8 +34,9 @@ function find(q: string, b: Bootstrap, t: number): Found[] {
     ...b.items.filter((x) => x.mine && x.endsAt > t).map((x) => ({ to: `/session/${x.id}`, title: x.title, sub: `${dateLabel(x.startsAt)}, ${timeOf(x.startsAt)}, ${x.place}`, n: rank(x.title, `${x.place} ${x.kind} ${x.about ?? ""} ${x.bring ?? ""} ${x.wear ?? ""}`) })),
     ...b.groups.map((g) => ({ to: `/group/${g.id}`, title: g.name, sub: `${kindName(g.kind)}${newsOf(g, t) ? `. ${newsOf(g, t)}` : ""}`, n: rank(`${g.name} ${kindName(g.kind)}`, Object.values(g.meta).join(" ")) })),
     ...b.breakfast.slice(0, 1).map(() => ({ to: `/breakfast/${(b.breakfast.find((d) => d.state === "open") ?? b.breakfast.find((d) => d.day >= dayOf(t)) ?? b.breakfast[0]).day}`, title: "Breakfast", sub: "Choose or see your breakfast", n: rank("breakfast food", "") })),
-    { to: "/pass", title: "My pass", sub: "The code for doors, buses and breakfast", n: rank("pass qr code ticket", "") }, { to: "/check-out", title: "Check-out", sub: "Steps for your last day", n: rank("check-out checkout", "leave bus luggage") },
+    { to: "/pass", title: "My pass", sub: "The code for doors, buses and breakfast", n: rank("pass qr code ticket", "") }, { to: "/check-out", title: "Check-out", sub: "Steps for your last day", n: rank("check-out checkout", "leave bus luggage") }, { to: "/travel", title: "Getting there and home", sub: "Address, arrival time and flights", n: rank("travel address flight airport taxi venue", "bus arrive arrival train buddy whatsapp") },
     ...(flag("merch") ? [{ to: "/merch", title: "Merchandise", sub: "Your orders and what the desk sells", n: rank("merchandise", "") }] : []),
+    ...(b.maps ?? []).flatMap((m) => m.pins.map((p) => ({ to: `/map/${encodeURIComponent(p.label)}`, title: p.label, sub: `On the map, ${m.title}`, n: rank(p.label, "map where place") }))),
     { to: "/help/health", title: "I need health help", sub: "Call the OC, or write", n: rank("health", "") }
   ];
   return all.filter((x) => x.n > 0).sort((x, y) => y.n - x.n).slice(0, 6);
@@ -52,7 +54,7 @@ export function Guide() {
         {b.contacts.map((c) => <a key={c.role + c.name} href={`tel:${c.phone}`} className="row"><span className="row-main"><span className="row-title">{c.name}</span><span className="row-sub">{c.role}</span></span><Icon n="phone" /></a>)}
         <Row to="/help" title="Write to the OC" sub={open ? `${open} waiting for an answer` : "For anything that is not urgent"} mark={b.requests.some((r) => r.state === "answered")} />
       </Section>
-      <Section title="Good to know">{TOPICS.map((x) => <Row key={x.id} to={`/guide/${x.id}`} title={x.title} sub={x.sub} />)}</Section>
+      <Section title="Good to know"><Row to="/map" title="Map" sub="Where everything is at Tam Chúc" />{TOPICS.map((x) => <Row key={x.id} to={`/guide/${x.id}`} title={x.title} sub={x.sub} />)}</Section>
       <Section title="This app">
         <div className="setting"><span>Colors</span><Choice label="Colors" value={theme} options={[["auto", "By time"], ["day", "Day"], ["evening", "Evening"]]} onChange={(v) => { setTheme(v); applyTheme(v); }} /></div>
         <Row title="Sign out" sub="Removes your data from this phone" onClick={() => setLeaving(true)} />
@@ -73,7 +75,7 @@ function DemoClock() {
 export function Topic({ id }: { id: string }) {
   const x = TOPICS.find((y) => y.id === id);
   if (!x) return <Page title="Guide" parent="/guide"><Empty title="This page does not exist" /></Page>;
-  return <Page title={x.title} parent="/guide" className="topic">{id === "phone" && <PhoneReady />}{x.body.map((p, i) => typeof p === "string" ? <p key={i}>{p}</p> : <ul key={i}>{p.map((l) => <li key={l}>{l}</li>)}</ul>)}</Page>;
+  return <Page title={x.title} parent="/guide" className="topic">{id === "phone" && <PhoneReady />}{id === "place" && <Row to="/map" title="Open the map" sub="Halls, dining, exits and first aid" />}{x.body.map((p, i) => typeof p === "string" ? <p key={i}>{p}</p> : <ul key={i}>{p.map((l) => <li key={l}>{l}</li>)}</ul>)}</Page>;
 }
 
 let install: (Event & { prompt: () => Promise<void> }) | null = null;
@@ -86,7 +88,7 @@ function Topics() {
   useEffect(() => { void send<{ off: string[] }>("GET", "/notify").then((r) => setOff(r.off), () => undefined); }, []);
   if (!off) return null;
   const flip = (t: string) => { const next = off.includes(t) ? off.filter((x) => x !== t) : [...off, t]; setOff(next); void send("PUT", "/notify", { off: next }).catch((e) => { setOff(off); toast(message(e), true); }); };
-  return <fieldset className="topics"><legend>Tell me about</legend>{TOPIC_LABEL.map(([t, l]) => <label key={t}><input type="checkbox" checked={!off.includes(t)} onChange={() => flip(t)} />{l}</label>)}</fieldset>;
+  return <fieldset className="topics"><legend>Tell me about</legend>{TOPIC_LABEL.map(([t, l]) => <label key={t}><input type="checkbox" checked={!off.includes(t)} onChange={() => flip(t)} />{l}</label>)}<p className="hint">Urgent messages and changes to your plan always reach you.</p></fieldset>;
 }
 function PhoneReady() {
   const { boot } = useApp(), key = boot!.pushKey, standalone = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true, ios = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -126,10 +128,11 @@ export function CallOc({ n = 2 }: { n?: number }) {
 }
 const CATS: [string, string][] = [["health", "Health"], ["safety", "I do not feel safe"], ["my details", "My details"], ["room", "Room"], ["bus", "Bus"], ["food", "Food"], ["lost item", "Lost item"], ["app", "This app"], ["other", "Something else"]];
 export function Help({ topic }: { topic?: string }) {
-  const s = useApp(), b = s.boot!, [cat, setCat] = useState(CATS.find(([c]) => c.replace(" ", "-") === topic)?.[0] ?? ""), [text, setText] = useState("");
-  useHold(text.trim() !== "", "help");
+  const s = useApp(), b = s.boot!, [cat, setCat] = useState(CATS.find(([c]) => c.replace(" ", "-") === topic)?.[0] ?? ""), [text, setText] = useState(""), [photo, setPhoto] = useState(""), file = useRef<HTMLInputElement>(null);
+  useHold(text.trim() !== "" || !!photo, "help");
+  const pick = async (f?: File) => { if (f) try { const p = await open(f); setPhoto(whole(p)); URL.revokeObjectURL(p.url); } catch (e) { toast(message(e), true); } };
   const mine = s.outbox.filter((p) => p.path.startsWith("/requests/")), stuck = mine.some((p) => URGENT.includes((p.body as { category: string }).category));
-  const submit = () => { const id = crypto.randomUUID(); queue({ key: `help:${id}`, method: "PUT", path: `/requests/${id}`, body: { category: cat, text: text.trim() }, label: "Your message" }); setText(""); setCat(""); toast(s.online ? "On its way to the OC." : "It goes to the OC as soon as there is signal."); };
+  const submit = () => { const id = crypto.randomUUID(); queue({ key: `help:${id}`, method: "PUT", path: `/requests/${id}`, body: { category: cat, text: text.trim(), ...(cat === "lost item" && photo ? { photo } : {}) }, label: "Your message" }); setText(""); setCat(""); setPhoto(""); toast(s.online ? "On its way to the OC." : "It goes to the OC as soon as there is signal."); };
   return (
     <Page title="Write to the OC" parent="/guide">
       {stuck ? <div className="notice"><strong>Your message has not left this phone.</strong> Please call, or walk to the OC desk.<CallOc /></div> : <p className="lead">If it cannot wait, call. For anything else, write here.</p>}
@@ -137,7 +140,7 @@ export function Help({ topic }: { topic?: string }) {
       {cat === "health" && <div className="notice"><strong>Feeling unwell now?</strong> Call or walk to the OC desk. No medical details are needed here: just ask somebody to come to you.<CallOc /></div>}
       {cat === "safety" && <div className="notice"><strong>In danger now?</strong> Call first. Only the care team of the OC reads what you write here, and you do not need to explain it.<CallOc /></div>}
       {cat === "food" && <p className="notice"><strong>An allergy?</strong> Write what you cannot eat, and tell the OC desk in person before the next meal.</p>}
-      {cat && <><label className="field"><span>{cat === "lost item" ? "What did you lose, and where did you see it last?" : cat === "safety" ? "Where are you, and what do you need?" : "Tell us what you need"}</span><textarea rows={4} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} /></label><Button disabled={text.trim().length < 3} onClick={submit}>Send</Button></>}
+      {cat && <><label className="field"><span>{cat === "lost item" ? "What did you lose, and where did you see it last?" : cat === "safety" ? "Where are you, and what do you need?" : "Tell us what you need"}</span><textarea rows={4} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} /></label>{cat === "lost item" && <><div className="with-photo">{photo && <img src={dataUrl(photo)} alt="Your photo" />}<button className="text-link" onClick={() => (photo ? setPhoto("") : file.current!.click())}>{!photo && <Icon n="camera" size={22} />}{photo ? "Remove the photo" : "Add a photo of it, seen only by the OC"}</button></div><input ref={file} type="file" accept="image/*" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} /></>}<Button disabled={text.trim().length < 3} onClick={submit}>Send</Button></>}
       {(b.requests.length > 0 || mine.length > 0) && <Section title="Your messages">{mine.map((p) => <div className="said" key={p.id}><p>{(p.body as { text: string }).text}</p><p>Not sent yet</p></div>)}{b.requests.map((r) => <Asked key={r.id} r={r} />)}</Section>}
     </Page>
   );

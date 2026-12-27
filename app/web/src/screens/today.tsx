@@ -2,6 +2,7 @@ import { APP_CLOSES, at, breakfastDays, dateLabel, DAYS, dayOf, presence, timeOf
 import type { Item } from "../../../shared/types.ts";
 import { dayIndex, nowNext, phaseOf, span, START, useNow } from "../lib/time.ts";
 import { expose, flag, useApp, variant, waiting } from "../lib/store.ts";
+import { asksArrival } from "../../../shared/travel.ts";
 import { useChats } from "../lib/chat.ts";
 import { loadLocket, useLocket } from "../lib/locket.ts";
 import { pictureOf } from "../lib/photos.ts";
@@ -79,6 +80,7 @@ export function Today() {
     /* The question of the arrival day: can I go to my room? */
     if (g.room && g.room.key !== "out" && dayOf(t) === dayOf(from) && newsOf(g, t)) todo.push({ to: `/group/${g.id}`, title: g.name, sub: newsOf(g, t) });
   }
+  if (b.travel && !b.travel.arrivesAt && asksArrival(b.person) && t < from && !waiting(s, "travel")) todo.push({ to: "/travel", title: "When do you arrive?", sub: "So somebody waits for you at the desk" });
   for (const d of b.breakfast) if (d.state === "open" && !d.choice && !waiting(s, `breakfast:${d.day}`)) todo.push({ to: `/breakfast/${d.day}`, title: `Choose breakfast for ${dateLabel(at(d.day, "07:00"))}`, sub: `Open until ${timeOf(d.closesAt)}` });
   /* Asked when the last daytime session of the day ends, never before 17:00 so the API accepts it. Experiment X1 compares this with 45 minutes later. */
   const askFrom = (d: string) => Math.max(at(d, "17:00"), ...b.items.filter((x) => x.mine && (x.kind === "plenary" || x.kind === "track") && dayOf(x.startsAt) === d).map((x) => x.endsAt));
@@ -105,6 +107,7 @@ export function Today() {
       {ready && <button className="update" onClick={applyUpdate}><span><strong>A new version is ready</strong>Takes a second. Nothing you wrote is lost.</span><b>Update</b></button>}
       {phase === "after" ? (
         <Section><p className="lead">Your pass and rooms are closed. My Weave stays here until {dateLabel(APP_CLOSES - 1)}, so save your picture before then.</p>
+          {flag("weave") && <Row to="/keepsake" title="Your five days" sub="Sessions, people and promises, with a file to keep" />}
           <Row to="/weave" title="See My Weave" sub="Sessions, people and thoughts from five days" />
           <Row to="/photos/mine" title="Keep your moments" sub="One picture of each day, made from your photos" /><Row to="/photos/albums" title="Albums of the photo team" /></Section>
       ) : gone ? <Section><p className="lead">Your part of the conference has ended. Travel safely.</p><Row to="/weave" title="See My Weave" /></Section> : <>

@@ -1,24 +1,17 @@
 /* Rate a session, and the closing feedback. Answers wait in the outbox when there is no signal. */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { dateLabel, dayOf, presence, timeOf } from "../../../shared/conference.ts";
-import { get } from "../lib/api.ts";
+import { useMine } from "../lib/feedback.ts";
 import { queue, useApp, waiting } from "../lib/store.ts";
 import { useNow } from "../lib/time.ts";
 import { Button, Empty, Icon, Link, Page } from "../ui.tsx";
 
-interface Mine { rated: { item: string; stars: number; comment: string | null; anonymous: boolean }[]; closing: boolean }
 const RATEABLE = ["plenary", "track", "evening", "activity"];
 
 function Stars({ value, onPick, label }: { value: number; onPick: (n: number) => void; label: string }) {
   return <div className="stars" role="group" aria-label={label}>{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" className={n <= value ? "on" : ""} aria-pressed={value === n} aria-label={`${n} of 5`} onClick={() => onPick(n)}><Icon n="star" size={28} /></button>)}</div>;
 }
 const Anon = ({ on, set }: { on: boolean; set: (v: boolean) => void }) => <label className="anon"><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} /><span>Send without my committee. The OC never sees your name either way.</span></label>;
-
-function useMine() {
-  const [m, setM] = useState<Mine | undefined>();
-  useEffect(() => { let on = true; get<Mine>("/feedback/mine").then((r) => on && setM(r)).catch(() => on && setM({ rated: [], closing: false })); return () => { on = false; }; }, []);
-  return [m, setM] as const;
-}
 
 export function Rate() {
   const s = useApp(), b = s.boot!, t = useNow(), [mine, setMine] = useMine(), [open, setOpen] = useState("");

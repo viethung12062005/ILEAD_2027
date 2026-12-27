@@ -1,6 +1,8 @@
 /* Shapes shared by the API and the web app. Everything here is safe to show to the signed-in person. */
+import type { VenueMap } from "./maps.ts";
 import type { ChatBrief } from "./chat.ts";
 import type { DayAlbum, PhotoNews } from "./photos.ts";
+import type { Buddy, Travel } from "./travel.ts";
 import type { FlagLevel, FlagName } from "./flags.ts";
 
 export type Kind = "delegate" | "idg" | "night" | "faci" | "oc";
@@ -39,6 +41,8 @@ export interface Bootstrap {
   lives?: { id: number; kind: LiveKind; title: string; ballot: string | null; closesAt: number | null }[];
   flags: Record<FlagName, boolean>; experiments: Record<string, "a" | "b">; minVersion?: string | null;
   photos?: PhotoNews; albums?: DayAlbum[]; chats?: ChatBrief[];
+  /* Missing from an older API. */
+  travel?: Travel; buddies?: Buddy[]; maps?: VenueMap[];
 }
 
 export interface RosterEntry { id: string; name: string; committee: string; passHash: string; expected: boolean; note: string | null; doneAt: number | null }
@@ -56,7 +60,7 @@ export interface LiveAdmin { id: number; kind: LiveKind; title: string; options:
 
 export interface OcPerson { id: string; name: string; committee: string; kind: Kind; half: Half; diet: string | null; state: string; duties: Duty[]; groups: { id: string; kind: GroupKind; name: string; leader: boolean }[] }
 export interface OcTask { id: string; title: string; team: string; owner: string; place: string; dueAt: number; doneBy: string | null }
-export interface OcItem extends Item { audience: string[]; expected: number; lateAfter: number | null }
+export interface OcItem extends Item { audience: string[]; expected: number; lateAfter: number | null; /* Typed by the facilitators in the rooms, all groups together. */ counted?: number | null }
 export interface OcGroup { id: string; kind: GroupKind; name: string; meta: Record<string, string>; size: number; capacity: number | null }
 export interface PendingSyncDecision {
   id: string; participantId: string; sourceCode: string; sourcePosition: number;

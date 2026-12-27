@@ -12,6 +12,7 @@ import { Chats, Today } from "./screens/today.tsx";
 import { Agenda, Session } from "./screens/agenda.tsx";
 import { Hello, Pass } from "./screens/pass.tsx";
 import { startPhotos } from "./lib/photos.ts";
+import { startMaps } from "./lib/maps.ts";
 import { startChat } from "./lib/chat.ts";
 
 /* Behave like an installed app: no pinch zoom and no double-tap zoom. iOS Safari ignores user-scalable=no, so its gesture events are stopped too. Text stays at 16px or more, so focusing a field does not zoom either. */
@@ -33,6 +34,8 @@ const Breakfast = pick(mine, "Breakfast"), CheckOut = pick(mine, "CheckOut"), Gr
 const Guide = pick(guide, "Guide"), Help = pick(guide, "Help"), Messages = pick(guide, "Messages"), Topic = pick(guide, "Topic");
 const Feedback = pick(moment, "Feedback"), LiveNow = pick(moment, "LiveNow");
 const rate = () => import("./screens/rate.tsx"), Closing = pick(rate, "Closing"), Rate = pick(rate, "Rate");
+const Travel = pick(() => import("./screens/travel.tsx"), "Travel");
+const VenueMaps = pick(() => import("./screens/map.tsx"), "VenueMaps"), Keepsake = pick(() => import("./screens/keepsake.tsx"), "Keepsake");
 const Play = pick(() => import("./screens/play.tsx"), "Play");
 const meet = () => import("./screens/meet.tsx"), CardEdit = pick(meet, "CardEdit"), Meet = pick(meet, "Meet");
 const LocketAdd = pick(locket, "LocketAdd"), LocketBoard = pick(locket, "LocketBoard"), LocketSend = pick(locket, "LocketSend"), LocketWith = pick(locket, "LocketWith");
@@ -58,6 +61,9 @@ function Screen({ path }: { path: string }) {
     case "weave": return flag("weave") ? <Weave /> : <Closed parent="/mine" />;
     case "rate": return flag("feedback") ? (x === "closing" ? <Closing /> : <Rate />) : <Closed parent="/" />;
     case "check-out": return <CheckOut />;
+    case "map": return <VenueMaps key={x} place={x} />;
+    case "keepsake": return flag("weave") ? <Keepsake /> : <Closed parent="/" />;
+    case "travel": return <Travel />;
     case "guide": return x ? <Topic id={x} /> : <Guide />;
     case "help": return <Help topic={x} />;
     case "messages": return <Messages />;
@@ -97,5 +103,6 @@ startRelease();
 start();
 startPhotos();
 startChat();
+startMaps();
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
 navigator.serviceWorker?.addEventListener("message", (e) => { const to = e.data?.go; if (typeof to === "string" && to.startsWith("/")) { void refresh(); go(to); } });

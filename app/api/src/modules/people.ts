@@ -3,6 +3,7 @@ import type { Db, Q, Row } from "../platform/db.ts";
 import { newToken, type Auth } from "../platform/auth.ts";
 import { bad, HttpError, route, text, uuid, type Route } from "../platform/http.ts";
 import { brief, breakfastFor, exceptionsOf, presenceOf } from "./audience.ts";
+import { buddiesOf, toTravel } from "./travel.ts";
 import { anyDuty, audit } from "./oc.ts";
 import { DAYS, dayOf, timeOf } from "../../../shared/conference.ts";
 import type { PersonDetail, Presence } from "../../../shared/oc.ts";
@@ -49,7 +50,7 @@ export async function setPresence(q: Q, p: Row, state: Presence, reason: string 
 export function peopleRoutes(db: Db, auth: Auth): Route[] {
   async function detail(id: string, now: number): Promise<PersonDetail> {
     const p = await person(db, id);
-    const [groups, checkins, orders, days, exceptions, help, log, session, ex] = await Promise.all([
+    const [groups, checkins, orders, days, exceptions, help, log, session, ex, trip, buddies] = await Promise.all([
       db.query("SELECT g.id, g.kind, g.name, g.meta, m.leader FROM group_members m JOIN groups g ON g.id=m.group_id WHERE m.participant_id=$1 ORDER BY g.kind, g.id", [id]),
       db.query(`SELECT c.checkpoint, c.at, c.late, a.title, a.starts_at, g.name AS bus FROM checkins c LEFT JOIN agenda_items a ON c.checkpoint='session:' || a.id
         LEFT JOIN groups g ON c.checkpoint='bus:' || g.id WHERE c.participant_id=$1 ORDER BY c.at`, [id]),
@@ -59,7 +60,7 @@ export function peopleRoutes(db: Db, auth: Auth): Route[] {
       db.query("SELECT count(*) AS n FROM help_requests WHERE participant_id=$1 AND answer IS NULL", [id]),
       db.query("SELECT actor, action, at FROM audit WHERE target=$1 ORDER BY id DESC LIMIT 30", [id]),
       db.query("SELECT 1 FROM sessions WHERE participant_id=$1 AND expires_at > $2 LIMIT 1", [id, new Date(now)]),
-      exceptionsOf(db, [id])
+      exceptionsOf(db, [id]), db.query("SELECT * FROM travel WHERE participant_id=$1", [id]), buddiesOf(db, id)
     ]);
     const choice = new Map(orders.rows.map((o) => [o.day, o.choice])), eligible = breakfastFor({ kind: p.kind, half: p.half, ex: ex.get(id) });
     const at = new Map(checkins.rows.map((c) => [c.checkpoint, +c.at]));
@@ -71,7 +72,7 @@ export function peopleRoutes(db: Db, auth: Auth): Route[] {
       groups: groups.rows.map((g) => ({ id: g.id, kind: g.kind, name: g.name, leader: g.leader, meta: g.meta })),
       checkins: checkins.rows.map((c) => ({ checkpoint: c.checkpoint, label: label(c), at: +c.at, late: c.late })),
       breakfast: days.rows.filter((d) => eligible.includes(d.day)).map((d) => ({ day: d.day, choice: choice.get(d.day) ?? null, collected: at.has(`breakfast:${d.day}`) })),
-      exceptions: exceptions.rows as PersonDetail["exceptions"], openHelp: help.rows[0].n, log: log.rows.map((l) => ({ actor: l.actor, action: l.action, at: +l.at }))
+      exceptions: exceptions.rows as PersonDetail["exceptions"], openHelp: help.rows[0].n, travel: toTravel(trip.rows[0]), buddies, log: log.rows.map((l) => ({ actor: l.actor, action: l.action, at: +l.at }))
     };
   }
   /* A locked change to one person by somebody with the duty "people". */

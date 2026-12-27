@@ -23,7 +23,7 @@ export async function photoNews(db: Db, me: string): Promise<PhotoNews> {
 export const albums = (db: Db): Promise<DayAlbum[]> => db.shared("albums", ["day_albums"], async () => (await db.query("SELECT to_char(day, 'YYYY-MM-DD') AS day, url FROM day_albums ORDER BY day")).rows as DayAlbum[]);
 export async function deleteOldPhotos(db: Db, now: number): Promise<void> {
   if (now < PHOTOS_DELETED) return;
-  for (const t of ["photos", "photo_gone", "room_photos", "lockets", "locket_friends"]) await db.query(`DELETE FROM ${t}`);
+  for (const t of ["photos", "photo_gone", "room_photos", "help_photos", "lockets", "locket_friends"]) await db.query(`DELETE FROM ${t}`);
 }
 
 /* One notice for each photo, not more than one in three hours, and none at night. */
