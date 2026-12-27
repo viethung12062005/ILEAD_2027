@@ -1,7 +1,7 @@
 /* Everything a delegate reads and writes. All queries are bound to the signed-in participant. */
 import type { Db, Row } from "../platform/db.ts";
 import { limiter, type Auth } from "../platform/auth.ts";
-import { pushHost, type Push } from "../platform/push.ts";
+import { pushHost, TOPICS, type Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/http.ts";
 import { attends, breakfastFor, exceptionsOf, reaches, running, wordsOf } from "./audience.ts";
 import { careAlert, helpState } from "./care.ts";
@@ -163,6 +163,17 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
       await db.query(`INSERT INTO push_subscriptions (endpoint, participant_id, p256dh, auth) VALUES ($1,$2,$3,$4)
         ON CONFLICT (endpoint) DO UPDATE SET participant_id=$2, p256dh=$3, auth=$4`, [endpoint, id, text(r.body.p256dh, "p256dh", 200), text(r.body.auth, "auth", 100)]);
       return { body: { ok: true } };
+    }),
+    /* Which push topics a person wants. Anything not listed is on. */
+    route("GET", "/notify", async (r) => {
+      const id = await auth.participant(r);
+      return { body: { off: (await db.query("SELECT notify_off FROM participants WHERE id=$1", [id])).rows[0].notify_off } };
+    }),
+    route("PUT", "/notify", async (r) => {
+      const id = await auth.participant(r), off = Array.isArray(r.body.off) ? r.body.off : null;
+      if (!off || off.some((t: unknown) => typeof t !== "string" || !(TOPICS as readonly string[]).includes(t))) throw bad("Unknown topic.");
+      await db.query("UPDATE participants SET notify_off=$2 WHERE id=$1", [id, [...new Set(off)]]);
+      return { body: { off: [...new Set(off)] } };
     }),
     route("DELETE", "/push", async (r) => {
       const endpoint = text(r.body.endpoint, "endpoint", 1000), id = await auth.participant(r);

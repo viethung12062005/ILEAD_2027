@@ -1,6 +1,6 @@
 /* Work that happens by the clock. One runner; an advisory lock keeps it to one copy of the server at a time. */
 import type { Db } from "../platform/db.ts";
-import type { Note, Push } from "../platform/push.ts";
+import type { Note, Push, Topic } from "../platform/push.ts";
 import { logError } from "../platform/log.ts";
 import { attendees, breakfastFor } from "./audience.ts";
 import { postMessage, sendDue } from "./messages.ts";
@@ -8,7 +8,7 @@ import { syncParticipants } from "./participants.ts";
 import { deleteOldChat } from "./chat.ts";
 import { deleteOldPhotos } from "./photos.ts";
 import type { SheetSync } from "./sheets.ts";
-import { APP_CLOSES, dateLabel, timeOf } from "../../../shared/conference.ts";
+import { APP_CLOSES, dateLabel, quietUntil, timeOf } from "../../../shared/conference.ts";
 
 const MIN = 60_000, EVERY = 30_000;
 
@@ -36,12 +36,23 @@ async function shiftReminder(db: Db, push: Push, now: number) {
   for (const s of due) push.send({ title: `Your shift starts at ${timeOf(+s.starts_at)}`, body: `${s.station}, ${s.place}`, audience: [`person:${s.person_id}`], link: "/shift" });
 }
 
+/* Fifteen minutes before an item starts, everybody it is for hears about it once. Not at night; a moved item reminds again. */
+const topicOf = (kind: string): Topic => (/meal|food|dining/.test(kind) ? "meal" : /bus/.test(kind) ? "bus" : "session");
+async function agendaReminder(db: Db, push: Push, now: number) {
+  if (quietUntil(now) !== null) return;
+  const due = (await db.query(`WITH c AS (INSERT INTO agenda_reminders (item_id, starts_at, sent_at)
+      SELECT id, starts_at, $1 FROM agenda_items WHERE starts_at > $1 AND starts_at <= $2 ON CONFLICT DO NOTHING RETURNING item_id)
+    SELECT a.title, a.place, a.kind, a.audience, a.starts_at FROM agenda_items a JOIN c ON c.item_id=a.id`, [new Date(now), new Date(now + 15 * MIN)])).rows;
+  for (const a of due) push.send({ title: `${a.title} at ${timeOf(+a.starts_at)}`, body: `${a.place}. Starts in about ${Math.max(1, Math.round((+a.starts_at - now) / MIN))} minutes.`, audience: a.audience, link: "/agenda", topic: topicOf(a.kind) });
+}
+
 export async function runJobs(db: Db, push: Push, now: number, sheets: SheetSync | null = null): Promise<void> {
   await db.tx(async (lock) => {
     if (!(await lock.query("SELECT pg_try_advisory_xact_lock(hashtext('app:jobs:' || current_schema())) AS ok")).rows[0].ok) return;
     const jobs: [string, number, () => Promise<unknown>][] = [
       ["scheduled_messages", 0, () => sendDue(db, push, now)],
       ["breakfast_reminder", 0, () => breakfastReminder(db, push, now)],
+      ["agenda_reminder", 0, () => agendaReminder(db, push, now)],
       ["shift_reminder", 0, () => shiftReminder(db, push, now)],
       ["participant_sync", 5 * MIN, async () => { if (now < APP_CLOSES) await syncParticipants(db); }],
       ["photo_cleanup", 60 * MIN, () => deleteOldPhotos(db, now)],

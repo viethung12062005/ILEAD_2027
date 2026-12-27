@@ -79,6 +79,15 @@ export function Topic({ id }: { id: string }) {
 let install: (Event & { prompt: () => Promise<void> }) | null = null;
 addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); install = e as typeof install; });
 const bytes = (k: string) => Uint8Array.from(atob(k.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const TOPIC_LABEL: [string, string][] = [["session", "Sessions starting soon"], ["meal", "Meals"], ["bus", "Buses"], ["news", "News from the OC"]];
+/* The reminders come 15 minutes before and never at night. This only chooses which kinds reach the phone. */
+function Topics() {
+  const [off, setOff] = useState<string[] | null>(null);
+  useEffect(() => { void send<{ off: string[] }>("GET", "/notify").then((r) => setOff(r.off), () => undefined); }, []);
+  if (!off) return null;
+  const flip = (t: string) => { const next = off.includes(t) ? off.filter((x) => x !== t) : [...off, t]; setOff(next); void send("PUT", "/notify", { off: next }).catch((e) => { setOff(off); toast(message(e), true); }); };
+  return <fieldset className="topics"><legend>Tell me about</legend>{TOPIC_LABEL.map(([t, l]) => <label key={t}><input type="checkbox" checked={!off.includes(t)} onChange={() => flip(t)} />{l}</label>)}</fieldset>;
+}
 function PhoneReady() {
   const { boot } = useApp(), key = boot!.pushKey, standalone = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true, ios = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const [state, setState] = useState<"off" | "on" | "blocked" | "none">("none"), [busy, setBusy] = useState(false);
@@ -99,7 +108,7 @@ function PhoneReady() {
     <h2>1. Keep it on your home screen</h2>
     {standalone ? <p>Done. You opened the app from your home screen.</p> : ios ? <ul><li>Open this page in Safari</li><li>Touch Share at the bottom of the screen</li><li>Choose Add to Home Screen</li></ul> : install ? <Button onClick={() => void install!.prompt()}>Add to home screen</Button> : <ul><li>Open the browser menu</li><li>Choose Add to Home screen or Install app</li></ul>}
     <h2>2. Allow news</h2>
-    {state === "on" ? <p>Done. We write when your plan changes, not more.</p> : state === "blocked" ? <p>News is blocked on this phone. Allow notifications for ILEAD 2027 in your phone settings. The app also shows every message under the bell.</p> : !key || state === "none" ? <p>{ios && !standalone ? "On iPhone this works after step 1. Open the app from your home screen and come back here." : "This phone or browser cannot show news from the app. Every message is also under the bell on Today."}</p> : <><p>We write when a time or a place changes, and before a form closes.</p><Button busy={busy} onClick={allow}>Allow news</Button></>}
+    {state === "on" ? <><p>Done. We write when your plan changes, not more.</p><Topics /></> : state === "blocked" ? <p>News is blocked on this phone. Allow notifications for ILEAD 2027 in your phone settings. The app also shows every message under the bell.</p> : !key || state === "none" ? <p>{ios && !standalone ? "On iPhone this works after step 1. Open the app from your home screen and come back here." : "This phone or browser cannot show news from the app. Every message is also under the bell on Today."}</p> : <><p>We write when a time or a place changes, and before a form closes.</p><Button busy={busy} onClick={allow}>Allow news</Button></>}
     <h2>3. Open it once before you travel</h2><p>After that your pass and agenda work without signal.</p>
   </>;
 }

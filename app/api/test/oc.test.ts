@@ -265,6 +265,25 @@ test("8. shifts: no overlap, end after start, one reminder even with two runners
   assert.equal((await call("GET", "/me/shift", who.cookie)).body.shifts.length, 1);
 });
 
+test("8b. agenda reminders: once, 15 minutes before, never at night, grouped by topic, topics can be switched off", async () => {
+  await item("remind-meal", D4, "12:00", "meal", ["all"]);
+  const start = at(D4, "12:00"), { notes, push } = fakePush();
+  await runJobs(db, push, start - 20 * 60_000);
+  assert.equal(notes.filter((x) => x.title.startsWith("Title remind-meal")).length, 0);
+  await Promise.all([runJobs(db, push, start - 14 * 60_000), runJobs(db, push, start - 14 * 60_000)]);
+  await runJobs(db, push, start - 13 * 60_000);
+  const sent = notes.filter((x) => x.title.startsWith("Title remind-meal"));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].topic, "meal");
+  await item("remind-night", D4, "23:30", "plenary", ["all"]);
+  const night = fakePush();
+  await runJobs(db, night.push, at(D4, "23:20"));
+  assert.equal(night.notes.filter((x) => x.title.startsWith("Title remind-night")).length, 0);
+  assert.equal((await call("PUT", "/notify", delegate.cookie, { off: ["bogus"] })).status, 400);
+  assert.deepEqual((await call("PUT", "/notify", delegate.cookie, { off: ["meal", "meal"] })).body.off, ["meal"]);
+  assert.deepEqual((await call("GET", "/notify", delegate.cookie)).body.off, ["meal"]);
+});
+
 test("9. messages wait out the quiet hours, urgent goes at once, cancel and seen", async () => {
   const night = at(D2, "23:00"), morning = at("2027-01-29", "06:30");
   const post = (body: object, now = night) => call("POST", "/oc/messages", messages.cookie, { title: "Note", body: "Read this", audience: [`person:${delegate.id}`], ...body }, now);
