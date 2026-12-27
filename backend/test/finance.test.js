@@ -138,7 +138,7 @@ test("financeTotals: paid, awaiting, cancelled with pending/done refund, fines, 
 
     const dash = await call(base, "GET", "/api/admin/dashboard", null, adminH);
     assert.equal(dash.status, 200, dash.text);
-    assert.deepEqual(dash.json.money, { ...expectedMoney, paidVnd: collectedVnd });
+    assert.deepEqual(dash.json.money, { ...expectedMoney, paidVnd: collectedVnd, overdueVnd: 0 });
 
     // Create a Dele account (no payments.manage) -> dashboard must omit money, finance-summary is 403
     const acc = await call(base, "POST", "/api/admin/users", {
