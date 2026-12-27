@@ -146,10 +146,11 @@ export function ocRoutes(db: Db, auth: Auth, push: Push): Route[] {
       };
     }
     if (type === "breakfast") {
-      const orders = new Map((await db.query("SELECT participant_id, choice FROM breakfast_orders WHERE day=$1", [ref])).rows.map((o) => [o.participant_id, o.choice]));
+      const orders = new Map((await db.query("SELECT participant_id, choice, released_at FROM breakfast_orders WHERE day=$1", [ref])).rows.map((o) => [o.participant_id, o]));
       return (p) => {
-        const c = orders.get(p.id);
+        const o = orders.get(p.id), c = o?.choice;
         if (!breakfastFor(p).includes(ref)) return { expected: false, note: "Breakfast not included today" };
+        if (o?.released_at) return { expected: true, note: `${c}. This portion was given away, see what is left` };
         return c && c !== "skip" ? { expected: true, note: c } : { expected: false, note: c ? "Chose to skip" : "Did not order" };
       };
     }

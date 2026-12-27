@@ -5,7 +5,7 @@ import type { Note, Push, Topic } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, type Route } from "../platform/http.ts";
 import { attendees, readAudience, reaches, resolveStations } from "./audience.ts";
 import { audit } from "./oc.ts";
-import { APP_CLOSES, quietUntil } from "../../../shared/conference.ts";
+import { APP_CLOSES, dayOf, quietUntil } from "../../../shared/conference.ts";
 import type { SentMessage } from "../../../shared/oc.ts";
 
 export { quietUntil };
@@ -88,7 +88,10 @@ export function messageRoutes(db: Db, auth: Auth, push: Push): Route[] {
       if (morning !== null) sendAt = morning;
       if (b.preview === true) {
         const to = await recipients(db, audience, exclude);
-        return { body: { count: to.length, sample: to.slice(0, 5).map((p) => p.name), quiet: morning !== null } };
+        /* What the same people already got today, so one more message is a decision. */
+        const today = (await db.query("SELECT audience, exclude FROM messages WHERE state='sent' AND NOT urgent AND at >= $1 AND at <= $2", [new Date(Date.parse(`${dayOf(r.now)}T00:00:00+07:00`)), new Date(r.now)])).rows;
+        const most = to.reduce((n, p) => Math.max(n, today.filter((m) => reaches(m.audience, p.words) && !reaches(m.exclude ?? [], p.words)).length), 0);
+        return { body: { today: most, count: to.length, sample: to.slice(0, 5).map((p) => p.name), quiet: morning !== null } };
       }
       const link = b.link ? text(b.link, "link", 200) : null;
       if (link && !/^\/(?![/\\])/.test(link)) throw bad("The link must be a page of this app.");

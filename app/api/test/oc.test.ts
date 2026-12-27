@@ -87,7 +87,7 @@ test("every OC route refuses a delegate and an OC member without the duty", asyn
     ["PUT", `/oc/shifts/${id}`], ["DELETE", `/oc/shifts/${id}`], ["POST", "/oc/shifts/import"], ["GET", "/oc/messages"], ["POST", "/oc/messages"], ["POST", "/oc/messages/1/cancel"],
     ["GET", "/oc/help"], ["POST", `/oc/help/${id}`], ["GET", "/oc/incidents"], ["POST", "/oc/incidents"], ["POST", `/oc/incidents/${id}/notes`], ["POST", "/oc/agenda/import"],
     ["PUT", "/oc/agenda/items/morning"], ["DELETE", "/oc/agenda/items/morning"], ["GET", "/oc/meals"], ["POST", "/oc/meals/lunch"], ["PUT", `/oc/breakfast/${D2}`],
-    ["POST", `/oc/breakfast/${D2}/order`], ["GET", "/oc/attention"], ["GET", "/oc/settings"], ["PUT", "/oc/contacts"], ["GET", "/oc/audit"], ["GET", "/oc/export/people"], ["POST", "/oc/privacy/erase"]
+    ["POST", `/oc/breakfast/${D2}/order`], ["POST", `/oc/breakfast/${D2}/release`], ["GET", "/oc/lists/rooms"], ["GET", "/oc/attention"], ["GET", "/oc/settings"], ["PUT", "/oc/contacts"], ["GET", "/oc/audit"], ["GET", "/oc/export/people"], ["POST", "/oc/privacy/erase"]
   ];
   for (const [method, path] of routes) assert.equal((await call(method, path, other.cookie)).status, 403, `delegate ${method} ${path}`);
   const open = ["/me/shift", "/oc/shifts", "/oc/attention"];
@@ -610,4 +610,83 @@ test("20. the gate sound: two rising notes and a short buzz for yes, one low not
     /* A phone without vibration or sound must not stop the gate. */
     Object.defineProperty(g, "navigator", { configurable: true, value: {} }); assert.doesNotThrow(() => sound(true));
   } finally { if (nav) Object.defineProperty(g, "navigator", nav); g.AudioContext = real; }
+});
+
+test("21. paper lists: one page for each room, bus and breakfast, one session at a time, and every print is recorded", async () => {
+  const boss = await oc("logistics"), guest = await add("delegate", { diet: "Vegan", groups: ["room-2", "bus-3"] });
+  const pages = async (what: string) => (await call("GET", `/oc/lists/${what}`, boss.cookie)).body.pages as { title: string; note: string; head: string[]; rows: string[][] }[];
+  const name = (await db.query("SELECT name FROM participants WHERE id=$1", [guest.id])).rows[0].name;
+  assert.ok((await pages("rooms")).find((p) => p.title === "Room 2")!.rows.some((r) => r[0] === name));
+  assert.ok((await pages("buses")).find((p) => p.title === "Bus 3")!.rows.some((r) => r[1] === name));
+  await db.query("INSERT INTO breakfast_orders (day, participant_id, choice, updated_at) VALUES ($1,$2,'Rice',$3)", [D2, guest.id, new Date(T)]);
+  const [kitchen, first] = await pages("meals");
+  assert.ok(!JSON.stringify(kitchen).includes(name), "the kitchen gets numbers, not names");
+  assert.match(JSON.stringify(kitchen), /Vegan: 1/);
+  assert.deepEqual(first.rows.find((r) => r[1] === name), ["", name, "Hanoi", "Rice"]);
+  const before = await count("audit WHERE action='paper_list'"), none = (await call("GET", "/oc/lists/attendance", boss.cookie)).body;
+  assert.deepEqual([none.pages.length, none.choices.some((c: { id: string }) => c.id === "morning"), await count("audit WHERE action='paper_list'")], [0, true, before]);
+  assert.equal((await scan(await oc("scan"), "session:morning", guest)).status, 200);
+  const one = (await call("GET", "/oc/lists/attendance?item=morning", boss.cookie)).body.pages;
+  assert.deepEqual(one[0].rows.find((r: string[]) => r[1] === name), ["08:20", name, "Hanoi"]);
+  assert.equal(await count("audit WHERE action='paper_list'"), before + 1);
+  assert.equal((await call("GET", "/oc/lists/secrets", boss.cookie)).status, 404);
+});
+
+test("22. breakfast that nobody collected can be released, once, and a late person is told at the scan", async () => {
+  const boss = await oc("logistics"), gate = await oc("scan"), late = await add("delegate"), came = await add("delegate"), skip = await add("delegate"), noon = at(D2, "12:30");
+  for (const [w, c] of [[late, "Pho"], [came, "Rice"], [skip, "skip"]] as const) await db.query("INSERT INTO breakfast_orders (day, participant_id, choice, updated_at) VALUES ($1,$2,$3,$4)", [D2, w.id, c, new Date(T)]);
+  assert.equal((await scan(gate, `breakfast:${D2}`, came)).status, 200);
+  const left = async () => ((await call("GET", "/oc/meals", boss.cookie, undefined, noon)).body.breakfast.find((b: { day: string }) => b.day === D2).left as { id: string; released: boolean }[]).filter((p) => [late.id, came.id, skip.id].includes(p.id)).map((p) => [p.id, p.released]);
+  const release = async (ids: string[], undo = false, now = noon) => { const r = await call("POST", `/oc/breakfast/${D2}/release`, gate.cookie, { personIds: ids, undo }, now); return r.status === 200 ? r.body.count : r.status; };
+  assert.deepEqual(await left(), [[late.id, false]]);
+  assert.equal(await release([late.id], false, at(D2, "11:00")), 409, "ordering is still open");
+  assert.equal(await release([]), 400);
+  const audits = await count("audit WHERE action='breakfast_release'");
+  assert.deepEqual((await Promise.all([1, 2, 3].map(() => release([late.id, came.id, skip.id])))).sort(), [0, 0, 1], "only the portion nobody took, and only once");
+  assert.equal(await count("audit WHERE action='breakfast_release'"), audits + 1);
+  assert.deepEqual(await left(), [[late.id, true]]);
+  const note = async () => (await call("GET", `/oc/roster/${encodeURIComponent(`breakfast:${D2}`)}`, gate.cookie, undefined, noon)).body.people.find((p: { id: string }) => p.id === late.id).note;
+  assert.match(await note(), /given away/);
+  assert.equal(await release([late.id], true), 1);
+  assert.equal(await note(), "Pho");
+  await release([late.id]);
+  assert.equal((await call("POST", `/oc/breakfast/${D2}/order`, boss.cookie, { personId: late.id, choice: "Pho", reason: "Came late, new portion" }, noon)).status, 200);
+  assert.deepEqual(await left(), [[late.id, false]], "a new order at the desk is a new portion");
+});
+
+test("23. a help request nobody takes is passed on once: urgent after 3 minutes also at night, others after 10 and not at night", async () => {
+  await db.query("DELETE FROM help_requests");
+  const boss = await oc("admin"), who = await add("delegate"), night = at(D2, "02:00"), { notes, push } = fakePush();
+  const ask = async (category: string, when: number, taken: string | null = null) => { const id = uid(); await db.query("INSERT INTO help_requests (id, participant_id, category, body, at, taken_by) VALUES ($1,$2,$3,'PRIVATE',$4,$5)", [id, who.id, category, new Date(when), taken]); return id; };
+  const passed = async (now: number) => { notes.length = 0; await runJobs(db, push, now); return notes.filter((x) => x.link === "/oc/help").map((x) => x.title); };
+  await ask("health", night); await ask("other", night); await ask("safety", night, "Somebody");
+  assert.deepEqual(await passed(night + 2 * 60_000), []);
+  assert.deepEqual(await passed(night + 4 * 60_000), ["Nobody has taken an urgent request"]);
+  assert.ok(notes.some((x) => x.audience.includes(`person:${boss.id}`)) && !JSON.stringify(notes).includes("PRIVATE"));
+  assert.deepEqual(await passed(night + 30 * 60_000), []);
+  assert.deepEqual(await passed(at(D2, "09:00")), ["A help request is waiting"]);
+  assert.deepEqual(await passed(at(D2, "09:30")), []);
+  await db.query("DELETE FROM help_requests");
+});
+
+test("24. settings show if notifications work, and small committees stay hidden in the answer rate", async () => {
+  const boss = await oc("admin"), fan = await add("delegate", { committee: "Danang" }), real = webpush.sendNotification, keys = webpush.generateVAPIDKeys(), push = createPush(db, { ...keys, subject: "mailto:test@example.com" });
+  await db.query("DELETE FROM push_health");
+  await db.query("INSERT INTO push_subscriptions (endpoint, participant_id, p256dh, auth) VALUES ('https://fcm.googleapis.com/x',$1,'k','a')", [fan.id]);
+  const health = async () => (await call("GET", "/oc/settings", boss.cookie)).body.push, until = async (n: number) => { for (let i = 0; i < 200 && (await health()).failing !== n; i++) await new Promise((r) => setTimeout(r, 5)); return health(); };
+  const send = () => push.send({ title: "a", body: "b", audience: [`person:${fan.id}`], link: "/" });
+  try {
+    webpush.sendNotification = async () => { throw Object.assign(new Error("no"), { statusCode: 500 }); };
+    for (let i = 1; i <= 5; i++) { send(); assert.equal((await until(i)).failing, i); }
+    assert.equal((await health()).lastError, "The push service answered 500");
+    assert.ok((await call("GET", "/oc/attention", boss.cookie)).body.items.some((i: { kind: string }) => i.kind === "push"));
+    webpush.sendNotification = async () => ({ statusCode: 201, body: "", headers: {} });
+    send(); const ok = await until(0);
+    assert.deepEqual([ok.failing, ok.people, typeof ok.lastOkAt], [0, 1, "number"]);
+  } finally { webpush.sendNotification = real; }
+  await db.query("INSERT INTO feedback (day, participant_id, energy, clarity, value, at) VALUES ($1,$2,5,5,5,$3)", [D2, fan.id, new Date(T)]);
+  const day = (await call("GET", "/oc/feedback", boss.cookie)).body.days.find((d: { day: string }) => d.day === D2);
+  assert.ok(day.present >= day.n && day.n >= 1);
+  assert.ok(!day.committees.some((c: { committee: string; present: number }) => c.committee === "Danang"));
+  assert.equal(day.committees.reduce((a: number, c: { n: number }) => a + c.n, 0), day.n);
 });
