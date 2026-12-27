@@ -320,3 +320,18 @@
 
 .ware { position: relative; }
 .ware-flag { position: absolute; top: 10px; left: 10px; z-index: 2; padding: 4px 10px; border-radius: 999px; background: #123F65; color: #fffaf1; font-size: 11px; font-weight: 800; letter-spacing: .08em; }
+
+/* Proof of payment: its own card under the transfer details, with the file row of the registration form and one large button. */
+.cart-root .slip .pay-proof { margin: 22px 0 18px; padding: 20px; border: 1.5px solid var(--color-ocean); border-radius: 14px; background: #fffaf1; }
+.pay-proof h3 { margin: 0 0 6px; font-size: 26px; line-height: 1.25; }
+.pay-proof > p { margin: 0 0 14px; font-size: 14px; line-height: 1.5; }
+.cart-root .slip .proof-pick { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 16px; min-height: 120px; padding: 18px; border: 2px dashed rgb(18 63 101 / 0.5); border-radius: 12px; background: #fff; font-size: 15px; cursor: pointer; }
+.cart-root .slip .proof-pick.has-file { border-style: solid; border-color: #1f7a4d; }
+.proof-pick:hover { border-color: var(--color-ocean); }
+.proof-pick:focus-within { outline: 3px solid var(--color-gold); outline-offset: 2px; }
+.cart-root .slip .proof-pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.proof-pick img { flex: 0 0 100%; max-height: 260px; object-fit: contain; }
+.proof-btn { padding: 11px 22px; border-radius: 999px; background: var(--color-ocean); color: #fff; font-weight: 700; }
+.proof-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.pay-proof .shop-error { margin: 12px 0 0; }
+.cart-root .slip .proof-send { width: 100%; min-height: 60px; margin-top: 16px; font-size: 19px; font-weight: 800; }
