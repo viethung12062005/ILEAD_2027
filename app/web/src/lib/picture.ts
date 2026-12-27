@@ -24,6 +24,11 @@ export function whole(s: Shot): string {
   const k = 800 / Math.max(s.w, s.h), w = s.w * k, h = s.h * k;
   return fit(paint(800, (g) => g.drawImage(s.source, (800 - w) / 2, (800 - h) / 2, w, h)), 150_000, .7);
 }
+/* A map needs readable names: a larger square sheet, nothing cut off. */
+export function sheet(s: Shot): string {
+  const side = 1400, k = side / Math.max(s.w, s.h), w = s.w * k, h = s.h * k;
+  return fit(paint(side, (g) => g.drawImage(s.source, (side - w) / 2, (side - h) / 2, w, h)), 400_000, .8);
+}
 export async function open(file: Blob): Promise<Shot> {
   const url = URL.createObjectURL(file), img = new Image();
   img.src = url;
