@@ -51,13 +51,16 @@ const GROUP_PERSONAL = ['food_preference', 'medical', 'room_arrangement', 'emerg
 const GROUP_SHARED = ['why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'organizing_expectation', 'night_expectation', 'night_suggestion', 'logistics_needs', 'arrival_departure', 'message']
 const DRAFT_KEY = 'ilead27.draft'
 const GROUP = 3
-/* The packages offered on the Introduction step (package ids full / ocip / half, each with a -south price variant).
-   Award Night on its own is not offered here. */
-const PACKAGE_CHOICES = [
+/* The packages offered on the Introduction step (package ids full / ocip / half, each with a -south price variant, and night).
+   onlyWhenOpen: the choice is listed only while a round that sells it is open (Award Night: from Round 3 on). */
+const PACKAGE_CHOICES: { base: string; name: string; onlyWhenOpen?: boolean }[] = [
   { base: 'full', name: 'Individual Package (Full Delegate)' },
   { base: 'ocip', name: 'OCIP Discount Package' },
   { base: 'half', name: 'Half Delegate' },
+  { base: 'night', name: 'Award Night', onlyWhenOpen: true },
 ]
+/* Packages that have one price for every entity (no -south variant). */
+const SINGLE_PRICE = ['night']
 /* Every typed answer is kept in the draft on this device, ID number and medical notes included, so a reload or a later visit loses nothing. Files are never kept. */
 const DRAFT_FIELDS = ['full_name', 'email', 'phone', 'date_of_birth', 'id_number', 'id_issue_date', 'medical', 'emergency_contact', 'social_link', 'gender', 'entity', 'nation', 'function', 'role', 'expected_role', 'tshirt_size', 'why_attend', 'contribution', 'agenda_expectation', 'tribe_expectation', 'food_preference', 'room_arrangement', 'night_expectation', 'night_suggestion', 'organizing_expectation', 'half_transport', 'logistics_needs', 'arrival_departure', 'message']
 const SHARED_FIELDS = ['delegate', 'base', 'half', 'mode', 'vat_invoice', 'vat_information']
@@ -116,7 +119,7 @@ function loadDraft(): { sh: F; people: F[]; step: number; ack: boolean; consent:
     const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}')
     for (const k of SHARED_FIELDS) if (typeof d.sh?.[k] === 'string') sh[k] = d.sh[k]
     sh.delegate = 'vn'
-    /* A saved choice that is no longer one of the three packages is dropped; the person simply chooses again. */
+    /* A saved choice that is no longer one of the packages is dropped; the person simply chooses again. */
     if (!PACKAGE_CHOICES.some((c) => c.base === sh.base)) sh.base = ''
     sh.mode = sh.base === 'group3' ? 'group' : ''
     for (let i = 0; i < GROUP; i++) for (const k of DRAFT_FIELDS) if (typeof d.people?.[i]?.[k] === 'string') people[i][k] = d.people[i][k]
@@ -268,7 +271,7 @@ function RegisterVn() {
   const people = group ? GROUP : 1
   const regionOf = (entity: string) => !!cfg && cfg.form.southEntities.includes(entity)
   const south = !idg && regionOf(ppl[0].entity || '')
-  const pkgId = idg ? 'idg' : group ? (south ? 'group3-south' : 'group3') : sh.base ? sh.base + (south ? '-south' : '') : ''
+  const pkgId = idg ? 'idg' : group ? (south ? 'group3-south' : 'group3') : sh.base ? sh.base + (south && !SINGLE_PRICE.includes(sh.base) ? '-south' : '') : ''
   const pkg = cfg?.packages.find((p) => p.id === pkgId) ?? (sh.base && !group && !idg ? cfg?.packages.find((p) => p.id === sh.base) : undefined)
   /* The server decides what is open right now (site-config.js). The page only reads openPackages. */
   const openIds = new Set(cfg?.openPackages ?? [])
@@ -729,7 +732,7 @@ function RegisterVn() {
         {!preview && !idg && (
           <fieldset className="full intro-section delegate">
             <legend>Package<Req /></legend>
-            {PACKAGE_CHOICES.map((c) => {
+            {PACKAGE_CHOICES.filter((c) => !c.onlyWhenOpen || (!!cfg && baseOpen(c.base))).map((c) => {
               const open = !cfg || baseOpen(c.base)
               return (
                 <label key={c.base} className="check-row">

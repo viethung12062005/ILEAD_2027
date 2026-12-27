@@ -31,11 +31,12 @@ export function dmyOf(value) {
   return `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 }
 
-/* The round a Vietnam registration belongs to (the one that offers the package on the day it was placed), with its fee deadline entry. Same rule as dueAtFor. */
-export function roundOf(createdAt, pkg, site) {
+/* The round a Vietnam registration belongs to (the one that offers the package on the day it was placed), with its fee deadline entry. Same rule as dueAtFor:
+   the round stored on the registration wins, so a later change of a round's dates or packages never changes it. */
+export function roundOf(createdAt, pkg, site, storedRoundId = null) {
   if (!pkg || pkg.delegateType === "idg") return { round: null, fee: null };
   const created = Number(createdAt);
-  const round = (site.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= site.dayStart(r.from) && created <= site.dayEnd(r.to)) || null;
+  const round = (storedRoundId && (site.rounds || []).find((r) => r.id === storedRoundId)) || (site.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= site.dayStart(r.from) && created <= site.dayEnd(r.to)) || null;
   const fee = round ? ((site.feeDeadlines || {}).rounds || []).find((f) => (f.roundIds || []).includes(round.id)) || null : null;
   return { round, fee };
 }
@@ -145,7 +146,7 @@ export function mailFacts({ o, pkg, form, site }) {
   const data = form || {};
   const idg = pkg?.delegateType === "idg";
   const person = o.position ? (o.position === 1 ? data : (Array.isArray(data.members) ? data.members[o.position - 2] : null) || {}) : data;
-  const { round } = roundOf(o.created_at, pkg, site);
+  const { round } = roundOf(o.created_at, pkg, site, o.round_id);
   const contents = packageContents(pkg, site, o.half_choice);
   return {
     package_name: pkg?.name || "Registration",

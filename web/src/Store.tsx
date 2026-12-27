@@ -406,7 +406,7 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
 }
 
 /* The same list the registration uses (site-config entities). */
-const LCS = ['Hanoi', 'FHN', 'NEU', 'Danang', 'HCMC', 'FHCMC', 'HCME', 'HCMS', 'Cantho', 'International entity']
+const LCS = ['Hanoi', 'FHN', 'NEU', 'Danang', 'HCMC', 'FHCMC', 'HCME', 'HCMS', 'Cantho', 'International entity', 'Conference Team', 'MC Team', 'Alumni']
 const FUNCTIONS = ['YE (Youth Engagement)', 'iGV (incoming Global Volunteer)', 'iGT (incoming Global Talent/Teacher)', 'oGV (outgoing Global Volunteer)', 'oGTa (outgoing Global Talent)', 'F&L (Finance & Legality)', 'TM (Talent Management)', 'ER/BD/BrD/PD (External Relations)', 'EwA (Engagement with AIESEC)', 'LC/OE President', 'Conference Team / MC Vietnam']
 
 function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }: { onPlaced: (code: string) => void; lines: Line[]; products: Product[]; combos: Combo[]; campaign: { rule: Campaign; code: string } | null; onSignIn: () => void; onChanged: () => void }) {

@@ -46,13 +46,14 @@ const idgReg = (extra = {}) => ({
 
 test("the shipped open list is exactly IDG (edit openPackages in backend/site-config.js to change it)", () => {
   assert.deepEqual([...SITE.openPackages].sort(), ["idg"]);
-  for (const id of ["full", "ocip", "half", "night"]) assert.ok(SITE.packageDefs.find((d) => d.id === id).rounds.includes("round2"));
+  for (const id of ["full", "ocip", "half"]) assert.ok(SITE.packageDefs.find((d) => d.id === id).rounds.includes("round2"));
   const round = (id) => SITE.effectiveRounds(null, 0).find((r) => r.id === id);
-  assert.deepEqual([...round("round2").packages], ["full", "half", "ocip", "night"]);
+  assert.deepEqual([...round("round2").packages], ["full", "half", "ocip"]);
+  assert.deepEqual([...round("round3").packages], ["full", "half", "ocip", "night"]);
   assert.deepEqual([...round("extra").packages], ["full", "half", "ocip", "night"]);
 });
 
-test("Round 2 opens Full Delegate, OCIP, Half Delegate and Award Night (Combo 3 and Early Bird stay closed) by server time, 25 to 29 December 2026 Vietnam time", async () => {
+test("by server time, Vietnam time: Round 2 opens Full Delegate, OCIP and Half Delegate; Round 3 and Extra add Award Night; Combo 3 and Early Bird stay closed", async () => {
   const timed = ["full", "full-south", "half", "half-south", "night", "ocip", "ocip-south"];
   const closed = { full: "round_closed", half: "round_closed", group3: "round_closed", night: "round_closed", early: "round_closed", ocip: "round_closed" };
   const state = async (iso) => {
@@ -70,8 +71,11 @@ test("Round 2 opens Full Delegate, OCIP, Half Delegate and Award Night (Combo 3 
     return { open: [...open].sort(), quoted, night: night.status };
   };
   try {
-    for (const iso of ["2026-12-24T23:59:59+07:00", "2026-12-30T00:00:00+07:00"]) assert.deepEqual(await state(iso), { open: [], quoted: closed, night: 409 }, iso);
+    for (const iso of ["2026-12-24T23:59:59+07:00", "2026-12-30T00:00:00+07:00", "2027-01-06T00:00:00+07:00", "2027-01-11T00:00:00+07:00"]) assert.deepEqual(await state(iso), { open: [], quoted: closed, night: 409 }, iso);
     for (const iso of ["2026-12-25T00:00:00+07:00", "2026-12-29T23:59:59+07:00"]) {
+      assert.deepEqual(await state(iso), { open: timed.filter((id) => id !== "night"), quoted: { ...closed, full: "open", ocip: "open", half: "open" }, night: 409 }, iso);
+    }
+    for (const iso of ["2027-01-01T00:00:00+07:00", "2027-01-05T23:59:59+07:00", "2027-01-09T00:00:00+07:00", "2027-01-10T23:59:59+07:00"]) {
       assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", ocip: "open", half: "open", night: "open" }, night: 200 }, iso);
     }
   } finally { rulesClock = QUIET; }
@@ -179,6 +183,7 @@ test("Full, Half, Group of 3 and Award Night are closed by the open list: POST /
 test("the payment info in the config is per audience: Vietnam deadlines and fine, IDG days after the e-mail and fine", async () => {
   const vn = (await call("GET", "/api/registration/config", null, { "x-region": "vn" })).json;
   assert.equal(vn.payment.lateFineVnd, 400000);
+  // the fixture also holds an Extra Round deadline before that round ends: it is never served
   assert.deepEqual(vn.payment.feeDeadlines.map((d) => d.label), ["before 23:59 on 24 December 2026", "before 23:59 on 30 December 2026"]);
   assert.doesNotMatch(JSON.stringify(vn), /450000|7000000|dueDaysAfterEmail/);
   const intl = (await call("GET", "/api/registration/config", null, { "x-region": "intl" })).json;

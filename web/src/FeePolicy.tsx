@@ -30,7 +30,7 @@ const FULL_BASES = ['full', 'early', 'ocip', 'group3', 'idg']
 /** Packages that show an Included / Not included sheet (the price note under the tiles is then redundant). */
 const hasSheet = (base: string) => FULL_BASES.includes(base) || base === 'half'
 
-/** The Vietnam delegate page shows this round while no other round is open; once the OC opens a later round (or its dates arrive) the page follows it. */
+/** The Vietnam delegate page follows the open round. While none is open it stays on the last round that started, or on this one before any has. */
 const PINNED_ROUND = 'round1'
 
 export function FeePolicy() {
@@ -39,9 +39,11 @@ export function FeePolicy() {
   const rounds = cfg.rounds ?? []
   const [picked, setPicked] = useState<string | null>(null)
   const vn = r.status === 'ready' && r.region === 'vn'
-  /* On the Vietnam page the round that is open now (Round 1 when none is) is shown selected and the other rounds cannot be opened. The international page is not pinned. */
+  /* On the Vietnam page the round that is open now (the last one that started when none is) is shown selected and the other rounds cannot be opened. The international page is not pinned. */
   const live = rounds.find((x) => x.open && x.id !== 'idg')
-  const pinned = vn ? (live ? live.id : rounds.some((x) => x.id === PINNED_ROUND) ? PINNED_ROUND : undefined) : undefined
+  const today = new Date(Date.parse(cfg.serverTime ?? '') + 7 * 3600_000 || 0).toISOString().slice(0, 10) // Vietnam day
+  const last = rounds.filter((x) => x.id !== 'idg' && x.from <= today).at(-1)
+  const pinned = vn ? (live ? live.id : last ? last.id : rounds.some((x) => x.id === PINNED_ROUND) ? PINNED_ROUND : undefined) : undefined
   const round = rounds.find((x) => x.id === pinned) ?? rounds.find((x) => x.id === picked) ?? rounds.find((x) => x.open) ?? rounds[0]
 
   return (

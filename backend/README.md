@@ -84,11 +84,11 @@ How a registration was paid and when it was due (migration 013, OC output only):
 
 ## Registration rounds (migration 041)
 
-Round 2 (25 to 29 December 2026) and the Extra Round (1 to 5 January 2027) are opened, closed, moved and given a package list by an admin in **Admin > Rounds**, without a deploy. Prices are not part of this: there is one price per package, whatever the round.
+Round 2 (25 to 29 December 2026), Round 3 (1 to 5 January 2027) and the Extra Round (9 to 10 January 2027) are opened, closed, moved and given a package list by an admin in **Admin > Rounds**, without a deploy. Prices are not part of this: there is one price per package, whatever the round.
 
 **Rule** (one function, `SITE.packageOnSale` in `site-config.js`, used by quote, create, group, `/api/registration/config` and the tests). A package base id is on sale at time `now` when `registrationOpen` is on and either it is in `openPackages` (IDG), or some round R satisfies all of: R is `open`, or R is `auto` and `now` is inside R's effective window (first day 00:00 to last day 23:59:59, Vietnam time); R is not `closed`; and the package is in R's effective package list. A `closed` round sells nothing, even inside its dates, and does not close another round that lists the same package. Effective = the row in `registration_rounds` if there is one, else the defaults in `site-config.js`.
 
-**Defaults seeded in code** (no rows are inserted): Round 2 and the Extra Round sell Full Delegate, OCIP, Half Delegate and Award Night. Combo 3 is closed everywhere after Round 1 unless an admin adds it to a round. Early Bird and Round 1 keep the lists from `packageDefs` (their dates are in the past). The IDG round is always open and cannot be edited.
+**Defaults seeded in code** (no rows are inserted): Round 2 sells Full Delegate, OCIP and Half Delegate. Round 3 and the Extra Round sell the same three plus Award Night. Combo 3 is closed everywhere after Round 1 unless an admin adds it to a round. Early Bird and Round 1 keep the lists from `packageDefs` (their dates are in the past). The IDG round is always open and cannot be edited.
 
 **Tables** (`041_round_settings.sql`, additive, every statement `IF NOT EXISTS`):
 - `registration_rounds(round_id PK, mode auto|open|closed, date_from, date_to, packages, updated_at, updated_by)`. `date_*` are `YYYY-MM-DD` Vietnam days or null (null = the default); `packages` is a JSON array of base ids or null (null = the default). A row whose values all equal the defaults is deleted, so "Default" means no row.
@@ -111,6 +111,8 @@ Every write is audited with the admin's identity.
 **Runbook: reopen a round.** Admin > Rounds > the round > Follow dates (new "To" date) or Open now > Save > read the confirmation > Confirm. To go back, Reset to default. Refused sign-ups answer `round_closed` until then.
 
 **Runbook: open Half Delegate in the Extra Round.** Half Delegate is already in the Extra Round's default list. If it was unticked, tick Half Delegate in the Extra Round card and Save. To open the round early, choose Open now. To sell Combo 3 in a round, tick it there (it is off by default).
+
+**Fee deadlines.** They live in the private config (`vn.feeDeadlines.rounds`), one entry per round id. A deadline earlier than the last day of its round is left over from an older calendar and is ignored for that round. A round without a usable deadline shows no date on the Fee Policy page and its registrations are never flagged overdue, so add the entry before the round opens.
 
 **Known limit.** Cancellation tiers and late-fine due dates use the stored round but the round's code-default dates, not an admin's moved dates.
 
@@ -331,7 +333,7 @@ On every sync, after the two registration tabs, the worker creates (if missing) 
 | --- | --- |
 | `0. Live Update` | Title with days to the conference (site `startsAt`) and the last update in Vietnam time. Table by LC (site `entities`), an `IDG` row and a `Total`: Goal, SU (registered, every status) total and per round, QSU (passed by the OC: awaiting payment or paid) total and per round, Official (passed AND paid) total and per round, GvA % (SU / goal and Official / goal, `-` when the goal is empty), revenue confirmed (VND) total and per round. Second table by round. Two charts: SU / QSU / Official by LC and by round. |
 | `Goals` | `LC` and `Goal`. Created once with the LC names and empty goals; **never written again**. Type the goals here. A new LC added to the site is not appended: add the row by hand. |
-| `Early Bird`, `Round 1`, `Round 2`, `Extra Round`, `IDG Orders` | One tab per round in `SITE.rounds`, named after the round (the IDG round is `IDG Orders`). One row per person of that round; columns are the questions of our form in form order (header = the question as the form words it), then one `File: ...` column per upload kind holding the stable admin link `<SITE_URL>/api/admin/orders/<code>/files` (a signed file link lives five minutes, so it is never written). |
+| `Early Bird`, `Round 1`, `Round 2`, `Round 3`, `Extra Round`, `IDG Orders` | One tab per round in `SITE.rounds`, named after the round (the IDG round is `IDG Orders`). One row per person of that round; columns are the questions of our form in form order (header = the question as the form words it), then one `File: ...` column per upload kind holding the stable admin link `<SITE_URL>/api/admin/orders/<code>/files` (a signed file link lives five minutes, so it is never written). |
 | `Form Grading`, `Form Grading IDG` | No, round, status (In review / Pass / Fail / Cancelled / Expired), reason, decided by, decided at, code, name, LC or nation, package, e-mail, phone, date of birth, Facebook (IDG: social) link, emergency contact, T-shirt size, then the answers graders read. One row per registration; for a Combo 3 the name and contact cells list the three members on numbered lines. Grading happens in the admin app; the sheet only shows it. |
 | `Group Pass` | Combo 3: group code, registration code, members, LCs, result, paid X of 3. |
 | `<package name>` | One tab per package in `SITE.packages` (north and south together), plus one per package id found in registrations that is no longer configured. One row per registration, any status: registration code, name, LC or nation, round, result, paid (Yes / No). A group package (Combo 3) has the group code first, all member names, and paid as `n of N`. A package with no registrations has the header only. A name already used by another tab of the worker, ignoring case, gets ` (package)` (`Early Bird (package)`, next to the `Early Bird` round tab). The names are cut to 100 characters and `[ ] * ? : / \` are removed. Added after the other tabs. Renaming a package makes a new tab; delete the old one by hand. |
@@ -439,7 +441,7 @@ Admin routes (all behind the admin session and `limitAdmin`):
 
 ### Result and payment confirmed mail defaults (follow the OC's reference mails)
 
-The built-in `result_pass`, `result_fail` and `payment_confirmed` bodies follow the OC's reference mails section by section. Every order-specific fact is filled from the registration and the (private) config, never typed per round or person. A round name only appears through `{round_name}` (the subject uses it), so Round 2, Extra and later rounds use the same defaults. Extra placeholders, all shown in the admin editor help:
+The built-in `result_pass`, `result_fail` and `payment_confirmed` bodies follow the OC's reference mails section by section. Every order-specific fact is filled from the registration and the (private) config, never typed per round or person. A round name only appears through `{round_name}` (the subject uses it), so Round 2, Round 3, Extra and later rounds use the same defaults. Extra placeholders, all shown in the admin editor help:
 
 | Placeholder | Source |
 |---|---|

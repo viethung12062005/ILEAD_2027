@@ -215,8 +215,14 @@ test("payment confirmed keeps a blank line after the sign-off, the other mails a
   for (const key of ["payment_reminder", "result_pass", "result_fail"]) assert.ok(!/AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>/.test(DEFAULTS[key].body_html), key);
 });
 
+test("the mail names the round stored on the registration, even when that round no longer lists the package", () => {
+  const o = { created_at: Date.parse("2026-12-26T05:00:00Z") };
+  assert.equal(facts("night", { o }).round_name, "");
+  assert.equal(facts("night", { o: { ...o, round_id: "round2" } }).round_name, "Round 2");
+});
+
 test("result subject shows the round and package name in capitals", () => {
-  for (const [round, want] of [["Round 1", "ROUND 1"], ["Round 2", "ROUND 2"], ["Extra Round", "EXTRA ROUND"]]) {
+  for (const [round, want] of [["Round 1", "ROUND 1"], ["Round 2", "ROUND 2"], ["Round 3", "ROUND 3"], ["Extra Round", "EXTRA ROUND"]]) {
     const m = render("result_pass", { ...facts("full"), round_name: round, hr_letter: false });
     assert.equal(m.subject, `[AIESEC in Vietnam] ILEAD 2027 || ${want} APPLICATION FORM OFFICIAL RESULT ANNOUNCEMENT`);
     assert.ok(m.html.includes(`<title>${m.subject.replace(/\|/g, "|")}</title>`));
