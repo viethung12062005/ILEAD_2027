@@ -242,3 +242,4 @@ a.row:active, button.row:active { background: linear-gradient(var(--wash), var(-
 .topics label { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .topics input { width: 22px; height: 22px; }
 html { touch-action: manipulation; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+.address { font-size: 21px; line-height: 1.35; font-weight: 600; margin: 4px 0 16px; user-select: text; -webkit-user-select: text; }

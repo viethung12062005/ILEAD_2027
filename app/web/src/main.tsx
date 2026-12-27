@@ -33,6 +33,7 @@ const Breakfast = pick(mine, "Breakfast"), CheckOut = pick(mine, "CheckOut"), Gr
 const Guide = pick(guide, "Guide"), Help = pick(guide, "Help"), Messages = pick(guide, "Messages"), Topic = pick(guide, "Topic");
 const Feedback = pick(moment, "Feedback"), LiveNow = pick(moment, "LiveNow");
 const rate = () => import("./screens/rate.tsx"), Closing = pick(rate, "Closing"), Rate = pick(rate, "Rate");
+const Travel = pick(() => import("./screens/travel.tsx"), "Travel");
 const Play = pick(() => import("./screens/play.tsx"), "Play");
 const meet = () => import("./screens/meet.tsx"), CardEdit = pick(meet, "CardEdit"), Meet = pick(meet, "Meet");
 const LocketAdd = pick(locket, "LocketAdd"), LocketBoard = pick(locket, "LocketBoard"), LocketSend = pick(locket, "LocketSend"), LocketWith = pick(locket, "LocketWith");
@@ -58,6 +59,7 @@ function Screen({ path }: { path: string }) {
     case "weave": return flag("weave") ? <Weave /> : <Closed parent="/mine" />;
     case "rate": return flag("feedback") ? (x === "closing" ? <Closing /> : <Rate />) : <Closed parent="/" />;
     case "check-out": return <CheckOut />;
+    case "travel": return <Travel />;
     case "guide": return x ? <Topic id={x} /> : <Guide />;
     case "help": return <Help topic={x} />;
     case "messages": return <Messages />;

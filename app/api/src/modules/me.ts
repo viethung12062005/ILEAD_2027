@@ -10,6 +10,7 @@ import { cardOf } from "./cards.ts";
 import { chatBriefs } from "./chat.ts";
 import { albums, photoNews } from "./photos.ts";
 import { experimentsFor } from "./experiments.ts";
+import { buddiesOf, toTravel } from "./travel.ts";
 import { liveNow } from "./live.ts";
 import { dayOf, presence } from "../../../shared/conference.ts";
 import { URGENT, type LiveBrief } from "../../../shared/oc.ts";
@@ -39,7 +40,7 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
     const loading = load(id), rows = async (text: string, params: unknown[]) => (await db.query(text, params)).rows;
     const same = (name: string, tables: string[], text: string) => db.shared(name, tables, async () => (await db.query(text)).rows);
     /* What depends on the person waits for the person; everything else is asked at the same time. */
-    const [p, groups, orders, checkins, notes, met, sent, requests, messages, own, items, version, days, changes, contacts, live, links] = await Promise.all([
+    const [p, groups, orders, checkins, notes, met, sent, requests, messages, own, items, version, days, changes, contacts, live, links, trip, buddies] = await Promise.all([
       loading,
       rows(`SELECT g.*, me.leader AS mine, coalesce((SELECT json_agg(json_build_object('name', o.name, 'committee', o.committee, 'leader', m.leader) ORDER BY m.leader DESC, o.name)
           FROM group_members m JOIN participants o ON o.id = m.participant_id AND o.state <> 'WITHDRAWN'
@@ -64,7 +65,8 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
       same("breakfast", ["breakfast_days"], "SELECT * FROM breakfast_days ORDER BY day"),
       same("changes", ["feedback_replies"], "SELECT said, did, at FROM feedback_replies ORDER BY at DESC LIMIT 5"),
       same("contacts", ["contacts"], "SELECT name, role, phone FROM contacts ORDER BY position"),
-      liveNow(db), albums(db)
+      liveNow(db), albums(db),
+      rows("SELECT * FROM travel WHERE participant_id=$1", [id]), buddiesOf(db, id)
     ]), { flags, pictures, chats } = own;
     const eligible = breakfastFor(p as any), choice = new Map(orders.map((o) => [o.day, o.choice])), taken = new Set(checkins.map((c) => c.checkpoint));
     const threads: Thread[] = [
@@ -97,7 +99,7 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
       changes: changes.map((c) => ({ said: c.said, did: c.did, at: +c.at })), contacts: contacts as any,
       live: moment ? { id: moment.id, kind: moment.kind, title: moment.title } : null, pushKey: push.publicKey,
       lives: moments.slice().reverse().map((m) => ({ id: m.id, kind: m.kind, title: m.title, ballot: m.ballot, closesAt: ms(m.closes_at) })),
-      ...(pictures ? { photos: pictures } : {}), albums: links, ...(chats ? { chats } : {})
+      ...(pictures ? { photos: pictures } : {}), albums: links, travel: toTravel(trip[0]), buddies, ...(chats ? { chats } : {})
     };
   }
 

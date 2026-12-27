@@ -6,8 +6,10 @@ import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/
 import { attendees, presenceOf } from "./audience.ts";
 import { cleanJpeg } from "../platform/jpeg.ts";
 import { anyDuty, audit, scanner } from "./oc.ts";
+import { travelMap } from "./travel.ts";
 import { setPresence } from "./people.ts";
 import { APP_CLOSES, dateLabel, presence, timeOf } from "../../../shared/conference.ts";
+import { asksArrival } from "../../../shared/travel.ts";
 import type { DeskBoard, Room, Unlisted } from "../../../shared/oc.ts";
 
 const ROOM_PHOTO = 700_000;
@@ -40,13 +42,15 @@ export function deskRoutes(db: Db, auth: Auth, push: Push): Route[] {
     route("GET", "/oc/desk", async (r) => {
       await anyDuty(auth, r, ["people", "scan"]);
       const arrived = new Map((await db.query("SELECT participant_id, at FROM checkins WHERE checkpoint='arrival'")).rows.map((c) => [c.participant_id, +c.at]));
+      const trips = await travelMap(db);
       const groups = new Map<string, DeskBoard["arrivals"][number]>();
       for (const p of (await attendees(db)).filter((x) => x.kind !== "oc")) {
         const key = `${p.committee}|${p.half ?? ""}`;
         const g = groups.get(key) ?? { committee: p.committee, half: p.half, expected: 0, arrived: 0, people: [] };
         g.expected++;
         if (arrived.has(p.id)) g.arrived++;
-        g.people.push({ id: p.id, name: p.name, arrivedAt: arrived.get(p.id) ?? null });
+        const trip = trips.get(p.id);
+        g.people.push({ id: p.id, name: p.name, arrivedAt: arrived.get(p.id) ?? null, asked: asksArrival(p), ...(trip?.arrivesAt ? { comesAt: trip.arrivesAt, how: trip.arrivesHow, flight: trip.flightIn } : {}) });
         groups.set(key, g);
       }
       const devices = (await db.query("SELECT * FROM devices WHERE seen_at > $1 ORDER BY seen_at DESC LIMIT 100", [new Date(r.now - 24 * 3600_000)])).rows;

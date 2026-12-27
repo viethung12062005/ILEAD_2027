@@ -200,8 +200,9 @@ export function ocRoutes(db: Db, auth: Auth, push: Push): Route[] {
       const feedback = (await db.query("SELECT day, count(*) AS n, round(avg(energy),1)::float AS energy, round(avg(clarity),1)::float AS clarity, round(avg(value),1)::float AS value, coalesce(array_agg(change ORDER BY at DESC) FILTER (WHERE change IS NOT NULL), '{}') AS notes FROM feedback GROUP BY day ORDER BY day")).rows;
       const help = (await db.query("SELECT h.id, h.category, h.body, h.at, p.name, p.committee FROM help_requests h JOIN participants p ON p.id=h.participant_id WHERE h.answer IS NULL ORDER BY h.at")).rows;
       const conflicts = (await db.query("SELECT s.checkpoint, s.at, s.device, p.name, p.committee FROM scans s JOIN participants p ON p.id=s.participant_id WHERE s.conflict AND s.undone_at IS NULL ORDER BY s.at DESC LIMIT 50")).rows;
+      const counts = new Map((await db.query("SELECT item_id, sum(count)::int AS n FROM track_counts GROUP BY 1")).rows.map((c) => [c.item_id, c.n as number]));
       return { body: {
-        people: people.length, active, arrived, version, items: items.map((i) => ({ ...toItem(i, false), audience: i.audience, lateAfter: i.late_after_min, expected: people.filter((p) => attends(i, p)).length })),
+        people: people.length, active, arrived, version, items: items.map((i) => ({ ...toItem(i, false), audience: i.audience, lateAfter: i.late_after_min, expected: people.filter((p) => attends(i, p)).length, counted: counts.get(i.id) ?? null })),
         history: history.map((h) => ({ ...h, at: +h.at })),
         breakfast: breakfast.map((b) => ({ day: b.day, closesAt: +b.closes_at, eligible: people.filter((p) => breakfastFor(p).includes(b.day)).length, totals: b.totals })),
         feedback: only(has("care", "admin"), feedback), help: only(has("care"), help).map((h) => ({ ...h, at: +h.at })), conflicts: only(has("people", "scan"), conflicts).map((c) => ({ ...c, at: +c.at })),

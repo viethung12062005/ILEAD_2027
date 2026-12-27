@@ -1,5 +1,6 @@
 /* Contract between the OC screens and the API. Paths are relative to /api/app. The duty is in brackets.
    Every write that a phone may repeat carries a client-made uuid `id` and is safe to send twice. */
+import type { Buddy, Travel, Way } from "./travel.ts";
 import type { GroupKind, Half, Kind, LiveKind } from "./types.ts";
 
 /* ---- People ----
@@ -20,7 +21,7 @@ export interface PersonDetail extends PersonBrief {
   groups: { id: string; kind: GroupKind; name: string; leader: boolean; meta: Record<string, string> }[];
   checkins: { checkpoint: string; label: string; at: number; late: boolean }[];
   breakfast: { day: string; choice: string | null; collected: boolean }[];
-  exceptions: StayException[]; openHelp: number;
+  exceptions: StayException[]; openHelp: number; travel?: Travel; buddies?: Buddy[];
   log: { actor: string; action: string; at: number }[];
 }
 
@@ -37,7 +38,8 @@ export interface PersonDetail extends PersonBrief {
    POST /oc/unlisted/:id           [people] { outcome }
    POST /oc/devices                [scan] { device, checkpoint, unsent }     sent by each scanner every minute */
 export interface DeskBoard {
-  arrivals: { committee: string; half: Half; expected: number; arrived: number; people: { id: string; name: string; arrivedAt: number | null }[] }[];
+  arrivals: { committee: string; half: Half; expected: number; arrived: number; /* comesAt, how: what the person told us; asked: we asked, so no answer is worth a call. */
+    people: { id: string; name: string; arrivedAt: number | null; asked?: boolean; comesAt?: number | null; how?: Way | null; flight?: string | null }[] }[];
   devices: { device: string; operator: string; checkpoint: string; unsent: number; seenAt: number }[];
 }
 export interface Room {
@@ -61,7 +63,8 @@ export interface Bus {
   id: string; kind: "bus_out" | "bus_return" | "bus_visit"; name: string; capacity: number | null; departsAt: number | null; place: string | null; plate: string | null;
   state: BusState; note: string | null; leaders: { id: string; name: string }[]; expected: number; boarded: number;
   report: { count: number; note: string | null; by: string; at: number } | null; missing: { id: string; name: string; committee: string }[];
-  people: { id: string; name: string; committee: string }[];
+  /* flightAt: only on the way home. The app warns when the bus leaves too late for it. */
+  people: { id: string; name: string; committee: string; flightAt?: number | null }[];
 }
 
 /* ---- Roster of the OC ----
@@ -75,7 +78,7 @@ export interface Shift {
   id: string; station: string; place: string; role: string; startsAt: number; endsAt: number; brief: string;
   personId: string | null; person: string | null; backupId: string | null; backup: string | null;
 }
-export interface MyShift { shifts: Shift[]; sessions: { itemId: string; title: string; place: string; startsAt: number; endsAt: number; expected: number }[] }
+export interface MyShift { shifts: Shift[]; sessions: { itemId: string; title: string; place: string; startsAt: number; endsAt: number; expected: number; /* The number a facilitator typed. */ count?: number | null }[] }
 
 /* ---- Messages ----
    audience words: all, idg, faci, oc, night, half1, half2, <group id>, committee:<name>, person:<id>, station:<name>
@@ -132,7 +135,7 @@ export interface BreakfastBoard { day: string; opensAt: number; closesAt: number
    GET  /oc/settings               [admin] -> Settings
    PUT  /oc/contacts               [admin] { contacts: { name, role, phone }[] }
    GET  /oc/audit?before=&q=       [admin] -> { entries: AuditEntry[] }
-   GET  /oc/export/:what           [admin] text/csv: people, attendance, breakfast, rooms, buses, feedback (no names), merch
+   GET  /oc/export/:what           [admin] text/csv: people, attendance, breakfast, rooms, buses, travel, feedback (no names), merch
    POST /oc/privacy/erase          [admin] { confirm: "ERASE" }  refused before APP_CLOSES; removes personal data, keeps totals */
 export interface Attention { id: string; kind: string; level: "now" | "soon"; title: string; detail: string; since: number | null; link: string }
 export interface Settings { contacts: { name: string; role: string; phone: string }[]; jobs: { name: string; lastRunAt: number | null; lastError: string | null }[]; sync: { lastAt: number | null; pending: number };
