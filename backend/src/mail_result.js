@@ -43,8 +43,6 @@ const intro = "<p>My name is <b>{oc_representative}</b>, representative from OC 
 const greeting = "<p>Warmest greetings from <strong>OC Delegation of ILEAD 2027</strong>!</p>";
 const contact = "please contact your LC/OE’s OCP OCIP or our OC Delegate at";
 
-/* Stage mails with no OC original: the same frame, header and signature, with short text the OC can rewrite. */
-const stageBody = (...lines) => [header, block("m-sec", "<h4><strong>Dear {name},</strong></h4>", ...lines, "<p><strong><em>AIESECly yours.</em></strong></p>"), signature].join("\n");
 
 export const PAID_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || OFFICIAL DELEGATES ANNOUNCEMENT";
 /* The official delegate announcement: payment received, the delegates group, the departure plan and the LC/OE's OCIP team. */
@@ -79,13 +77,6 @@ export const PAID_BODY = () => [
     "<p><br></p>"),
   signature
 ].join("\n");
-
-export const REMINDER_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || Payment reminder";
-export const REMINDER_BODY = () => stageBody(
-  "<p>This is a friendly reminder that we have not received the delegate fee for your registration yet.</p>",
-  "<p>Please complete the payment of <strong>{amount}</strong> before the deadline, using the information below.</p>",
-  "<p>{qr}</p>",
-  "<p>If you have already paid, please disregard this reminder while we check it.</p>");
 
 export const RESULT_PASS_BODY = [
   header,

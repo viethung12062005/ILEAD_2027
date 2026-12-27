@@ -7,8 +7,7 @@ import { membersOf } from "./group-payments.js";
 export const MARK_KINDS = Object.freeze({
   result_pass: { permission: "orders.manage", status: ["AWAITING_PAYMENT", "PAID"] },
   result_fail: { permission: "orders.manage", status: ["REJECTED"] },
-  payment_confirmed: { permission: "payments.manage", status: ["PAID"] },
-  payment_request: { permission: "payments.manage", status: ["AWAITING_PAYMENT"] }
+  payment_confirmed: { permission: "payments.manage", status: ["PAID"] }
 });
 const NOTE_MAX = 500;
 
@@ -37,7 +36,7 @@ export function createMailMarks({ tx, one, now }) {
     for (const k of Object.keys(input)) if (!["kind", "confirm", "note", "member"].includes(k)) throw bad(`Unknown field "${k}".`);
     if (input.confirm !== true) throw new HttpError(400, "Confirm that this mail was already sent by hand.", "confirmation_required");
     const rule = MARK_KINDS[input.kind];
-    if (!rule) throw bad("\"kind\" must be result_pass, result_fail, payment_confirmed or payment_request.");
+    if (!rule) throw bad("\"kind\" must be result_pass, result_fail or payment_confirmed.");
     if (input.note != null && (typeof input.note !== "string" || input.note.length > NOTE_MAX)) throw bad(`"note" must be text of at most ${NOTE_MAX} characters.`);
     const note = typeof input.note === "string" && input.note.trim() ? input.note.trim() : null;
     if (input.member != null && !(Number.isInteger(input.member) && input.member >= 1 && input.member <= 3)) throw bad("\"member\" must be 1, 2 or 3.");

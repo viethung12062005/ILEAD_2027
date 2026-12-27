@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ACT_HELP, ACT_TITLE, SHOW_PAYMENT_MAILS } from '../constants'
-import { mailCount, vnd, when } from '../format'
+import { ACT_HELP, ACT_TITLE } from '../constants'
+import { vnd, when } from '../format'
 import { ApiError, api, errText, may } from '../session'
 import { Act, Order } from '../types'
 import { Modal, Status, unmailedPaid } from '../ui'
@@ -25,12 +25,12 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
   const groupFee = billed.every((m) => m.amount === billed[0]?.amount) && billed.length > 0 ? `${vnd(billed[0].amount)} per member (${billed.length} ${billed.length === 1 ? 'member' : 'members'})` : billed.map((m) => vnd(m.amount)).join(', ')
   const title = (act: Act) => (act === 'result-mail' ? `Send ${resultName}` : act === 'mark-result' ? `Mark ${resultName} as sent manually` : ACT_TITLE[act])
   /* "Mark as sent manually": the mail kind of each dialog, and what is already known about it (a system send or an earlier mark). */
-  const markKind = (act: Act) => (act === 'mark-result' ? (st === 'rejected' ? 'result_fail' : 'result_pass') : act === 'mark-paid' ? 'payment_confirmed' : act === 'mark-request' ? 'payment_request' : null)
+  const markKind = (act: Act) => (act === 'mark-result' ? (st === 'rejected' ? 'result_fail' : 'result_pass') : act === 'mark-paid' ? 'payment_confirmed' : null)
   const alreadySent = (act: Act): string => {
     const kind = markKind(act)
     if (!kind) return ''
     const mark = (order.mailMarks ?? []).filter((m) => m.kind === kind).sort((a, b) => b.lastAt.localeCompare(a.lastAt))[0]
-    const system = kind === 'payment_confirmed' ? order.paidMailAt : kind === 'result_fail' ? order.resultMailAt : kind === 'payment_request' || kind === 'result_pass' ? order.paymentMailAt : null
+    const system = kind === 'payment_confirmed' ? order.paidMailAt : kind === 'result_fail' ? order.resultMailAt : kind === 'result_pass' ? order.paymentMailAt : null
     const date = system || mark?.lastAt
     return date ? when(date) : ''
   }
@@ -52,8 +52,6 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
       if (dlg === 'approve') await api('POST', `${base}/approve`, {})
       else if (dlg === 'reject') await api('POST', `${base}/reject`, note.trim() ? { reason: note.trim() } : {})
       else if (dlg === 'unreject') await api('POST', `${base}/unreject`, {})
-      else if (dlg === 'send-mail') sentTo = (await api<{ to: string }>('POST', `${base}/payment-mail`, { confirm: true })).to
-      else if (dlg === 'send-reminder') sentTo = (await api<{ to: string }>('POST', `${base}/payment-reminder`, { confirm: true })).to
       else if (dlg === 'result-mail') sentTo = (await api<{ to: string }>('POST', `${base}/result-mail`, { confirm: true })).to
       else if (dlg === 'paid-mail') sentTo = (await api<{ to: string }>('POST', `${base}/paid-mail`, { confirm: true })).to
       else if (markKind(dlg)) await api('POST', `${base}/mail-sent`, { kind: markKind(dlg), confirm: true, ...(note.trim() ? { note: note.trim() } : {}) })
@@ -92,13 +90,10 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
         approve: 'passed (no mail sent)',
         reject: 'marked Fail (no mail sent)',
         unreject: 're-opened to review',
-        'send-mail': `payment mail sent to ${sentTo}`,
-        'send-reminder': `payment reminder sent to ${sentTo}`,
         'result-mail': `${resultName} sent to ${sentTo}`,
         'paid-mail': `payment confirmed mail sent to ${sentTo}`,
         'mark-result': `${resultName} marked as sent manually (nothing was sent)`,
         'mark-paid': 'payment confirmed mail marked as sent manually (nothing was sent)',
-        'mark-request': 'payment mail marked as sent manually (nothing was sent)',
         unapprove: 'sent back to review',
         confirm: 'confirmed as paid (no mail sent yet: use Send payment confirmed mail)',
         cancel: 'cancelled (no mail sent)',
@@ -169,21 +164,6 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
               Confirm payment
             </button>
           )}
-          {SHOW_PAYMENT_MAILS && (
-            <>
-              <button type="button" className={mailCount(order) > 0 ? 'adm-btn' : 'adm-btn adm-primary'} onClick={() => setDlg('send-mail')}>
-                {mailCount(order) > 0 ? `Send payment mail again (sent ×${mailCount(order)})` : 'Send payment mail'}
-              </button>
-              {mailCount(order) > 0 && (
-                <button type="button" className="adm-btn" onClick={() => setDlg('send-reminder')}>
-                  Send reminder
-                </button>
-              )}
-              <button type="button" className="adm-btn" onClick={() => setDlg('mark-request')}>
-                Mark as sent manually
-              </button>
-            </>
-          )}
         </>
       )}
       {unmailed > 0 && may('payments.manage') && (
@@ -215,13 +195,13 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
             <dd>{order.name}</dd>
             <dt>Amount</dt>
             <dd>{group.length ? groupFee || 'No member needs this mail' : vnd(order.amount)}</dd>
-            {(dlg === 'send-mail' || dlg === 'send-reminder' || dlg === 'paid-mail' || dlg === 'result-mail') && (
+            {(dlg === 'paid-mail' || dlg === 'result-mail') && (
               <>
                 <dt>To</dt>
                 <dd>{group.length ? targets.map((m) => m.email).join(', ') || 'No member needs this mail' : order.email}</dd>
               </>
             )}
-            {(dlg === 'confirm' || dlg === 'send-mail') && !group.length && (
+            {dlg === 'confirm' && !group.length && (
               <>
                 <dt>Transfer content</dt>
                 <dd>{order.transferContent}</dd>
@@ -266,20 +246,14 @@ export function OrderActions({ order, onChanged }: { order: Order; onChanged: (m
               <input id="adm-act-note" value={note} maxLength={500} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
             </>
           )}
-          {dlg === 'send-mail' && mailCount(order) > 0 && (
-            <Status kind="info">
-              A payment mail was already sent {mailCount(order)} {mailCount(order) === 1 ? 'time' : 'times'}
-              {order.paymentMail?.lastAt ? `, last on ${when(order.paymentMail.lastAt)}` : ''}. Sending again gives the delegate another copy.
-            </Status>
-          )}
-          {group.length > 0 && ['send-mail', 'send-reminder', 'result-mail', 'paid-mail'].includes(dlg) && (
+          {group.length > 0 && ['result-mail', 'paid-mail'].includes(dlg) && (
             <Status kind="info">Combo 3: each member gets their own e-mail with their own share. Members who do not need it, or already got it, are skipped.</Status>
           )}
           <p className="adm-help">{ACT_HELP[dlg]}</p>
           {err && <Status kind="error">{err}</Status>}
           <div className="adm-actions">
             <button type="button" className={dlg === 'unconfirm' ? 'adm-btn' : 'adm-btn adm-primary'} onClick={run} disabled={busy || (dlg === 'unconfirm' && !note.trim()) || (group.length > 0 && (dlg === 'paid-mail' || dlg === 'result-mail') && targets.length === 0)}>
-              {busy ? (dlg === 'send-mail' || dlg === 'send-reminder' ||dlg === 'paid-mail' || dlg === 'result-mail' ? 'Sending' : 'Saving') : dlg === 'send-mail' && mailCount(order) > 0 ? 'Send again' : title(dlg)}
+              {busy ? (dlg === 'paid-mail' || dlg === 'result-mail' ? 'Sending' : 'Saving') : title(dlg)}
             </button>
             <button type="button" className="adm-btn" onClick={close} disabled={busy}>
               Cancel

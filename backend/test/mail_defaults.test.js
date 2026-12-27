@@ -239,7 +239,7 @@ test("payment confirmed keeps a blank line after the sign-off, the other mails a
   assert.match(body, /AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>\s*<\/td>/);
   const html = render("payment_confirmed", { ...facts("full") }).html;
   assert.match(html, /AIESECly yours\.<\/em><\/strong><\/p>\s*<p [^>]*><br><\/p>\s*<\/td>/);
-  for (const key of ["payment_reminder", "result_pass", "result_fail"]) assert.ok(!/AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>/.test(DEFAULTS[key].body_html), key);
+  for (const key of ["result_pass", "result_fail"]) assert.ok(!/AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>/.test(DEFAULTS[key].body_html), key);
 });
 
 test("the mail names the round stored on the registration, even when that round no longer lists the package", () => {

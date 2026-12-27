@@ -60,7 +60,7 @@ const RULES = [
   ["POST", new RegExp(`^/api/admin/orders/${P}/members/[123]/result-mail$`), "orders.manage"],
   /* Mark a mail as sent by hand: the permission of the mail itself is checked per kind in the handler (result mails: orders.manage, payment mails: payments.manage). */
   ["POST", new RegExp(`^/api/admin/orders/${P}/mail-sent$`), ANY],
-  ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|unconfirm|payment-mail|payment-reminder|paid-mail)$`), "payments.manage"],
+  ["POST", new RegExp(`^/api/admin/orders/${P}/(confirm|unconfirm|paid-mail)$`), "payments.manage"],
   ["POST", new RegExp(`^/api/admin/orders/${P}/members/[123]/(confirm|unconfirm|paid-mail)$`), "payments.manage"],
 
   ["GET", /^\/api\/admin\/finance-summary$/, "payments.manage"],

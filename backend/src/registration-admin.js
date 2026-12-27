@@ -124,18 +124,6 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
   }
 
   /* The mails of one payer: the registration, or one Combo 3 member (their name, share and transfer content in place of the group's). */
-  async function paymentMail(o, templateKey) {
-    /* The QR is built here from our own bank account, the amount and the transfer content. No network call, no gateway. */
-    const { cfg, extra } = payee(o.package_id);
-    const facts = await factsOf(o);
-    const memo = qrMemo(facts.transfer_format || o.transfer_content || o.code, Number(SITE.transfer?.qrMaxLength) || 50, o.code);
-    const qrData = extra.idg ? null : vietQrPayload({ bankId: cfg.bankId, accountNo: cfg.accountNo, amount: o.amount, memo });
-    const bank = cfg.bankId, account = cfg.accountNo;
-    const tpl = await mailTemplates.get(templateKey);
-    const stage = templateKey === "payment_request" ? {} : resultMailVars({ idg: Boolean(extra.idg) });
-    const mail = renderMail(tpl, { ...stage, ...facts, name: o.name, code: o.code, amount: formatVnd(o.amount), memo, bank, account, holder: cfg.accountName, hr_letter: await hrLetter(o), ...extra }, { qr: qrData ? qrGif(qrData) : null, siteUrl, templateKey, now });
-    return { mail, memo };
-  }
   async function paidMail(o) {
     const tpl = await mailTemplates.get("payment_confirmed");
     const idg = Boolean(o.package_id && packageById(o.package_id)?.delegateType === "idg");
@@ -166,51 +154,10 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
   const own = (o, m) => ({ ...o, member: true, position: m.position, name: m.name, amount: m.amount, transfer_content: m.transferContent });
   const setMember = (q, code, position, sql, at) => q.query(`UPDATE registration_member_payments SET ${sql} WHERE registration_code=$1 AND position=$2`, at === undefined ? [code, position] : [code, position, at]);
 
-  /* Payment mail is a separate, confirmed admin action for approved registrations. A Combo 3 mails each unpaid member their own share: the payment
-     mail once, a reminder again after a few minutes. */
-  const REMINDER_GAP_MS = 10 * 60 * 1000;
   const MEMBER_RESEND_GAP_MS = 60 * 1000;
-  async function sendPaymentMail(code, by, templateKey = "payment_request") {
-    await expireStale();
-    const c = String(code || "").toUpperCase();
-    const check = (o) => {
-      if (!o) throw new HttpError(404, "Registration not found.", "not_found");
-      if (o.status === "IN_REVIEW") throw new HttpError(409, "This registration must pass review before a payment link can be sent.", "not_approved");
-      if (o.status !== "AWAITING_PAYMENT") throw new HttpError(409, "This registration cannot receive a payment e-mail.", "mail_not_applicable");
-      if (!mailTemplates) throw new HttpError(409, "The mail templates are not set up.", "mail_off");
-    };
-    const record = async (q, o, sentAt, changes) => {
-      const u = await one(q, `UPDATE registrations SET payment_mail_at=${ts(1)}, payment_mail_count=payment_mail_count+1 WHERE code=$2 RETURNING payment_mail_count`, [sentAt, o.code]);
-      await logMail(q, o.code, sentAt, by, "payment_mail", changes);
-      return u.payment_mail_count;
-    };
-    if ((await membersOf(db, c)).length) {
-      const reminder = templateKey !== "payment_request";
-      return mailMembers(c, {
-        check,
-        wants: (m) => !m.paid && (reminder ? !m.reminderMailAt || now() - Number(m.reminderMailAt) >= REMINDER_GAP_MS : !m.paymentMailAt),
-        send: async (q, o, m) => {
-          const { mail } = await paymentMail(own(o, m), templateKey);
-          await deliver(m.email, mail);
-          const sentAt = now();
-          await setMember(q, c, m.position, `${reminder ? "reminder_mail_at" : "payment_mail_at"}=${ts(3)}`, sentAt);
-          await record(q, o, sentAt, { sent: true, member: m.position });
-        }
-      });
-    }
-    return tx(async (q) => {
-      const o = await one(q, `SELECT code, status, ${ms("reviewed_at")} AS reviewed_at, ${ms("created_at")} AS created_at, name, email, amount, package_id, half_choice, transfer_content FROM registrations WHERE code=$1 FOR UPDATE`, [c]);
-      check(o);
-      const { mail, memo } = await paymentMail(o, templateKey);
-      await deliver(o.email, mail);
-      const sentAt = now();
-      const count = await record(q, o, sentAt, { sent: true });
-      return { sent: true, count, to: o.email, memo, sentAt: new Date(sentAt).toISOString() };
-    });
-  }
 
   /* "Payment confirmed" mail: a separate, confirmed admin action for a PAID registration (confirming a payment never sends it). The sent time,
-     the actor and a registration_edits row are recorded, like the payment mail. Combo 3: it goes to every paid member still waiting for it, or
+     the actor and a registration_edits row are recorded, like the result mail. Combo 3: it goes to every paid member still waiting for it, or
      with `only` to that one paid member, also while others are unpaid. Once per person. */
   async function sendPaidMail(code, by, only) {
     const c = String(code || "").toUpperCase();
@@ -758,5 +705,5 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     });
   }
 
-  return { listAdminRegistrations, getAdminRegistration, confirmManual, confirmMember, unconfirmPayment, sendPaymentMail, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration };
+  return { listAdminRegistrations, getAdminRegistration, confirmManual, confirmMember, unconfirmPayment, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration };
 }

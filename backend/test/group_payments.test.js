@@ -59,7 +59,7 @@ const mailText = (m) => `${m.subject}\n${m.text}\n${m.html}`;
 const TOTAL = /9[.,]060[.,]000/;
 const SHARE = /3[.,]020[.,]000/;
 
-test("result and payment mails go to each member with their own name, share and transfer content, once", async () => {
+test("pass mails go to each member with their own name, share and transfer content, once", async () => {
   const g = await group();
   assert.equal((await admin(g, "approve", {})).status, 200);
   sent.length = 0;
@@ -76,11 +76,7 @@ test("result and payment mails go to each member with their own name, share and 
     assert.doesNotMatch(mailText(m), TOTAL);
   });
   assert.equal((await admin(g, "result-mail")).json.code, "already_sent");
-  assert.equal((await admin(g, "payment-mail")).json.code, "already_sent");
   assert.equal(sent.length, 3);
-  assert.equal((await admin(g, "payment-reminder")).status, 200);
-  assert.equal((await admin(g, "payment-reminder")).json.code, "already_sent");
-  assert.equal(sent.length, 6);
   for (const m of sent) assert.doesNotMatch(mailText(m), TOTAL);
 });
 
@@ -99,9 +95,6 @@ test("only the newbie member of a Combo 3 is asked for the HR Approval letter", 
   assert.match(newbie.html, /href="https:\/\/docs\.google\.com\/document\/d\/1CLxkgNw/);
   assert.match(newbie.text, /reply to this e-mail with the letter attached/);
   assert.ok(newbie.html.indexOf("HR Approval Letter") < newbie.html.indexOf("Once again, congratulations"), "before the closing part");
-  sent.length = 0;
-  assert.equal((await admin(g, "payment-reminder")).status, 200);
-  for (const m of sent) assert.doesNotMatch(mailText(m), /HR Approval Letter/);
 });
 
 test("payment details can be sent to one unpaid member, not twice within a minute", async () => {
