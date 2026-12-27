@@ -51,6 +51,22 @@ export type Order = {
   resultMailAt?: string | null
   /* Mails the OC sent by hand and recorded here (position 0 = the whole registration, 1 to 3 = a Combo 3 member). */
   mailMarks?: MailMark[]
+  /* Grading and the OD group (GET /api/admin/grading). All absent from a backend older than migration 047. */
+  pic?: string | null
+  picAuto?: string | null
+  picManual?: boolean
+  gradeDueAt?: string
+  mailDueAt?: string
+  odGroup?: { position: number; at: string; by: string }[]
+}
+
+/* ---------- grading: who grades what, and the SOP time limits (GET /api/admin/grading) ---------- */
+export type GradingConfig = { graders: { name: string; entities: string[] }[]; idgOrder: string[]; gradeHours: number; mailHours: number }
+export type GradingReply = {
+  config: GradingConfig
+  entities: string[]
+  feeDeadlines: { rounds: string[]; deadline: string | null }[]
+  policy: { keepPercent: number | null; cutoff: string | null; lateFineVnd: number | null }
 }
 
 export type MailKind = 'result_pass' | 'result_fail' | 'payment_confirmed' | 'payment_request'
@@ -252,7 +268,7 @@ export type CommitteeRow = { name: string; paid: number; awaiting: number; revie
 export type AwaitingFilter = '' | 'overdue' | 'due_soon' | 'unmailed'
 export type ListStart = { stage: string; awaiting?: AwaitingFilter }
 
-export type View = 'dashboard' | 'mail' | 'orders' | 'merch' | 'analytics' | 'adjustments' | 'rounds' | 'settings' | 'team'
+export type View = 'dashboard' | 'mail' | 'orders' | 'merch' | 'analytics' | 'adjustments' | 'rounds' | 'sop' | 'settings' | 'team'
 
 /* ---------- registration rounds (GET /api/admin/rounds) ---------- */
 export type RoundMode = 'auto' | 'open' | 'closed'

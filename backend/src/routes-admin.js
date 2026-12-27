@@ -125,6 +125,23 @@ export function createAdminRoutes(deps) {
       const admin = await requireAdmin(req);
       return { ok: true, round: await svc.resetRound(m[1], actorName(admin) || "admin") };
     }],
+    /* Grading: who grades what (PIC), the SOP time limits and the OD group tick (backend/README.md, "Grading PIC and OD group"). */
+    ["GET", /^\/api\/admin\/grading$/, { limiter: limitAdmin }, async ({ req }) => {
+      await requireAdmin(req);
+      return { ok: true, ...(await svc.getGrading()) };
+    }],
+    ["PUT", /^\/api\/admin\/grading$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, ...(await svc.saveGrading(body, actorName(admin))) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/pic$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, ...(await svc.setPic(m[1], body, actorName(admin))) };
+    }],
+    ["POST", /^\/api\/admin\/orders\/([A-Za-z0-9]+)\/od-group$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, m, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, ...(await svc.setOdGroup(m[1], body, actorName(admin))) };
+    }],
     ["GET", /^\/api\/admin\/settings$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireAdmin(req);
       return { ok: true, ...(await svc.getSettings()) };

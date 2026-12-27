@@ -3,6 +3,7 @@
    Money is the stored amounts (the registration amount, or the member's own share for Combo 3); nothing is priced here. */
 import { SITE, packageById } from "./catalog.js";
 import { ms } from "./db.js";
+import { loadGrading } from "./grading.js";
 import { vatRequested } from "./registration-helpers.js";
 
 const HOUR = 3_600_000;
@@ -60,6 +61,7 @@ export async function loadModel({ db, table, answers, now, rounds = SITE.rounds 
     files.get(f.code).add(f.kind);
   }
 
+  const grading = await loadGrading(db);
   const persons = [];
   const registrations = [];
   for (const o of regs) {
@@ -78,7 +80,9 @@ export async function loadModel({ db, table, answers, now, rounds = SITE.rounds 
     else if (o.status === "CANCELLED") { reason = log?.note || ""; by = o.cancelled_by || log?.by || ""; at = o.cancelled_at ?? log?.at; }
     else if (o.status === "EXPIRED") { reason = log?.note || ""; by = log?.by || "system"; at = log?.at ?? o.expires; }
     const reg = { code: o.code, status: o.status, grade, reason, by, at, round, idg, group: size > 1, groupCode: d.group_code || "", pkg: o.package_id, data: d, created: o.created,
-      lead: o, ...(due.get(o.code) || { dueAt: "", overdue: false }), fileKinds: files.get(o.code) || new Set() };
+      lead: o, ...(due.get(o.code) || { dueAt: "", overdue: false }), fileKinds: files.get(o.code) || new Set(),
+      ...grading.picOf({ code: o.code, idg, entity: d.entity, created: o.created }) };
+    const joined = new Map(grading.odOf(o.code).map((x) => [x.position, x]));
     registrations.push(reg);
     for (let p = 1; p <= size; p++) {
       const m = p === 1 ? d : members[p - 2] || {};
@@ -96,6 +100,7 @@ export async function loadModel({ db, table, answers, now, rounds = SITE.rounds 
         dob: m.date_of_birth || "", social: m.social_link || m.facebook || "", emergency: m.emergency_contact || ""
       };
       person.official = person.passed && person.paid;
+      person.odGroup = joined.get(p) || null;
       persons.push(person);
     }
   }
