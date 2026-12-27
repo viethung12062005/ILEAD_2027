@@ -4,9 +4,10 @@ import { ANSWER_LABELS, CORE_FIELDS, DISCOUNT_LABELS, HIDE_FIELDS, LONG_FIELDS, 
 import { answerText, labelOf, mailCount, money, pkgName, vnd, when } from '../format'
 import { OrderActions } from './Actions'
 import { MemberPayments } from './Members'
+import { TrackingFacts } from './Tracking'
 import { OrderAttachments, OrderFiles, OrderUpload } from './Files'
 import { api, errText, may } from '../session'
-import { DiscountTierId, EditChoices, HowFound, Order, Visit } from '../types'
+import { DiscountTierId, EditChoices, GradingConfig, HowFound, Order, Visit } from '../types'
 import { CopyButton, Field, MailChip, ManualMarks, Modal, PaidMailChip, StageChip, Status } from '../ui'
 
 export function OrderFacts({ o }: { o: Order }) {
@@ -387,7 +388,7 @@ export function OrderDetails({ o, onEdited }: { o: Order; onEdited: (m: string) 
   )
 }
 
-export function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onClose: () => void; onChanged: (m: string) => void; onEdited: (m: string) => void }) {
+export function OrderWindow({ o, grading, onClose, onChanged, onEdited }: { o: Order; grading: GradingConfig | null; onClose: () => void; onChanged: (m: string) => void; onEdited: (m: string) => void }) {
   const [files, setFiles] = useState(0)
   return (
     <Modal wide title={`Registration ${o.code}`} onClose={onClose}>
@@ -397,6 +398,7 @@ export function OrderWindow({ o, onClose, onChanged, onEdited }: { o: Order; onC
       </p>
       <div className="adm-facts-card">
         <OrderFacts o={o} />
+        <TrackingFacts o={o} grading={grading} onChanged={onChanged} />
         <MemberPayments order={o} onChanged={onChanged} />
         <OrderActions order={o} onChanged={onChanged} />
       </div>

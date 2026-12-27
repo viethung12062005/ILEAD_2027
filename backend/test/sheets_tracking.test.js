@@ -177,6 +177,7 @@ test("Official Delegates: passed and paid, a paid Combo 3 member counts individu
   assert.equal(second["LC / Nation"], "NEU");
   assert.equal(typeof second["Paid (VND)"], "number");
   assert.equal(rows.find((r) => r.Name === "Anna Meyer")["Delegate type"], "IDG");
+  assert.ok(rows.every((r) => r["Joined OD group"] === "No"), "nobody is ticked yet");
   assert.equal(rows.find((r) => r.Name === "Anna Meyer")["LC / Nation"], "Germany");
 });
 
@@ -247,6 +248,8 @@ test("Form Grading and Form Grading IDG show the admin status, reason and decide
   assert.equal(by("Rejected Person")["Decided by"], "Grader One");
   assert.equal(by("Rejected Person")["Decided at (Vietnam time)"], "2026-12-17 10:00");
   assert.equal(by("Still In Review").Status, "In review");
+  assert.ok(vn.every((r) => typeof r.PIC === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(r["Grade by (Vietnam time)"])), "who grades it and until when");
+  assert.ok("PIC" in table("Form Grading IDG")[0]);
   assert.equal(by("Unpaid Passed").Status, "Pass");
   assert.equal(vn.find((r) => r["Registration code"] === ids.g.code).Package, "Combo 3");
   assert.equal(vn.length, 5, "one row per registration, a Combo 3 is one review");

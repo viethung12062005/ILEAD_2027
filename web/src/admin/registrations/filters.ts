@@ -1,5 +1,5 @@
-import { isoDay, passMailMissing } from '../format'
-import { AwaitingFilter, Order } from '../types'
+import { isoDay } from '../format'
+import { Order } from '../types'
 
 /* The list filters that apply to every stage tab. Dates are Vietnam calendar days, both ends included. */
 export type DateFilter = { preset: '' | 'today' | '7' | '30' | 'custom'; from: string; to: string }
@@ -24,13 +24,14 @@ export function lcOptions(rows: Order[]): [string, string][] {
   return out
 }
 
-export type Filters = { q: string; pkg: string; lc: string; from: string; to: string }
+export type Filters = { q: string; pkg: string; lc: string; pic: string; from: string; to: string }
 
 export function matches(o: Order, f: Filters): boolean {
   const t = f.q.trim().toLowerCase()
   if (t && !`${o.code} ${o.name} ${o.email} ${o.nation ?? ''} ${o.transferContent}`.toLowerCase().includes(t)) return false
   if (f.pkg && o.packageId !== f.pkg) return false
   if (f.lc && !(f.lc === INTL ? isIntl(o) : (o.entities ?? []).includes(f.lc))) return false
+  if (f.pic && (f.pic === NO_PIC ? !!o.pic : o.pic !== f.pic)) return false
   if (f.from || f.to) {
     const day = isoDay(new Date(o.createdAt))
     if ((f.from && day < f.from) || (f.to && day > f.to)) return false
@@ -38,11 +39,10 @@ export function matches(o: Order, f: Filters): boolean {
   return true
 }
 
-/* The narrower views of "Awaiting payment", the same rules as the cards of the dashboard. */
-export function matchesAwaiting(o: Order, only: AwaitingFilter, now: number): boolean {
-  if (only === 'overdue') return !!o.overdue
-  if (only === 'due_soon') return !o.overdue && !!o.dueAt && Date.parse(o.dueAt) - now < 2 * DAY
-  return only !== 'unmailed' || passMailMissing(o)
+/* PIC choices: every grader of the settings, plus names still on a row. */
+export const NO_PIC = '__none'
+export function picOptions(rows: Order[], graders: string[]): string[] {
+  return [...new Set([...graders, ...rows.flatMap((o) => (o.pic ? [o.pic] : []))])]
 }
 
 export function stageCounts(rows: Order[]): Record<string, number> {

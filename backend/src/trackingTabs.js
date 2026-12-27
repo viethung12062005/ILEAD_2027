@@ -49,9 +49,9 @@ export function roundTab({ round, type, reg, model, siteUrl }) {
 }
 
 export function officialDelegates(model) {
-  const head = ["No", "Registration code", "Member", "Name", "LC / Nation", "Delegate type", "Package", "Round", "Email", "Phone", "T-shirt size", "Paid (VND)", "Paid at (Vietnam time)"];
-  const rows = model.persons.filter((p) => p.official).map((p, i) => row([i + 1, p.code, memberOf(p), p.name, lcOf(p), p.idg ? "IDG" : "Vietnam", pkgName(p.pkg), model.roundName(p.round), p.email, p.phone, p.tshirt, p.amount, vnTime(p.paidAt)]));
-  return { name: "Official Delegates", rows: [head, ...rows], style: sized({ frozenCols: 4, widths: { 0: 50, 1: 130, 2: 70, 3: 200, 4: 130, 8: 220 }, vnd: [11] }) };
+  const head = ["No", "Registration code", "Member", "Name", "LC / Nation", "Delegate type", "Package", "Round", "Email", "Phone", "T-shirt size", "Paid (VND)", "Paid at (Vietnam time)", "Joined OD group", "Ticked by"];
+  const rows = model.persons.filter((p) => p.official).map((p, i) => row([i + 1, p.code, memberOf(p), p.name, lcOf(p), p.idg ? "IDG" : "Vietnam", pkgName(p.pkg), model.roundName(p.round), p.email, p.phone, p.tshirt, p.amount, vnTime(p.paidAt), yn(p.odGroup), p.odGroup?.by]));
+  return { name: "Official Delegates", rows: [head, ...rows], style: sized({ frozenCols: 4, widths: { 0: 50, 1: 130, 2: 70, 3: 200, 4: 130, 8: 220, 13: 130 }, vnd: [11], attention: [{ col: 13, texts: ["No"] }] }) };
 }
 
 export function feeSubmission(model) {
@@ -139,12 +139,12 @@ export function formGrading(model, idg) {
   const type = idg ? "idg" : "vn";
   const keys = GRADING_ANSWERS[type];
   const head = ["No", "Round", "Status", "Reason", "Decided by", "Decided at (Vietnam time)", "Registration code", "Name", idg ? "Nation" : "LC / OE", "Package",
-    "Email", "Phone", "Date of birth", idg ? "Social link" : "Facebook link", "Emergency contact", "T-shirt size", ...keys.map((k) => headerLabel(type, k))];
+    "Email", "Phone", "Date of birth", idg ? "Social link" : "Facebook link", "Emergency contact", "T-shirt size", ...keys.map((k) => headerLabel(type, k)), "PIC", "Grade by (Vietnam time)"];
   const rows = model.registrations.filter((r) => r.idg === idg).map((r, i) => {
     const people = model.persons.filter((p) => p.code === r.code);
     const each = (get) => perMember(people, get);
     return row([i + 1, model.roundName(r.round), r.grade, r.reason, r.by, vnTime(r.at), r.code, each((p) => p.name), people[0] ? lcOf(people[0]) : "", pkgName(r.pkg),
-      each((p) => p.email), each((p) => p.phone), each((p) => p.dob), each((p) => p.social), each((p) => p.emergency), each((p) => p.tshirt), ...keys.map((k) => r.data[k])]);
+      each((p) => p.email), each((p) => p.phone), each((p) => p.dob), each((p) => p.social), each((p) => p.emergency), each((p) => p.tshirt), ...keys.map((k) => r.data[k]), r.pic, vnTime(Date.parse(r.gradeDueAt))]);
   });
   return { name: idg ? "Form Grading IDG" : "Form Grading", rows: [head, ...rows], style: sized({ frozenCols: 8, widths: { 0: 50, 1: 100, 2: 90, 3: 240, 6: 130, 7: 220, 10: 260, 11: 140, 12: 120, 13: 320, 14: 340, 15: 100 },
     /* The per-member cells are clipped, not wrapped: a long link would otherwise push the lines of a Combo 3 out of step. */

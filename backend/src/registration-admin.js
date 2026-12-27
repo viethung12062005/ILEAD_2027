@@ -7,6 +7,7 @@ import { renderMail, formatVnd } from "./mail_template.js";
 import { needsHrLetter } from "./hr-approval.js";
 import { mailFacts } from "./mail_facts.js";
 import { loadMailMarks } from "./mail_marks.js";
+import { loadGrading } from "./grading.js";
 import { membersByCode, membersOf, paidSum } from "./group-payments.js";
 import { DISCOUNT_FIELDS, GROUP_SIZE, HttpError, MEMBER_FIELDS, REG_FIELDS, bad, normId } from "./registration-validation.js";
 import { priceMinorOf, toMajor, isIdgPkg, pkgCurrency, stageOf, isoOrNull, optText, reviewerName, vatRequested, tierOfItems } from "./registration-helpers.js";
@@ -51,6 +52,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const counts = await adjustments.adjustmentCounts(rows.map((o) => o.code));
     const groups = await membersByCode(db, rows.map((o) => o.code));
     const marks = await loadMailMarks(db, rows.map((o) => o.code));
+    const grading = await loadGrading(db);
     return Promise.all(rows.map(async (o) => {
       const data = forms.get(o.code) ? JSON.parse(forms.get(o.code)) : {};
       const vat = vatOf(o);
@@ -66,6 +68,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
         ...(groups.has(o.code) ? { members: groups.get(o.code), paidAmount: paidSum(groups.get(o.code)) } : {}),
         adjustments: counts.get(o.code) || { total: 0, active: 0 }, confirmedBy: o.confirmed_by || null, note: o.note,
         resultMailAt: isoOrNull(o.result_mail_sent_at), mailMarks: marks.get(o.code) || [],
+        ...grading.picOf({ code: o.code, idg: o.package_id === "idg", entity: data.entity, created: o.created_at }), odGroup: grading.odOf(o.code),
         ...opsFields(o), vatRequested: vat.requested, vatAttached: vat.attached, vatDocumentAt: isoOrNull(o.vat_document_at)
       };
     }));

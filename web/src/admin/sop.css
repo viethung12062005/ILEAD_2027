@@ -1,0 +1,46 @@
+/* "SOP and grading": the process map is plain HTML, so it reflows on a phone and can be read by a screen reader. */
+.sop-scroll { overflow-x: auto; }
+.sop-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.sop-table th, .sop-table td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--a-line); text-align: left; vertical-align: top; }
+.sop-table thead th { color: var(--a-muted); font-size: 12.5px; font-weight: 600; }
+.sop-table tbody th { font-weight: 600; }
+.sop-table tbody tr:last-child > * { border-bottom: 0; }
+.sop-late { margin-left: 8px; }
+.sop-plain { margin: 0; padding: 0; list-style: none; }
+
+.sop-grader { margin: 0; padding: 12px 0; border: 0; border-bottom: 1px solid var(--a-line); }
+.sop-grader-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.adm .sop-grader-head input { flex: 0 1 200px; width: 200px; margin: 0; }
+.sop-lcs { display: flex; flex-wrap: wrap; gap: 6px; }
+.sop-grader + .adm-btn { margin-top: 12px; }
+.sop-hours { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.adm .sop-hours input { display: block; width: 110px; margin-top: 4px; }
+
+.adm-card.sop-map { max-width: 1180px; }
+.sop-map section + section { margin-top: 20px; padding-top: 8px; border-top: 1px solid var(--a-line); }
+.sop-dele { --s-bg: #e4f3e8; --s-line: #a9d3b6; }
+.sop-oc { --s-bg: #fdf1cd; --s-line: #e6cd82; }
+.sop-system { --s-bg: #e2eefb; --s-line: #a8c8ea; }
+.sop-ocip { --s-bg: #fbe5ee; --s-line: #e8b3c9; }
+.sop-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+.sop-legend li { padding: 2px 10px; border: 1px solid var(--s-line); border-radius: 6px; background: var(--s-bg); font-size: 12.5px; font-weight: 600; }
+.sop-path { min-width: 0; }
+.sop-cond { margin: 0 0 8px; font-size: 13.5px; }
+.sop-cond span { display: block; color: var(--a-muted); font-size: 12.5px; }
+.sop-steps { margin: 0; padding: 0; list-style: none; }
+.sop-step { position: relative; max-width: 340px; padding: 7px 12px 8px; border: 1px solid var(--s-line); border-radius: 8px; background: var(--s-bg); font-size: 13.5px; line-height: 1.4; }
+.sop-step small { display: block; color: #46535f; font-size: 11.5px; }
+.sop-step em { display: block; font-size: 12.5px; font-style: normal; font-weight: 600; }
+/* The arrow between two steps. */
+.sop-step + .sop-step { margin-top: 22px; }
+.sop-step + .sop-step::before { content: ''; position: absolute; left: 20px; top: -22px; height: 20px; border-left: 1.5px solid var(--a-muted); }
+.sop-step + .sop-step::after { content: ''; position: absolute; left: 16.5px; top: -10px; width: 7px; height: 7px; border: solid var(--a-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.sop-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px 20px; }
+.sop-steps + .sop-split { margin-top: 14px; padding-top: 12px; border-top: 1.5px solid var(--a-line-strong); }
+@media (min-width: 1000px) {
+  /* A straight run of steps reads left to right when there is room. */
+  .sop-map section > .sop-path > .sop-steps { display: flex; gap: 26px; }
+  .sop-map section > .sop-path > .sop-steps > .sop-step { flex: 1 1 0; margin-top: 0; }
+  .sop-map section > .sop-path > .sop-steps > .sop-step + .sop-step::before { left: -25px; top: 50%; width: 22px; height: 0; border-left: 0; border-top: 1.5px solid var(--a-muted); }
+  .sop-map section > .sop-path > .sop-steps > .sop-step + .sop-step::after { left: -11px; top: calc(50% - 3px); transform: rotate(-45deg); }
+}

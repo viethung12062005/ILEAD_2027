@@ -1,18 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PKG_NAMES, STAGES, STAGE_LABEL } from '../constants'
 import { dayOf, pkgName, vnd } from '../format'
-import { DateFilter, NO_DATE, dateRange, lcOptions, matches, matchesAwaiting, stageCounts } from './filters'
+import { DateFilter, NO_DATE, NO_PIC, dateRange, lcOptions, matches, picOptions, stageCounts } from './filters'
+import { Picked, passes, slicersOf, startPicked } from './slicers'
+import { DeadlineChips, MarkPaid, OdTick, Slicers } from './Tracking'
 import { OrderWindow } from './Details'
 import { PageMode } from './PageMode'
 import { CsvDownload } from './Files'
 import { ApiError, api, errText, may } from '../session'
-import { AwaitingFilter, ListStart, Opts, Order } from '../types'
+import { GradingConfig, GradingReply, ListStart, Opts, Order } from '../types'
 import { CopyButton, MailChip, Modal, PaidMailChip, StageChip, Status } from '../ui'
+
+/* A grader picks their name once per browser and keeps seeing their own forms. */
+const PIC_KEY = 'ilead-admin-pic'
+const savedPic = () => {
+  try {
+    return localStorage.getItem(PIC_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
 
 export function Orders({ start }: { start?: ListStart | null }) {
   const [stage, setStage] = useState<string>(start?.stage ?? 'in_review')
-  const [awaiting, setAwaiting] = useState<AwaitingFilter>(start?.awaiting ?? '')
-  const [vatFilter, setVatFilter] = useState('')
+  const [picked, setPicked] = useState<Picked>(() => startPicked(start))
+  /* Opened from a dashboard card: show what the card counted, not only one grader's part. */
+  const [pic, setPicFilter] = useState(() => (start ? '' : savedPic()))
+  const [grading, setGrading] = useState<GradingConfig | null>(null)
+  const [payOrder, setPayOrder] = useState<Order | null>(null)
   const [rows, setRows] = useState<Order[] | null>(null)
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
@@ -52,6 +67,24 @@ export function Orders({ start }: { start?: ListStart | null }) {
     void load()
   }, [stage, load])
 
+  const setPic = (v: string) => {
+    setPicFilter(v)
+    try {
+      localStorage.setItem(PIC_KEY, v)
+    } catch {
+      /* private window */
+    }
+  }
+  useEffect(() => {
+    /* A server without grading settings has no PIC: the filter stays hidden. */
+    api<GradingReply>('GET', '/api/admin/grading')
+      .then((r) => setGrading(r.config))
+      .catch(() => {})
+  }, [])
+  const pics = useMemo(() => picOptions(rows ?? [], grading?.graders.map((g) => g.name) ?? []), [rows, grading])
+  const hasPic = useMemo(() => (rows ?? []).some((o) => o.pic !== undefined), [rows])
+  const picFilter = hasPic && (pic === NO_PIC || pics.includes(pic)) ? pic : ''
+
   /* Every package of the catalogue, so the filter does not depend on which orders happen to be loaded. */
   const [catalog, setCatalog] = useState<{ id: string; name: string }[]>([])
   useEffect(() => {
@@ -73,29 +106,29 @@ export function Orders({ start }: { start?: ListStart | null }) {
   const range = dateRange(date, Date.now())
   /* Rows of every stage that pass the filters; the tabs count these. */
   const found = useMemo(
-    () => (rows ? rows.filter((o) => matches(o, { q, pkg, lc, from: range.from, to: range.to })) : null),
-    [rows, q, pkg, lc, range.from, range.to]
+    () => (rows ? rows.filter((o) => matches(o, { q, pkg, lc, pic: picFilter, from: range.from, to: range.to })) : null),
+    [rows, q, pkg, lc, picFilter, range.from, range.to]
   )
   const counts = useMemo(() => stageCounts(found ?? []), [found])
   const inStage = useMemo(() => (rows ? rows.filter((o) => o.stage === stage).length : 0), [rows, stage])
+  const stageRows = useMemo(() => (found ?? []).filter((o) => o.stage === stage), [found, stage])
+  const groups = useMemo(() => slicersOf(stage, rows ?? []), [stage, rows])
+  const tags = useMemo(() => picked[stage] ?? [], [picked, stage])
   const shown = useMemo(() => {
     if (!found) return null
-    let list = found.filter((o) => o.stage === stage)
-    if (stage === 'awaiting_payment' && awaiting) list = list.filter((o) => matchesAwaiting(o, awaiting, Date.now()))
-    if (stage === 'paid' && vatFilter) {
-      list = list.filter((o) => (o.vatAttached ? 'attached' : o.vatRequested ? 'requested_missing' : 'none') === vatFilter)
-    }
+    const now = Date.now()
+    const list = stageRows.filter((o) => passes(o, groups, tags, now))
     const key = (o: Order) => (typeof o.createdAt === 'number' ? o.createdAt : Date.parse(String(o.createdAt)) || 0)
     return [...list].sort((a, b) => (newest ? key(b) - key(a) : key(a) - key(b)))
-  }, [found, stage, awaiting, vatFilter, newest])
-  const filtered = !!(q.trim() || pkg || lc || date.preset || (stage === 'awaiting_payment' && awaiting) || (stage === 'paid' && vatFilter))
+  }, [found, stageRows, groups, tags, newest])
+  const filtered = !!(q.trim() || pkg || lc || picFilter || date.preset || tags.length)
   const clearFilters = () => {
     setQ('')
     setPkg('')
     setLc('')
     setDate(NO_DATE)
-    setAwaiting('')
-    setVatFilter('')
+    setPic('')
+    setPicked({})
   }
   const total = useMemo(() => (shown ?? []).reduce((n, o) => n + (o.amount || 0), 0), [shown])
 
@@ -205,6 +238,22 @@ export function Orders({ start }: { start?: ListStart | null }) {
               </option>
             ))}
           </select>
+          {hasPic && (
+            <>
+              <label htmlFor="adm-pic" className="adm-vh">
+                PIC (grader)
+              </label>
+              <select id="adm-pic" value={picFilter} onChange={(e) => setPic(e.target.value)}>
+                <option value="">All PICs</option>
+                {pics.map((n) => (
+                  <option key={n} value={n}>
+                    PIC: {n}
+                  </option>
+                ))}
+                <option value={NO_PIC}>No PIC</option>
+              </select>
+            </>
+          )}
           <label htmlFor="adm-sort" className="adm-vh">
             Sort
           </label>
@@ -212,32 +261,6 @@ export function Orders({ start }: { start?: ListStart | null }) {
             <option value="new">Newest first</option>
             <option value="old">Oldest first</option>
           </select>
-          {stage === 'awaiting_payment' && (
-            <>
-              <label htmlFor="adm-await" className="adm-vh">
-                Payment state
-              </label>
-              <select id="adm-await" value={awaiting} onChange={(e) => setAwaiting(e.target.value as AwaitingFilter)}>
-                <option value="">All awaiting payment</option>
-                <option value="overdue">Overdue{counts.overdue ? ` (${counts.overdue})` : ''}</option>
-                <option value="due_soon">Due in 48 hours</option>
-                <option value="unmailed">Pass mail not sent</option>
-              </select>
-            </>
-          )}
-          {stage === 'paid' && (
-            <>
-              <label htmlFor="adm-vat" className="adm-vh">
-                VAT invoice filter
-              </label>
-              <select id="adm-vat" value={vatFilter} onChange={(e) => setVatFilter(e.target.value)}>
-                <option value="">All VAT</option>
-                <option value="requested_missing">VAT invoice requested, not attached</option>
-                <option value="attached">VAT attached</option>
-                <option value="none">No VAT</option>
-              </select>
-            </>
-          )}
           {filtered && (
             <button type="button" className="adm-btn" onClick={clearFilters}>
               Clear filters
@@ -247,6 +270,7 @@ export function Orders({ start }: { start?: ListStart | null }) {
             Reload
           </button>
         </div>
+        <Slicers groups={groups} rows={stageRows} picked={tags} onChange={(next) => setPicked({ ...picked, [stage]: next })} />
         <div aria-live="polite">{note && <Status kind="ok">{note}</Status>}</div>
         {err && <Status kind="error">{err}</Status>}
         {!err && shown === null && <p className="adm-help adm-block">Loading registrations</p>}
@@ -264,7 +288,7 @@ export function Orders({ start }: { start?: ListStart | null }) {
                 <caption className="adm-vh">Registrations in stage {STAGE_LABEL[stage] ?? stage}</caption>
                 <thead>
                   <tr>
-                    {['Delegate', 'Package', 'Amount', 'Created', 'Status', ''].map((h, i) => (
+                    {['Delegate', 'Package', 'PIC', 'Amount', 'Created', 'Status', ''].map((h, i) => (
                       <th key={i} scope="col" className={h === 'Amount' ? 'adm-num' : undefined}>
                         {h || <span className="adm-vh">Details</span>}
                       </th>
@@ -287,6 +311,17 @@ export function Orders({ start }: { start?: ListStart | null }) {
                         setQuickReason('')
                         setQuickErr('')
                       }}
+                      onPaid={() => {
+                        /* A Combo 3 is confirmed member by member, in the details window. */
+                        if (!o.members) return setPayOrder(o)
+                        snap.current = o
+                        setFresh(null)
+                        setOpen(o.code)
+                      }}
+                      onOd={(who, joined) => {
+                        setNote(`${who.name}: ${joined ? 'in the OD group' : 'taken off the OD group list'}.`)
+                        void load()
+                      }}
                     />
                   ))}
                 </tbody>
@@ -298,6 +333,7 @@ export function Orders({ start }: { start?: ListStart | null }) {
           <OrderWindow
             key={winOrder.code}
             o={winOrder}
+            grading={grading}
             onClose={() => setOpen(null)}
             onChanged={(m) => {
               setNote(m)
@@ -307,6 +343,17 @@ export function Orders({ start }: { start?: ListStart | null }) {
             onEdited={(m) => {
               setNote(m)
               void refreshOpen(winOrder.code)
+              void load()
+            }}
+          />
+        )}
+        {payOrder && (
+          <MarkPaid
+            o={payOrder}
+            onClose={() => setPayOrder(null)}
+            onDone={(m) => {
+              setPayOrder(null)
+              setNote(m)
               void load()
             }}
           />
@@ -372,7 +419,9 @@ export function Orders({ start }: { start?: ListStart | null }) {
   )
 }
 
-export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boolean; toggle: () => void; onQuick: (act: 'approve' | 'reject') => void }) {
+type RowProps = { o: Order; isOpen: boolean; toggle: () => void; onQuick: (act: 'approve' | 'reject') => void; onPaid: () => void; onOd: (o: Order, joined: boolean) => void }
+export function OrderRow({ o, isOpen, toggle, onQuick, onPaid, onOd }: RowProps) {
+  const paidMembers = (o.members ?? []).filter((m) => m.paid).length
   return (
     <>
       <tr className={isOpen ? 'adm-row-open' : undefined}>
@@ -386,8 +435,9 @@ export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boo
         </th>
         <td className="adm-c-pkg">
           <div>{pkgName(o.packageId)}</div>
-          <div className="adm-sub">{o.nation || ''}</div>
+          <div className="adm-sub">{o.nation || (o.entities ?? []).join(', ')}</div>
         </td>
+        <td className="adm-c-pic">{o.pic ?? <span className="adm-sub">{o.pic === null ? 'No PIC' : ''}</span>}</td>
         <td className="adm-num adm-c-amount">
           {vnd(o.amount)}
           {o.members && <div className="adm-sub">{o.members.filter((m) => m.paid).length}/{o.members.length} paid</div>}
@@ -396,6 +446,14 @@ export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boo
         <td className="adm-c-status">
           <div className="adm-flags">
             <StageChip o={o} />
+            {o.stage === 'paid' && o.paidAt && <span className="adm-sub">on {dayOf(o.paidAt)}</span>}
+            {o.stage === 'paid' && o.latePaid && <span className="adm-chip adm-chip-warn">Paid late</span>}
+            {o.stage === 'awaiting_payment' && paidMembers > 0 && (
+              <span className="adm-chip adm-chip-ok">
+                Paid {paidMembers} of {o.members!.length}
+              </span>
+            )}
+            <DeadlineChips o={o} />
             {o.stage === 'awaiting_payment' && <MailChip o={o} />}
             <PaidMailChip o={o} />
             {o.overdue && o.stage === 'awaiting_payment' && <span className="adm-chip adm-chip-bad">Overdue</span>}
@@ -408,6 +466,7 @@ export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boo
               <span className="adm-chip">VAT requested</span>
             ) : null}
           </div>
+          {o.stage === 'paid' && <OdTick o={o} onSaved={onOd} />}
         </td>
         <td className="adm-c-act">
           {o.stage === 'in_review' && may('orders.manage') && (
@@ -419,6 +478,11 @@ export function OrderRow({ o, isOpen, toggle, onQuick }: { o: Order; isOpen: boo
                 Fail<span className="adm-vh"> {o.code}</span>
               </button>
             </>
+          )}
+          {o.stage === 'awaiting_payment' && may('payments.manage') && (
+            <button type="button" className="adm-btn adm-small adm-primary" aria-haspopup="dialog" onClick={onPaid}>
+              Mark paid<span className="adm-vh"> {o.code}</span>
+            </button>
           )}
           <button type="button" className="adm-btn adm-small" aria-haspopup="dialog" onClick={toggle}>
             Open
