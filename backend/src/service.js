@@ -488,7 +488,7 @@ export function createService({
     return out;
   }
 
-  const { dashboard, financeTotals } = createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots, opsFields, discountTiers, discountLeft, TIER_ORDER });
+  const { dashboard, financeTotals, setTarget } = createDashboard({ db, SELECT_REGISTRATION, expireStale, now, slots, opsFields, discountTiers, discountLeft, TIER_ORDER, ruleNow });
 
   /* Counts and VND sums for the OC finance view. No names, e-mails or registration codes. */
   async function financeSummary() {
@@ -544,5 +544,5 @@ export function createService({
     };
   }
 
-  return { ...adjustments, listRounds: (t = ruleNow()) => roundSettings.list(t), saveRound: (id, body, by) => roundSettings.save(id, body, by, ruleNow()), resetRound: (id, by) => roundSettings.reset(id, by, ruleNow()), roundLog: (n) => roundSettings.log(n), roundSettings, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, checkPersonal, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, markMailSent, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, getAdminRegistration, financeSummary, dashboard, confirmManual, confirmMember, unconfirmPayment, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, listRounds: (t = ruleNow()) => roundSettings.list(t), saveRound: (id, body, by) => roundSettings.save(id, body, by, ruleNow()), resetRound: (id, by) => roundSettings.reset(id, by, ruleNow()), roundLog: (n) => roundSettings.log(n), roundSettings, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, checkPersonal, lookupRegistration, lookupRegistrations, approveRegistration, sendPaymentMail, sendResultMail, markMailSent, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, getAdminRegistration, financeSummary, dashboard, setTarget, confirmManual, confirmMember, unconfirmPayment, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

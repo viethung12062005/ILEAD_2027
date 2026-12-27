@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PKG_NAMES, STAGES, STAGE_LABEL } from '../constants'
 import { dayOf, pkgName, vnd } from '../format'
-import { DateFilter, NO_DATE, dateRange, lcOptions, matches, stageCounts } from './filters'
+import { DateFilter, NO_DATE, dateRange, lcOptions, matches, matchesAwaiting, stageCounts } from './filters'
 import { OrderWindow } from './Details'
 import { PageMode } from './PageMode'
 import { CsvDownload } from './Files'
 import { ApiError, api, errText, may } from '../session'
-import { Opts, Order } from '../types'
+import { AwaitingFilter, ListStart, Opts, Order } from '../types'
 import { CopyButton, MailChip, Modal, PaidMailChip, StageChip, Status } from '../ui'
 
-export function Orders() {
-  const [stage, setStage] = useState<string>('in_review')
-  const [overdueOnly, setOverdueOnly] = useState(false)
+export function Orders({ start }: { start?: ListStart | null }) {
+  const [stage, setStage] = useState<string>(start?.stage ?? 'in_review')
+  const [awaiting, setAwaiting] = useState<AwaitingFilter>(start?.awaiting ?? '')
   const [vatFilter, setVatFilter] = useState('')
   const [rows, setRows] = useState<Order[] | null>(null)
   const [err, setErr] = useState('')
@@ -81,20 +81,20 @@ export function Orders() {
   const shown = useMemo(() => {
     if (!found) return null
     let list = found.filter((o) => o.stage === stage)
-    if (stage === 'awaiting_payment' && overdueOnly) list = list.filter((o) => o.overdue)
+    if (stage === 'awaiting_payment' && awaiting) list = list.filter((o) => matchesAwaiting(o, awaiting, Date.now()))
     if (stage === 'paid' && vatFilter) {
       list = list.filter((o) => (o.vatAttached ? 'attached' : o.vatRequested ? 'requested_missing' : 'none') === vatFilter)
     }
     const key = (o: Order) => (typeof o.createdAt === 'number' ? o.createdAt : Date.parse(String(o.createdAt)) || 0)
     return [...list].sort((a, b) => (newest ? key(b) - key(a) : key(a) - key(b)))
-  }, [found, stage, overdueOnly, vatFilter, newest])
-  const filtered = !!(q.trim() || pkg || lc || date.preset || (stage === 'awaiting_payment' && overdueOnly) || (stage === 'paid' && vatFilter))
+  }, [found, stage, awaiting, vatFilter, newest])
+  const filtered = !!(q.trim() || pkg || lc || date.preset || (stage === 'awaiting_payment' && awaiting) || (stage === 'paid' && vatFilter))
   const clearFilters = () => {
     setQ('')
     setPkg('')
     setLc('')
     setDate(NO_DATE)
-    setOverdueOnly(false)
+    setAwaiting('')
     setVatFilter('')
   }
   const total = useMemo(() => (shown ?? []).reduce((n, o) => n + (o.amount || 0), 0), [shown])
@@ -213,10 +213,17 @@ export function Orders() {
             <option value="old">Oldest first</option>
           </select>
           {stage === 'awaiting_payment' && (
-            <label className="adm-check">
-              <input type="checkbox" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} />
-              Overdue only{counts.overdue ? ` (${counts.overdue})` : ''}
-            </label>
+            <>
+              <label htmlFor="adm-await" className="adm-vh">
+                Payment state
+              </label>
+              <select id="adm-await" value={awaiting} onChange={(e) => setAwaiting(e.target.value as AwaitingFilter)}>
+                <option value="">All awaiting payment</option>
+                <option value="overdue">Overdue{counts.overdue ? ` (${counts.overdue})` : ''}</option>
+                <option value="due_soon">Due in 48 hours</option>
+                <option value="unmailed">Pass mail not sent</option>
+              </select>
+            </>
           )}
           {stage === 'paid' && (
             <>

@@ -188,6 +188,12 @@ export type Summary = {
   /* Absent from a backend older than migration 037. */
   attribution?: { total: number; without: number; first: SourceRow[]; last: SourceRow[] }
   steps?: { vn: number[]; idg: number[] }
+  /* All below: absent from a backend older than the 2026-12 analytics. */
+  previous?: { views: Split; visitors: Split; registerPage: Split; orders: Split }
+  orderSeries?: { t: string; vn: number; other: number }[]
+  heat?: { vn: number[]; other: number[] }
+  channels?: { source: string; views: Split; orders: Split }[]
+  linkMarks?: { day: string; name: string }[]
 }
 
 export type SourceRow = { source: string; registrations: number; passed: number; paid: number; paidRate: number | null }
@@ -210,6 +216,7 @@ export type FinanceMoney = {
   cancellationFeesOwedVnd: number
   netVnd: number
   paidVnd?: number
+  overdueVnd?: number
 }
 
 export type DashData = {
@@ -222,7 +229,28 @@ export type DashData = {
   slots: Record<string, number>
   idgDiscounts?: { id: string; name: string; total: number; used: number; remaining: number }[]
   money?: FinanceMoney
+  /* All below: absent from a backend older than the 2026-12 dashboard. */
+  todo?: { overdue: { n: number; oldestDays: number }; dueSoon: { n: number }; grading: { n: number; oldestDays: number }; passMailMissing: { n: number }; refunds: { n: number } }
+  week?: { registrations: number; previousRegistrations: number }
+  people?: { registered: number; paid: number; newbies: number }
+  passToPay?: { medianDays: number | null; previousMedianDays: number | null }
+  unpaidAge?: { upTo2: number; upTo5: number; over5: number; overdue: number }
+  byCommittee?: CommitteeRow[]
+  groups?: { paid0: number; paid1: number; paid2: number; paid3: number }
+  shirts?: { size: string; n: number }[]
+  track?: { day: string; registered: number; paid: number }[]
+  rounds?: { id: string; name: string }[]
+  deadlines?: { day: string; rounds: string }[]
+  target?: DelegateTarget | null
+  today?: string
 }
+
+export type DelegateTarget = { people: number; by: string }
+export type CommitteeRow = { name: string; paid: number; awaiting: number; review: number; lost: number; total: number }
+
+/* What the registration list shows first when it is opened from a dashboard card. */
+export type AwaitingFilter = '' | 'overdue' | 'due_soon' | 'unmailed'
+export type ListStart = { stage: string; awaiting?: AwaitingFilter }
 
 export type View = 'dashboard' | 'mail' | 'orders' | 'merch' | 'analytics' | 'adjustments' | 'rounds' | 'settings' | 'team'
 

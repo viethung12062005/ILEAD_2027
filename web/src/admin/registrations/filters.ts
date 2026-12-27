@@ -1,5 +1,5 @@
-import { isoDay } from '../format'
-import { Order } from '../types'
+import { isoDay, passMailMissing } from '../format'
+import { AwaitingFilter, Order } from '../types'
 
 /* The list filters that apply to every stage tab. Dates are Vietnam calendar days, both ends included. */
 export type DateFilter = { preset: '' | 'today' | '7' | '30' | 'custom'; from: string; to: string }
@@ -36,6 +36,13 @@ export function matches(o: Order, f: Filters): boolean {
     if ((f.from && day < f.from) || (f.to && day > f.to)) return false
   }
   return true
+}
+
+/* The narrower views of "Awaiting payment", the same rules as the cards of the dashboard. */
+export function matchesAwaiting(o: Order, only: AwaitingFilter, now: number): boolean {
+  if (only === 'overdue') return !!o.overdue
+  if (only === 'due_soon') return !o.overdue && !!o.dueAt && Date.parse(o.dueAt) - now < 2 * DAY
+  return only !== 'unmailed' || passMailMissing(o)
 }
 
 export function stageCounts(rows: Order[]): Record<string, number> {

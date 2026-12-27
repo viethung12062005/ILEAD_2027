@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { STAGE_LABEL } from './constants'
 import { mailCount, marksOf, when } from './format'
-import { MailKind, Order, Split } from './types'
+import { MailKind, Order } from './types'
 
 /* ---------- small pieces ---------- */
 export function Status({ kind, children }: { kind: 'error' | 'ok' | 'info'; children: ReactNode }) {
@@ -142,18 +142,6 @@ export function Field({ id, label, error, help, children }: { id: string; label:
           {error}
         </p>
       )}
-    </div>
-  )
-}
-
-export function Tile({ label, value, split }: { label: string; value: number; split: Split }) {
-  return (
-    <div className="adm-tile">
-      <span className="adm-tile-l">{label}</span>
-      <strong className="adm-tile-v">{value.toLocaleString('en-GB')}</strong>
-      <small>
-        Vietnam {split.vn.toLocaleString('en-GB')} · Abroad {split.other.toLocaleString('en-GB')}
-      </small>
     </div>
   )
 }

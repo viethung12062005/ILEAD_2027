@@ -121,3 +121,27 @@ test("the series covers the whole period with zeros, hours stop at now, and link
   assert.equal(hourly.find((s) => s.t === "2026-12-10 09:00").vn, 2);
   assert.equal((await get("/api/admin/utm-links")).body.links.find((l) => l.name === "Period link").views, 13);
 });
+
+test("the summary compares with the period before and gives the weekday-hour grid, channels and link days", async () => {
+  const add = (day, hour, kind, path, grp, source, ref, count) => db.query(
+    `INSERT INTO track_daily (day, hour, kind, path, link, country, grp, ref_host, utm_source, utm_medium, utm_campaign, utm_content, n)
+     VALUES ($1,$2,$3,$4,'','',$5,$6,$7,'','','',$8)`, [day, hour, kind, path, grp, ref, source, count]);
+  /* 2026-11-02 is a Monday. */
+  await add("2026-11-02", 21, "view", "/", "vn", "email", "", 7);
+  await add("2026-11-03", 9, "view", "/register", "other", "", "example.org", 5);
+  await add("2026-11-03", 9, "order", "/register", "vn", "email", "", 2);
+  await add("2026-11-01", 9, "view", "/register", "vn", "", "", 3);
+  await add("2026-10-30", 9, "view", "/", "vn", "", "", 9);
+  const { body } = await get("/api/admin/analytics?from=2026-11-02&to=2026-11-03");
+  assert.deepEqual(body.previous.views, { vn: 3, other: 0 });
+  assert.deepEqual(body.previous.registerPage, { vn: 3, other: 0 });
+  assert.equal(body.heat.vn[21], 7);
+  assert.equal(body.heat.other[24 + 9], 5);
+  assert.equal(body.heat.vn.length, 168);
+  assert.deepEqual(body.channels, [
+    { source: "email", views: { vn: 7, other: 0 }, orders: { vn: 2, other: 0 } },
+    { source: "example.org", views: { vn: 0, other: 5 }, orders: { vn: 0, other: 0 } }
+  ]);
+  assert.deepEqual(body.orderSeries, [{ t: "2026-11-02", vn: 0, other: 0 }, { t: "2026-11-03", vn: 2, other: 0 }]);
+  assert.deepEqual(body.linkMarks, []);
+});
