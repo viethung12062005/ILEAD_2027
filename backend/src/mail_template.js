@@ -24,7 +24,7 @@ export const DEFAULTS = {
       "<p>Hi {name},</p>",
       "<p>Thank you for registering for ILEAD 2027. Your registration <strong>{code}</strong> has been approved.</p>",
       "<p>{qr}</p>",
-      "<p>You do not need to send us a receipt. Your registration is confirmed as soon as the payment arrives.</p>",
+      "<p>Your registration is confirmed as soon as the payment arrives.</p>",
       "<p>See you in Ninh Binh!</p>"
     ].join("\n")
   },
@@ -152,13 +152,17 @@ export function hrDeadlineDmy(nowMs) {
   return `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 }
 
-/* The late fine and newbie lines of the critical notice. A registration whose round has no deadline gets no late fine line.
+/* The late fine and newbie lines of the critical notice, in the words of the delegation fee policy of each audience.
+   A registration whose round has no deadline gets no late fine line.
    The newbie line is for a newbie only (vars.hr_letter); its deadline is the send date plus 2 calendar days in Vietnam time. */
 function lateFineItem(vars, feePolicyToken) {
   if (!vars.late_fine || !vars.due_date) return "";
-  const policy = vars.idg ? "" : ` <span><em>If the deadline of the late payment fee is not met, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</em></span> <strong><a href="${feePolicyToken}">HERE</a></strong>.`;
+  const policy = vars.idg
+    ? " <span><em>Please send this fine with the transfer evidence as soon as possible, no later than 3 days after the deadline.</em></span>"
+    : ` <span><em>This fine must be submitted within 24 hours after the deadline. If it is not, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</em></span> <strong><a href="${feePolicyToken}">HERE</a></strong>.`;
+  const noReapply = vars.idg ? "" : "<li><span><em>Delegates who have passed the registration round but are late in payment are not allowed to cancel this registration and apply for another round.</em></span></li>";
   const fine = String(vars.late_fine).replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1,"); /* 500.000 VND is written 500,000 VND */
-  return `<li><span><em>For delegates who submit the fee after the deadline, the late payment fine will be </em></span><strong><em>${esc(fine)}/delegate</em></strong><span><em> for the delegation fee.</em></span>${policy}</li>`;
+  return `<li><span><em>For delegates who submit the fee ${vars.idg ? "or the evidence " : ""}after the deadline without any previous notice, the late payment fine will be </em></span><strong><em>${esc(fine)}/delegate</em></strong><span><em> for the delegation fee.</em></span>${policy}</li>${noReapply}`;
 }
 function newbieItem(vars, deadline) {
   if (!vars.hr_letter) return "";

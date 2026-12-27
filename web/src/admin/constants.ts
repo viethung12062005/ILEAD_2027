@@ -164,7 +164,7 @@ export const MAIL_TOKENS: [string, string][] = [
   ['{proof_bullet}', 'Payment proof upload bullet (Vietnam delegates only, removed when no folder link is set)'],
   ['{group_url}', 'Official Delegates Group link'],
   ['{register_url}', 'Registration page link'],
-  ['{stay_days}', 'Number of conference days: 3 for Half Delegate, 5 for every other package'],
+  ['{stay_days}', 'Number of conference days: 3 for Half Delegate, 2 for Award Night only, 5 for every other package'],
 ]
 
 export const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other', package_refund: 'Package change: refund', package_topup: 'Package change: extra payment', refund: 'Refund', package_diff: 'Package change: extra payment', cancellation_fee: 'Cancellation fee', package_change: 'Package change (log only)' }

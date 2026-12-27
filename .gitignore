@@ -18,3 +18,4 @@ tools/bank-reader/.venv/
 
 # private pricing config (real fees and fee policy)
 backend/private-config.json
+backend/private-config.json.*

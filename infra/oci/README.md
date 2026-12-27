@@ -43,6 +43,8 @@ Populate the secret env files under `/opt/ilead/env/` (all `chmod 600`):
 - `db-staging.env`: `POSTGRES_USER=ilead_staging`, `POSTGRES_DB=ilead_staging`, `POSTGRES_PASSWORD=<terraform output -raw staging_db_password>`
 - `prod.env` & `staging.env`: copy env vars/secrets from Cloud Run (`HOST=0.0.0.0`, `PORT=8080`, `GOOGLE_SHEETS_SA_KEY_B64=<base64 of SA JSON>`).
 
+Fees, deadlines and fines live in `PRIVATE_CONFIG_JSON` inside `prod.env` and `staging.env`. To change them follow [PRIVATE_CONFIG_RUNBOOK.md](PRIVATE_CONFIG_RUNBOOK.md); do not edit the files by hand.
+
 ## Access the VM
 
 The VM has no public SSH. `runtime/scripts/ilead-vm.sh` finds the ACTIVE OCI Bastion, then calls the vendored `runtime/scripts/oci-bastion-ssh.sh` (copied from smart-hospital-platform `tools/ops/oci-bastion-ssh.sh`; update it by copying, do not fork it). It creates a Managed SSH session or reuses an ACTIVE one. It needs the `oci` CLI configured and an SSH key (`~/.ssh/id_ed25519` or `id_rsa`). The OS user is `shpops`.

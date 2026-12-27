@@ -48,8 +48,9 @@ function stay(site, nights) {
   return m ? `${m[1]} days and ${m[2]} nights` : String(site.event?.nights || "the conference days");
 }
 
-/* Days the delegate is told to expect in the payment confirmed mail: 3 for a Half Delegate package (either half, north or south), 5 for every other package. */
+/* Days the delegate is told to expect in the payment confirmed mail: 3 for a Half Delegate package (either half, north or south), 2 for the stand-alone Award Night (Day 4 and Day 5), 5 for every other package. */
 export function stayDays(pkg) {
+  if (pkg?.standalone) return "2";
   return pkg?.base === "half" ? "3" : "5";
 }
 

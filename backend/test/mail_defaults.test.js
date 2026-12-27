@@ -153,6 +153,18 @@ test("a missing deadline drops the due and late fine lines instead of printing b
   assert.match(html, /CRITICAL NOTICE/);
 });
 
+test("the late payment lines follow the fee policy of each audience", () => {
+  const vn = render("result_pass", { ...facts("full"), hr_letter: false }).text;
+  assert.match(vn, /submit the fee after the deadline without any previous notice, the late payment fine will be 500,000 VND\/delegate/);
+  assert.match(vn, /within 24 hours after the deadline/);
+  assert.match(vn, /not allowed to cancel this registration and apply for another round/);
+  const idg = render("result_pass", { ...facts("idg"), hr_letter: false, idg: { fee: "1 VND" } }).text;
+  assert.match(idg, /submit the fee or the evidence after the deadline without any previous notice/);
+  assert.match(idg, /no later than 3 days after the deadline/);
+  assert.doesNotMatch(idg, /24 hours|LC\/OE has to submit|apply for another round/);
+  assert.doesNotMatch(render("result_pass", { ...facts("half", { half: "half1" }), hr_letter: false }).text, /five-day/);
+});
+
 test("international delegates keep their own wording: no MC bank sentence", () => {
   const html = render("result_pass", { ...facts("full"), hr_letter: false, idg: { fee: "1 VND" } }).html;
   assert.ok(!/MC’s bank account/.test(html));
@@ -198,6 +210,7 @@ test("payment confirmed says 3 days for a half order and 5 days for every other 
   for (const id of ["full", "full-south", "early", "ocip", "group3", "idg"]) if (packageById(id)) assert.equal(days(id), "5", id);
   assert.equal(facts("half", { half: "half1" }).stay_days, "3");
   assert.equal(facts("full").stay_days, "5");
+  if (packageById("night")) assert.equal(days("night"), "2");
 });
 
 test("stay_days is an allowed placeholder and old saved templates keep working", () => {
@@ -240,8 +253,8 @@ test("critical notice is a real numbered list in the body font with the referenc
   const html = render("result_pass", { ...facts("full"), hr_letter: true, late_fine: "500.000 VND" }).html;
   const notice = html.slice(html.indexOf("CRITICAL NOTICE"), html.indexOf("Once again"));
   assert.equal((notice.match(/<ol|<li /g) || []).length, 0, "sent as paragraphs, not a list");
-  assert.equal((notice.match(/<p style="[^"]*">\(\d\) /g) || []).length, 3);
-  assert.match(notice, /\(1\) [\s\S]*\(2\) [\s\S]*\(3\) /);
+  assert.equal((notice.match(/<p style="[^"]*">\(\d\) /g) || []).length, 4);
+  assert.match(notice, /\(1\) [\s\S]*\(2\) [\s\S]*\(3\) [\s\S]*\(4\) /);
   assert.match(notice, /500,000 VND\/delegate/);
   assert.ok(!notice.includes("500.000"));
   assert.match(notice, /<strong[^>]*><a [^>]*>HERE<\/a><\/strong>/);
@@ -258,7 +271,7 @@ test("critical notice is a real numbered list in the body font with the referenc
   const feeSection = html.slice(0, html.indexOf("CRITICAL NOTICE"));
   assert.match(feeSection, /<ul style="margin:0 0 10px;padding:0 0 0 40px">/);
   const plain = render("result_pass", { ...facts("full"), hr_letter: false }).html;
-  assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<p [^>]*>\(\d\) /g) || []).length, 2, "newbie item only for newbies");
+  assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<p [^>]*>\(\d\) /g) || []).length, 3, "newbie item only for newbies");
 });
 
 test("stripDiacritics normalises Vietnamese names and keeps case, digits, space and hyphen", () => {

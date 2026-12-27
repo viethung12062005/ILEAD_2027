@@ -98,7 +98,7 @@ export const RESULT_PASS_BODY = [
   block("m-mid",
     '<p class="m-center m-big"><strong>✨ CONGRATULATIONS ✨</strong><br><strong>YOU HAVE PASSED THE APPLICATION ROUND</strong></p>'),
   block("m-sec",
-    "<p>To help you better prepare for ILEAD 2027, here is an overview of the delegate fee, what it covers, and what you can expect throughout your five-day experience with us.</p>",
+    "<p>To help you better prepare for ILEAD 2027, here is an overview of the delegate fee, what it covers, and what you can expect throughout your experience with us.</p>",
     "<p><strong><em>{package_name} Delegation Fee:</em></strong></p>",
     "<ul>",
     "{fee_lines}",
