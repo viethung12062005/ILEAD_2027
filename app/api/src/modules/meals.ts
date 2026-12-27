@@ -19,14 +19,16 @@ export async function meals(q: Q, people: Attendee[]): Promise<Meal[]> {
 
 export async function breakfastBoard(q: Q, people: Attendee[]): Promise<BreakfastBoard[]> {
   const days = (await q.query("SELECT * FROM breakfast_days ORDER BY day")).rows;
-  const orders = (await q.query("SELECT day, participant_id, choice FROM breakfast_orders")).rows;
-  const collected = (await q.query("SELECT checkpoint, count(*) AS n FROM checkins WHERE checkpoint LIKE 'breakfast:%' GROUP BY checkpoint")).rows;
+  const orders = (await q.query("SELECT day, participant_id, choice, released_at FROM breakfast_orders")).rows;
+  const collected = (await q.query("SELECT checkpoint, participant_id FROM checkins WHERE checkpoint LIKE 'breakfast:%'")).rows;
   return days.map((d): BreakfastBoard => {
     const eligible = people.filter((p) => breakfastFor(p).includes(d.day)), own = new Map(orders.filter((o) => o.day === d.day).map((o) => [o.participant_id, o.choice as string]));
+    const got = new Set(collected.filter((c) => c.checkpoint === `breakfast:${d.day}`).map((c) => c.participant_id)), freed = new Set(orders.filter((o) => o.day === d.day && o.released_at).map((o) => o.participant_id));
     const totals: Record<string, number> = Object.fromEntries(d.options.map((o: string) => [o, 0]));
     for (const p of eligible) if (own.has(p.id)) totals[own.get(p.id)!] = (totals[own.get(p.id)!] ?? 0) + 1;
     return { day: d.day, opensAt: +d.opens_at, closesAt: +d.closes_at, options: d.options, eligible: eligible.length, totals,
-      collected: collected.find((c) => c.checkpoint === `breakfast:${d.day}`)?.n ?? 0,
+      collected: got.size,
+      left: eligible.filter((p) => own.has(p.id) && own.get(p.id) !== "skip" && !got.has(p.id)).map((p) => ({ id: p.id, name: p.name, committee: p.committee, choice: own.get(p.id)!, released: freed.has(p.id) })),
       noAnswer: eligible.filter((p) => !own.has(p.id)).map((p) => ({ id: p.id, name: p.name, committee: p.committee })) };
   });
 }
@@ -76,11 +78,29 @@ export function mealRoutes(db: Db, auth: Auth): Route[] {
         if (!d.options.includes(choice)) throw bad("This is not one of the options.");
         const p = (await q.query("SELECT kind, half FROM participants WHERE id=$1 AND state <> ALL($2) FOR UPDATE", [id, GONE])).rows[0];
         if (!p || !breakfastFor({ kind: p.kind, half: p.half, ex: (await exceptionsOf(q, [id])).get(id) }).includes(date)) throw new HttpError(409, "This person has no breakfast on this day.", "not_eligible");
-        const changed = await q.query(`INSERT INTO breakfast_orders VALUES ($1,$2,$3,$4) ON CONFLICT (day, participant_id) DO UPDATE SET choice=$3, updated_at=$4 WHERE breakfast_orders.choice <> $3`,
+        const changed = await q.query(`INSERT INTO breakfast_orders (day, participant_id, choice, updated_at) VALUES ($1,$2,$3,$4)
+          ON CONFLICT (day, participant_id) DO UPDATE SET choice=$3, updated_at=$4, released_at=NULL, released_by=NULL WHERE breakfast_orders.choice <> $3 OR breakfast_orders.released_at IS NOT NULL`,
           [date, id, choice, new Date(r.now)]);
         if (changed.rowCount) await audit(q, who.actor, "breakfast_order", id, r.now, { day: date, choice, reason });
       });
       return { body: { ok: true } };
+    }),
+    /* Portions nobody came for can be given away. The phone names the people, so somebody who joined the list a moment ago is not released unseen. */
+    route("POST", "/oc/breakfast/:day/release", async (r) => {
+      const who = await anyDuty(auth, r, ["logistics", "scan"]), date = day(r.params[0]), ids = r.body.personIds, back = r.body.undo === true;
+      if (!Array.isArray(ids) || !ids.length || ids.length > 1000) throw bad("Choose at least one person.");
+      const people = ids.map((v) => uuid(v, "personIds"));
+      const count = await db.tx(async (q) => {
+        const d = (await q.query("SELECT closes_at FROM breakfast_days WHERE day=$1", [date])).rows[0];
+        if (!d) throw new HttpError(404, "Breakfast is not set up for this day.", "not_found");
+        if (r.now < Math.max(+d.closes_at, Date.parse(`${date}T06:00:00+07:00`))) throw new HttpError(409, "Breakfast has not started yet.", "too_early");
+        const done = (await q.query(`UPDATE breakfast_orders o SET released_at=$3, released_by=$4 WHERE o.day=$1 AND o.participant_id = ANY($2) AND o.choice <> 'skip' AND (o.released_at IS NULL) = $5
+          AND NOT EXISTS (SELECT 1 FROM checkins c WHERE c.checkpoint=$6 AND c.participant_id=o.participant_id)`,
+          [date, people, back ? null : new Date(r.now), back ? null : who.actor, !back, `breakfast:${date}`])).rowCount ?? 0;
+        if (done) await audit(q, who.actor, back ? "breakfast_keep" : "breakfast_release", date, r.now, { people: done });
+        return done;
+      });
+      return { body: { count } };
     })
   ];
 }

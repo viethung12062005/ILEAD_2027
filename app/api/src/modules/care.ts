@@ -3,10 +3,11 @@ import type { Db, Row } from "../platform/db.ts";
 import type { Auth } from "../platform/auth.ts";
 import type { Push } from "../platform/push.ts";
 import { bad, HttpError, route, text, uuid, type Route } from "../platform/http.ts";
-import { brief } from "./audience.ts";
+import { attendees, brief, onDay } from "./audience.ts";
 import { anyDuty, audit } from "./oc.ts";
 import { clearMessage } from "./chat.ts";
 import { URGENT, type HelpItem, type HelpState, type Incident } from "../../../shared/oc.ts";
+import { DAYS, dayOf } from "../../../shared/conference.ts";
 
 const DAY = 24 * 3600_000;
 /* First team for a new request (design/app/SCOPE.md section 5). */
@@ -34,7 +35,21 @@ export function careRoutes(db: Db, auth: Auth): Route[] {
       const all = (await db.query(`SELECT count(*)::int AS n, round(avg(overall), 1)::float AS overall,
         count(*) FILTER (WHERE recommend >= 9)::int AS promoters, count(*) FILTER (WHERE recommend <= 6)::int AS detractors FROM final_feedback`)).rows[0];
       const notes = (await db.query(`SELECT f.best, f.change, f.anonymous, p.committee FROM final_feedback f JOIN participants p ON p.id=f.participant_id WHERE f.best IS NOT NULL OR f.change IS NOT NULL ORDER BY f.at DESC`)).rows;
+      /* How many of the people at the venue answered. A committee with one or two people is counted under Others, so nobody can be picked out. */
+      const people = (await attendees(db)).filter((p) => p.kind !== "oc" && p.kind !== "night"), answers = (await db.query("SELECT day, participant_id FROM feedback")).rows;
+      const days = DAYS.filter((d) => d.date <= dayOf(r.now)).map((d) => {
+        const here = people.filter((p) => onDay(p, d.date)), by = new Set(answers.filter((a) => a.day === d.date).map((a) => a.participant_id)), sizes = new Map<string, number>(), rows = new Map<string, { committee: string; present: number; n: number }>();
+        for (const p of here) sizes.set(p.committee, (sizes.get(p.committee) ?? 0) + 1);
+        for (const p of here) {
+          const committee = p.committee && sizes.get(p.committee)! > 2 ? p.committee : "Others", row = rows.get(committee) ?? { committee, present: 0, n: 0 };
+          row.present++;
+          if (by.has(p.id)) row.n++;
+          rows.set(committee, row);
+        }
+        return { day: d.date, present: here.length, n: here.filter((p) => by.has(p.id)).length, committees: [...rows.values()].sort((a, b) => a.n / a.present - b.n / b.present || a.committee.localeCompare(b.committee)) };
+      });
       return { body: {
+        days,
         sessions: sessions.map((x) => ({ id: x.id, title: x.title, at: +x.starts_at, n: x.n, stars: x.stars, comments: said.filter((c) => c.item_id === x.id).map((c) => ({ stars: c.stars, text: c.comment, by: by(c) })) })),
         closing: { n: all.n, overall: all.overall, score: all.n ? Math.round(((all.promoters - all.detractors) / all.n) * 100) : null, notes: notes.map((c) => ({ best: c.best, change: c.change, by: by(c) })) }
       } };
@@ -93,7 +108,7 @@ export function careRoutes(db: Db, auth: Auth): Route[] {
         } else {
           if (!h.answer) return;
           await q.query(`UPDATE help_requests SET history = history || jsonb_build_array(jsonb_build_object('answer', answer, 'by', answered_by)),
-            answer=NULL, answered_by=NULL, answered_at=NULL, taken_by=NULL, taken_at=NULL, reopened=reopened+1 WHERE id=$1`, [id]);
+            answer=NULL, answered_by=NULL, answered_at=NULL, taken_by=NULL, taken_at=NULL, escalated_at=NULL, reopened=reopened+1 WHERE id=$1`, [id]);
         }
         await audit(q, who.actor, `help_${action}`, id, r.now, team ? { team } : action === "release" ? { heldBy: h.taken_by } : {});
       });
@@ -107,7 +122,7 @@ export function careRoutes(db: Db, auth: Auth): Route[] {
         if (!h.answer) return;
         if (h.reopened >= 5) throw new HttpError(409, "Please talk to the OC desk about this one.", "limit");
         await q.query(`UPDATE help_requests SET history = history || jsonb_build_array(jsonb_build_object('answer', answer, 'by', answered_by)),
-          body=body || $2, answer=NULL, answered_by=NULL, answered_at=NULL, taken_by=NULL, taken_at=NULL, reopened=reopened+1, at=$3 WHERE id=$1`,
+          body=body || $2, answer=NULL, answered_by=NULL, answered_at=NULL, taken_by=NULL, taken_at=NULL, escalated_at=NULL, reopened=reopened+1, at=$3 WHERE id=$1`,
           [id, `\nReopened: ${more}`, new Date(r.now)]);
       });
       return { body: { ok: true } };

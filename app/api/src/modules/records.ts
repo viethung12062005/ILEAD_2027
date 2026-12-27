@@ -14,7 +14,7 @@ import type { Duty } from "../../../shared/types.ts";
 
 const MIN = 60_000, HOUR = 3600_000;
 /* The technical reason stays in the log and in Settings. */
-const JOBS: Record<string, string> = { scheduled_messages: "Scheduled messages are not going out", breakfast_reminder: "The breakfast reminder did not go out", shift_reminder: "Shift reminders are not going out", participant_sync: "New registrations are not coming in from the website", photo_cleanup: "Old photos are not being deleted", sheets: "The exchange with Google Sheets failed" };
+const JOBS: Record<string, string> = { scheduled_messages: "Scheduled messages are not going out", breakfast_reminder: "The breakfast reminder did not go out", shift_reminder: "Shift reminders are not going out", participant_sync: "New registrations are not coming in from the website", photo_cleanup: "Old photos are not being deleted", help_escalation: "Waiting help requests are not passed on", sheets: "The exchange with Google Sheets failed" };
 
 async function attention(db: Db, duties: Duty[], now: number): Promise<Attention[]> {
   const items: Attention[] = [], has = (...d: Duty[]) => d.some((x) => duties.includes(x));
@@ -75,6 +75,8 @@ async function attention(db: Db, duties: Duty[], now: number): Promise<Attention
     const shifts = (await db.query(`SELECT s.id, s.station, s.role, s.starts_at, p.state FROM shifts s LEFT JOIN participants p ON p.id=s.person_id
       WHERE s.ends_at > $1 AND s.starts_at < $2 AND (s.person_id IS NULL OR p.state IN ('WITHDRAWN','LEFT','DEPARTED')) ORDER BY s.starts_at`, [new Date(now), new Date(now + 12 * HOUR)])).rows;
     for (const s of shifts) add("shift", s.id, +s.starts_at - now < HOUR ? "now" : "soon", `Nobody for ${s.role} at ${s.station}`, `Starts at ${timeOf(+s.starts_at)}.`, null, "/oc/roster");
+    const push = (await db.query("SELECT * FROM push_health WHERE id=1 AND failed_since_ok >= 5")).rows[0];
+    if (push) add("push", "failing", "now", "Notifications are not reaching phones", `${push.last_error}. Tell people in the hall as well, and tell the technical team.`, +push.last_failed_at, "/oc/settings");
     const failed = (await db.query("SELECT * FROM job_runs WHERE last_error IS NOT NULL")).rows;
     for (const j of failed) add("job", j.name, "soon", JOBS[j.name] ?? "A background task failed", "It tries again by itself. If this stays for an hour, tell the technical team.", +j.last_run_at, "/oc/settings");
   }
@@ -128,7 +130,7 @@ const ERASE = [
   "UPDATE bus_state SET report_by=NULL, report_note=NULL", "UPDATE room_state SET key_person=NULL, check_note=NULL", "UPDATE meal_counts SET by='OC', note=NULL",
   "UPDATE messages SET author='OC'", "UPDATE live_moments SET author='OC'", "UPDATE agenda_versions SET author='OC'",
   "UPDATE merch_imports SET name='Erased person', email='', imported_by='OC'", "UPDATE merch_handovers SET receiver='Erased person', actor='OC', undone_by=NULL, undo_reason=NULL",
-  "DELETE FROM merch_requests", "UPDATE merch_movements SET actor='OC', reason=NULL", "UPDATE merch_sales SET actor='OC', reference=NULL, confirmed_by=NULL, undone_by=NULL, undo_reason=NULL",
+  "UPDATE breakfast_orders SET released_by=NULL", "DELETE FROM merch_requests", "UPDATE merch_movements SET actor='OC', reason=NULL", "UPDATE merch_sales SET actor='OC', reference=NULL, confirmed_by=NULL, undone_by=NULL, undo_reason=NULL",
   "UPDATE merch_closes SET actor='OC', reason=NULL, confirmed_by=NULL", "UPDATE merch_cash SET actor='OC'",
   "DELETE FROM chat_messages", "DELETE FROM chat_seen", "DELETE FROM photos", "DELETE FROM photo_seen", "DELETE FROM photo_gone", "DELETE FROM room_photos", "DELETE FROM lockets", "DELETE FROM locket_friends", "DELETE FROM cards", "UPDATE day_albums SET updated_by='OC'",
   "UPDATE audit SET actor='OC', detail='{}'"
@@ -145,7 +147,10 @@ export function recordRoutes(db: Db, auth: Auth): Route[] {
       const contacts = (await db.query("SELECT name, role, phone FROM contacts ORDER BY position")).rows;
       const jobs = (await db.query("SELECT * FROM job_runs ORDER BY name")).rows.map((j) => ({ name: j.name, lastRunAt: +j.last_run_at, lastError: j.last_error }));
       const pending = (await db.query("SELECT count(*) AS n FROM pending_sync_decisions WHERE status='pending'")).rows[0].n;
-      return { body: { contacts, jobs, sync: { lastAt: jobs.find((j) => j.name === "participant_sync")?.lastRunAt ?? null, pending } } as Settings };
+      const p = (await db.query("SELECT * FROM push_health WHERE id=1")).rows[0], people = (await db.query("SELECT count(DISTINCT participant_id)::int AS n FROM push_subscriptions")).rows[0].n;
+      const devices = (await db.query("SELECT device, operator, checkpoint, unsent, seen_at FROM devices ORDER BY unsent DESC, seen_at DESC LIMIT 50")).rows.map((d) => ({ device: d.device, operator: d.operator, checkpoint: d.checkpoint, unsent: d.unsent, seenAt: +d.seen_at }));
+      const push = { people, lastOkAt: p?.last_ok_at ? +p.last_ok_at : null, lastFailedAt: p?.last_failed_at ? +p.last_failed_at : null, lastError: p?.last_error ?? null, failing: p?.failed_since_ok ?? 0 };
+      return { body: { contacts, jobs, devices, push, sync: { lastAt: jobs.find((j) => j.name === "participant_sync")?.lastRunAt ?? null, pending } } as Settings };
     }),
     route("PUT", "/oc/contacts", async (r) => {
       const who = await auth.duty(r, "admin"), list = r.body.contacts;

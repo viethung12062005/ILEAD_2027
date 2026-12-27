@@ -3,7 +3,7 @@ import type { Db, Row } from "../platform/db.ts";
 import { limiter, type Auth } from "../platform/auth.ts";
 import { pushHost, TOPICS, type Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/http.ts";
-import { attends, breakfastFor, exceptionsOf, reaches, running, wordsOf, type Attendee } from "./audience.ts";
+import { attends, breakfastFor, exceptionsOf, onDay, reaches, running, wordsOf, type Attendee } from "./audience.ts";
 import { careAlert, helpState } from "./care.ts";
 import { flagsFor } from "./flags.ts";
 import { cardOf } from "./cards.ts";
@@ -150,8 +150,7 @@ export function meRoutes(db: Db, auth: Auth, push: Push, minVersion = ""): Route
     route("PUT", "/feedback/:day", async (r) => {
       const id = await auth.participant(r), day = r.params[0];
       if (!isDay(day) || day > dayOf(r.now)) throw new HttpError(409, "This feedback form is not open.", "not_open");
-      const p = await load(id), [from, to] = presence(p as any);
-      if (!(p.ex.stay[day] ?? (day >= dayOf(from) && day <= dayOf(to)))) throw new HttpError(403, "You were not at the conference on this day.", "not_eligible");
+      if (!onDay((await load(id)) as unknown as Attendee, day)) throw new HttpError(403, "You were not at the conference on this day.", "not_eligible");
       const change = r.body.change ? text(r.body.change, "change", 1000) : null;
       const done = await db.query("INSERT INTO feedback (day, participant_id, energy, clarity, value, change, at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
         [day, id, int(r.body.energy, "energy", 1, 5), int(r.body.clarity, "clarity", 1, 5), int(r.body.value, "value", 1, 5), change, new Date(r.now)]);

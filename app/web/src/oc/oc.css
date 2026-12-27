@@ -71,7 +71,8 @@
   .oc .btn { max-width: 420px; } .oc .sheet .btn { max-width: none; } .goods { grid-template-columns: 1fr 1fr; gap: 0 32px; }
 }
 @media (max-width: 999px) { .side { display: none; } }
-@media print { .side, .tabs, .oc > .selvedge, .bar-end, .btn, .filters, .find, .toast-area { display: none !important; } .oc, .oc-main { display: block; max-width: none; padding: 0; } :root { --page: #fff; --ink: #000; --ink-soft: #333; --line: #999; } .sheet-page { break-after: page; } }
+.paper { margin-top: 32px; } .paper-scroll { overflow-x: auto; }
+@media print { .side, .tabs, .oc > .selvedge, .bar-end, .btn, .filters, .find, .toast-area { display: none !important; } .oc, .oc-main { display: block; max-width: none; padding: 0; } :root { --page: #fff; --ink: #000; --ink-soft: #333; --line: #999; } .no-print { display: none; } .paper + .paper { break-before: page; } .paper tr { break-inside: avoid; } .paper thead { display: table-header-group; } }
 .tick { width: 44px; height: 44px; flex: none; display: grid; place-items: center; position: relative; } .tick::before { content: ""; position: absolute; width: 22px; height: 22px; transform: rotate(45deg); border: 2px solid var(--ink-soft); } .tick.done::before { background: var(--teal); border-color: var(--teal); } .tick svg { position: relative; color: var(--page); } .task { gap: 8px; }
 .center { text-align: center; } .field legend { font-weight: 600; font-size: 14px; margin-bottom: 6px; padding: 0; } fieldset.field { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
 .filters a { display: inline-flex; align-items: center; text-decoration: none; } .filters a b { margin-left: 6px; }

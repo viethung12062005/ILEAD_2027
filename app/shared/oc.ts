@@ -125,7 +125,7 @@ export interface AgendaDiff { added: string[]; removed: string[]; changed: { id:
    PUT  /oc/breakfast/:day         [logistics] { opensAt, closesAt, options }
    POST /oc/breakfast/:day/order   [logistics|scan] { personId, choice, reason }     also after the cutoff */
 export interface Meal { itemId: string; title: string; startsAt: number; place: string; expected: number; diets: Record<string, number>; confirmed: { count: number; note: string | null; by: string; at: number } | null }
-export interface BreakfastBoard { day: string; opensAt: number; closesAt: number; options: string[]; eligible: number; totals: Record<string, number>; collected: number; noAnswer: { id: string; name: string; committee: string }[] }
+export interface BreakfastBoard { day: string; opensAt: number; closesAt: number; options: string[]; eligible: number; totals: Record<string, number>; collected: number; /* Ordered and not collected; released: given to somebody else. */ left: { id: string; name: string; committee: string; choice: string; released: boolean }[]; noAnswer: { id: string; name: string; committee: string }[] }
 
 /* ---- Attention, settings, records ----
    GET  /oc/attention              any OC member -> { items: Attention[] }     only what the caller's duties can act on
@@ -135,7 +135,15 @@ export interface BreakfastBoard { day: string; opensAt: number; closesAt: number
    GET  /oc/export/:what           [admin] text/csv: people, attendance, breakfast, rooms, buses, feedback (no names), merch
    POST /oc/privacy/erase          [admin] { confirm: "ERASE" }  refused before APP_CLOSES; removes personal data, keeps totals */
 export interface Attention { id: string; kind: string; level: "now" | "soon"; title: string; detail: string; since: number | null; link: string }
-export interface Settings { contacts: { name: string; role: string; phone: string }[]; jobs: { name: string; lastRunAt: number | null; lastError: string | null }[]; sync: { lastAt: number | null; pending: number } }
+export interface Settings { contacts: { name: string; role: string; phone: string }[]; jobs: { name: string; lastRunAt: number | null; lastError: string | null }[]; sync: { lastAt: number | null; pending: number };
+  devices: { device: string; operator: string; checkpoint: string; unsent: number; seenAt: number }[]; push: { people: number; lastOkAt: number | null; lastFailedAt: number | null; lastError: string | null; /* Failures since the last one that worked. */ failing: number } }
+
+/* ---- Paper lists ----
+   GET  /oc/lists/:what             [logistics|people|admin] what = rooms | buses | meals | attendance (?item=<session>) -> PaperList
+   POST /oc/breakfast/:day/release  [logistics|scan] { personIds, undo? } -> { count } */
+export interface PaperPage { title: string; note: string; head: string[]; rows: string[][] }
+export interface PaperChoice { id: string; title: string }
+export interface PaperList { at: number; pages: PaperPage[]; choices: PaperChoice[] }
 export interface AuditEntry { id: number; actor: string; action: string; target: string; detail: unknown; at: number }
 
 /* ---- Live moments ----
