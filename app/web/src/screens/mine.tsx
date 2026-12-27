@@ -32,6 +32,7 @@ export function Mine() {
       <Section title="My days">
         {nextMeal && <Row to={`/breakfast/${nextMeal.day}`} title="Breakfast" sub={nextMeal.state === "open" ? (nextMeal.choice || waiting(s, `breakfast:${nextMeal.day}`) ? `Chosen for ${dateLabel(at(nextMeal.day, "07:00"))}` : `Choose until ${timeOf(nextMeal.closesAt)}`) : `Next form opens ${dateLabel(nextMeal.opensAt)}, ${timeOf(nextMeal.opensAt)}`} />}
         {flag("connect") && <Row to="/meet" title="People to meet" sub="Your card, suggestions and people you met" />}
+        {flag("play") && <Row to="/play" title="Badges and missions" sub="Three small missions every day" />}
         {flag("weave") && <Row to="/weave" title="My Weave" sub={`${b.threads.length} ${b.threads.length === 1 ? "thread" : "threads"} so far`} />}
         <Row to={flag("photos") ? "/photos/mine" : "/photos/albums"} title={flag("photos") ? "My moments" : "Photo albums"} sub={flag("photos") ? "Your photos and the albums of each day" : "Pictures of each day"} />
         {b.person.kind === "faci" && <Row to="/shift" title="Sessions I lead" sub="Where, when and how many people" />}

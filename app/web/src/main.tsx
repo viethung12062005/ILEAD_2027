@@ -33,6 +33,7 @@ const Breakfast = pick(mine, "Breakfast"), CheckOut = pick(mine, "CheckOut"), Gr
 const Guide = pick(guide, "Guide"), Help = pick(guide, "Help"), Messages = pick(guide, "Messages"), Topic = pick(guide, "Topic");
 const Feedback = pick(moment, "Feedback"), LiveNow = pick(moment, "LiveNow");
 const rate = () => import("./screens/rate.tsx"), Closing = pick(rate, "Closing"), Rate = pick(rate, "Rate");
+const Play = pick(() => import("./screens/play.tsx"), "Play");
 const meet = () => import("./screens/meet.tsx"), CardEdit = pick(meet, "CardEdit"), Meet = pick(meet, "Meet");
 const LocketAdd = pick(locket, "LocketAdd"), LocketBoard = pick(locket, "LocketBoard"), LocketSend = pick(locket, "LocketSend"), LocketWith = pick(locket, "LocketWith");
 const Weave = pick(() => import("./screens/weave.tsx"), "Weave"), Photos = pick(() => import("./screens/photos.tsx"), "Photos"), Chat = pick(() => import("./screens/chat.tsx"), "Chat"), Shoot = pick(() => import("./screens/shoot.tsx"), "Shoot"), Find = pick(() => import("./screens/find.tsx"), "Find");
@@ -68,6 +69,7 @@ function Screen({ path }: { path: string }) {
     case "locket": return !flag("photos") ? <Closed parent="/" /> : !x ? <LocketBoard /> : x === "add" ? <LocketAdd /> : x === "send" ? <LocketSend /> : <LocketWith key={x} id={x} />;
     case "find": return flag("chat") ? <Find /> : <Closed parent="/" />;
     case "meet": return !flag("connect") ? <Closed parent="/mine" /> : x === "card" ? <CardEdit /> : <Meet />;
+    case "play": return flag("play") ? <Play /> : <Closed parent="/mine" />;
     case "live": return flag("live") ? <LiveNow /> : <Closed parent="/" />;
     default: return <Page title="Not here" parent="/"><Empty title="This page does not exist"><Link to="/" className="text-link">Go to Today</Link></Empty></Page>;
   }

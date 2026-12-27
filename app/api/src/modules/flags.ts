@@ -35,7 +35,7 @@ const GATES: [FlagName, RegExp][] = [
   ["weave", /^\/api\/app\/notes\//], ["hello", /^\/api\/app\/hello$/], ["live", /^\/api\/app\/live(\/|$)/],
   ["feedback", /^\/api\/app\/feedback\//], ["merch", /^\/api\/app\/me\/merch(\/|$)/],
   ["photos", /^\/api\/app\/photos(\/|$)/], ["chat", /^\/api\/app\/(chats\/|stream(\/|$))/],
-  ["connect", /^\/api\/app\/cards(\/|$)/]
+  ["connect", /^\/api\/app\/cards(\/|$)/], ["play", /^\/api\/app\/play$/]
 ];
 export const flagGuard = (db: Db, auth: Auth) => async (_method: string, pathname: string, r: Req) => {
   const gate = GATES.find(([, path]) => path.test(pathname));

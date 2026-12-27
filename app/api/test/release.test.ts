@@ -181,11 +181,11 @@ test("shutdown lets a running request finish and cuts one that outlives the grac
 
 test("flags: defaults, admin only, reason and version, closed routes, bootstrap and its ETag", async () => {
   const first = await call("GET", "/bootstrap", { cookie: full });
-  assert.deepEqual(first.body.flags, { weave: true, hello: true, live: true, lanterns: true, feedback: true, merch: true, photos: true, chat: true, connect: true });
+  assert.deepEqual(first.body.flags, { weave: true, hello: true, live: true, lanterns: true, feedback: true, merch: true, photos: true, chat: true, connect: true, play: true });
   assert.deepEqual([first.body.experiments, first.body.minVersion], [{}, "1.1.0"]);
   assert.equal((await call("GET", "/oc/flags", { cookie: ocCookie })).status, 403);
   assert.equal((await call("POST", "/oc/flags/weave", { cookie: ocCookie, body: { level: "off", version: 0, reason: "test" } })).status, 403);
-  assert.equal((await call("GET", "/oc/flags", { cookie: owner })).body.flags.length, 9);
+  assert.equal((await call("GET", "/oc/flags", { cookie: owner })).body.flags.length, 10);
   const set = (name: string, body: Record<string, unknown>) => call("POST", `/oc/flags/${name}`, { cookie: owner, body: { reason: "test reason", ...body } });
   assert.equal((await set("nothing", { level: "off", version: 0 })).status, 404);
   assert.equal((await set("weave", { level: "off", version: 0, reason: "" })).status, 400);
