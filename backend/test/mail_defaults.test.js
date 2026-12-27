@@ -156,7 +156,7 @@ test("a missing deadline drops the due and late fine lines instead of printing b
 test("the late payment lines follow the fee policy of each audience", () => {
   const vn = render("result_pass", { ...facts("full"), hr_letter: false }).text;
   assert.match(vn, /submit the fee after the deadline without any previous notice, the late payment fine will be 500,000 VND\/delegate/);
-  assert.match(vn, /within 24 hours after the deadline/);
+  assert.match(vn, /transferred to the MC’s bank account within 24 hours after the deadline/);
   assert.match(vn, /not allowed to cancel this registration and apply for another round/);
   const idg = render("result_pass", { ...facts("idg"), hr_letter: false, idg: { fee: "1 VND" } }).text;
   assert.match(idg, /submit the fee or the evidence after the deadline without any previous notice/);
@@ -211,6 +211,17 @@ test("payment confirmed says 3 days for a half order and 5 days for every other 
   assert.equal(facts("half", { half: "half1" }).stay_days, "3");
   assert.equal(facts("full").stay_days, "5");
   if (packageById("night")) assert.equal(days("night"), "2");
+});
+
+test("every package has a complete transfer content without the order code", () => {
+  const form = { full_name: "Sample Guest", entity: "Hanoi", function: "oGV" };
+  assert.equal(facts("night", { o: { code: "ILDSAMPLE01" } }, form).transfer_format, "ILEAD 2027 Award Night Sample Guest Hanoi oGV");
+  for (const id of ["full", "half", "night", "early", "ocip", "group3", "idg"]) {
+    if (!packageById(id)) continue;
+    const memo = facts(id, { o: { code: "ILDSAMPLE01" } }, { ...form, nation: "Japan" }).transfer_format;
+    assert.match(memo, /^ILEAD 2027 .*Sample Guest/, id);
+    assert.doesNotMatch(memo, /\[|ILDSAMPLE01/, id);
+  }
 });
 
 test("stay_days is an allowed placeholder and old saved templates keep working", () => {
@@ -331,9 +342,9 @@ test("old orders show the rebuilt transfer content (no region, current name) in 
   assert.equal(noName.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV");
   // No name anywhere and nothing stored: the bracketed pattern, as before.
   assert.equal(facts("half", { half: "half1" }, { entity: "Hanoi", function: "oGV" }).transfer_format, "ILEAD 2027 Half Delegate [Full Name] Hanoi oGV");
-  // Order code suffix (collision) of the stored content is kept; a South-labelled stored content is rebuilt too.
+  // Order code suffix (collision) of the stored content is not printed; a South-labelled stored content is rebuilt too.
   const coll = facts("half", { half: "half1", o: { code: "ILDSAMPLE03", transfer_content: "ILEAD 2027 Half Delegate South Tran Viet Hung Hanoi oGV ILDSAMPLE03" } }, form);
-  assert.equal(coll.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV ILDSAMPLE03");
+  assert.equal(coll.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV");
   // Matching keys are untouched by the mail: the stored content is not read for them here.
   assert.equal(normalizeContent("ILEAD 2027 Half Delegate North Hanoi oGV"), "ILEAD2027HALFDELEGATENORTHHANOIOGV");
 });

@@ -19,10 +19,10 @@ const MAX_SUBJECT = 150;
 
 export const DEFAULTS = {
   payment_request: {
-    subject: "ILEAD 2027: your registration {code} is approved, please pay",
+    subject: "ILEAD 2027: your registration is approved, please pay",
     body_html: [
       "<p>Hi {name},</p>",
-      "<p>Thank you for registering for ILEAD 2027. Your registration <strong>{code}</strong> has been approved.</p>",
+      "<p>Thank you for registering for ILEAD 2027. Your registration has been approved.</p>",
       "<p>{qr}</p>",
       "<p>Your registration is confirmed as soon as the payment arrives.</p>",
       "<p>See you in Ninh Binh!</p>"
@@ -159,7 +159,7 @@ function lateFineItem(vars, feePolicyToken) {
   if (!vars.late_fine || !vars.due_date) return "";
   const policy = vars.idg
     ? " <span><em>Please send this fine with the transfer evidence as soon as possible, no later than 3 days after the deadline.</em></span>"
-    : ` <span><em>This fine must be submitted within 24 hours after the deadline. If it is not, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</em></span> <strong><a href="${feePolicyToken}">HERE</a></strong>.`;
+    : ` <span><em>This fine must be transferred to the MC’s bank account within 24 hours after the deadline. If it is not, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</em></span> <strong><a href="${feePolicyToken}">HERE</a></strong>.`;
   const noReapply = vars.idg ? "" : "<li><span><em>Delegates who have passed the registration round but are late in payment are not allowed to cancel this registration and apply for another round.</em></span></li>";
   const fine = String(vars.late_fine).replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1,"); /* 500.000 VND is written 500,000 VND */
   return `<li><span><em>For delegates who submit the fee ${vars.idg ? "or the evidence " : ""}after the deadline without any previous notice, the late payment fine will be </em></span><strong><em>${esc(fine)}/delegate</em></strong><span><em> for the delegation fee.</em></span>${policy}</li>${noReapply}`;

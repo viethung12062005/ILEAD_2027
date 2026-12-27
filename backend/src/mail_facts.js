@@ -125,18 +125,19 @@ export function transferFormat(site, idg, { pkg = null, person = null, name = ""
 
 /* The transfer content a mail shows (and the QR memo carries) for one order: always rebuilt from the current data, so old orders show the
    same region-free string as new ones. The stored content is never shown as is; it is only the fallback when the rebuilt string still has an
-   unfilled "[...]" part, then with its first North/South token removed and no diacritics. A stored VAT suffix or order-code suffix is kept. */
+   unfilled "[...]" part, then with its first North/South token removed and no diacritics. A stored VAT suffix is kept.
+   The order code is never printed: two orders with the same content are told apart in admin, not in the mail. */
 export function mailTransferContent(site, idg, { o = {}, pkg = null, person = null } = {}) {
   const fresh = transferFormat(site, idg, { pkg, person, name: o.name });
   const stored = String(o.transfer_content || "").trim();
   const tails = [];
   if (stored) {
     if (/\sVAT$/.test(stored) && !/\sVAT$/.test(fresh)) tails.push("VAT");
-    if (o.code && stored.endsWith(` ${o.code}`) && !fresh.endsWith(` ${o.code}`)) tails.push(o.code);
   }
   if (stored && /\[[^\]]*\]/.test(fresh)) {
     const prefix = stripDiacritics(site.transfer?.prefix || "");
-    const body = prefix && stored.startsWith(prefix) ? stored.slice(prefix.length) : stored;
+    const own = o.code && stored.endsWith(` ${o.code}`) ? stored.slice(0, -(o.code.length + 1)) : stored;
+    const body = prefix && own.startsWith(prefix) ? own.slice(prefix.length) : own;
     const noRegion = body.replace(/(^|\s)(?:North|South)(?=\s|$)/i, "$1").replace(/\s+/g, " ").trim();
     return stripDiacritics(`${prefix} ${noRegion}`);
   }

@@ -80,9 +80,9 @@ export const PAID_BODY = () => [
   signature
 ].join("\n");
 
-export const REMINDER_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || Payment reminder for {code}";
+export const REMINDER_SUBJECT = "[AIESEC in Vietnam] ILEAD 2027 || Payment reminder";
 export const REMINDER_BODY = () => stageBody(
-  "<p>This is a friendly reminder that we have not received the delegate fee for your registration <strong>{code}</strong> yet.</p>",
+  "<p>This is a friendly reminder that we have not received the delegate fee for your registration yet.</p>",
   "<p>Please complete the payment of <strong>{amount}</strong> before the deadline, using the information below.</p>",
   "<p>{qr}</p>",
   "<p>If you have already paid, please disregard this reminder while we check it.</p>");

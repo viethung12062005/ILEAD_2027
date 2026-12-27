@@ -192,7 +192,7 @@ test("transfer content follows the fee policy formats", () => {
   assert.deepEqual(c("idg").keys.map((k) => k), [normalizeContent("ILEAD 2027 Standard IDG Nguyen Van A Vietnam"), normalizeContent("ILEAD 2027 Standard IDG Package Nguyen Van A Vietnam")]);
   assert.equal(c("idg", {}, "DISC25").content, "ILEAD 2027 DISC25 Nguyen Van A Vietnam");
   assert.equal(c("idg", {}, "DISC15").content, "ILEAD 2027 DISC15 Nguyen Van A Vietnam");
-  assert.equal(c("night"), null);
+  assert.equal(c("night").content, "ILEAD 2027 Award Night Nguyen Van A Hanoi OCP");
   assert.equal(c("full", { lc: "", fn: "" }).content, "ILEAD 2027 Full Delegate Nguyen Van A");
   assert.equal(buildTransferContent({ pkg: pkgOf("full"), name: "Nguyen Van A", lc: "Hanoi", fn: "OCP" }, "late").content, "ILEAD 2027 Late Full Delegate Nguyen Van A Hanoi OCP");
   assert.equal(normalizeContent("Nguyễn Văn Đạt - Hà Nội"), "NGUYENVANDATHANOI");

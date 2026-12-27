@@ -126,7 +126,7 @@ test("approval sends no payment mail; confirmed send carries the inline VietQR",
   assert.ok(m, "a mail was sent");
   assert.match(m.html, /src="cid:qr"/);
   assert.deepEqual(m.images, ["qr"]);
-  assert.ok(m.text.includes(o.code));
+  assert.ok(!`${m.subject}${m.text}${m.html}`.includes(o.code), "no order code in the mail");
   assert.ok(m.text.includes("ILEAD 2027"), m.text);
   assert.ok(m.text.includes("0000000000") && m.text.includes("TCB"));
 });
@@ -297,7 +297,7 @@ test("sanitizer and renderer: dangerous markup dropped, values escaped, placehol
   assert.equal(mail.subject, "S ILD1");
   assert.ok(mail.html.includes("&lt;b&gt;X&lt;/b&gt;") && mail.html.includes("1,000,000 VND"));
   assert.equal(mail.images.length, 1);
-  assert.ok(DEFAULTS.payment_request.subject.includes("{code}"));
+  for (const [key, t] of Object.entries(DEFAULTS)) assert.ok(!`${t.subject}${t.body_html}`.includes("{code}"), `${key} prints no order code`);
 });
 
 test("mail builder: html + inline image produce multipart/related, plain text stays simple", () => {

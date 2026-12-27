@@ -311,8 +311,8 @@ window.SITE = {
   ],
 
   /* Transfer content (fee policy, "Noi dung chuyen khoan"). Placeholders: {prefix} {label} {name} {lc} {function} {nation}.
-     Missing parts are left out. Matching ignores case, accents and punctuation. The Award Night has no format in the policy:
-     it uses the order code only. Both policy documents spell the IDG label "Standard IDG"; the older "Standard IDG Package" is still accepted when matching. */
+     Missing parts are left out. Matching ignores case, accents and punctuation. The Award Night is not in the policy and
+     uses the same format with its own name. Both policy documents spell the IDG label "Standard IDG"; the older "Standard IDG Package" is still accepted when matching. */
   transfer: {
     prefix: "ILEAD 2027",
     vn: "{prefix} {label} {name} {lc} {function}",
@@ -322,7 +322,7 @@ window.SITE = {
     refundIdg: "{prefix} {label} Refund {name} {nation} {lc}",
     merch: "{prefix} Merch {type} {name} {lc}",
     merchRefund: "{prefix} Merch Refund {name} {lc}",
-    labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate", half: "Half Delegate", idg: "Standard IDG" }, PI.transferLabels || {}),
+    labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate", half: "Half Delegate", night: "Award Night", idg: "Standard IDG" }, PI.transferLabels || {}),
     labelAliases: { idg: ["Standard IDG Package"] },
     regionNames: { north: "North", south: "South" },
     qrMaxLength: 50
