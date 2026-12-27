@@ -32,6 +32,7 @@ const RULES = [
   ["GET", /^\/api\/admin\/me$/, ANY],
   ["GET", /^\/api\/admin\/counts$/, ANY],
   ["GET", /^\/api\/admin\/dashboard$/, "dashboard.view"],
+  ["PUT", /^\/api\/admin\/dashboard-target$/, "settings.manage"],
 
   ["GET", /^\/api\/admin\/merch-orders$/, "orders.manage"],
   ["POST", new RegExp(`^/api/admin/merch-orders/${P}/cancel$`), "orders.manage"],

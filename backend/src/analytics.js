@@ -157,8 +157,39 @@ export function createAnalytics({ db, now, HttpError, salt }) {
       return e ? e.vn + e.other : 0;
     })]));
 
+    /* The period of the same length right before this one, for "compared with". */
+    const shift = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+    const length = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
+    const B = [shift(from, -length), shift(from, -1)];
+    const before = (await db.query(
+      `SELECT grp, coalesce(sum(n) FILTER (WHERE kind='view'), 0)::int AS views, coalesce(sum(n) FILTER (WHERE kind='order'), 0)::int AS orders,
+              coalesce(sum(n) FILTER (WHERE kind='view' AND path LIKE '/register%'), 0)::int AS register_page
+         FROM track_daily WHERE day BETWEEN $1 AND $2 GROUP BY 1`, B)).rows;
+    const visitorsBefore = (await db.query("SELECT grp, count(*)::int AS n FROM track_visitors WHERE day BETWEEN $1 AND $2 GROUP BY 1", B)).rows;
+    const ofGroup = (rs, key) => ({ vn: num(rs.find((r) => r.grp === "vn")?.[key]), other: num(rs.find((r) => r.grp === "other")?.[key]) });
+
+    /* Views per weekday (Monday first) and Vietnam hour. */
+    const heat = { vn: Array(168).fill(0), other: Array(168).fill(0) };
+    for (const r of views) heat[r.grp][((new Date(`${r.day}T00:00:00Z`).getUTCDay() + 6) % 7) * 24 + num(r.hour)] += num(r.n);
+
+    /* One row per channel: the tagged source, else the referring site. */
+    const channelOf = (r) => r.utm_source || r.ref_host || "(direct)";
+    const channelOrders = split(registrations, channelOf), channelViews = split(views, channelOf);
+    const none = { vn: 0, other: 0 };
+    const channels = [...new Set([...channelViews.keys(), ...channelOrders.keys()])]
+      .map((source) => ({ source, views: channelViews.get(source) || none, orders: channelOrders.get(source) || none }))
+      .sort((a, b) => b.views.vn + b.views.other - a.views.vn - a.views.other).slice(0, 12);
+
+    const orderDays = split(registrations, (r) => r.day);
+    const marks = (await db.query(
+      `SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS day, name FROM utm_links
+        WHERE (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date BETWEEN $1 AND $2 ORDER BY created_at`, P)).rows;
+
     return {
       range: { from, to, group },
+      previous: { views: ofGroup(before, "views"), visitors: ofGroup(visitorsBefore, "n"), registerPage: ofGroup(before, "register_page"), orders: ofGroup(before, "orders") },
+      orderSeries: buckets(from, to, "day").map((t) => ({ t, ...(orderDays.get(t) || none) })),
+      heat, channels, linkMarks: marks,
       attribution: attributionReport(placed), steps,
       totals: {
         views: { vn: sum(views, "vn"), other: sum(views, "other") },

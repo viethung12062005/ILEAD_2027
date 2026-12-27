@@ -62,6 +62,12 @@ export function mailCount(o: Order): number {
   return o.paymentMail?.count ?? o.paymentMailCount ?? 0
 }
 
+/* Someone of this registration has no "you passed" mail yet, neither from the system nor marked as sent by hand. */
+export function passMailMissing(o: Order): boolean {
+  if (o.members) return o.members.some((m) => !m.paymentMailAt && !marksOf(o, 'result_pass', m.position))
+  return mailCount(o) === 0 && !marksOf(o, 'result_pass')
+}
+
 export const dayOf = (v: string | number | null | undefined) => (v == null || v === '' ? '' : new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(v)))
 
 /* Untrusted mail HTML goes through DOMPurify and is inserted as a DOM fragment (no innerHTML write). */

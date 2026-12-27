@@ -77,9 +77,15 @@ export function createAdminRoutes(deps) {
       return { ok: true, user: { id: a.id, email: a.email, name: a.name, role: a.role, roleLabel: ROLE_LABEL[a.role] || a.role, permissions: permissionsOf(a.role), legacyToken: a.legacy } };
     }],
     /* Dashboard: aggregates only. Money figures are included only for roles that may see payments. */
-    ["GET", /^\/api\/admin\/dashboard$/, { limiter: limitAdmin }, async ({ req }) => {
+    ["GET", /^\/api\/admin\/dashboard$/, { limiter: limitAdmin }, async ({ req, url }) => {
       const a = await requireCan(req, "dashboard.view");
-      return { ok: true, ...(await svc.dashboard({ money: can(a.role, "dashboard.money") })) };
+      const q = url.searchParams;
+      return { ok: true, ...(await svc.dashboard({ money: can(a.role, "dashboard.money"), audience: q.get("audience") || "", round: q.get("round") || "" })) };
+    }],
+    /* The delegate target of the progress chart: { target: { people, by } }, or { target: null } to remove it. */
+    ["PUT", /^\/api\/admin\/dashboard-target$/, { jsonOnly: true, limiter: limitAdmin }, async ({ req, body }) => {
+      const admin = await requireAdmin(req);
+      return { ok: true, target: await svc.setTarget(body, actorName(admin) || "admin") };
     }],
     ["GET", /^\/api\/admin\/users$/, { limiter: limitAdmin }, async ({ req }) => {
       await requireOwner(req);

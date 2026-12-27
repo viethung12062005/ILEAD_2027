@@ -1,5 +1,6 @@
 import './styles.css'
 import './admin/admin.css'
+import './admin/insights.css'
 import { useEffect, useState } from 'react'
 import { AdjustmentsTab } from './admin/Adjustments'
 import { AnalyticsTab } from './admin/Analytics'
@@ -11,7 +12,7 @@ import { SignIn } from './admin/SignIn'
 import { TeamTab } from './admin/Team'
 import { Orders } from './admin/registrations/List'
 import { Me, ROLE_LABEL, api, can, getToken, setActiveMe, setOnUnauthorized, setToken } from './admin/session'
-import { View } from './admin/types'
+import { ListStart, View } from './admin/types'
 import { Brand } from './admin/ui'
 
 /* Internal admin page for OC F&L / OC Delegation. Reached only by /admin, not linked anywhere.
@@ -23,6 +24,7 @@ export function AdminPage() {
   const [me, setMe] = useState<Me | null>(null)
   const [checking, setChecking] = useState(!!getToken())
   const [view, setView] = useState<View | null>(null)
+  const [listStart, setListStart] = useState<ListStart | null>(null)
   const [notice, setNotice] = useState('')
   useEffect(() => {
     document.title = 'Admin | ILEAD 2027'
@@ -76,7 +78,7 @@ export function AdminPage() {
           <Brand />
           <nav aria-label="Admin sections" className="adm-nav">
             {views.map((v) => (
-              <button key={v} type="button" className="adm-nav-item" aria-current={current === v ? 'page' : undefined} onClick={() => setView(v)}>
+              <button key={v} type="button" className="adm-nav-item" aria-current={current === v ? 'page' : undefined} onClick={() => { setListStart(null); setView(v) }}>
                 {VIEW_TITLE[v]}
               </button>
             ))}
@@ -94,7 +96,7 @@ export function AdminPage() {
             <h1 className="adm-h1">{current ? VIEW_TITLE[current] : 'No access'}</h1>
           </header>
           <main className="adm-main">
-            {current === 'dashboard' ? <Dashboard /> : current === 'orders' ? <Orders /> : current === 'merch' ? <MerchTab me={me} /> : current === 'mail' ? <MailEditor me={me} /> : current === 'analytics' ? <AnalyticsTab /> : current === 'settings' ? <SettingsTab /> : current === 'team' ? <TeamTab /> : current === 'adjustments' ? <AdjustmentsTab /> : current === 'rounds' ? <RoundsTab canEdit={can(me, 'orders.manage')} /> : <p className="adm-help">This account has no sections yet. Ask an Admin to check its role.</p>}
+            {current === 'dashboard' ? <Dashboard onOpen={(v, start) => { setListStart(start ?? null); setView(v) }} /> : current === 'orders' ? <Orders start={listStart} /> : current === 'merch' ? <MerchTab me={me} /> : current === 'mail' ? <MailEditor me={me} /> : current === 'analytics' ? <AnalyticsTab /> : current === 'settings' ? <SettingsTab /> : current === 'team' ? <TeamTab /> : current === 'adjustments' ? <AdjustmentsTab /> : current === 'rounds' ? <RoundsTab canEdit={can(me, 'orders.manage')} /> : <p className="adm-help">This account has no sections yet. Ask an Admin to check its role.</p>}
           </main>
         </div>
       </div>
