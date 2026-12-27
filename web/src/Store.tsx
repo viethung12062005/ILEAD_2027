@@ -330,7 +330,7 @@ const LABEL: Record<Stage, string> = { awaiting: 'Awaiting transfer', proof: 'Pr
 const mineName = (o: Placed) => { const n = o.items.map((l) => l.name); return n.length > 1 ? `${n[0]} and ${n.length - 1} more` : n[0] ?? 'Order' }
 const STEPS: { stage: Stage; label: string }[] = [{ stage: 'awaiting', label: 'Awaiting transfer' }, { stage: 'proof', label: 'Proof received' }, { stage: 'paid', label: 'Paid' }, { stage: 'completed', label: 'Order placed' }]
 const stageOf = (o: Placed): Stage => o.stage ?? (o.status === 'PAID' ? 'paid' : o.status === 'PENDING' ? 'awaiting' : 'cancelled')
-const SAY: Record<Stage, string> = { awaiting: 'Transfer the amount below, then send us a photo of the receipt.', proof: 'We have your receipt. We confirm it by hand, usually within a day.', paid: 'Payment confirmed. We are placing your order.', completed: 'Your order is placed. Collect it at the merchandise desk during the conference.', cancelled: 'This order was cancelled.' }
+const SAY: Record<Stage, string> = { awaiting: 'Transfer the amount below, then add your proof of payment and confirm the order.', proof: 'We have your receipt. We confirm it by hand, usually within a day.', paid: 'Payment confirmed. We are placing your order.', completed: 'Your order is placed. Collect it at the merchandise desk during the conference.', cancelled: 'This order was cancelled.' }
 /** Photos from a phone are large: one over 1.5 MB is shrunk to a 1600 px JPEG before it is sent. */
 async function shrink(f: File): Promise<Blob> {
   if (!f.type.startsWith('image/') || f.size < 1_500_000) return f
@@ -347,7 +347,13 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
   const head = useRef<HTMLHeadingElement>(null)
   useEffect(() => { if (fresh) head.current?.focus() }, [fresh])
   const code = o.code, token = o.token, stage = stageOf(o), cancelled = stage === 'cancelled'
-  const [sending, setSending] = useState(false), [problem, setProblem] = useState('')
+  const [sending, setSending] = useState(false), [problem, setProblem] = useState(''), [file, setFile] = useState<File | null>(null), [shot, setShot] = useState('')
+  useEffect(() => {
+    if (!file?.type.startsWith('image/')) { setShot(''); return }
+    const url = URL.createObjectURL(file)
+    setShot(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
   const take = (r: { order: Pick<Placed, 'status' | 'stage' | 'hasProof'> }) => {
     const cur = placed.get().find((x) => x.code === code)
     if (cur && (cur.status !== r.order.status || cur.stage !== r.order.stage || cur.hasProof !== r.order.hasProof)) updateOrder(code, { status: r.order.status, stage: r.order.stage, hasProof: r.order.hasProof })
@@ -363,11 +369,11 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
     document.addEventListener('visibilitychange', look)
     return () => { window.clearInterval(i); document.removeEventListener('visibilitychange', look) }
   }, [check, stage, cancelled])
-  const send = async (f: File | undefined) => {
-    if (!f) return
+  const send = async () => {
+    if (!file) { setProblem('Add a photo or PDF of your receipt first.'); return }
     setSending(true)
     setProblem('')
-    try { take(await apiJson('POST', `/api/merch/orders/${code}/proof`, await shrink(f), { 'X-Order-Token': token })) } catch (x) { setProblem(said(x)) }
+    try { take(await apiJson('POST', `/api/merch/orders/${code}/proof`, await shrink(file), { 'X-Order-Token': token })); setFile(null) } catch (x) { setProblem(said(x)) }
     setSending(false)
   }
   const at = STEPS.findIndex((s) => s.stage === stage)
@@ -389,10 +395,18 @@ function Pay({ o, fresh }: { o: Placed; fresh: boolean }) {
       <p role="status">{SAY[stage]}</p>
       {stage === 'awaiting' && details}
       {(stage === 'awaiting' || stage === 'proof') && (
-        <div className="pay-proof">
-          <label className="shop-link">{sending ? 'Sending…' : stage === 'proof' ? 'Send another photo' : 'Send the receipt'}<input type="file" accept="image/*,application/pdf" hidden disabled={sending} onChange={(e) => { void send(e.target.files?.[0]); e.target.value = '' }} /></label>
-          {problem && <p className="slip-note" role="alert">{problem}</p>}
-        </div>
+        <section className="pay-proof" aria-labelledby={`proof-${code}`}>
+          <h3 id={`proof-${code}`}>{stage === 'proof' ? 'Send another receipt' : 'Submit your proof of payment'}</h3>
+          <p>{stage === 'proof' ? 'Only if the first one was wrong or unclear. The new file replaces it.' : 'A screenshot or photo of your transfer receipt. JPG, PNG or PDF, up to 5 MB.'}</p>
+          <label className={`proof-pick${file ? ' has-file' : ''}`}>
+            <input type="file" accept="image/*,application/pdf" disabled={sending} aria-describedby={problem ? `proof-err-${code}` : undefined} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setProblem('') } e.target.value = '' }} />
+            {shot && <img src={shot} alt="Your receipt" onError={() => setShot('')} />}
+            <span className="proof-btn">{file ? 'Replace' : 'Choose file'}</span>
+            <span className="proof-name">{file ? file.name : 'No file chosen yet'}</span>
+          </label>
+          {problem && <p className="shop-error" id={`proof-err-${code}`} role="alert">{problem}</p>}
+          {(stage === 'awaiting' || file) && <button type="button" className="shop-btn proof-send" disabled={sending} onClick={() => void send()}>{sending ? 'Sending…' : stage === 'proof' ? 'Send the new receipt' : 'Confirm order'}</button>}
+        </section>
       )}
       {stage === 'proof' && <details className="slip-items"><summary>Transfer again</summary>{details}</details>}
       {(stage === 'paid' || stage === 'completed') && <details className="slip-items"><summary>Show the transfer details again</summary>{details}</details>}
