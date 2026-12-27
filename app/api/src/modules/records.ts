@@ -96,6 +96,10 @@ const EXPORTS: Record<string, string> = {
   buses: `SELECT g.name AS bus, p.name, p.committee, c.at AS boarded FROM group_members m JOIN groups g ON g.id=m.group_id JOIN participants p ON p.id=m.participant_id
     LEFT JOIN checkins c ON c.checkpoint='bus:' || g.id AND c.participant_id=p.id WHERE g.kind LIKE 'bus%' AND p.state<>'WITHDRAWN' ORDER BY g.name, p.name`,
   feedback: "SELECT to_char(day, 'YYYY-MM-DD') AS day, energy, clarity, value, change FROM feedback ORDER BY day, change",
+  ratings: `SELECT i.title AS session, s.stars, s.comment, CASE WHEN s.anonymous THEN 'Anonymous' ELSE p.committee END AS "from" FROM session_ratings s JOIN agenda_items i ON i.id=s.item_id
+    JOIN participants p ON p.id=s.participant_id ORDER BY i.starts_at, i.id, s.stars, s.comment`,
+  closing: `SELECT f.overall, f.recommend, f.best, f.change, CASE WHEN f.anonymous THEN 'Anonymous' ELSE p.committee END AS "from" FROM final_feedback f JOIN participants p ON p.id=f.participant_id
+    ORDER BY f.overall, f.recommend, f.best, f.change`,
   merch: `SELECT 'imported order' AS record, o.code AS reference, o.name, o.committee, l->>'sku' AS sku, (l->>'qty')::int AS qty,
       coalesce((SELECT sum(hl.qty) FROM merch_handovers h JOIN merch_handover_lines hl ON hl.handover_id=h.id WHERE h.order_code=o.code AND h.undone_at IS NULL AND hl.sku=l->>'sku'), 0) AS given,
       CASE WHEN o.paid THEN 'paid' ELSE 'unpaid' END AS state, o.created_at AS venue_time FROM merch_imports o, jsonb_array_elements(o.lines) l
@@ -108,7 +112,7 @@ const EXPORTS: Record<string, string> = {
 const HEADS: Record<string, string[]> = {
   people: ["name", "email", "committee", "country", "kind", "half", "diet", "state", "away_reason"], attendance: ["checkpoint", "name", "committee", "venue_time", "late"],
   breakfast: ["day", "name", "committee", "choice"], rooms: ["room", "name", "committee", "leader"], buses: ["bus", "name", "committee", "boarded"],
-  feedback: ["day", "energy", "clarity", "value", "change"], merch: ["record", "reference", "name", "committee", "sku", "qty", "given", "state", "venue_time"]
+  feedback: ["day", "energy", "clarity", "value", "change"], ratings: ["session", "stars", "comment", "from"], closing: ["overall", "recommend", "best", "change", "from"], merch: ["record", "reference", "name", "committee", "sku", "qty", "given", "state", "venue_time"]
 };
 
 /* Deletes what identifies a person and keeps the rows that totals are counted from. */
@@ -118,7 +122,7 @@ const ERASE = [
   "DELETE FROM notes", "DELETE FROM meetings", "DELETE FROM login_codes", "DELETE FROM sessions", "DELETE FROM push_subscriptions", "DELETE FROM pending_sync_decisions", "DELETE FROM oc_accounts",
   "DELETE FROM incidents WHERE person_id IS NOT NULL", "DELETE FROM contacts", "DELETE FROM devices",
   "UPDATE help_requests SET body='', answer=CASE WHEN answer IS NULL THEN NULL ELSE '' END, answered_by=NULL, taken_by=NULL, history='[]'",
-  "UPDATE feedback SET change=NULL", "UPDATE live_questions SET body=''", "UPDATE stay_exceptions SET reason='', by='OC'",
+  "UPDATE feedback SET change=NULL", "UPDATE session_ratings SET comment=NULL", "UPDATE final_feedback SET best=NULL, change=NULL", "UPDATE live_questions SET body=''", "UPDATE stay_exceptions SET reason='', by='OC'",
   "UPDATE unlisted SET name='Erased person', note=NULL, operator='OC', outcome=NULL", "UPDATE scans SET operator='OC', reason=NULL, undone_by=NULL, undo_reason=NULL",
   "UPDATE shifts SET brief=''", "UPDATE oc_tasks SET owner='', done_by=CASE WHEN done_by IS NULL THEN NULL ELSE 'OC' END",
   "UPDATE bus_state SET report_by=NULL, report_note=NULL", "UPDATE room_state SET key_person=NULL, check_note=NULL", "UPDATE meal_counts SET by='OC', note=NULL",

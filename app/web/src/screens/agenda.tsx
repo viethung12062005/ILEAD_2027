@@ -54,6 +54,7 @@ export function Session({ id }: { id: string }) {
       <Section>
         {joined && flag("weave") ? <Row to="/weave" title="You were here" sub="This session is a thread in My Weave" /> : !joined && i.mine && i.gate && t < i.endsAt && <Row to="/pass" title="Have your pass ready" sub="The OC scans it at the door" />}
         {flag("weave") && i.mine && t >= i.startsAt && <Row to="/weave" title="Write down a thought" sub="Only you can read it" />}
+        {flag("feedback") && i.mine && t >= i.startsAt && ["plenary", "track", "evening", "activity"].includes(i.kind) && <Row to="/rate" title="Rate this session" sub="Stars, with or without a comment" />}
       </Section>
     </Page>
   );

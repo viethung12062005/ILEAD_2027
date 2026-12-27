@@ -22,6 +22,7 @@ export function Feedback({ day }: { day: string }) {
         <label className="field"><span>One thing to change tomorrow (optional)</span><textarea rows={3} maxLength={1000} value={(a.change as string) ?? ""} onChange={(e) => put("change", e.target.value)} /></label>
         <Button disabled={ASK.some(([k]) => !a[k])} onClick={() => { queue({ key: `feedback:${day}`, method: "PUT", path: `/feedback/${day}`, body: { energy: a.energy, clarity: a.clarity, value: a.value, change: String(a.change ?? "").trim() || null }, label: "Your feedback" }); localStorage.removeItem(KEY); }}>Send</Button>
       </>}
+      <Link to="/rate" className="text-link">Rate a session</Link>
     </Page>
   );
 }
