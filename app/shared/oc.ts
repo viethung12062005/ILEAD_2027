@@ -170,13 +170,19 @@ export interface LiveBrief { id: number; kind: LiveKind; title: string; ballot: 
    POST /oc/merch/close/:id/confirm [finance] {}      never the person who closed
    PUT  /oc/merch/settings         [merch] { place, hours }             what delegates see
    PUT  /oc/merch/bundles/:dealId  [merch] { lines: { sku, qty }[] }    what is inside a bundle sold on the website; none removes it
+   DELETE /oc/merch/holds/:person  [merch] {}           the things go back on sale. A sale with this buyerId also ends the hold
    GET  /me/merch                  -> MyMerch
-   Money is whole VND. Available = in stock - owed to paid orders. A sale or handover locks its products, so the last item is sold once. */
+   PUT  /me/merch/hold             { lines: { sku, qty }[] } -> MyMerch      409 "not_available"; DELETE gives it back
+   Money is whole VND. Available = in stock - owed to paid orders - kept for people. A sale or handover locks its products, so the last item is sold once. */
 export interface MerchItem { sku: string; productId: string; name: string; size: string | null; price: number; image: string | null; stock: number; owed: number; available: number }
 export interface MerchOrder { code: string; source: "website" | "import"; name: string; committee: string; personId: string | null; paid: boolean; lines: { sku: string; name: string; size: string | null; qty: number; given: number }[]; handovers: { id: string; receiver: string; by: string; at: number; undone: boolean; lines: { sku: string; qty: number }[] }[] }
 export interface Sale { id: string; at: number; by: string; method: "cash" | "transfer"; total: number; state: "done" | "waiting" | "confirmed" | "undone"; memo: string; buyer: string | null; enteredLater: boolean; lines: { sku: string; name: string; size: string | null; qty: number; price: number; returned: number }[] }
 export interface CashClose { id: string; by: string; at: number; from: number; expected: number; counted: number; difference: number; reason: string | null; confirmedBy: string | null }
+export const HOLD_MAX = 5;
+export interface HoldLine { sku: string; name: string; size: string | null; qty: number; price: number }
+export interface MerchHold { person: string; name: string; committee: string; until: number; total: number; lines: HoldLine[] }
 export interface MerchBoard {
+  holds?: MerchHold[];
   items: MerchItem[]; cash: { since: number; expected: number }; waitingTransfers: number; closes: CashClose[];
   movements: { id: string; sku: string; kind: "count" | "in" | "damaged" | "correction" | "sale" | "handover" | "return"; qty: number; reason: string | null; by: string; at: number }[];
   report: { day: string; sku: string; name: string; soldOnsite: number; revenue: number; given: number }[]; notCollected: number;
@@ -184,7 +190,9 @@ export interface MerchBoard {
   /* Bundles seen in website orders. Without contents an order cannot be handed over. */
   bundles: { dealId: string; name: string; orders: number; lines: { sku: string; qty: number }[] }[];
 }
-export interface MyMerch { orders: { code: string; paid: boolean; lines: { name: string; size: string | null; qty: number; given: number }[] }[]; desk: { place: string; hours: string } | null; items: { name: string; size: string | null; price: number; image: string | null; soldOut: boolean }[] }
+export interface MyMerch { orders: { code: string; paid: boolean; lines: { name: string; size: string | null; qty: number; given: number }[] }[]; desk: { place: string; hours: string } | null; items: { name: string; size: string | null; price: number; image: string | null; soldOut: boolean; sku?: string }[];
+  /* Missing from an older API, as is sku. */
+  hold?: { until: number; total: number; lines: HoldLine[] } | null }
 
 /* ---- Google Sheets, both ways ----
    GET  /oc/sheets                 [admin|logistics] -> SheetStatus
