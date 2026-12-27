@@ -8,6 +8,7 @@ import { meals } from "./meals.ts";
 import { rooms } from "./desk.ts";
 import { buses } from "./roster.ts";
 import { agendaDraft } from "./sheets.ts";
+import { tight } from "../../../shared/travel.ts";
 import { APP_CLOSES, timeOf } from "../../../shared/conference.ts";
 import type { Attention, AuditEntry, Settings } from "../../../shared/oc.ts";
 import type { Duty } from "../../../shared/types.ts";
@@ -49,6 +50,8 @@ async function attention(db: Db, duties: Duty[], now: number): Promise<Attention
       if (b.departsAt !== null && b.departsAt - now <= 15 * MIN && b.departsAt > now - 2 * HOUR && ["planned", "boarding"].includes(b.state) && b.missing.length) {
         add("bus", b.id, "now", `${b.name}: ${b.missing.length} not on board`, `Leaves at ${timeOf(b.departsAt)}.`, b.departsAt - 15 * MIN, to("buses", b.id));
       }
+      const late = b.kind === "bus_return" && !["departed", "arrived", "cancelled"].includes(b.state) ? b.people.filter((p) => tight(b.departsAt, p.flightAt ?? null)) : [];
+      if (late.length) add("flight", b.id, "soon", `${b.name}: flight too close`, `${late.map((p) => p.name).slice(0, 3).join(", ")}${late.length > 3 ? ` and ${late.length - 3} more` : ""} may miss a flight with this bus.`, null, to("buses", b.id));
     }
     for (const m of await meals(db, people)) {
       if (m.confirmed && m.startsAt > now - HOUR && Math.abs(m.expected - m.confirmed.count) > 3) add("meal", m.itemId, "soon", `${m.title}: the number changed`, `Confirmed ${m.confirmed.count}, now ${m.expected} expected.`, m.confirmed.at, "/oc/meals");
@@ -61,6 +64,8 @@ async function attention(db: Db, duties: Duty[], now: number): Promise<Attention
   if (has("people")) {
     const p = (await db.query("SELECT count(*) AS n, min(created_at) AS since FROM pending_sync_decisions WHERE status='pending'")).rows[0];
     if (p.n) add("sync", "pending", "soon", "Website changes to decide", `${p.n} waiting.`, +p.since, "/oc/decisions");
+    const alone = (await db.query("SELECT count(*) AS n FROM participants p WHERE kind='idg' AND state NOT IN ('WITHDRAWN','LEFT','DEPARTED') AND NOT EXISTS (SELECT 1 FROM buddies b JOIN participants x ON x.id=b.buddy_id AND x.state NOT IN ('WITHDRAWN','LEFT','DEPARTED') WHERE b.guest_id=p.id)")).rows[0].n;
+    if (alone) add("guest", "buddy", "soon", "International guests without a buddy", `${alone} ${alone === 1 ? "guest has" : "guests have"} nobody to call.`, null, "/oc/guests");
   }
   if (has("admin", "logistics")) {
     const c = (await db.query("SELECT count(*)::int AS n, min(at) AS since FROM sheet_conflicts")).rows[0];
@@ -97,6 +102,8 @@ const EXPORTS: Record<string, string> = {
     WHERE g.kind='room' AND p.state<>'WITHDRAWN' ORDER BY g.name, p.name`,
   buses: `SELECT g.name AS bus, p.name, p.committee, c.at AS boarded FROM group_members m JOIN groups g ON g.id=m.group_id JOIN participants p ON p.id=m.participant_id
     LEFT JOIN checkins c ON c.checkpoint='bus:' || g.id AND c.participant_id=p.id WHERE g.kind LIKE 'bus%' AND p.state<>'WITHDRAWN' ORDER BY g.name, p.name`,
+  travel: `SELECT p.name, p.committee, p.country, p.kind, t.arrives_at, t.arrives_how, t.flight_in, t.leaves_at, t.flight_out FROM travel t JOIN participants p ON p.id=t.participant_id
+    WHERE p.state<>'WITHDRAWN' ORDER BY t.arrives_at, p.name`,
   feedback: "SELECT to_char(day, 'YYYY-MM-DD') AS day, energy, clarity, value, change FROM feedback ORDER BY day, change",
   ratings: `SELECT i.title AS session, s.stars, s.comment, CASE WHEN s.anonymous THEN 'Anonymous' ELSE p.committee END AS "from" FROM session_ratings s JOIN agenda_items i ON i.id=s.item_id
     JOIN participants p ON p.id=s.participant_id ORDER BY i.starts_at, i.id, s.stars, s.comment`,
@@ -114,7 +121,7 @@ const EXPORTS: Record<string, string> = {
 const HEADS: Record<string, string[]> = {
   people: ["name", "email", "committee", "country", "kind", "half", "diet", "state", "away_reason"], attendance: ["checkpoint", "name", "committee", "venue_time", "late"],
   breakfast: ["day", "name", "committee", "choice"], rooms: ["room", "name", "committee", "leader"], buses: ["bus", "name", "committee", "boarded"],
-  feedback: ["day", "energy", "clarity", "value", "change"], ratings: ["session", "stars", "comment", "from"], closing: ["overall", "recommend", "best", "change", "from"], merch: ["record", "reference", "name", "committee", "sku", "qty", "given", "state", "venue_time"]
+  travel: ["name", "committee", "country", "kind", "arrives_at", "arrives_how", "flight_in", "leaves_at", "flight_out"], feedback: ["day", "energy", "clarity", "value", "change"], ratings: ["session", "stars", "comment", "from"], closing: ["overall", "recommend", "best", "change", "from"], merch: ["record", "reference", "name", "committee", "sku", "qty", "given", "state", "venue_time"]
 };
 
 /* Deletes what identifies a person and keeps the rows that totals are counted from. */
@@ -132,7 +139,7 @@ const ERASE = [
   "UPDATE merch_imports SET name='Erased person', email='', imported_by='OC'", "UPDATE merch_handovers SET receiver='Erased person', actor='OC', undone_by=NULL, undo_reason=NULL",
   "UPDATE breakfast_orders SET released_by=NULL", "DELETE FROM merch_requests", "UPDATE merch_movements SET actor='OC', reason=NULL", "UPDATE merch_sales SET actor='OC', reference=NULL, confirmed_by=NULL, undone_by=NULL, undo_reason=NULL",
   "UPDATE merch_closes SET actor='OC', reason=NULL, confirmed_by=NULL", "UPDATE merch_cash SET actor='OC'",
-  "DELETE FROM chat_messages", "DELETE FROM chat_seen", "DELETE FROM photos", "DELETE FROM photo_seen", "DELETE FROM photo_gone", "DELETE FROM room_photos", "DELETE FROM lockets", "DELETE FROM locket_friends", "DELETE FROM cards", "UPDATE day_albums SET updated_by='OC'",
+  "DELETE FROM chat_messages", "DELETE FROM chat_seen", "DELETE FROM photos", "DELETE FROM photo_seen", "DELETE FROM photo_gone", "DELETE FROM room_photos", "DELETE FROM lockets", "DELETE FROM locket_friends", "DELETE FROM cards", "DELETE FROM travel", "DELETE FROM buddies", "UPDATE track_counts SET by='OC'", "UPDATE day_albums SET updated_by='OC'",
   "UPDATE audit SET actor='OC', detail='{}'"
 ];
 

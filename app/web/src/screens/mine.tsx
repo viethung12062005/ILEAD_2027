@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { at, dateLabel, DAYS, dayOf, presence, timeOf } from "../../../shared/conference.ts";
+import { asksArrival } from "../../../shared/travel.ts";
 import type { Group as Place, GroupKind } from "../../../shared/types.ts";
 import type { MyMerch, MyShift } from "../../../shared/oc.ts";
 import { useNow } from "../lib/time.ts";
 import { detailsOf, newsOf } from "../lib/places.ts";
-import { get } from "../lib/api.ts";
+import { now, get } from "../lib/api.ts";
 import { useChats } from "../lib/chat.ts";
 import { useMine } from "../lib/feedback.ts";
 import { dataUrl } from "../lib/photos.ts";
@@ -23,6 +24,7 @@ export function Mine() {
   /* A line without an answer is shown only for things everybody gets. */
   const expected = (k: GroupKind) => b.person.kind !== "night" && (k === "room" || k === "track" || k === "tribe" || (k === "bus_out" && b.person.half !== "half2" && b.person.kind !== "idg") || (k === "bus_return" && b.person.half !== "half1" && b.person.kind !== "idg"));
   const nextMeal = b.breakfast.find((d) => d.state === "open") ?? b.breakfast.find((d) => d.day >= dayOf(t));
+  const trip = (waiting(s, "travel")?.body as typeof b.travel) ?? b.travel, guests = (b.buddies ?? []).filter((x) => x.role === "guest");
   return (
     <Page title="Mine">
       <div className="me"><h2>{b.person.name}</h2><p>{b.person.committee}, {PACKAGE(b.person)}</p>{b.person.diet && <p>Food: {b.person.diet}</p>}<Link to="/help/my-details" className="text-link">Something is wrong</Link></div>
@@ -32,6 +34,7 @@ export function Mine() {
       </Section>}
       <Section title="My days">
         {nextMeal && <Row to={`/breakfast/${nextMeal.day}`} title="Breakfast" sub={nextMeal.state === "open" ? (nextMeal.choice || waiting(s, `breakfast:${nextMeal.day}`) ? `Chosen for ${dateLabel(at(nextMeal.day, "07:00"))}` : `Choose until ${timeOf(nextMeal.closesAt)}`) : t < nextMeal.opensAt ? `Next form opens ${dateLabel(nextMeal.opensAt)}, ${timeOf(nextMeal.opensAt)}` : `${nextMeal.choice === "skip" ? "No breakfast" : nextMeal.choice || "No choice"} for ${dateLabel(at(nextMeal.day, "07:00"))}. The form is closed`} />}
+        <Row to="/travel" title="Getting there and home" sub={guests.length ? `You look after ${guests.map((x) => x.name).join(" and ")}` : trip?.arrivesAt ? `You arrive ${dateLabel(trip.arrivesAt)}, ${timeOf(trip.arrivesAt)}` : trip && asksArrival(b.person) && t < presence(b.person)[0] ? "Tell us when you arrive" : "Address for your driver, times and flights"} />
         {flag("connect") && <Row to="/meet" title="People to meet" sub="Your card, suggestions and people you met" />}
         {flag("play") && <Row to="/play" title="Badges and missions" sub="Three small missions every day" />}
         {flag("weave") && <Row to="/weave" title="My Weave" sub={`${b.threads.length} ${b.threads.length === 1 ? "thread" : "threads"} so far`} />}
@@ -103,14 +106,22 @@ export function MyMerchPage() {
   </Page>;
 }
 
+const HOUR = 3_600_000;
+/* The room is counted once everybody sits. The OC compares it with the expected number. */
+function TrackCount({ x }: { x: MyShift["sessions"][number] }) {
+  const s = useApp(), sent = waiting(s, `count:${x.itemId}`)?.body as { count: number } | undefined, [saved, setSaved] = useState<number | null>(null), last = sent?.count ?? saved ?? x.count ?? null, [n, setN] = useState("");
+  return <div className="notice"><div className="headcount"><span>People in the room<small>{last === null ? `${x.expected} expected` : sent ? "Not sent yet" : `You counted ${last}`}</small></span><input className="number" aria-label={`People in the room, ${x.title}`} inputMode="numeric" autoComplete="off" maxLength={3} value={n} placeholder={`${last ?? 0}`} onChange={(e) => setN(e.target.value.replace(/\D/g, ""))} /></div>
+    {n !== "" && <Button onClick={() => { queue({ key: `count:${x.itemId}`, method: "POST", path: `/me/session/${encodeURIComponent(x.itemId)}/count`, body: { count: +n, at: now() }, label: "Your head count" }); setSaved(+n); setN(""); toast(s.online ? "The OC has your count." : "Your count goes when there is signal."); }}>Send {+n}</Button>}</div>;
+}
+
 /* For facilitators: every session of their groups, with the number of people to expect. */
 export function ShiftPage() {
-  const faci = useApp((s) => s.boot!.person.kind === "faci"), [m, setM] = useState<MyShift | null>(null), [error, setError] = useState(""), t = useNow();
-  useEffect(() => { if (faci) get<MyShift>("/me/shift").then(setM).catch((e) => setError(message(e))); }, [faci]);
-  const days = DAYS.map((d) => ({ d, list: (m?.sessions ?? []).filter((x) => dayOf(x.startsAt) === d.date && x.endsAt > t) })).filter((x) => x.list.length);
+  const KEY = "il27.shift", faci = useApp((s) => s.boot!.person.kind === "faci"), [m, setM] = useState<MyShift | null>(() => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } }), [error, setError] = useState(""), t = useNow();
+  useEffect(() => { if (faci) get<MyShift>("/me/shift").then((x) => { setM(x); try { localStorage.setItem(KEY, JSON.stringify(x)); } catch { /* shown, not kept */ } }).catch((e) => setError(message(e))); }, [faci]);
+  const days = DAYS.map((d) => ({ d, list: (m?.sessions ?? []).filter((x) => dayOf(x.startsAt) === d.date && x.endsAt + HOUR > t) })).filter((x) => x.list.length);
   if (!faci) return <Page title="Sessions I lead" parent="/mine"><Empty title="This page is for facilitators">Your own sessions are in the Agenda.</Empty><Link to="/agenda" className="btn main">Open the Agenda</Link></Page>;
   return <Page title="Sessions I lead" parent="/mine">{!m && <p className="hint">{error || "Opening"}</p>}
-    {days.map(({ d, list }) => <Section key={d.date} title={dateLabel(at(d.date, "12:00"))}>{list.map((x) => <Row key={x.itemId} to={`/session/${x.itemId}`} title={x.title} sub={`${timeOf(x.startsAt)} to ${timeOf(x.endsAt)}, ${x.place}`} end={`${x.expected} people`} />)}</Section>)}
+    {days.map(({ d, list }) => <Section key={d.date} title={dateLabel(at(d.date, "12:00"))}>{list.map((x) => <div key={x.itemId}><Row to={`/session/${x.itemId}`} title={x.title} sub={`${timeOf(x.startsAt)} to ${timeOf(x.endsAt)}, ${x.place}`} end={`${x.expected} people`} />{t >= x.startsAt - HOUR / 4 && <TrackCount x={x} />}</div>)}</Section>)}
     {m && !days.length && <Empty title="Nothing left to lead">Your groups have no more sessions.</Empty>}</Page>;
 }
 

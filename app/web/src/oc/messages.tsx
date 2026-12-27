@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { SentMessage } from "../../../shared/oc.ts";
 import { Button, Section } from "../ui.tsx";
 import { Audience, useWords } from "./audience.tsx";
-import { Board, can, Count, Entry, Field, fromInput, Nothing, open, plural, Say, Screen, State, useAct, useAsk, useId, useLoad, useMe, when } from "./kit.tsx";
+import { Board, can, copy, Count, Entry, Field, fromInput, Nothing, open, plural, Say, Screen, State, useAct, useAsk, useId, useLoad, useMe, when } from "./kit.tsx";
 
 const READY: [string, string, string][] = [["Please come in", "We start in 5 minutes", "The doors are open. Please take your seat."], ["Bus", "Your bus is boarding", "Please come to the meeting point now and show your pass."], ["Food", "The meal is served", "Please bring your name card."], ["Lost and found", "We found something", "It waits for you at the info desk."]];
 export function Messages() {
@@ -12,7 +12,10 @@ export function Messages() {
 }
 function One({ m, say, reload }: { m: SentMessage; say: (w: string) => string; reload: () => Promise<void> }) {
   const { act } = useAct(reload), { ask, asking } = useAsk();
+  /* For people who only read the group chat. The link opens the exact screen in the app. */
+  const link = location.origin + (m.link?.startsWith("/") ? m.link : "/messages"), text = (bold: string) => `${bold}${m.title}${bold}\n${m.body}\n\n${link}`;
   return <><div className="one-head"><h2>{m.title}</h2><p>{m.author}, {when(m.at)}. {m.audience.map(say).join(", ")}{m.exclude.length > 0 && `, without ${m.exclude.map(say).join(", ")}`}</p></div><p className="quote">{m.body}</p>{m.state === "sent" && <Count n={m.read} of={m.count} label={m.ack ? "Confirmed" : "Read"} />}
+    {m.state === "sent" && <div className="btn-row"><Button kind="quiet" onClick={() => void copy(text("*"), "Copied for WhatsApp")}>Copy for WhatsApp</Button><Button kind="quiet" onClick={() => void copy(text(""), "Copied for Messenger")}>Copy for Messenger</Button></div>}
     {m.state === "scheduled" && <Button kind="danger" onClick={() => ask({ title: "Do not send this?", yes: "Cancel the message", danger: true, run: () => act("POST", `/oc/messages/${m.id}/cancel`, {}, "Cancelled") })}>Cancel the message</Button>}{m.ack && m.notSeen.length > 0 && <Section title={`Not confirmed yet, ${m.notSeen.length}`}><ul className="log">{m.notSeen.map((p) => <li key={p.id}>{p.name}</li>)}</ul></Section>}{asking}</>;
 }
 function Write({ reload }: { reload: () => Promise<void> }) {

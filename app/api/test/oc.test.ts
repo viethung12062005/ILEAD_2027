@@ -81,7 +81,7 @@ test("every OC route refuses a delegate and an OC member without the duty", asyn
   const routes: [string, string][] = [
     ["GET", "/oc/overview"], ["GET", "/oc/people"], ["GET", `/oc/people/${id}`], ["GET", "/oc/people/find?pass=x"], ["POST", "/oc/people"], ["PATCH", `/oc/people/${id}`],
     ["POST", `/oc/people/${id}/withdraw`], ["POST", `/oc/people/${id}/restore`], ["POST", `/oc/people/${id}/replace-qr`], ["POST", `/oc/people/${id}/presence`],
-    ["POST", `/oc/people/${id}/exceptions`], ["DELETE", `/oc/people/${id}/exceptions/${id}`], ["GET", "/oc/desk"], ["POST", "/oc/checkins/undo"], ["GET", "/oc/rooms"],
+    ["POST", `/oc/people/${id}/exceptions`], ["DELETE", `/oc/people/${id}/exceptions/${id}`], ["PUT", `/oc/people/${id}/travel`], ["PUT", `/oc/people/${id}/buddy`], ["GET", "/oc/guests"], ["GET", "/oc/desk"], ["POST", "/oc/checkins/undo"], ["GET", "/oc/rooms"],
     ["POST", "/oc/rooms/room-1"], ["POST", "/oc/rooms/room-1/key"], ["POST", "/oc/rooms/room-1/checkout"], ["POST", "/oc/unlisted"], ["GET", "/oc/unlisted"], ["POST", `/oc/unlisted/${id}`],
     ["POST", "/oc/devices"], ["GET", "/oc/buses"], ["POST", "/oc/buses/bus-1"], ["POST", "/oc/groups/bus-1/move"], ["POST", "/oc/groups/bus-1/leader"], ["GET", "/me/shift"], ["GET", "/oc/shifts"],
     ["PUT", `/oc/shifts/${id}`], ["DELETE", `/oc/shifts/${id}`], ["POST", "/oc/shifts/import"], ["GET", "/oc/messages"], ["POST", "/oc/messages"], ["POST", "/oc/messages/1/cancel"],
@@ -689,4 +689,61 @@ test("24. settings show if notifications work, and small committees stay hidden 
   assert.ok(day.present >= day.n && day.n >= 1);
   assert.ok(!day.committees.some((c: { committee: string; present: number }) => c.committee === "Danang"));
   assert.equal(day.committees.reduce((a: number, c: { n: number }) => a + c.n, 0), day.n);
+});
+
+test("25. travel: the person writes it, the desk sees who is coming, and a flight too close to the bus is raised", async () => {
+  await db.query("INSERT INTO groups (id,kind,name) VALUES ('back-1','bus_return','Bus home 1')");
+  const desk = await oc("people"), road = await oc("logistics"), late = await add("delegate", { half: "half2", committee: "Travel", groups: ["back-1"] }), quiet = await add("delegate", { half: "half2", committee: "Travel" }), full = await add("delegate", { committee: "Travel" });
+  const trip = { arrivesAt: at("2027-01-29", "10:30"), arrivesHow: "taxi", flightIn: "vn 123", leavesAt: at("2027-01-31", "17:00"), flightOut: "VN 456", whatsapp: "+84 912 345 678" };
+  assert.equal((await call("PUT", "/me/travel", late.cookie, trip)).status, 200);
+  assert.deepEqual((await call("GET", "/bootstrap", late.cookie)).body.travel, { ...trip, flightIn: "VN 123", whatsapp: "+84912345678" });
+  for (const wrong of [{ ...trip, whatsapp: "0912345678" }, { ...trip, arrivesHow: "rocket" }, { ...trip, leavesAt: trip.arrivesAt - 1 }, { ...trip, arrivesAt: at("2026-01-29", "10:30") }]) assert.equal((await call("PUT", "/me/travel", late.cookie, wrong)).status, 400);
+  /* The OC corrects the time and cannot touch the number the person shared. */
+  assert.equal((await call("PUT", `/oc/people/${late.id}/travel`, desk.cookie, { ...trip, arrivesAt: at("2027-01-29", "11:30"), whatsapp: "+84900000000" })).status, 200);
+  const seen = (await call("GET", `/oc/people/${late.id}`, desk.cookie)).body.travel;
+  assert.deepEqual([seen.arrivesAt, seen.whatsapp], [at("2027-01-29", "11:30"), "+84912345678"]);
+  const here = (await call("GET", "/oc/desk", desk.cookie)).body.arrivals.filter((g: { committee: string }) => g.committee === "Travel").flatMap((g: { people: unknown[] }) => g.people) as { id: string; asked: boolean; comesAt?: number }[];
+  const of = (w: Who) => here.find((x) => x.id === w.id)!;
+  assert.deepEqual([of(late).comesAt, of(quiet).asked, of(quiet).comesAt, of(full).asked], [at("2027-01-29", "11:30"), true, undefined, false]);
+  const raised = async () => (await call("GET", "/oc/attention", road.cookie)).body.items.filter((i: { kind: string }) => i.kind === "flight").length;
+  await db.query("INSERT INTO bus_state (group_id, departs_at) VALUES ('back-1',$1)", [new Date(at("2027-01-31", "13:00"))]);
+  assert.equal(await raised(), 0);
+  await db.query("UPDATE bus_state SET departs_at=$1 WHERE group_id='back-1'", [new Date(at("2027-01-31", "13:30"))]);
+  assert.equal(await raised(), 1);
+  const csv = (await call("GET", "/oc/export/travel", (await oc("admin")).cookie)).text;
+  assert.ok(csv.includes("VN 456") && !csv.includes("+84912345678"));
+});
+
+test("26. an international guest and the buddies find each other, nobody else sees the numbers", async () => {
+  const desk = await oc("people"), guest = await add("idg"), buddy = await add("delegate"), backup = await add("faci"), stranger = await add("delegate");
+  const alone = async () => (await call("GET", "/oc/attention", desk.cookie)).body.items.filter((i: { kind: string }) => i.kind === "guest").length;
+  assert.equal(await alone(), 1);
+  const put = (body: unknown, id = guest.id) => call("PUT", `/oc/people/${id}/buddy`, desk.cookie, body);
+  for (const wrong of [{ buddyId: guest.id }, { buddyId: buddy.id, backupId: buddy.id }, { buddyId: uid() }]) assert.equal((await put(wrong)).status, 400);
+  assert.equal((await put({ buddyId: buddy.id }, stranger.id)).status, 400);
+  assert.equal((await put({ buddyId: buddy.id, backupId: backup.id })).status, 200);
+  await call("PUT", "/me/travel", buddy.cookie, { whatsapp: "+84 911 111 111" });
+  await call("PUT", "/me/travel", guest.cookie, { arrivesAt: at(D1, "09:00"), flightIn: "SQ 176" });
+  const sees = async (w: Who) => (await call("GET", "/bootstrap", w.cookie)).body.buddies.map((b: { id: string; role: string; whatsapp: string | null; travel?: { flightIn: string } }) => [b.id, b.role, b.whatsapp, b.travel?.flightIn ?? null]);
+  assert.deepEqual(await sees(guest), [[buddy.id, "buddy", "+84911111111", null], [backup.id, "backup", null, null]]);
+  assert.deepEqual(await sees(buddy), [[guest.id, "guest", null, "SQ 176"]]);
+  assert.deepEqual(await sees(stranger), []);
+  const row = (await call("GET", "/oc/guests", desk.cookie)).body.guests.find((g: { id: string }) => g.id === guest.id);
+  assert.deepEqual([row.buddy.id, row.backup.id, row.travel.flightIn], [buddy.id, backup.id, "SQ 176"]);
+  await db.query("UPDATE participants SET state='LEFT' WHERE id=$1", [buddy.id]);
+  assert.deepEqual((await sees(guest)).map((x: string[]) => x[1]), ["backup"]);
+});
+
+test("27. a facilitator types the headcount of the own track; an older count from the outbox does not win", async () => {
+  await db.query("INSERT INTO groups (id,kind,name) VALUES ('track-z','track','Z') ON CONFLICT DO NOTHING");
+  await item("track-z-1", D2, "08:00", "track", ["track-z"]);
+  const faci = await add("faci", { groups: ["track-z"] }), member = await add("delegate", { groups: ["track-z"] }), outsider = await add("faci"), boss = await oc("agenda");
+  const send = (w: Who, count: number, when = T) => call("POST", "/me/session/track-z-1/count", w.cookie, { count, at: when });
+  assert.deepEqual([(await send(member, 5)).status, (await send(outsider, 5)).status, (await send(faci, -1)).status], [403, 403, 400]);
+  assert.equal((await call("POST", "/me/session/track-z-1/count", faci.cookie, { count: 5, at: at(D2, "07:00") })).status, 409);
+  assert.equal((await send(faci, 21)).status, 200);
+  assert.equal((await send(faci, 9, T - 60_000)).status, 200);
+  assert.equal((await call("GET", "/me/shift", faci.cookie)).body.sessions.find((x: { itemId: string }) => x.itemId === "track-z-1").count, 21);
+  const seen = (await call("GET", "/oc/overview", boss.cookie)).body.items.find((x: { id: string }) => x.id === "track-z-1");
+  assert.deepEqual([seen.counted, seen.expected], [21, 3 - 1]);
 });

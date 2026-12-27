@@ -4,6 +4,7 @@ import type { Auth } from "../platform/auth.ts";
 import type { Push } from "../platform/push.ts";
 import { bad, HttpError, int, route, text, uuid, type Route } from "../platform/http.ts";
 import { attendees, attends, GONE, presenceOf } from "./audience.ts";
+import { travelMap } from "./travel.ts";
 import { audit, BUS_KINDS, leads, ocMember } from "./oc.ts";
 import { APP_CLOSES, dayOf, quietUntil, timeOf } from "../../../shared/conference.ts";
 import type { Bus, BusState, MyShift, Shift } from "../../../shared/oc.ts";
@@ -15,7 +16,7 @@ export async function buses(q: Q): Promise<Bus[]> {
   const list = (await q.query(`SELECT g.id, g.kind, g.name, g.capacity, s.* FROM groups g LEFT JOIN bus_state s ON s.group_id=g.id WHERE g.kind = ANY($1) ORDER BY g.kind, g.name, g.id`, [BUS_KINDS])).rows;
   const members = (await q.query(`SELECT m.group_id, m.leader, p.id, p.name, p.committee, p.kind, p.state, p.away_reason,
     EXISTS (SELECT 1 FROM checkins c WHERE c.checkpoint='bus:' || m.group_id AND c.participant_id=p.id) AS boarded
-    FROM group_members m JOIN groups g ON g.id=m.group_id JOIN participants p ON p.id=m.participant_id WHERE g.kind = ANY($1) AND p.state <> ALL($2) ORDER BY p.name, p.id`, [BUS_KINDS, GONE])).rows;
+    FROM group_members m JOIN groups g ON g.id=m.group_id JOIN participants p ON p.id=m.participant_id WHERE g.kind = ANY($1) AND p.state <> ALL($2) ORDER BY p.name, p.id`, [BUS_KINDS, GONE])).rows, trips = await travelMap(q);
   return list.map((g): Bus => {
     const own = members.filter((m) => m.group_id === g.id);
     return {
@@ -24,7 +25,7 @@ export async function buses(q: Q): Promise<Bus[]> {
       expected: own.length, boarded: own.filter((m) => m.boarded).length,
       report: g.report_at ? { count: g.report_count, note: g.report_note, by: g.report_by, at: +g.report_at } : null,
       missing: own.filter((m) => !m.boarded && presenceOf(m) !== "away").map((m) => ({ id: m.id, name: m.name, committee: m.committee })),
-      people: own.map((m) => ({ id: m.id, name: m.name, committee: m.committee }))
+      people: own.map((m) => ({ id: m.id, name: m.name, committee: m.committee, ...(g.kind === "bus_return" ? { flightAt: trips.get(m.id)?.leavesAt ?? null } : {}) }))
     };
   });
 }
@@ -153,7 +154,8 @@ export function rosterRoutes(db: Db, auth: Auth, push: Push): Route[] {
         const own = (await db.query("SELECT g.id FROM group_members m JOIN groups g ON g.id=m.group_id WHERE m.participant_id=$1 AND g.kind IN ('track','tribe','commission')", [me])).rows.map((g) => g.id);
         const items = (await db.query("SELECT * FROM agenda_items WHERE audience && $1::text[] ORDER BY starts_at, id", [own])).rows;
         const people = items.length ? await attendees(db) : [];
-        sessions = items.map((i) => ({ itemId: i.id, title: i.title, place: i.place, startsAt: +i.starts_at, endsAt: +i.ends_at, expected: people.filter((p) => attends(i, p)).length }));
+        const counts = new Map((await db.query("SELECT item_id, count FROM track_counts WHERE group_id = ANY($1)", [own])).rows.map((c) => [c.item_id, c.count as number]));
+        sessions = items.map((i) => ({ itemId: i.id, title: i.title, place: i.place, startsAt: +i.starts_at, endsAt: +i.ends_at, expected: people.filter((p) => attends(i, p)).length, count: counts.get(i.id) ?? null }));
       }
       return { body: { shifts, sessions } satisfies MyShift };
     }),
