@@ -94,6 +94,7 @@ test("config: no audience is refused, each audience gets only its own packages a
   assert.equal(vn.json.idgForm, undefined); assert.equal(vn.json.idgMethods, undefined); assert.equal(vn.json.payment.dueDaysAfterEmail, undefined);
   assert.ok(vn.json.payment.feeDeadlines.length && vn.json.payment.lateFineVnd === 400000);
   assert.equal(vn.json.payment.lateFineMerchVnd, 150000, "merchandise late fine comes from PRIVATE.vn.lateFine.merchVnd");
+  assert.equal(vn.json.payment.violatorFineVnd, 910000); assert.deepEqual(vn.json.payment.cancelBy, { date: "20 January 2027", label: "22:00 on 20 January 2027" });
   assert.equal(vn.json.bookletUrls.idg, undefined); assert.equal(vn.json.uploads.idg, undefined);
   assert.ok(vn.json.openPackages.every((id) => !/idg/.test(id)));
   assert.ok(vn.json.rounds.every((x) => !x.packages.includes("idg")));
@@ -109,6 +110,7 @@ test("config: no audience is refused, each audience gets only its own packages a
   assert.ok(!intl.json.packages.some((p) => p.id === "full"));
   assert.equal(intl.json.payment.feeDeadlines, undefined); assert.equal(intl.json.payment.dueDaysAfterEmail, 9); assert.equal(intl.json.payment.lateFineVnd, 450000); assert.equal(intl.json.payment.lateFineMerchVnd, undefined);
   assert.ok(!JSON.stringify(vn.json).includes("450000"));
+  assert.equal(intl.json.payment.violatorFineVnd, undefined); assert.deepEqual(intl.json.payment.cancelBy, { date: "5 January 2027", label: "5 January 2027" });
 
   const rounds = await prodCall("GET", "/api/rounds", null, hdr("vn"));
   assert.equal(rounds.status, 200); assert.ok(rounds.json.openPackages.every((id) => id !== "idg"));

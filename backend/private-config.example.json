@@ -73,6 +73,7 @@
     "cancellation": {
       "cutoff": "2027-01-20T22:00:00+07:00"
     },
+    "violatorFineVnd": 100000,
     "policy": {
       "late": [
         "Example only: describe the late fine for delegates in Vietnam here.",
@@ -102,7 +103,7 @@
     "method": "Paid in VND by bank transfer (sample method)",
     "registration": "12 to 31 December 2026",
     "deadline": "30 December 2026",
-    "cancelFreeUntil": "within 2 days after registration",
+    "cancelFreeUntil": "within 5 days after registration",
     "noCancelAfter": "3 January 2027",
     "lateFineVnd": 530000,
     "lateFineUsdApprox": 0,

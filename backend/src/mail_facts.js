@@ -68,7 +68,7 @@ export function packageContents(pkg, site, halfId) {
   const notIncluded = ["Other personal services at the venue", "Other damages in your room or at the venue"];
   const memories = "New friends and unforgettable memories";
   if (pkg?.standalone) {
-    return { included: ["Entry to the Award Night", memories], notIncluded: ["A delegate pass and the delegate programme", "Meals, accommodation and transportation", notIncluded[0]] };
+    return { included: ["Entry to the Award Night", "Accommodation for Day 4 and Breakfast for Day 5", memories], notIncluded: ["Dinner for Day 4", ...notIncluded] };
   }
   if (pkg?.halfChoice) {
     const half = (site.halves || []).find((h) => h.id === halfId);
@@ -81,6 +81,7 @@ export function packageContents(pkg, site, halfId) {
         memories
       ],
       notIncluded: [
+        "ILEAD 2027 T-shirt",
         notIncluded[0],
         "Transportation in the other direction: back from the venue to Hanoi on Day 3 (First Half Delegates) or from Hanoi to the venue on Day 3 (Second Half Delegates)",
         notIncluded[1]

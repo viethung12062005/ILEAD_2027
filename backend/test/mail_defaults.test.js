@@ -58,7 +58,8 @@ test("package contents come from the package definition", () => {
   const night = packageById("night") ? facts("night") : null;
   if (night) {
     assert.match(night.included.join("|"), /Award Night/);
-    assert.match(night.not_included.join("|"), /delegate pass/i);
+    assert.match(night.included.join("|"), /Accommodation for Day 4 and Breakfast for Day 5/);
+    assert.equal(night.not_included[0], "Dinner for Day 4");
     assert.ok(!night.included.join("|").includes("T-shirt"));
   }
   if (packageById("group3")) {
@@ -100,6 +101,7 @@ test("a half package prints only the half the delegate chose", () => {
     "New friends and unforgettable memories"
   ]);
   assert.deepEqual(h1.not_included, [
+    "ILEAD 2027 T-shirt",
     "Other personal services at the venue",
     "Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)",
     "Other damages in your room or at the venue"
@@ -111,6 +113,7 @@ test("a half package prints only the half the delegate chose", () => {
     "New friends and unforgettable memories"
   ]);
   assert.deepEqual(h2.not_included, [
+    "ILEAD 2027 T-shirt",
     "Other personal services at the venue",
     "Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)",
     "Other damages in your room or at the venue"
@@ -123,7 +126,7 @@ test("a half package prints only the half the delegate chose", () => {
 test("a half package with no known half prints a neutral list", () => {
   const f = facts("half", {});
   assert.match(f.included.join("|"), /2 days 2 nights/);
-  assert.ok(!f.not_included.some((x) => /t-?shirt/i.test(x)), "no T-shirt line in half not_included");
+  assert.equal(f.not_included[0], "ILEAD 2027 T-shirt");
   assert.ok(!f.included.join("|").includes("Day 3"), "no half-specific day in the neutral list");
 });
 

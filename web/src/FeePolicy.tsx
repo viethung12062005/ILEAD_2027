@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Head } from './Pages'
 import { useRegion } from './region'
 import { Art, Scene } from './ui'
-import { HALVES, INCLUDED_VN, NOT_INCLUDED } from './inclusions'
+import { HALVES, INCLUDED_VN, NIGHT, NOT_INCLUDED } from './inclusions'
 
 /* Fee Policy page. Every price, round, deadline and fine is the server's answer for this visitor's audience (GET /api/registration/config
    returns one audience only), so no amount or date lives in this bundle. What is written here are the rules and the steps: durations and
@@ -10,25 +10,25 @@ import { HALVES, INCLUDED_VN, NOT_INCLUDED } from './inclusions'
 
 type Pkg = { id: string; base: string; name: string; region: string; price: number; currency: string; note: string }
 type Round = { id: string; name: string; from: string; to: string; label: string; open: boolean; state?: 'upcoming' | 'open' | 'closed'; packages: string[] }
-type Deadline = { id: string; name: string; label: string; roundIds?: string[] }
-type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineMerchVnd?: number; lateFineUsdApprox?: number; feeUsd?: number; feePolicyUrl?: string }
+type Deadline = { deadline?: string; id: string; name: string; label: string; roundIds?: string[] }
+type Payment = { feeDeadlines?: Deadline[]; dueDaysAfterEmail?: number; lateFineVnd?: number; lateFineMerchVnd?: number; lateFineUsdApprox?: number; violatorFineVnd?: number; cancelBy?: { date: string; label: string }; feeUsd?: number; feePolicyUrl?: string }
 type Cfg = { serverTime?: string; packages?: Pkg[]; rounds?: Round[]; payment?: Payment }
 
 const REGION_LABEL: Record<string, string> = { north: 'North Region', south: 'Other regions (Ho Chi Minh, Da Nang, Can Tho)', all: 'All regions', intl: 'International Delegate Fee' }
 const money = (n: number, cur: string) => `${new Intl.NumberFormat('en-US').format(n)} ${cur}`
 
 const INCLUDED_INTL = [
-  'The Delegate Welcome Kit',
+  'A T-shirt of ILEAD 2027 & Delegate Welcome Kit',
   'Meals and accommodation for 5 days 4 nights at the venue (lunch and dinner on day 1, three meals a day from day 2 to day 4, breakfast and lunch on day 5)',
   'Transportation from Hanoi to the venue on day 1 and back to Hanoi on day 5',
   'New friends and unforgettable memories',
 ]
 /** What one package includes. Vietnam packages share the Domestic Delegation Fee Policy list (Early Bird, OCIP and Combo 3 carry it unchanged); the international list is its own. */
 const includedFor = (vn: boolean) => (vn ? INCLUDED_VN : INCLUDED_INTL)
-/** Packages that carry the full programme. The others (half, award night) describe themselves in their own note. */
+/** Packages that carry the full programme. The others (half, award night) have their own lists. */
 const FULL_BASES = ['full', 'early', 'ocip', 'group3', 'idg']
 /** Packages that show an Included / Not included sheet (the price note under the tiles is then redundant). */
-const hasSheet = (base: string) => FULL_BASES.includes(base) || base === 'half'
+const hasSheet = (base: string) => FULL_BASES.includes(base) || base === 'half' || base === 'night'
 
 /** The Vietnam delegate page follows the open round. While none is open it stays on the last round that started, or on this one before any has. */
 const PINNED_ROUND = 'round1'
@@ -88,7 +88,13 @@ function Rounds({ cfg, rounds, round, vn, pinned, onPick }: { cfg: Cfg; rounds: 
     if (!g) groups.push((g = { base: p.base, name: p.name, note: p.note, prices: [] }))
     g.prices.push({ region: p.region, price: p.price, currency: p.currency })
   }
-  const deadline = (pay.feeDeadlines ?? []).find((d) => (d.roundIds ?? [d.id]).includes(round.id))
+  const deadlineOf = (id: string) => (pay.feeDeadlines ?? []).find((d) => (d.roundIds ?? [d.id]).includes(id))
+  const deadline = deadlineOf(round.id)
+  /** Payment deadline of a round as a Vietnam day, for its card in the timeline. */
+  const due = (id: string) => {
+    const t = Date.parse(deadlineOf(id)?.deadline ?? '')
+    return Number.isNaN(t) ? null : new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' })
+  }
   const single = rounds.length === 1
   const usable = rounds.filter((x) => roundState(x, cfg.serverTime) !== 'soon' && (!pinned || x.id === pinned))
   const onKey = (e: React.KeyboardEvent, id: string) => {
@@ -127,6 +133,7 @@ function Rounds({ cfg, rounds, round, vn, pinned, onPick }: { cfg: Cfg; rounds: 
             <button key={x.id} id={`fee-tab-${x.id}`} role="tab" type="button" disabled={locked} aria-selected={x.id === round.id} aria-controls="fee-panel" tabIndex={x.id === round.id ? 0 : -1} data-state={state} onClick={() => onPick(x.id)} onKeyDown={(e) => onKey(e, x.id)}>
               <small>{x.name}</small>
               <span>{x.label}</span>
+              {due(x.id) && <em>Pay by {due(x.id)}</em>}
             </button>
           )
         })}
@@ -168,9 +175,9 @@ function Rounds({ cfg, rounds, round, vn, pinned, onPick }: { cfg: Cfg; rounds: 
             {hasSheet(g.base) && g.base !== 'half' && (
               <div className="fee-sheet">
                 <h4>Included</h4>
-                <ul>{includedFor(vn).map((t) => <li key={t}>{t}</li>)}</ul>
+                <ul>{(g.base === 'night' ? NIGHT.included : includedFor(vn)).map((t) => <li key={t}>{t}</li>)}</ul>
                 <h4>Not included</h4>
-                <ul>{NOT_INCLUDED.map((t) => <li key={t}>{t}</li>)}</ul>
+                <ul>{(g.base === 'night' ? NIGHT.notIncluded : NOT_INCLUDED).map((t) => <li key={t}>{t}</li>)}</ul>
               </div>
             )}
           </section>
@@ -182,7 +189,7 @@ function Rounds({ cfg, rounds, round, vn, pinned, onPick }: { cfg: Cfg; rounds: 
 
 type Step = { title: string; text: ReactNode }
 
-/** Three numbered steps joined by arrows (stacked on a phone). */
+/** Numbered steps joined by arrows (stacked on a phone). */
 function Steps({ steps }: { steps: Step[] }) {
   return (
     <ol className="fee-steps">
@@ -206,11 +213,13 @@ const Note = ({ title = 'Important note', children }: { title?: string; children
   </aside>
 )
 
-/** The rules after the prices: payment, late payment, cancellation, substitution and attending without a fee. */
+/** The rules after the prices: payment, late payment, cancellation, refund, substitution and attending without a fee. */
 function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
   const fine = pay.lateFineVnd ? `${money(pay.lateFineVnd, 'VND')}${!vn && pay.lateFineUsdApprox ? ` (about $${pay.lateFineUsdApprox})` : ''}` : null
   const merchFine = vn && pay.lateFineMerchVnd ? money(pay.lateFineMerchVnd, 'VND') : null
   const days = pay.dueDaysAfterEmail ?? 7
+  /* An older backend does not send the date: the page then points to the full policy. */
+  const by = pay.cancelBy
   return (
     <>
       <section className="fee-block">
@@ -219,6 +228,7 @@ function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
           steps={[
             { title: 'Registration result', text: 'The organising committee reviews your registration and e-mails you the result.' },
             { title: 'Complete payment', text: vn ? 'If you pass, transfer the fee with the payment QR code in that e-mail, before the payment deadline of your round.' : `If you pass, transfer the fee in VND to the bank account in that e-mail, using the transfer content it gives, within ${days} days of receiving it. The OC accepts VND only.` },
+            ...(vn ? [{ title: 'Send the evidence', text: 'Send your transfer evidence to the OCP OCIP of your LC/OE, who also answers questions about the fee. Never transfer the fee itself to them.' }] : []),
             { title: 'Payment verification', text: 'We match your transfer with the bank statement and e-mail you a confirmation. Keep it as your proof of submission.' },
           ]}
         />
@@ -231,18 +241,22 @@ function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
           steps={
             vn
               ? [
-                  { title: 'Tell us before you are late', text: 'From Round 2 onwards, if you are going to be late, tell the OCIP team of your Local Committee at least 24 hours before the payment deadline of your round. The late payment must be made within 3 days after that deadline.' },
-                  { title: 'You miss the deadline', text: `${fine ? `A late payment fine of ${fine} per delegate applies to the delegation fee.` : 'A late payment fine applies to the delegation fee. The amount is in the full Fee Policy.'}${merchFine ? ` A late fine of ${merchFine} per delegate also applies to the merchandise fee.` : ''}` },
+                  { title: 'You miss the deadline', text: `${fine ? `If you pay late without previous notice, a fine of ${fine} per delegate applies to the delegation fee.` : 'If you pay late without previous notice, a fine applies to the delegation fee. The amount is in the full Fee Policy.'}${merchFine ? ` A late fine of ${merchFine} per delegate also applies to the merchandise fee.` : ''}` },
                   { title: 'Pay within 24 hours', text: "Transfer the fine to the organising committee's bank account within 24 hours after the deadline of your round." },
                   { title: 'If the fine is late too', text: 'Your Local Committee has to cover 100% of the late payment fine to the host Local Committee.' },
                 ]
               : [
-                  { title: 'You miss the deadline', text: fine ? `The deadline is the date in your confirmation e-mail. A late payment fine of ${fine} per delegate applies to the delegation fee.` : 'The deadline is the date in your confirmation e-mail. A late payment fine applies to the delegation fee.' },
+                  { title: 'You miss the deadline', text: fine ? `The deadline is the date in your confirmation e-mail. If you pay late without previous notice, a fine of ${fine} per delegate applies to the delegation fee.` : 'The deadline is the date in your confirmation e-mail. If you pay late without previous notice, a fine applies to the delegation fee.' },
                   { title: 'Send the fine quickly', text: 'Send the fine to OC Finance and Legal with the transfer evidence as soon as possible, no later than 3 days after the deadline.' },
                   { title: 'Payment confirmed', text: 'We check the transfer and e-mail you a confirmation, which is your proof of submission.' },
                 ]
           }
         />
+        {vn && (
+          <Note>
+            <li>If you passed a round but pay late, you cannot cancel that registration and apply for another round.</li>
+          </Note>
+        )}
       </section>
 
       {vn && (
@@ -274,24 +288,36 @@ function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
             <span role="columnheader">Cancellation fee</span>
           </div>
           <div role="row">
-            <span role="cell">{vn ? 'No later than 1 day after the deadline of your round' : 'No later than 1 day after you register'}</span>
+            <span role="cell">{vn ? 'No later than 5 days after the deadline of your round' : 'No later than 5 days after you register'}</span>
             <span role="cell" className="ok">No cancellation fee</span>
           </div>
           <div role="row">
-            <span role="cell">After that, up to the cancellation deadline</span>
+            <span role="cell">{by ? `After that, until ${by.label}` : 'After that, up to the cancellation deadline'}</span>
             <span role="cell" className="mid">50% of the delegation fee</span>
           </div>
           <div role="row">
-            <span role="cell">After the cancellation deadline</span>
+            <span role="cell">{by ? `After ${by.label}` : 'After the cancellation deadline'}</span>
             <span role="cell" className="bad">100% of the delegation fee</span>
           </div>
         </div>
         <Note>
           <li>If you have not paid yet, you still have to pay the cancellation fee.</li>
           <li>If the cancellation fee is not paid on time, you owe 100% of the delegation fee.</li>
-          <li>Refund requests must be made within 2 weeks of the payment. A refund takes about 1 week once the documents are complete.</li>
           <li>After the cancellation deadline, only an emergency with proof will be considered. Anyone who has attended and then leaves is not refunded.</li>
-          <li>If you pay more than the fee, a small excess may not be refunded. A signed VAT invoice adjustment record is needed before any refund.</li>
+        </Note>
+      </section>
+
+      <section className="fee-block">
+        <h2 className="fee-h">Refund policy</h2>
+        <Steps
+          steps={[
+            { title: 'Ask in time', text: 'Send the refund request within 2 weeks of your payment. After that, only force majeure with valid proof is considered.' },
+            { title: 'Sign the record', text: 'A VAT invoice adjustment record must be completed and signed before the refund is processed.' },
+            { title: 'Receive the refund', text: 'It takes 1 week once all procedures and documents are complete.' },
+          ]}
+        />
+        <Note>
+          <li>If you transfer more than the fee, a small excess may not be refunded.</li>
         </Note>
       </section>
 
@@ -307,7 +333,7 @@ function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
             ]}
           />
           <Note>
-            <li>The substitution has to be requested before the substitution deadline in the full Fee Policy.</li>
+            <li>{by ? `The last day to ask for a substitution is ${by.date}.` : 'The substitution has to be requested before the substitution deadline in the full Fee Policy.'}</li>
           </Note>
         </section>
       )}
@@ -319,7 +345,8 @@ function Rules({ pay, vn }: { pay: Payment; vn: boolean }) {
             <li>Attending ILEAD 2027 without a delegation fee is strictly prohibited, except for the conference team and special cases the OC accepts.</li>
             <li>Anyone attending without a delegation fee gets none of the delegate experience or benefits, including delegate activities, sessions and digital goodies.</li>
             <li>Your confirmation e-mail is the proof of submission. Without it you are not an official delegate.</li>
-            <li>{vn ? 'The violator is charged the full delegation fee, and their Local Committee is charged a further fine. The amounts are in the full Fee Policy.' : 'The violator is charged the full delegation fee. The amount is in the full Fee Policy.'}</li>
+            <li>{vn ? `The violator is charged the full delegation fee, and their Local Committee is charged ${pay.violatorFineVnd ? `${money(pay.violatorFineVnd, 'VND')} per violator` : 'a further fine. The amount is in the full Fee Policy'}.` : 'The violator is charged the full delegation fee.'}</li>
+            {vn && <li>The OC sends the violator list within 3 days after ILEAD. The LCVP Finance and Legal pays the penalty within 5 days of receiving it.</li>}
           </Note>
         </section>
       )}

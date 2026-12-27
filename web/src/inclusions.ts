@@ -12,6 +12,12 @@ export const INCLUDED_VN = [
   'New friends and unforgettable memories',
 ]
 
+/** Award Night, sold on its own. */
+export const NIGHT = {
+  included: ['Accommodation for Day 4 and Breakfast for Day 5', 'New friends and unforgettable memories'],
+  notIncluded: ['Dinner for Day 4', ...NOT_INCLUDED],
+}
+
 export type HalfSheet = { id: 'half1' | 'half2'; name: string; included: string[]; notIncluded: string[] }
 
 /** Half Delegate: one sheet per half, in the order of the registration form (first half first). */
@@ -26,6 +32,7 @@ export const HALVES: HalfSheet[] = [
       'New friends and unforgettable memories',
     ],
     notIncluded: [
+      'ILEAD 2027 T-shirt',
       'Other personal services at the venue',
       'Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)',
       'Other damages in your room or at the venue',
@@ -41,6 +48,7 @@ export const HALVES: HalfSheet[] = [
       'New friends and unforgettable memories',
     ],
     notIncluded: [
+      'ILEAD 2027 T-shirt',
       'Other personal services at the venue',
       'Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)',
       'Other damages in your room or at the venue',

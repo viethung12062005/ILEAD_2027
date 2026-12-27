@@ -75,6 +75,7 @@
     "cancellation": {
       "cutoff": "2027-01-20T22:00:00+07:00"
     },
+    "violatorFineVnd": 910000,
     "policy": {
       "late": [
         "Sample late fine for delegates in Vietnam: 400,000 VND plus 150,000 VND for merchandise, paid within 48 hours.",
