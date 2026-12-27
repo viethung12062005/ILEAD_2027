@@ -5,7 +5,7 @@ import { logError } from "./log.ts";
 import { attendees, reaches } from "../modules/audience.ts";
 
 export interface VapidKeys { publicKey: string; privateKey: string; subject: string }
-/* A topic groups notifications on the phone (one per topic stays on screen) and lets a person switch the topic off. */
+/* A topic lets a person switch it off and groups reminders on the phone (the newest replaces the older one; news stays apart, so none is lost). */
 export const TOPICS = ["session", "meal", "bus", "news"] as const;
 export type Topic = (typeof TOPICS)[number];
 export interface Note { title: string; body: string; audience: string[]; link: string; exclude?: string[]; topic?: Topic }
@@ -21,7 +21,7 @@ export function createPush(db: Db, keys: VapidKeys | null) {
   async function deliver(n: Note) {
     const ids = (await attendees(db)).filter((p) => reaches(n.audience, p.words) && !reaches(n.exclude ?? [], p.words)).map((p) => p.id);
     const subs = (await db.query("SELECT s.* FROM push_subscriptions s JOIN participants p ON p.id=s.participant_id WHERE s.participant_id = ANY($1) AND NOT ($2 = ANY(p.notify_off))", [ids, n.topic ?? ""])).rows;
-    const payload = JSON.stringify({ title: n.title, body: n.body, link: n.link, tag: n.topic });
+    const payload = JSON.stringify({ title: n.title, body: n.body, link: n.link, tag: n.topic === "news" ? undefined : n.topic });
     for (let i = 0; i < subs.length; i += 40) await Promise.all(subs.slice(i, i + 40).map(async (s) => {
       try {
         await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { vapidDetails: keys!, TTL: 3600, timeout: 8000 });

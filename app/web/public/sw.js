@@ -3,14 +3,16 @@
 const BUILD = { id: "dev", files: [] };
 const CACHE = `il27-${BUILD.id}`;
 
+/* A saved file is found by its address alone. With a Vary header of the server or a proxy, the same file asked for by a script tag would count as missing. */
+const ANY = { ignoreVary: true };
 /* A page of the network in place of a file is not the file. */
 const good = (r) => r.ok && !r.redirected && !(r.headers.get("content-type") || "").includes("text/html");
 /* One file into the new cache. What an earlier try or version already holds is not loaded again. */
 const take = async (cache, older, f) => {
-  if (await cache.match(f)) return;
+  if (await cache.match(f, ANY)) return;
   /* A name under /assets/ contains a hash of its content. Other files may have changed under the same name. */
   if (f.startsWith("/assets/")) for (const n of older) {
-    const hit = await (await caches.open(n)).match(f);
+    const hit = await (await caches.open(n)).match(f, ANY);
     if (hit && good(hit)) return cache.put(f, hit);
   }
   for (let n = 1; ; n++) {
@@ -52,17 +54,18 @@ self.addEventListener("fetch", (e) => {
   if (e.request.mode === "navigate") {
     /* Addresses of the app open this version's page; files are asked from the server. */
     if (/\.\w+$/.test(url.pathname)) return;
-    e.respondWith(own().then((c) => c.match("/")).then((hit) => hit || fetch(e.request)));
+    e.respondWith(own().then((c) => c.match("/", ANY)).then((hit) => hit || fetch(e.request)));
     return;
   }
   if (/^\/(assets|art|fonts)\/|\.(png|webmanifest)$/.test(url.pathname)) {
-    e.respondWith(own().then(async (c) => (await c.match(e.request)) || (await caches.match(e.request)) || fetch(e.request).then(async (r) => { if (r.ok) await c.put(e.request, r.clone()); return r; })));
+    e.respondWith(own().then(async (c) => (await c.match(e.request, ANY)) || (await caches.match(e.request, ANY)) || fetch(e.request).then(async (r) => { if (r.ok) await c.put(e.request, r.clone()); return r; })));
   }
 });
 
 self.addEventListener("push", (e) => {
   const m = e.data ? e.data.json() : {};
-  e.waitUntil(self.registration.showNotification(m.title || "ILEAD 2027", { body: m.body || "", icon: "/icon-192.png", badge: "/icon-192.png", tag: m.tag, data: { link: m.link } }));
+  /* A reminder that replaces an older one still makes itself heard. */
+  e.waitUntil(self.registration.showNotification(m.title || "ILEAD 2027", { body: m.body || "", icon: "/icon-192.png", badge: "/icon-192.png", tag: m.tag, renotify: Boolean(m.tag), data: { link: m.link } }));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();

@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 import { createApp } from "../src/app.ts";
 import { createDb, migrate, type Db } from "../src/platform/db.ts";
 import { syncParticipants } from "../src/modules/participants.ts";
-import { sha } from "../src/platform/auth.ts";
 import { at } from "../../shared/conference.ts";
 import type { Bootstrap, Roster } from "../../shared/types.ts";
+import { codeValue, passHash, PASS_PREFIX } from "../../shared/verdict.ts";
 
 const url = process.env.TEST_DATABASE_URL || "postgres://ilead:ilead@127.0.0.1:5433/ilead_test";
 const tag = crypto.randomBytes(4).toString("hex"), site = createDb(url, `apptest_site_${tag}`, "public", 2), db: Db = createDb(url, `apptest_${tag}`, site.schema);
@@ -142,7 +142,8 @@ test("access: delegates cannot use OC routes, promo has no onsite duty", async (
 });
 test("scan: roster has hashes only; repeats are stored once; the earliest time wins (US-3)", async () => {
   const r = (await call("GET", "/oc/roster/session:open", { cookie: oc })).body as Roster, me = await boot(full);
-  const p = r.people.find((x) => x.passHash === sha(me.passCode.split(".")[1]))!;
+  /* Read the code the way the scanner does, not with the hash of the server. */
+  const read = await passHash(codeValue(me.passCode, PASS_PREFIX)!), p = r.people.find((x) => x.passHash === read)!;
   assert.equal(p.expected, true);
   assert.ok(!JSON.stringify(r).includes(me.passCode.split(".")[1]));
   const send = (id: string, when: number, extra = {}) => call("POST", "/oc/scans", { cookie: oc, now: at("2027-01-28", "09:00"), body: { scans: [{ id, checkpoint: "session:open", personId: p.id, at: when, device: "A", ...extra }] } });

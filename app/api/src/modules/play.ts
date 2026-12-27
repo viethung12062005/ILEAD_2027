@@ -13,7 +13,7 @@ const BOARD_KEEP = 60_000, DAY = 86_400_000;
 /* Only people who have been scanned at least once count, so somebody who never came does not pull a committee down. */
 const loadBoard = async (db: Db): Promise<BoardLine[]> => (await db.query(`
   WITH m AS (SELECT p.id, p.committee FROM participants p WHERE p.kind NOT IN ('oc','night') AND p.state <> ALL($1) AND EXISTS (SELECT 1 FROM checkins c WHERE c.participant_id=p.id)),
-  t AS (SELECT participant_id AS id, count(*) AS n FROM checkins WHERE checkpoint LIKE 'session:%' AND NOT late GROUP BY 1),
+  t AS (SELECT c.participant_id AS id, count(*) AS n FROM checkins c JOIN agenda_items i ON c.checkpoint='session:' || i.id AND i.late_after_min IS NOT NULL WHERE NOT c.late GROUP BY 1),
   g AS (SELECT x.id, count(*) AS n FROM (SELECT a AS id, b AS o FROM meetings UNION ALL SELECT b, a FROM meetings) x JOIN participants p ON p.id=x.id JOIN participants o ON o.id=x.o AND o.committee <> p.committee GROUP BY 1),
   l AS (SELECT k.sender AS id, count(DISTINCT w.person) AS n FROM lockets k JOIN locket_to w ON w.locket_id=k.id JOIN participants p ON p.id=k.sender JOIN participants o ON o.id=w.person AND o.committee <> p.committee GROUP BY 1)
   SELECT m.committee, count(*)::int AS people,

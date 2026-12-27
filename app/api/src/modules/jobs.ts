@@ -13,6 +13,7 @@ import { APP_CLOSES, dateLabel, quietUntil, timeOf } from "../../../shared/confe
 const MIN = 60_000, EVERY = 30_000;
 
 async function breakfastReminder(db: Db, push: Push, now: number) {
+  if (quietUntil(now) !== null) return;
   const notes = await db.tx(async (q) => {
     /* Claiming the day first means one reminder, also after a restart. */
     const days = (await q.query("UPDATE breakfast_days SET reminded_at=$1 WHERE reminded_at IS NULL AND opens_at <= $1 AND closes_at > $1 AND closes_at <= $2 RETURNING day, closes_at",
