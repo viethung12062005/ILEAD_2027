@@ -225,3 +225,4 @@ a.row:active, button.row:active { background: linear-gradient(var(--wash), var(-
 @media (min-width: 700px) { .lk-acts .btn { max-width: 340px; } .lk-pick { max-width: 440px; margin-inline: auto; } }
 /* Large text or zoom: the Moments button wraps instead of leaving the screen */
 .glimpse-text .take { max-width: 100%; white-space: normal; flex-wrap: wrap; }
+html { touch-action: manipulation; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }

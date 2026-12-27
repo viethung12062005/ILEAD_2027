@@ -46,15 +46,25 @@ function forced() {
   if (waiting()) applyUpdate(); else void reg?.update().catch(() => {});
 }
 
-/* A screen file of an earlier version is gone: reload once per version, never in a loop. */
-function reloadOnce(e: Event) {
+/* A screen file did not load: the version is gone from the server, or the signal is. Reload only once the server answers, because a reload without signal ends on the browser's own error page. Never twice within 15 seconds, so it cannot loop. */
+const RELOAD_GAP = 15_000;
+let reloading = false;
+function reloadWhenReachable(e: Event) {
   report("chunk", (e as Event & { payload?: Error }).payload?.message || "A part of the app did not load.");
+  if (reloading) { e.preventDefault(); return; }
   try {
-    if (localStorage.getItem(RELOADED) === APP_VERSION) return;
-    localStorage.setItem(RELOADED, APP_VERSION);
+    const last = Number(localStorage.getItem(RELOADED)?.split("|")[1]) || 0;
+    if (Math.abs(Date.now() - last) < RELOAD_GAP) return;
   } catch { return; }
+  reloading = true;
   e.preventDefault();
-  location.reload();
+  const attempt = async () => {
+    const there = await fetch("/", { cache: "no-store" }).then((r) => r.ok, () => false);
+    if (!there) { setTimeout(() => void attempt(), 2000); return; }
+    try { localStorage.setItem(RELOADED, `${APP_VERSION}|${Date.now()}`); } catch { /* the check above already read it */ }
+    location.reload();
+  };
+  void attempt();
 }
 
 export function startRelease() {
@@ -64,7 +74,7 @@ export function startRelease() {
     if (r instanceof ApiError && !r.status) return;
     report("rejection", r instanceof Error ? `${r.name}: ${r.message}` : String(r));
   });
-  addEventListener("vite:preloadError", reloadOnce);
+  addEventListener("vite:preloadError", reloadWhenReachable);
   if (!("serviceWorker" in navigator) || !import.meta.env.PROD) return;
 
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (asked) { asked = false; location.reload(); } else changed(); });
