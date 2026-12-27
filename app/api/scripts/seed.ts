@@ -7,6 +7,7 @@ import { createDb, migrate } from "../src/platform/db.ts";
 import { AGENDA, TRACKS } from "./demo-agenda.ts";
 import { seedMerch } from "./seed-merch.ts";
 import { seedChat } from "./seed-chat.ts";
+import { seedCards } from "./seed-cards.ts";
 import { seedPhotos } from "./seed-photos.ts";
 import { seedOperations, STAFF } from "./seed-operations.ts";
 import { at, breakfastDays, DAYS } from "../../shared/conference.ts";
@@ -100,6 +101,7 @@ await db.tx(async (q) => {
   await seedMerch(q, at(DAYS[1].date, "09:00"));
   await seedPhotos(q, ids);
   await seedChat(q, ids);
+  await seedCards(q, new Date(at("2027-01-27", "09:00")));
   await q.query("INSERT INTO contacts VALUES (1,'OC desk','Anything, 06:00 to 24:00','0000000001'),(2,'First aid','Health and medicine','0000000002'),(3,'International desk','English support','0000000003')");
 });
 console.log("Seeded. Sign in with full@, half1@, half2@, idg@, night@ or oc@example.com; the code is printed by the API.");

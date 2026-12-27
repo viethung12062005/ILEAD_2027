@@ -202,7 +202,7 @@ a.row:active, button.row:active { background: linear-gradient(var(--wash), var(-
 }
 
 /* Direct chats and the person finder */
-.talk-sign.dm { background: var(--teal); color: #fff; font-weight: 700; font-size: 15px; letter-spacing: .02em; } .talk-sign.new { background: transparent; border: 1.5px dashed var(--line); }
+.talk-sign.dm { background: var(--teal); color: var(--surface); font-style: normal; font-weight: 700; font-size: 15px; letter-spacing: .02em; } .talk-sign.new { background: transparent; border: 1.5px dashed var(--line); }
 .find-box { margin-top: 4px; } .people { list-style: none; margin: 8px 0 0; padding: 0; } .people .row { border-top: 0; width: 100%; text-align: left; min-height: 64px; } .people .row:disabled { opacity: .6; }
 .talk-blocked { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 10px var(--side); font-size: 14px; background: var(--wash); border-top: 1px solid var(--line); }
 

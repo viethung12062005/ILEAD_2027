@@ -3,6 +3,8 @@ import type { Bootstrap } from "../../../shared/types.ts";
 import { ApiError, send } from "../lib/api.ts";
 import { flag, message, refresh, useApp } from "../lib/store.ts";
 import { Button, Choice, Icon, Link, Offline, Page, Qr, useAwake } from "../ui.tsx";
+import type { Card } from "../../../shared/cards.ts";
+import { CardFacts } from "./meet.tsx";
 import { Camera } from "../camera.tsx";
 
 const PACKAGE = (p: Bootstrap["person"]) => p.kind === "night" ? "Evening pass, 30 January" : p.kind === "oc" ? "Organizing Committee" : p.kind === "faci" ? "Facilitator" : p.half === "half1" ? "27 to 29 January" : p.half === "half2" ? "29 to 31 January" : "27 to 31 January";
@@ -27,7 +29,7 @@ export function Pass() {
 }
 
 export function Hello() {
-  const { helloCode, threads, person } = useApp().boot!, [side, setSide] = useState<"show" | "scan">("show"), [met, setMet] = useState<{ name: string; committee: string; already: boolean } | null>(null), [error, setError] = useState("");
+  const { helloCode, threads, person } = useApp().boot!, [side, setSide] = useState<"show" | "scan">("show"), [met, setMet] = useState<{ name: string; committee: string; already: boolean; card?: Card | null } | null>(null), [error, setError] = useState("");
   const people = threads.filter((x) => x.kind === "person").length, busy = useRef(false);
   useAwake();
   const found = useCallback(async (code: string) => {
@@ -38,11 +40,11 @@ export function Hello() {
   }, []);
   return (
     <Page title="Say hello" parent="/pass" className="hello">
-      {met ? <div className="met"><img src="/art/ribbon.webp" alt="" /><p>{met.already ? "You already met" : "You met"}</p><h2>{met.name}</h2><p>{met.committee}</p>
+      {met ? <div className="met"><img src="/art/ribbon.webp" alt="" /><p>{met.already ? "You already met" : "You met"}</p><h2>{met.name}</h2><p>{met.committee}</p>{met.card && <CardFacts card={met.card} />}
         <p className="ask">{ASK[(people + met.name.length) % ASK.length]}</p>
         <Button onClick={() => { busy.current = false; setMet(null); }}>Meet somebody else</Button>{flag("photos") && <Link to="/photos/new" className="btn quiet"><Icon n="camera" />Take a photo together</Link>}<Link to="/weave" className="text-link">See My Weave</Link></div> : <>
         <Choice label="My code or camera" value={side} options={[["show", "My code"], ["scan", "Scan"]]} onChange={(v) => { setError(""); busy.current = false; setSide(v); }} />
-        {side === "show" ? <div className="hello-code"><Qr value={helloCode} label="My hello code" /><h2>{person.name}</h2><p className="hint">Let a new friend scan this. They see only your name and committee. It does not open any door.</p></div>
+        {side === "show" ? <div className="hello-code"><Qr value={helloCode} label="My hello code" /><h2>{person.name}</h2><p className="hint">Let a new friend scan this. They see only your name, committee and card. It does not open any door.</p></div>
           : <Camera onCode={found} hint="Point at your friend's hello code" />}
         {error && <p className="field-error" role="alert">{error}</p>}
         <p className="hint">{people ? `You have met ${people} ${people === 1 ? "person" : "people"} so far.` : "Every person you meet becomes a thread in My Weave."}</p>
