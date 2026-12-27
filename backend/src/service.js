@@ -9,6 +9,7 @@ import { createMailMarks } from "./mail_marks.js";
 import { createLookup } from "./registration-lookup.js";
 import { createLogin } from "./registration-login.js";
 import { createPricing } from "./registration-pricing.js";
+import { createGrading } from "./grading.js";
 import { createRoundSettings } from "./rounds.js";
 import { paidState } from "./paid.js";
 import { liveSql } from "./registration-live.js";
@@ -533,6 +534,7 @@ export function createService({
   const { listAdminRegistrations, getAdminRegistration, confirmManual, confirmMember, unconfirmPayment, sendPaidMail, sendResultMail, approveRegistration, unapproveRegistration, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminEditChoices, adminEditRegistration } = createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTemplates, adjustments, SELECT_REGISTRATION, ADMIN_STAGES, STAGE_ALIAS, stageRows, opsFields, expireStale, publicRegistration, discountTiers, discountLeft, claimDiscountSlot, TIER_ORDER, transition, logStatus, releaseHolds });
 
   const { markMailSent } = createMailMarks({ tx, one, now });
+  const grading = createGrading({ db, tx, one, now });
 
   /* Choices for the admin registration editor: packages (with who they are for), local entities and the registration types. */
   function registrationOptions() {
@@ -544,5 +546,5 @@ export function createService({
     };
   }
 
-  return { ...adjustments, listRounds: (t = ruleNow()) => roundSettings.list(t), saveRound: (id, body, by) => roundSettings.save(id, body, by, ruleNow()), resetRound: (id, by) => roundSettings.reset(id, by, ruleNow()), roundLog: (n) => roundSettings.log(n), roundSettings, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, checkPersonal, lookupRegistration, lookupRegistrations, approveRegistration, sendResultMail, markMailSent, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, getAdminRegistration, financeSummary, dashboard, setTarget, confirmManual, confirmMember, unconfirmPayment, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
+  return { ...adjustments, ...grading, listRounds: (t = ruleNow()) => roundSettings.list(t), saveRound: (id, body, by) => roundSettings.save(id, body, by, ruleNow()), resetRound: (id, by) => roundSettings.reset(id, by, ruleNow()), roundLog: (n) => roundSettings.log(n), roundSettings, getUiMode, setUiMode, getSettings, updateSettings, createRegistration, checkPersonal, lookupRegistration, lookupRegistrations, approveRegistration, sendResultMail, markMailSent, unapproveRegistration, adminEditRegistration, adminEditChoices, pollRegistrationStatus, registrationByPollToken, documentsTicket, registrationByUploadToken, requestLogin, verifyLogin, userFromSession, revokeSession, me, slots, registrationOptions, roundsStatus, expireStale, listAdminRegistrations, getAdminRegistration, financeSummary, dashboard, setTarget, confirmManual, confirmMember, unconfirmPayment, sendPaidMail, rejectRegistration, unrejectRegistration, cancelRegistrationByAdmin, adminCounts, registrationConfig, paymentDetails, registrationForOwner, registrationForAdmin, exportCsv, exportRows, quote };
 }

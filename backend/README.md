@@ -195,6 +195,9 @@ Registrations are paid by bank transfer after the OC emails the VietQR. The OC c
 | POST | `/api/admin/orders/:code/confirm` | `payments.manage`. Optional JSON `{by, reference, note, override}`: `by` max 80 characters (stored as `confirmed_by`), `reference` max 120, `note` max 500 (stored with `paid_method = 'manual'`), `override` boolean; any other field is 400. `AWAITING_PAYMENT` to `PAID`; sends no mail (see `paid-mail`); the answer also carries `mail: { sent: false, error }` for older admin pages. 409 `already_paid` on repeat; 409 `not_approved` for an `IN_REVIEW` registration unless `override: true`. The answer is the admin registration output |
 | GET | `/api/admin/finance-summary` | Admin only, same rate limit, `Cache-Control: no-store`. Counts only, no personal data: `orders: { total, byStage, paid: { pay2s, manual, unknown }, overdue, latePaid, cancelled }` and `adjustments: { byKind: { <kind>: { <status>: n } }, lateFinesCollectedVnd, refundedVnd }` (VND sums of `late_fine` cases with status `collected` and of all cases with status `refunded`) |
 | GET | `/api/admin/orders/:code/adjustments` | Admin only: `{ ok, adjustments:[...], suggestions:{ lateFine:{ amount, baseAmount, merchAmount, withMerchAmount?, delegateType }\|null } }`. Suggestions use the server clock, the delegate type and package |
+| GET, PUT | `/api/admin/grading` | Who grades what and the grading deadlines (section "Grading PIC and OD group"). GET answers `{ config, entities, feeDeadlines, policy }`. PUT saves `config`: `{ graders: [{ name, entities }], idgOrder, gradeHours, mailHours }`; an LC may have only one grader. |
+| POST | `/api/admin/orders/:code/pic` | `{ pic: name \| null }`. Gives one registration to another grader; `null` goes back to the automatic PIC. |
+| POST | `/api/admin/orders/:code/od-group` | `{ joined: boolean, member? }`. Ticks a delegate as in the OD group. `member` is the position in a Combo 3 (default 1). |
 | POST | `/api/admin/orders/:code/adjustments` | Admin only. `{ kind: late_fine\|other, amount (whole VND, 0 or more), reason (1 to 500), by? }` (unknown fields are refused). 201 `{ ok, adjustment }`. Cancelling a registration is the separate `cancel` endpoint, not an adjustment kind |
 | GET | `/api/admin/adjustments?kind=&status=&notified=false` | Admin only: every case across registrations (newest first, 1000 max) with `orderCode`, `name`, `email`, `packageId`, `packageName` |
 | PATCH | `/api/admin/adjustments/:id` | Admin only. `{ status? (recorded, collected, refunded, waived), amount?, reason?, by? }`; `suggestedAmount` is never changed; 409 `adjustment_voided` on a voided case |
@@ -324,6 +327,16 @@ Admin (ADMIN_TOKEN or admin login): `GET /api/admin/sync/status` shows `lastOkAt
 
 The Sheet holds the ID number, date of birth, medical and emergency contact of every delegate. Keep the Editor list to the service account and view access to named OC members only. Copying ID photos to Drive and the Early Bird mail are separate, later changes.
 
+### Grading PIC and OD group
+
+The PIC is the person who grades a registration. It is computed, not stored: a Vietnam registration goes to the grader of its LC (a Combo 3: the LC of the person who registered), and international registrations go round the graders in `idgOrder`, oldest form first. A registration whose LC has no grader shows "No PIC".
+
+The split starts empty. An admin fills it in under "SOP and grading"; it is kept in `app_settings` (`grading_config`) and never in this repository. A PIC chosen by hand for one registration is in `registration_pics` and wins over the automatic one.
+
+`gradeHours` and `mailHours` count from the time the form was submitted.
+
+The OD group tick is made in the admin (`registration_od_group`, one row per person). The tracking sheet only mirrors it: a tick typed in the sheet is overwritten at the next sync.
+
 ### Delegate Tracking Tool (worker-managed tabs, same Sheet and service account)
 
 On every sync, after the two registration tabs, the worker creates (if missing) and rewrites these tabs. Counts are people: a Combo 3 registration is three people. No setup beyond the steps above.
@@ -333,10 +346,10 @@ On every sync, after the two registration tabs, the worker creates (if missing) 
 | `0. Live Update` | Title with days to the conference (site `startsAt`) and the last update in Vietnam time. Table by LC (site `entities`), an `IDG` row and a `Total`: Goal, SU (registered, every status) total and per round, QSU (passed by the OC: awaiting payment or paid) total and per round, Official (passed AND paid) total and per round, GvA % (SU / goal and Official / goal, `-` when the goal is empty), revenue confirmed (VND) total and per round. Second table by round. Two charts: SU / QSU / Official by LC and by round. |
 | `Goals` | `LC` and `Goal`. Created once with the LC names and empty goals; **never written again**. Type the goals here. A new LC added to the site is not appended: add the row by hand. |
 | `Early Bird`, `Round 1`, `Round 2`, `Round 3`, `Extra Round`, `IDG Orders` | One tab per round in `SITE.rounds`, named after the round (the IDG round is `IDG Orders`). One row per person of that round; columns are the questions of our form in form order (header = the question as the form words it), then one `File: ...` column per upload kind holding the stable admin link `<SITE_URL>/api/admin/orders/<code>/files` (a signed file link lives five minutes, so it is never written). |
-| `Form Grading`, `Form Grading IDG` | No, round, status (In review / Pass / Fail / Cancelled / Expired), reason, decided by, decided at, code, name, LC or nation, package, e-mail, phone, date of birth, Facebook (IDG: social) link, emergency contact, T-shirt size, then the answers graders read. One row per registration; for a Combo 3 the name and contact cells list the three members on numbered lines. Grading happens in the admin app; the sheet only shows it. |
+| `Form Grading`, `Form Grading IDG` | No, round, status (In review / Pass / Fail / Cancelled / Expired), reason, decided by, decided at, code, name, LC or nation, package, e-mail, phone, date of birth, Facebook (IDG: social) link, emergency contact, T-shirt size, then the answers graders read. One row per registration; for a Combo 3 the name and contact cells list the three members on numbered lines. Grading happens in the admin app; the sheet only shows it. The last two columns are the PIC and the time to grade by. |
 | `Group Pass` | Combo 3: group code, registration code, members, LCs, result, paid X of 3. |
 | `<package name>` | One tab per package in `SITE.packages` (north and south together), plus one per package id found in registrations that is no longer configured. One row per registration, any status: registration code, name, LC or nation, round, result, paid (Yes / No). A group package (Combo 3) has the group code first, all member names, and paid as `n of N`. A package with no registrations has the header only. A name already used by another tab of the worker, ignoring case, gets ` (package)` (`Early Bird (package)`, next to the `Early Bird` round tab). The names are cut to 100 characters and `[ ] * ? : / \` are removed. Added after the other tabs. Renaming a package makes a new tab; delete the old one by hand. |
-| `Official Delegates` | Everyone passed and paid. A paid Combo 3 member counts alone, before the other two have paid. |
+| `Official Delegates` | Everyone passed and paid. A paid Combo 3 member counts alone, before the other two have paid. The last columns say who joined the OD group and who ticked it. |
 | `Fee Submission` | One row per paying person: code, member, name, LC, amount (VND), transfer content, VAT requested, status (Paid / Unpaid / Overdue / Cancelled), confirmed at, confirmed by. |
 | `Special Meals` | Passed and official delegates with a food preference or medical condition other than none / N/A. |
 
