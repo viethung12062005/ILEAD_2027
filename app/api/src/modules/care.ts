@@ -57,17 +57,23 @@ export function careRoutes(db: Db, auth: Auth): Route[] {
     route("GET", "/oc/help", async (r) => {
       await auth.duty(r, "care");
       const rows = (await db.query(`SELECT h.*, p.name, p.committee, p.kind, p.half, p.diet, p.state, p.away_reason,
-          EXISTS (SELECT 1 FROM chat_messages c WHERE c.id=h.chat_message AND c.deleted_at IS NULL) AS chat_there,
+          EXISTS (SELECT 1 FROM chat_messages c WHERE c.id=h.chat_message AND c.deleted_at IS NULL) AS chat_there, EXISTS (SELECT 1 FROM help_photos f WHERE f.request_id=h.id) AS photo,
           (SELECT g.name FROM group_members m JOIN groups g ON g.id=m.group_id WHERE m.participant_id=p.id AND g.kind='room' LIMIT 1) AS room
         FROM help_requests h JOIN participants p ON p.id=h.participant_id
         WHERE h.answer IS NULL OR coalesce(h.answered_at, h.at) > $1
         ORDER BY (h.answer IS NOT NULL), (h.category = ANY($2)) DESC, h.at, h.id LIMIT 500`, [new Date(r.now - DAY), URGENT])).rows;
       const requests: HelpItem[] = rows.map((h) => ({
         id: h.id, category: h.category, body: h.body, at: +h.at, person: brief({ ...h, id: h.participant_id }), room: h.room, state: helpState(h), team: teamOf(h),
-        takenBy: h.taken_by, answer: h.answer, answeredBy: h.answered_by, reopened: h.reopened,
+        takenBy: h.taken_by, answer: h.answer, answeredBy: h.answered_by, reopened: h.reopened, photo: h.photo,
         chat: h.chat_message ? { id: h.chat_message, there: h.chat_there } : null
       }));
       return { body: { requests } };
+    }),
+    route("GET", "/oc/help/:id/photo", async (r) => {
+      await auth.duty(r, "care");
+      const f = (await db.query("SELECT image FROM help_photos WHERE request_id=$1", [uuid(r.params[0], "id")])).rows[0];
+      if (!f) throw new HttpError(404, "There is no photo.", "not_found");
+      return { image: { data: f.image, seconds: 0 } };
     }),
     /* Only a message that a member showed to the OC. */
     route("DELETE", "/oc/help/:id/chat-message", async (r) => {

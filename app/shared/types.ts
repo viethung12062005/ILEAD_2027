@@ -1,4 +1,5 @@
 /* Shapes shared by the API and the web app. Everything here is safe to show to the signed-in person. */
+import type { VenueMap } from "./maps.ts";
 import type { ChatBrief } from "./chat.ts";
 import type { DayAlbum, PhotoNews } from "./photos.ts";
 import type { Buddy, Travel } from "./travel.ts";
@@ -41,7 +42,7 @@ export interface Bootstrap {
   flags: Record<FlagName, boolean>; experiments: Record<string, "a" | "b">; minVersion?: string | null;
   photos?: PhotoNews; albums?: DayAlbum[]; chats?: ChatBrief[];
   /* Missing from an older API. */
-  travel?: Travel; buddies?: Buddy[];
+  travel?: Travel; buddies?: Buddy[]; maps?: VenueMap[];
 }
 
 export interface RosterEntry { id: string; name: string; committee: string; passHash: string; expected: boolean; note: string | null; doneAt: number | null }

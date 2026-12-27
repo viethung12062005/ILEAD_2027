@@ -107,6 +107,7 @@ export function Today() {
       {ready && <button className="update" onClick={applyUpdate}><span><strong>A new version is ready</strong>Takes a second. Nothing you wrote is lost.</span><b>Update</b></button>}
       {phase === "after" ? (
         <Section><p className="lead">Your pass and rooms are closed. My Weave stays here until {dateLabel(APP_CLOSES - 1)}, so save your picture before then.</p>
+          {flag("weave") && <Row to="/keepsake" title="Your five days" sub="Sessions, people and promises, with a file to keep" />}
           <Row to="/weave" title="See My Weave" sub="Sessions, people and thoughts from five days" />
           <Row to="/photos/mine" title="Keep your moments" sub="One picture of each day, made from your photos" /><Row to="/photos/albums" title="Albums of the photo team" /></Section>
       ) : gone ? <Section><p className="lead">Your part of the conference has ended. Travel safely.</p><Row to="/weave" title="See My Weave" /></Section> : <>

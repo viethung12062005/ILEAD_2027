@@ -104,7 +104,7 @@ export const urgentFirst = (a: { category: string; at: number }, b: { category: 
 export interface HelpItem {
   chat?: { id: string; there: boolean } | null;
   id: string; category: string; body: string; at: number; person: PersonBrief; room: string | null; state: HelpState; team: string;
-  takenBy: string | null; answer: string | null; answeredBy: string | null; reopened: number;
+  takenBy: string | null; answer: string | null; answeredBy: string | null; reopened: number; photo?: boolean;
 }
 
 /* ---- Incidents ----

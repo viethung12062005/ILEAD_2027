@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { dateLabel, timeOf } from "../../../shared/conference.ts";
 import type { Thread } from "../../../shared/types.ts";
 import { handOver } from "../lib/picture.ts";
+import { notesText } from "../lib/keepfile.ts";
 import { useNow } from "../lib/time.ts";
 import { expose, queue, toast, useApp, variant } from "../lib/store.ts";
 import { Button, Choice, Dialog, Empty, Page, Section } from "../ui.tsx";
@@ -25,7 +26,7 @@ function band(x: Thread): { base: string; ink: string; second: string; d: string
   }
   return { base, ink, second, d, dots };
 }
-function Cloth({ threads, onPick, picked, empty = 0 }: { threads: Thread[]; onPick?: (t: Thread) => void; picked?: string; empty?: number }) {
+export function Cloth({ threads, onPick, picked, empty = 0 }: { threads: Thread[]; onPick?: (t: Thread) => void; picked?: string; empty?: number }) {
   const bands = useMemo(() => threads.map((t) => ({ t, ...band(t) })), [threads]), total = (threads.length + empty) * H;
   return (
     <svg className="cloth" viewBox={`0 0 ${W} ${total + 20}`} xmlns="http://www.w3.org/2000/svg" role="img" aria-label={`A cloth of ${threads.length} threads`}>
@@ -77,7 +78,7 @@ export function Weave() {
         {(one.kind === "reflection" || one.kind === "commitment") && <button className="text-link danger" onClick={() => { queue({ key: `note:${one.id}`, method: "DELETE", path: `/notes/${one.id}`, body: {}, label: "Removing your note" }); setPicked(undefined); }}>Remove this thread</button>}</div>
         : <p className="hint">{threads.length ? "Touch a band to see what it stands for." : "Sessions you attend and people you meet are woven in here."}</p>}
       {question && <p className="lead">What is the first thing you will do when you are home?</p>}
-      <div className="actions"><Button onClick={() => { if (question) setKind("commitment"); setAdding(true); }}>{question ? "Write my answer" : "Add a thought or promise"}</Button>{threads.length > 0 && <Button kind="quiet" busy={busy} onClick={save}>Save as a picture</Button>}</div>
+      <div className="actions"><Button onClick={() => { if (question) setKind("commitment"); setAdding(true); }}>{question ? "Write my answer" : "Add a thought or promise"}</Button>{threads.length > 0 && <Button kind="quiet" busy={busy} onClick={save}>Save as a picture</Button>}{threads.some((x) => x.kind === "reflection" || x.kind === "commitment") && <Button kind="quiet" onClick={() => void handOver(new Blob([notesText(b.person.name, threads)], { type: "text/plain" }), "my-ilead-notes.txt").catch(() => toast("The file could not be saved. Try again.", true))}>Save my notes as text</Button>}</div>
       <Section title="All threads">{threads.length ? <ul className="people">{[...threads].reverse().map((x) => <li key={x.kind + x.id}><span>{x.label}</span><small>{NAMES[x.kind]}, {dateLabel(x.at)}</small></li>)}</ul> : <Empty title="No threads yet" />}</Section>
       <Dialog open={adding} title="A new thread" onClose={() => setAdding(false)}>
         <Choice label="Kind" value={kind} options={[["reflection", "Thought"], ["commitment", "Promise"]]} onChange={setKind} />

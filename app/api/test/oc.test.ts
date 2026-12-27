@@ -2,6 +2,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import { registerHooks } from "node:module";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,9 @@ import { runJobs } from "../src/modules/jobs.ts";
 import { postMessage } from "../src/modules/messages.ts";
 import { csv } from "../src/modules/records.ts";
 import { at } from "../../shared/conference.ts";
+import { pinOf } from "../../shared/maps.ts";
+import { calendar } from "../../web/src/lib/ics.ts";
+import { keepsakePage } from "../../web/src/lib/keepfile.ts";
 import { judge } from "../../shared/verdict.ts";
 import type { Checkpoint, Roster, RosterEntry } from "../../shared/types.ts";
 
@@ -85,7 +89,7 @@ test("every OC route refuses a delegate and an OC member without the duty", asyn
     ["POST", "/oc/rooms/room-1"], ["POST", "/oc/rooms/room-1/key"], ["POST", "/oc/rooms/room-1/checkout"], ["POST", "/oc/unlisted"], ["GET", "/oc/unlisted"], ["POST", `/oc/unlisted/${id}`],
     ["POST", "/oc/devices"], ["GET", "/oc/buses"], ["POST", "/oc/buses/bus-1"], ["POST", "/oc/groups/bus-1/move"], ["POST", "/oc/groups/bus-1/leader"], ["GET", "/me/shift"], ["GET", "/oc/shifts"],
     ["PUT", `/oc/shifts/${id}`], ["DELETE", `/oc/shifts/${id}`], ["POST", "/oc/shifts/import"], ["GET", "/oc/messages"], ["POST", "/oc/messages"], ["POST", "/oc/messages/1/cancel"],
-    ["GET", "/oc/help"], ["POST", `/oc/help/${id}`], ["GET", "/oc/incidents"], ["POST", "/oc/incidents"], ["POST", `/oc/incidents/${id}/notes`], ["POST", "/oc/agenda/import"],
+    ["GET", "/oc/help"], ["GET", `/oc/help/${id}/photo`], ["GET", "/oc/maps"], ["PUT", `/oc/maps/${id}`], ["DELETE", `/oc/maps/${id}`], ["POST", `/oc/help/${id}`], ["GET", "/oc/incidents"], ["POST", "/oc/incidents"], ["POST", `/oc/incidents/${id}/notes`], ["POST", "/oc/agenda/import"],
     ["PUT", "/oc/agenda/items/morning"], ["DELETE", "/oc/agenda/items/morning"], ["GET", "/oc/meals"], ["POST", "/oc/meals/lunch"], ["PUT", `/oc/breakfast/${D2}`],
     ["POST", `/oc/breakfast/${D2}/order`], ["POST", `/oc/breakfast/${D2}/release`], ["GET", "/oc/lists/rooms"], ["GET", "/oc/attention"], ["GET", "/oc/settings"], ["PUT", "/oc/contacts"], ["GET", "/oc/audit"], ["GET", "/oc/export/people"], ["POST", "/oc/privacy/erase"]
   ];
@@ -746,4 +750,46 @@ test("27. a facilitator types the headcount of the own track; an older count fro
   assert.equal((await call("GET", "/me/shift", faci.cookie)).body.sessions.find((x: { itemId: string }) => x.itemId === "track-z-1").count, 21);
   const seen = (await call("GET", "/oc/overview", boss.cookie)).body.items.find((x: { id: string }) => x.id === "track-z-1");
   assert.deepEqual([seen.counted, seen.expected], [21, 3 - 1]);
+});
+
+const lake = fs.readFileSync(new URL("../scripts/demo-photos/locket.jpg", import.meta.url)).toString("base64");
+test("28. maps: the OC marks places, every phone gets them, and a new picture has a new address", async () => {
+  const boss = await oc("logistics"), someone = await add("delegate"), id = uid(), pins = [{ label: "Hall", x: 200, y: 300 }, { label: "Main hall", x: 500, y: 500 }];
+  const put = (body: unknown, m = id) => call("PUT", `/oc/maps/${m}`, boss.cookie, body), mine = async () => (await call("GET", "/bootstrap", someone.cookie)).body.maps;
+  assert.equal((await put({ title: "Venue", pins })).status, 400);
+  assert.equal((await put({ title: "Venue", pins, image: lake })).status, 200);
+  const [map] = await mine();
+  assert.deepEqual([map.title, map.pins, map.image], ["Venue", pins, undefined]);
+  const img = await call("GET", `/maps/${id}/${map.version}`, someone.cookie);
+  assert.deepEqual([img.status, img.headers.get("content-type")], [200, "image/jpeg"]);
+  assert.equal((await call("GET", `/maps/${id}/${map.version}`)).status, 401);
+  assert.equal((await put({ title: "Venue map", pins: pins.slice(1) })).status, 200);
+  assert.deepEqual([(await mine())[0].title, (await mine())[0].version], ["Venue map", map.version]);
+  await put({ title: "Venue map", pins, image: lake });
+  assert.ok((await mine())[0].version > map.version);
+  for (const wrong of [{ title: "x", pins: [{ label: "A", x: 1001, y: 0 }] }, { title: "x", pins: [pins[0], pins[0]] }, { title: "x", image: "bm90IGEganBlZw==" }]) assert.equal((await put(wrong)).status, 400);
+  assert.deepEqual([pinOf([map], "Main hall, floor 1")?.pin.x, pinOf([map], "Hall")?.pin.x, pinOf([map], "Hallway"), pinOf([map], null)], [500, 200, null, null]);
+  await call("DELETE", `/oc/maps/${id}`, boss.cookie);
+  assert.deepEqual(await mine(), []);
+});
+
+test("29. a lost item can carry a photo that only the care team sees", async () => {
+  const who = await add("delegate"), desk = await oc("care"), lost = uid(), food = uid();
+  assert.equal((await call("PUT", `/requests/${lost}`, who.cookie, { category: "lost item", text: "Black bottle", photo: lake })).status, 200);
+  assert.equal((await call("PUT", `/requests/${food}`, who.cookie, { category: "food", text: "No nuts please", photo: lake })).status, 200);
+  assert.equal((await call("PUT", `/requests/${uid()}`, who.cookie, { category: "lost item", text: "Black bottle", photo: "x" })).status, 400);
+  const seen = (await call("GET", "/oc/help", desk.cookie)).body.requests.filter((h: { person: { id: string } }) => h.person.id === who.id).map((h: { id: string; photo: boolean }) => [h.id, h.photo]);
+  assert.deepEqual(new Map(seen), new Map([[lost, true], [food, false]]));
+  assert.equal((await call("GET", `/oc/help/${lost}/photo`, desk.cookie)).headers.get("content-type"), "image/jpeg");
+  assert.equal((await call("GET", `/oc/help/${food}/photo`, desk.cookie)).status, 404);
+  assert.equal((await call("GET", `/oc/help/${lost}/photo`, who.cookie)).status, 403);
+});
+
+test("30. files made on the phone: a calendar other apps can read, and a page where a name stays text", () => {
+  const start = Date.UTC(2027, 0, 28, 1, 30), file = calendar([{ id: "d2-1", startsAt: start, endsAt: start + 3_600_000, title: "Talk, part 1; hope", about: "One\nTwo", place: "Tam Chúc ".repeat(12), kind: "plenary", mine: true, wear: null, bring: "A\\B", gate: false, change: null }], start);
+  assert.ok(file.includes("DTSTART:20270128T013000Z\r\nDTEND:20270128T023000Z\r\nSUMMARY:Talk\\, part 1\\; hope\r\n"));
+  assert.ok(file.includes("DESCRIPTION:One\\nTwo\\nBring: A\\\\B\r\n"));
+  assert.ok(file.split("\r\n").every((l) => Buffer.byteLength(l) <= 75) && file.replace(/\r\n /g, "").includes("Tam Chúc ".repeat(12)));
+  const page = keepsakePage("<img src=x>", [{ kind: "commitment", label: "<script>1</script>", detail: null, at: start, id: "a" }], "");
+  assert.ok(!/<img|<script/.test(page) && page.includes("&#60;script&#62;"));
 });

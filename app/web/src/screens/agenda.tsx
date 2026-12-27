@@ -2,9 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { at, dateLabel, DAYS, dayOf, presence, timeOf } from "../../../shared/conference.ts";
 import type { Item } from "../../../shared/types.ts";
 import { dayIndex, useNow } from "../lib/time.ts";
-import { flag, useApp } from "../lib/store.ts";
+import { pinOf } from "../../../shared/maps.ts";
+import { calendar } from "../lib/ics.ts";
+import { handOver } from "../lib/picture.ts";
+import { flag, toast, useApp } from "../lib/store.ts";
 import { Choice, Empty, Icon, Link, Page, Row, Section } from "../ui.tsx";
 
+const save = (items: Item[], t: number) => void handOver(new Blob([calendar(items, t)], { type: "text/calendar;charset=utf-8" }), "ilead-2027.ics").catch(() => toast("The calendar file could not be made. Try again.", true));
 let kept: { day: number; all: boolean } | null = null;
 export function Agenda() {
   const { boot } = useApp(), t = useNow(), b = boot!;
@@ -21,6 +25,7 @@ export function Agenda() {
       <div className="agenda-head"><p className="theme">{DAYS[day].theme}</p><Choice label="Which sessions" value={all ? "all" : "mine"} options={[["mine", "My day"], ["all", "Everything"]]} onChange={(v) => setAll(v === "all")} /></div>
       {list.length ? <ol className="line" ref={line}>{list.map((i) => <Stop key={i.id} i={i} t={t} all={all} />)}</ol>
         : <Empty title="Nothing for you on this day">{days[day].here ? "Choose Everything to see the full program." : "Your package does not include this day. Choose Everything to see what the others do."}</Empty>}
+      {b.items.some((i) => i.mine && i.endsAt > t) && <Section><Row title="Add my days to the calendar" sub="Your phone or laptop calendar. Later changes show only here" onClick={() => save(b.items.filter((i) => i.mine && i.endsAt > t), t)} /></Section>}
     </Page>
   );
 }
@@ -45,7 +50,7 @@ export function Session({ id }: { id: string }) {
       <h2 className="session-title">{i.title}</h2>
       {i.change && <p className="notice"><strong>This changed at {timeOf(i.change.at)}.</strong> {i.change.startsAt ? `It was planned for ${timeOf(i.change.startsAt)}. ` : ""}{i.change.place ? `It was planned at ${i.change.place}. ` : ""}{i.change.reason}</p>}
       <dl className="facts">
-        <div><dt><Icon n="pin" /><span className="sr">Place</span></dt><dd>{i.place}</dd></div>
+        <div><dt><Icon n="pin" /><span className="sr">Place</span></dt><dd>{i.place}{pinOf(boot!.maps, i.place) && <> <Link to={`/map/${encodeURIComponent(i.place)}`} className="text-link">Show on the map</Link></>}</dd></div>
         {i.wear && <div><dt><Icon n="wear" /><span className="sr">Wear</span></dt><dd>{i.wear}</dd></div>}
         {i.bring && <div><dt><Icon n="bag" /><span className="sr">Bring</span></dt><dd>{i.bring}</dd></div>}
       </dl>
@@ -55,6 +60,7 @@ export function Session({ id }: { id: string }) {
         {joined && flag("weave") ? <Row to="/weave" title="You were here" sub="This session is a thread in My Weave" /> : !joined && i.mine && i.gate && t < i.endsAt && <Row to="/pass" title="Have your pass ready" sub="The OC scans it at the door" />}
         {flag("weave") && i.mine && t >= i.startsAt && <Row to="/weave" title="Write down a thought" sub="Only you can read it" />}
         {flag("feedback") && i.mine && t >= i.startsAt && ["plenary", "track", "evening", "activity"].includes(i.kind) && <Row to="/rate" title="Rate this session" sub="Stars, with or without a comment" />}
+        {i.mine && t < i.startsAt && <Row title="Add to my calendar" sub="Later changes show only in this app" onClick={() => save([i], t)} />}
       </Section>
     </Page>
   );
