@@ -169,7 +169,7 @@ test("without a catalogue the lists are empty; development falls back to the dem
   assert.deepEqual([board.body.items, board.body.report, board.body.notCollected], [[], [], 0]);
   assert.deepEqual((await call("GET", "/oc/merch/orders", "empty", undefined, url)).body, { orders: [] });
   const mine = await call("GET", "/me/merch", "empty", undefined, url);
-  assert.deepEqual(mine.body, { orders: [], desk: null, items: [] });
+  assert.deepEqual(mine.body, { orders: [], desk: null, hold: null, items: [] });
   app.close();
   await empty.query(`DROP SCHEMA ${empty.schema} CASCADE`);
   await empty.close();
@@ -367,6 +367,39 @@ test("my merch shows only my orders; settings, report and export", async () => {
   assert.ok(rows.every((r) => r.length === rows[0].length && r.every((v) => typeof v === "string")));
   assert.deepEqual([...new Set(rows.slice(1).map((r) => r[0]))].sort(), ["close", "handover", "order", "sale"]);
   assert.ok(!/@|Buyer|secret/.test(JSON.stringify(rows)));
+});
+
+test("order ahead: the desk keeps things for one person, sells them only to that person, and lets go in time", async () => {
+  const keep = (as: string, lines: object[]) => call("PUT", "/me/merch/hold", as, { lines }), start = T;
+  await count("cap", 0);
+  const owed = (await item("cap")).owed;
+  await count("cap", owed + 2);
+  await refused(401, "signed_out", "PUT", "/me/merch/hold", "nobody", { lines: [{ sku: "cap", qty: 1 }] });
+  await refused(403, "forbidden", "DELETE", `/oc/merch/holds/${ids.ann}`, "other");
+  for (const lines of [[], [{ sku: "nothing", qty: 1 }], [{ sku: "cap", qty: 6 }]]) assert.equal((await keep("ann", lines)).status, 400);
+  /* Two people want the last two at the same moment. */
+  const two = await Promise.all([keep("ann", [{ sku: "cap", qty: 2 }]), keep("bob", [{ sku: "cap", qty: 2 }])]);
+  assert.deepEqual(two.map((r) => r.status).sort(), [200, 409]);
+  const [winner, loser] = two[0].status === 200 ? ["ann", "bob"] : ["bob", "ann"], cap = (m: { items: { sku: string; soldOut: boolean }[] }) => m.items.find((i) => i.sku === "cap")!.soldOut;
+  const mine = await ok("GET", "/me/merch", winner);
+  assert.deepEqual([mine.hold.total, mine.hold.until, cap(mine)], [100000, at("2027-01-28", "22:00"), false]);
+  assert.deepEqual([(await ok("GET", "/me/merch", loser)).hold, cap(await ok("GET", "/me/merch", loser)), (await item("cap")).available], [null, true, 0]);
+  assert.equal((await sell([{ sku: "cap", qty: 1 }])).body.error, "not_available");
+  assert.deepEqual((await ok("GET", "/oc/merch", "desk")).holds.map((h: { person: string; lines: { qty: number }[] }) => [h.person, h.lines[0].qty]), [[ids[winner], 2]]);
+  /* The person pays for one at the desk: the other one is free again. */
+  assert.equal((await sell([{ sku: "cap", qty: 1 }], "cash", { buyerId: ids[winner] })).status, 200);
+  assert.deepEqual([(await ok("GET", "/me/merch", winner)).hold, (await item("cap")).available], [null, 1]);
+  /* Adding something later does not move the time; after it everything is free. */
+  T = at("2027-01-28", "17:00"); assert.equal((await keep("bob", [{ sku: "cap", qty: 1 }])).status, 200);
+  T = at("2027-01-28", "19:00"); assert.equal((await keep("bob", [{ sku: "cap", qty: 1 }])).body.hold.until, at("2027-01-28", "22:00"));
+  T = at("2027-01-28", "22:01"); assert.equal((await item("cap")).available, 1);
+  assert.equal((await keep("bob", [{ sku: "cap", qty: 1 }])).body.hold.until, at("2027-01-29", "22:00"));
+  await ok("DELETE", `/oc/merch/holds/${ids.bob}`, "desk");
+  assert.equal((await item("cap")).available, 1);
+  await keep("bob", [{ sku: "cap", qty: 1 }]);
+  assert.equal((await ok("DELETE", "/me/merch/hold", "bob")).hold, null);
+  T = at("2027-01-31", "22:00"); assert.equal((await keep("bob", [{ sku: "cap", qty: 1 }])).body.error, "closed");
+  T = start;
 });
 
 test("the demo seed loads", async () => {

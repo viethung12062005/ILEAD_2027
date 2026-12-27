@@ -104,19 +104,22 @@ export const toOrder = ({ code, source, name, committee, personId, paid, lines, 
 export const left = (l: { qty: number; given: number }) => Math.max(0, l.qty - l.given);
 
 export interface Stock { stock: number; owed: number; available: number }
-/* Stock is the sum of the movements; owed is what paid orders have not received; only the rest can be sold. */
-export async function stockOf(q: Q, orders: Order[]): Promise<(sku: string) => Stock> {
+/* Stock is the sum of the movements; owed is what paid orders have not received. Only the rest, without what the desk keeps for others, can be sold.
+   `except`: this person's own things count as free. */
+export async function stockOf(q: Q, orders: Order[], now?: number, except?: string | null): Promise<(sku: string) => Stock> {
   const stock = new Map<string, number>((await q.query("SELECT sku, sum(qty)::int AS n FROM merch_movements GROUP BY sku")).rows.map((r) => [r.sku, r.n]));
   const owed = new Map<string, number>();
   for (const o of orders) if (o.paid) for (const l of o.lines) if (!o.unmapped.includes(l.sku)) owed.set(l.sku, (owed.get(l.sku) ?? 0) + left(l));
+  const kept = new Map<string, number>((await q.query(`SELECT l->>'sku' AS sku, sum((l->>'qty')::int)::int AS n FROM merch_holds, jsonb_array_elements(lines) l
+    WHERE until > coalesce($1::timestamptz, now()) AND person_id IS DISTINCT FROM $2::uuid GROUP BY 1`, [now === undefined ? null : new Date(now), except ?? null])).rows.map((r) => [r.sku, r.n]));
   return (sku) => {
     const s = stock.get(sku) ?? 0, w = owed.get(sku) ?? 0;
-    return { stock: s, owed: w, available: s - w };
+    return { stock: s, owed: w, available: s - w - (kept.get(sku) ?? 0) };
   };
 }
 
-export async function boardItems(q: Q, orders: Order[], skus: Map<string, Sku>): Promise<MerchItem[]> {
-  const of = await stockOf(q, orders);
+export async function boardItems(q: Q, orders: Order[], skus: Map<string, Sku>, now?: number): Promise<MerchItem[]> {
+  const of = await stockOf(q, orders, now);
   /* A product that left the catalogue but still has stock or orders stays visible. */
   const extra = new Set<string>((await q.query("SELECT DISTINCT sku FROM merch_movements")).rows.map((r) => r.sku));
   for (const o of orders) for (const l of o.lines) if (!o.unmapped.includes(l.sku)) extra.add(l.sku);

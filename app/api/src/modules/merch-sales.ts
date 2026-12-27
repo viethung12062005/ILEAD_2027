@@ -70,7 +70,7 @@ export function merchSaleRoutes(db: Db, auth: Auth, env: Record<string, string |
       const { skus, web } = await outside(r.now);
       return db.tx(async (q) => {
         await lock(q, ["cash"]);
-        await lock(q, [`req:${id}`, ...lines.map((l) => `sku:${l.sku}`)]);
+        await lock(q, [`req:${id}`, ...(buyerId ? [`hold:${buyerId}`] : []), ...lines.map((l) => `sku:${l.sku}`)]);
         return once(q, id, "sale", r.now, async () => {
           const items = lines.map((l) => {
             const s = skus.get(l.sku);
@@ -78,8 +78,10 @@ export function merchSaleRoutes(db: Db, auth: Auth, env: Record<string, string |
             return { ...s, qty: l.qty };
           });
           if (buyerId && !(await q.query("SELECT 1 FROM participants WHERE id=$1 AND state<>'WITHDRAWN'", [buyerId])).rowCount) throw bad("Unknown buyer.");
-          const of = await stockOf(q, await loadOrders(q, web, skus));
-          if (lines.some((l) => of(l.sku).available < l.qty)) return short(of, lines, "Not enough available: the rest is owed to paid orders.");
+          const of = await stockOf(q, await loadOrders(q, web, skus), r.now, buyerId);
+          if (lines.some((l) => of(l.sku).available < l.qty)) return short(of, lines, "Not enough available: the rest is owed to paid orders or kept for somebody.");
+          /* A sale to this person also ends what the desk kept for them. */
+          if (buyerId) await q.query("DELETE FROM merch_holds WHERE person_id=$1", [buyerId]);
           /* The price is the catalogue's, decided here. */
           const total = items.reduce((n, i) => n + i.price * i.qty, 0);
           let memo: string;
@@ -154,7 +156,7 @@ export function merchSaleRoutes(db: Db, auth: Auth, env: Record<string, string |
         if (!next) throw new HttpError(400, "Unknown item.", "unknown_item");
         const taken = take(lines, from, qty);
         if (taken.some((t) => t.line.price !== next.price)) throw new HttpError(409, "Only items of the same price can be exchanged.", "price_differs");
-        const of = await stockOf(q, await loadOrders(q, web, skus));
+        const of = await stockOf(q, await loadOrders(q, web, skus), r.now);
         if (of(to).available < qty) return short(of, [{ sku: to, qty }], "Not enough available for the exchange.");
         let n = Math.max(...lines.map((l) => l.line));
         for (const t of taken) {

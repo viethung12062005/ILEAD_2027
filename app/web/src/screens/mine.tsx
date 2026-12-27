@@ -2,17 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { at, dateLabel, DAYS, dayOf, presence, timeOf } from "../../../shared/conference.ts";
 import { asksArrival } from "../../../shared/travel.ts";
 import type { Group as Place, GroupKind } from "../../../shared/types.ts";
-import type { MyMerch, MyShift } from "../../../shared/oc.ts";
+import { HOLD_MAX, type MyMerch, type MyShift } from "../../../shared/oc.ts";
 import { useNow } from "../lib/time.ts";
 import { detailsOf, newsOf } from "../lib/places.ts";
-import { now, get } from "../lib/api.ts";
+import { now, get, send } from "../lib/api.ts";
 import { useChats } from "../lib/chat.ts";
 import { useMine } from "../lib/feedback.ts";
 import { dataUrl } from "../lib/photos.ts";
 import { open, whole } from "../lib/picture.ts";
 import { useHold } from "../lib/release.ts";
 import { flag, message, queue, toast, useApp, waiting } from "../lib/store.ts";
-import { Button, Empty, Icon, Link, Page, Row, Section } from "../ui.tsx";
+import { Button, Dialog, Empty, Icon, Link, Page, Row, Section } from "../ui.tsx";
 import { PACKAGE } from "./pass.tsx";
 
 const KINDS: [GroupKind, string, string][] = [["room", "Room", "Rooms are shared a few days before you travel."], ["bus_out", "Bus, going", "Seats are shared a few days before you travel."], ["bus_return", "Bus, return", "Seats are shared during the conference."], ["bus_visit", "Bus to the school", "Seats are shared during the conference."],
@@ -40,7 +40,7 @@ export function Mine() {
         {flag("weave") && <Row to="/weave" title="My Weave" sub={`${b.threads.length} ${b.threads.length === 1 ? "thread" : "threads"} so far`} />}
         <Row to={flag("photos") ? "/photos/mine" : "/photos/albums"} title={flag("photos") ? "My moments" : "Photo albums"} sub={flag("photos") ? "Your photos and the albums of each day" : "Pictures of each day"} />
         {b.person.kind === "faci" && <Row to="/shift" title="Sessions I lead" sub="Where, when and how many people" />}
-        {flag("merch") && <Row to="/merch" title="Merchandise" sub="Your orders and what the desk sells" />}
+        {flag("merch") && <Row to="/merch" title="Merchandise" sub="Your orders, and things the desk keeps for you" />}
         {b.person.kind !== "night" && <Row to="/check-out" title="Check-out" sub={`Steps for your last day, ${dateLabel(presence(b.person)[1])}`} />}
       </Section>
     </Page>
@@ -92,17 +92,31 @@ function BusLead({ g }: { g: Place }) {
     {v !== null && <Button onClick={() => { queue({ key: `bus:${g.id}`, method: "POST", path: `/me/bus/${encodeURIComponent(g.id)}/report`, body: { count: v }, label: "Your head count" }); setN(""); toast(s.online ? "The OC has your count." : "Your count goes when there is signal."); }}>Report {v} {v === 1 ? "person" : "people"}</Button>}</div>;
 }
 
-/* What I ordered, what I already have, and what the desk still sells. The last answer stays on the phone. */
+/* What I ordered, what the desk keeps for me, and what it still sells. The last answer stays on the phone. */
+const vnd = (n: number) => `${new Intl.NumberFormat("en-US").format(n)} VND`, named = (x: { name: string; size: string | null }) => `${x.name}${x.size ? `, ${x.size}` : ""}`;
 export function MyMerchPage() {
-  const KEY = "il27.merch", [m, setM] = useState<MyMerch | null>(() => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } }), [error, setError] = useState("");
-  useEffect(() => { get<MyMerch>("/me/merch").then((x) => { setM(x); setError(""); try { localStorage.setItem(KEY, JSON.stringify(x)); } catch { /* shown, not kept */ } }).catch((e) => setError(message(e))); }, []);
+  const KEY = "il27.merch", [m, setM] = useState<MyMerch | null>(() => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } }), [error, setError] = useState(""), t = useNow(60_000);
+  const [pick, setPick] = useState<string | null>(null), [size, setSize] = useState(""), [busy, setBusy] = useState(false);
+  const show = (x: MyMerch) => { setM(x); setError(""); try { localStorage.setItem(KEY, JSON.stringify(x)); } catch { /* shown, not kept */ } };
+  useEffect(() => { get<MyMerch>("/me/merch").then(show).catch((e) => setError(message(e))); }, []);
   if (!m) return <Page title="Merchandise" parent="/mine">{error ? <Empty title="This needs signal once">{error}</Empty> : <p className="hint">Opening</p>}</Page>;
   const open = m.orders.filter((o) => o.paid && o.lines.some((l) => l.given < l.qty)), goods = [...new Map(m.items.map((i) => [i.name, m.items.filter((x) => x.name === i.name)])).entries()];
+  const hold = m.hold && m.hold.until > t ? m.hold : null, held = hold?.lines.reduce((n, l) => n + l.qty, 0) ?? 0, sorts = goods.find(([n]) => n === pick)?.[1] ?? [], chosen = sorts.find((x) => x.size === (size || null)) ?? (sorts.length === 1 ? sorts[0] : undefined);
+  /* The stock decides, so this needs signal: nothing is promised from the phone alone. */
+  const keep = async (lines: { sku: string; qty: number }[], done: string) => {
+    setBusy(true);
+    try { show(lines.length ? await send<MyMerch>("PUT", "/me/merch/hold", { lines }) : await send<MyMerch>("DELETE", "/me/merch/hold", {})); setPick(null); toast(done); }
+    catch (e) { toast(message(e), true); void get<MyMerch>("/me/merch").then(show).catch(() => undefined); }
+    setBusy(false);
+  };
+  const kept = (sku: string, by: number) => { const n = new Map((hold?.lines ?? []).map((l) => [l.sku, l.qty])); n.set(sku, (n.get(sku) ?? 0) + by); return [...n].filter(([, qty]) => qty > 0).map(([k, qty]) => ({ sku: k, qty })); };
   return <Page title="Merchandise" parent="/mine">
     {m.desk && <dl className="pairs"><div><dt>Desk</dt><dd>{m.desk.place}</dd></div><div><dt>Open</dt><dd>{m.desk.hours}</dd></div></dl>}
     {open.length > 0 && <p className="lead">{open.length === 1 ? "An order is" : `${open.length} orders are`} ready for you. Show your pass at the desk.</p>}
-    <Section title="Your orders">{m.orders.map((o) => <article className="order" key={o.code}><p className="hint">{o.code}{!o.paid && ". Not paid yet"}</p><ul>{o.lines.map((l, i) => <li key={i} className={l.given >= l.qty ? "got" : ""}><span>{l.name}{l.size && `, ${l.size}`}</span><b>{l.given >= l.qty ? "Collected" : l.given ? `${l.given} of ${l.qty} collected` : `${l.qty}`}</b></li>)}</ul></article>)}{!m.orders.length && <p className="hint">You have no order. The desk sells what is left below.</p>}</Section>
-    {goods.length > 0 && <Section title="At the desk"><ul className="goods-list">{goods.map(([name, all]) => { const left = all.filter((x) => !x.soldOut), pic = all.find((x) => x.image)?.image; return <li key={name} className={left.length ? "" : "out"}>{pic ? <img src={pic} alt="" loading="lazy" /> : <i><Icon n="bag" /></i>}<span><strong>{name}</strong><small>{!left.length ? "Sold out" : left[0].size ? `Sizes ${left.map((x) => x.size).join(", ")}` : "Available"}</small></span><b>{new Intl.NumberFormat("en-US").format(all[0].price)} VND</b></li>; })}</ul><p className="hint">Pay in cash or by bank transfer at the desk.</p></Section>}
+    {hold && <Section title="Kept for you"><article className="order"><p className="hint">Until {timeOf(hold.until)}, {dateLabel(hold.until)}. Show your pass at the desk and pay there.</p><ul>{hold.lines.map((l) => <li key={l.sku}><span>{l.qty > 1 && `${l.qty} × `}{named(l)}</span><button className="text-link" disabled={busy} aria-label={`Give back one ${named(l)}`} onClick={() => void keep(kept(l.sku, -1), "Given back.")}>{l.qty > 1 ? "One less" : "Give back"}</button></li>)}<li><span>To pay</span><b>{vnd(hold.total)}</b></li></ul></article></Section>}
+    {(m.orders.length > 0 || !hold) && <Section title="Your orders">{m.orders.map((o) => <article className="order" key={o.code}><p className="hint">{o.code}{!o.paid && ". Not paid yet"}</p><ul>{o.lines.map((l, i) => <li key={i} className={l.given >= l.qty ? "got" : ""}><span>{named(l)}</span><b>{l.given >= l.qty ? "Collected" : l.given ? `${l.given} of ${l.qty} collected` : `${l.qty}`}</b></li>)}</ul></article>)}{!m.orders.length && <p className="hint">You have no order. The desk sells what is left below.</p>}</Section>}
+    {goods.length > 0 && <Section title="At the desk"><ul className="goods-list">{goods.map(([name, all]) => { const left = all.filter((x) => !x.soldOut), pic = all.find((x) => x.image)?.image; return <li key={name} className={left.length ? "" : "out"}>{pic ? <img src={pic} alt="" loading="lazy" /> : <i><Icon n="bag" /></i>}<span><strong>{name}</strong><small>{!left.length ? "Sold out" : left[0].size ? `Sizes ${left.map((x) => x.size).join(", ")}` : "Available"}</small>{left.length > 0 && all[0].sku && held < HOLD_MAX && <button className="text-link" aria-label={`Keep one ${name} for me`} onClick={() => { setSize(""); setPick(name); }}>Keep one for me</button>}</span><b>{vnd(all[0].price)}</b></li>; })}</ul><p className="hint">Pay in cash or by bank transfer at the desk. It keeps up to {HOLD_MAX} pieces for you, so you do not have to hurry in the break.</p></Section>}
+    <Dialog open={!!pick} title={pick ?? ""} onClose={() => setPick(null)}>{sorts.length > 1 && <div className="cats" role="group" aria-label="Size">{sorts.map((x) => <button key={x.size} disabled={x.soldOut} aria-pressed={x.size === size} onClick={() => setSize(x.size ?? "")}>{x.size}{x.soldOut && ", sold out"}</button>)}</div>}<p className="hint">The desk puts it aside until 22:00. After 18:00 it stays until 22:00 the next day. You pay when you collect it.</p><Button busy={busy} disabled={!chosen?.sku} onClick={() => void keep(kept(chosen!.sku!, 1), "It is kept for you at the desk.")}>{chosen ? `Keep it, ${vnd(chosen.price)}` : "Choose a size"}</Button></Dialog>
   </Page>;
 }
 
