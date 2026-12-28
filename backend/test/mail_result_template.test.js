@@ -115,6 +115,26 @@ test("the fee heading of the pass mail is the same for every package, also from 
   }
 });
 
+test("the bank lines of the international pass mail start at the same left edge as the text above", () => {
+  const cellOf = (html, text) => { const cells = [...html.slice(0, html.indexOf(text)).matchAll(/<td[^>]*style="([^"]*)"/g)]; return cells.at(-1)[1]; };
+  const idg = renderMail(DEFAULTS.result_pass, { ...vars, idg: { fee: vars.amount } }, { templateKey: "result_pass" }).html;
+  assert.equal(cellOf(idg, "Account Number"), cellOf(idg, "please complete the payment of the participation fee"));
+  assert.doesNotMatch(idg, /m-cols?"/);
+  const vn = renderMail(DEFAULTS.result_pass, vars, { templateKey: "result_pass" }).html;
+  assert.match(cellOf(vn, "Account Number"), /width:50%/); /* next to the QR */
+});
+
+test("a Visa card as the international payee is labelled as a card, with address and SWIFT", () => {
+  const idg = { ...vars, account: "4111111111111111", swift: "TESTVNVX", bank_address: "1 Sample Street, VN", idg: { fee: vars.amount } };
+  const text = (v) => renderMail(DEFAULTS.result_pass, v, { templateKey: "result_pass" }).text;
+  const lines = ["Bank Name: Techcombank (Vietnam Technological and Commercial Joint Stock Bank)", "VISA Card Number: 4111 1111 1111 1111", "Account Name: SAMPLE HOLDER", "Address: 1 Sample Street, VN", "SWIFT/BIC code: TESTVNVX", `Amount: ${vars.amount}`, "Transfer content: "];
+  const card = text(idg), at = lines.map((l) => card.indexOf(`\n${l}`));
+  assert.ok(at.every((n, i) => n > 0 && (!i || n > at[i - 1])), JSON.stringify(at));
+  assert.doesNotMatch(card, /Account Number/);
+  assert.match(text({ ...idg, account: "000111" }), /Account Number: 000111[\s\S]*Account Name: SAMPLE HOLDER/);
+  assert.match(text({ ...vars, account: "4111111111111111" }), /Bank Name: Techcombank\s[\s\S]*Account Number: 4111111111111111/);
+});
+
 /* Official Delegates Group button: one shared mail, a link per audience, no dead button. */
 const GROUP_VN = "https://www.facebook.com/share/g/EXAMPLE/", GROUP_IDG = "https://www.facebook.com/share/g/EXAMPLE-IDG/";
 const groupMail = (group_url, extra = {}) => renderMail(DEFAULTS.payment_confirmed, { ...vars, group_url, ...extra }, { templateKey: "payment_confirmed" });

@@ -10,6 +10,8 @@ export const TEMPLATE_KEYS = ["result_pass", "result_fail", "payment_confirmed"]
 const OC_FRAME_KEYS = new Set(TEMPLATE_KEYS);
 export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "oc_representative", "proof_bullet", "group_url", "register_url", "stay_days"];
 const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
+/* International delegates need the registered name of the bank. */
+const BANK_FULL_NAMES = { TCB: "Techcombank (Vietnam Technological and Commercial Joint Stock Bank)" };
 const PUBLIC_IMAGE_PATHS = new Map([
   ["PAVE THE WAY.jpg", "/mail/pave-the-way.jpg"],
   ["Our National Partners.gif", "/mail/our-national-partners.gif"]
@@ -179,20 +181,23 @@ function proofItem(vars) {
 /* Fills placeholders (values escaped), turns inline data: images into cid attachments, wraps everything in the frame.
    Returns { subject, html, text, images:[{cid,filename,type,data}] }. qrGifBuffer may be null: {qr} then becomes the plain transfer note. */
 export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = "", templateKey = "", now = Date.now } = {}) {
+  /* The international payee may be a Visa card (16 digits, first digit 4): the mail then says so and groups the digits. */
+  const isCard = Boolean(vars.idg) && /^4\d{15}$/.test(String(vars.account || ""));
+  const accountLabel = isCard ? "VISA Card Number" : "Account Number";
   const v = {
     name: esc(vars.name),
     code: esc(vars.code),
     amount: esc(vars.amount),
     memo: esc(vars.memo),
     bank: esc(vars.bank),
-    account: esc(vars.account),
+    account: esc(isCard ? vars.account.replace(/(\d{4})(?=\d)/g, "$1 ") : vars.account),
     holder: esc(vars.holder),
     due_date: esc(vars.due_date || ""),
     late_fine: esc(vars.late_fine || ""),
     fee_north: esc(vars.fee_north),
     fee_south: esc(vars.fee_south),
     oc_phone: esc(vars.oc_phone),
-    bank_name: esc(BANK_NAMES[vars.bank] || vars.bank),
+    bank_name: esc((vars.idg && BANK_FULL_NAMES[vars.bank]) || BANK_NAMES[vars.bank] || vars.bank),
     due_date_dmy: esc(String(vars.due_date || "").replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3/$2/$1"))
   };
   const result = OC_FRAME_KEYS.has(templateKey);
@@ -204,6 +209,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     body = body.replaceAll("EARLY BIRD SPOT HASN'T BEEN SECURED", "APPLICATION HAS NOT PASSED");
     body = body.replace("Complete the payment and submit the required payment proof", "Complete the payment");
   }
+  if (isCard) body = body.replaceAll("Account Number", accountLabel);
   /* The payment parts that differ for international delegates (vars.idg): fee list, extra bank lines, memo example. */
   const feeItem = (label, value) => `<li><strong>${label}</strong>: <span>${value}</span></li>`;
   /* A Combo 3 member (vars.member_fee) is told their own fee only, not the Early Bird price list. */
@@ -212,7 +218,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
     ? feeItem("For International Delegates", esc(vars.idg.fee))
     : feeItem(esc(vars.package_name || "Delegate fee"), v.amount);
   const bankExtra = vars.idg
-    ? [["SWIFT/BIC code", vars.swift], ["Amount", vars.amount]].filter(([, x]) => x).map(([label, x]) => `<p><strong>${label}</strong>: <span>${esc(x)}</span></p>`).join("")
+    ? [["Address", vars.bank_address], ["SWIFT/BIC code", vars.swift], ["Amount", vars.amount]].filter(([, x]) => x).map(([label, x]) => `<p><strong>${label}</strong>: <span>${esc(x)}</span></p>`).join("")
     : "";
   const filledTransfer = esc(vars.transfer_format || vars.memo || "");
   const items = (list) => (list || []).map((t) => `<li><span>${esc(t)}</span></li>`).join("");
@@ -232,6 +238,8 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   body = body.replaceAll("{oc_representative}", () => esc(rep)).replaceAll("{hr_deadline}", "");
   body = body.replaceAll("{fee_lines}", () => feeLines).replaceAll("{bank_extra}", () => bankExtra).replaceAll("{transfer_example}", () => filledTransfer);
   if (vars.idg) body = body.replace(/<p><em><span>If the deadline of the late payment fee is not met,[\s\S]*?<\/p>/, "");
+  /* No QR for international delegates: the bank lines are then a normal section, in line with the text above and below. */
+  if (vars.idg) body = body.replace(/<table class="m-cols">(\s*<tbody>\s*<tr>\s*)<td class="m-col">\s*<p>\{qr_image\}<\/p>\s*<\/td>\s*<td class="m-col">\s*(?:<p><br\s*\/?><\/p>\s*)?/g, '<table class="m-sec">$1<td>');
   if (vars.idg) body = body.replace(/<td class="m-col">\s*<p>\{qr_image\}<\/p>\s*<\/td>\s*/g, "");
   if (!v.oc_phone) body = body.replace(/<p[^>]*>(?:<em>)?Mobile: \{oc_phone\}(?:<\/em>)?<\/p>/g, "");
   /* No mail carries a check-in code: a saved template that still has the token loses that paragraph. */
@@ -291,7 +299,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   body = body.replace(/\{qr\}/g, () => {
     useQr();
     const row = (label, value) => `<tr><td style="padding:4px 6px 4px 0;color:#123f65;font-weight:bold;font-size:13.5px;vertical-align:top;white-space:nowrap">${label}:</td><td style="padding:4px 0;color:#081f33;font-size:13.5px;vertical-align:top">${value}</td></tr>`;
-    const details = `<table role="presentation" cellpadding="0" cellspacing="0">${row("Bank Name", v.bank || "—")}${row("Account Number", v.account || "—")}${v.holder ? row("Account Name", v.holder) : ""}${vars.swift ? row("SWIFT/BIC code", esc(vars.swift)) : ""}${row("Amount", `<strong>${v.amount}</strong>`)}${row("Transfer content", `<strong style="font-family:monospace">${v.memo}</strong>`)}${v.due_date ? row("Deadline", `23:59, ${v.due_date}`) : ""}</table><p style="margin:10px 0 0;font-size:12.5px;font-style:italic;color:#52565e">*Delegates <strong>MUST</strong> write the transfer content in the exact format above.</p>`;
+    const details = `<table role="presentation" cellpadding="0" cellspacing="0">${row("Bank Name", v.bank || "—")}${row(accountLabel, v.account || "—")}${v.holder ? row("Account Name", v.holder) : ""}${vars.swift ? row("SWIFT/BIC code", esc(vars.swift)) : ""}${row("Amount", `<strong>${v.amount}</strong>`)}${row("Transfer content", `<strong style="font-family:monospace">${v.memo}</strong>`)}${v.due_date ? row("Deadline", `23:59, ${v.due_date}`) : ""}</table><p style="margin:10px 0 0;font-size:12.5px;font-style:italic;color:#52565e">*Delegates <strong>MUST</strong> write the transfer content in the exact format above.</p>`;
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0;border:1px solid #cdd8e3;border-radius:8px;background:#ffffff"><tr><td style="padding:16px"><div align="center" style="font-size:13px;font-weight:bold;font-style:italic;letter-spacing:0.6px;color:#123f65;text-transform:uppercase;margin-bottom:12px">BANK ACCOUNT INFORMATION</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${qr ? '<td width="210" valign="top" style="padding:0 16px 8px 0"><img src="cid:qr" alt="Payment QR code" width="195" style="display:block;width:195px;max-width:100%;height:auto;border:1px solid #e1e8f0;border-radius:6px"></td>' : ""}<td valign="top">${details}</td></tr></table></td></tr></table>`;
   });
   const EXT = { jpeg: "jpg", png: "png", gif: "gif" };
