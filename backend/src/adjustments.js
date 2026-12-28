@@ -56,8 +56,8 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, expire
   };
   const vId = (id) => { if (!ID_RE.test(String(id || ""))) throw notFound(); return String(id); };
 
-  /* Cancellation tier from the config and the registration's round. free: until the end of the day after the last day of the round that offered the
-     package when the registration was placed (end of day, Vietnam time, so for Round 1 until 23 Dec 2026 23:59:59.999 UTC+7); half: keepPercent of the
+  /* Cancellation tier from the config and the registration's round. free: until the end of the day (Vietnam time) that is freeDays after the
+     last day of the round that offered the package when the registration was placed; for international delegates, freeDays after the day they registered; half: keepPercent of the
      amount is kept; full_fee: after the cutoff everything is kept. This is only a SUGGESTION for the OC and finance, who edit it: nothing is charged or
      refunded by the system. It is computed for registrations in review, awaiting payment and paid; the refund suggestion is 0 until money was paid.
      When the config or the round is unknown the tier is null with a note, nothing is guessed. */
@@ -71,14 +71,15 @@ export function createAdjustments({ db, tx, one, now, ruleNow, HttpError, expire
     const created = o.created_at;
     const round = (o.round_id && (SITE.rounds || []).find((r) => r.id === o.round_id)) || (SITE.rounds || []).find((r) => (pkg.rounds || []).includes(r.id) && created >= SITE.dayStart(r.from) && created <= SITE.dayEnd(r.to));
     if (!round) return { ...base, note: "The registration round of this registration could not be determined." };
-    const freeUntil = SITE.dayEnd(round.to) + 24 * 3600 * 1000;
+    const from = dt === "idg" ? new Date(Number(created) + 7 * 3600 * 1000).toISOString().slice(0, 10) : round.to; // a Vietnam day
+    const freeUntil = SITE.dayEnd(from) + c.freeDays * 24 * 3600 * 1000;
     const t = ruleNow();
     const tier = t <= freeUntil ? "free" : t <= cutoff ? "half" : "full_fee";
     const feePercent = tier === "free" ? 0 : tier === "half" ? keep : 100;
     const refundAmount = Math.round(paid * (100 - feePercent) / 100);
     return { ...base, tier, feePercent, refundAmount, feeAmount: Math.round((paid || o.amount) * feePercent / 100),
       freeUntil: new Date(freeUntil).toISOString(), round: round.id,
-      note: `Free until the end of the day after the last day of ${round.name} (end of day, Vietnam time). Only a suggestion: finance edits the amounts.` };
+      note: `Free until ${c.freeDays} days after ${dt === "idg" ? "the day of registration" : `the last day of ${round.name}`} (end of day, Vietnam time). Only a suggestion: finance edits the amounts.` };
   }
 
   /* What the config rules suggest for this registration. Only suggestions: the OC decides the amount. */

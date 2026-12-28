@@ -77,15 +77,12 @@ export const ACT_TITLE: Record<Act, string> = {
   approve: 'Pass registration',
   reject: 'Fail registration',
   unreject: 'Re-open to review',
-  'send-mail': 'Send payment mail',
-  'send-reminder': 'Send payment reminder',
   'result-mail': 'Send pass or fail mail',
   unapprove: 'Send back to review',
   confirm: 'Confirm payment',
   'paid-mail': 'Send payment confirmed mail',
   'mark-result': 'Mark the result mail as sent manually',
   'mark-paid': 'Mark the payment confirmed mail as sent manually',
-  'mark-request': 'Mark the payment mail as sent manually',
   cancel: 'Cancel registration',
   unconfirm: 'Send back to awaiting payment',
 }
@@ -96,15 +93,12 @@ export const ACT_HELP: Record<Act, string> = {
   approve: 'The registration moves to awaiting payment and the payment deadline starts now. No e-mail is sent: use Send pass mail when you are ready.',
   reject: 'Moves the registration to Failed and frees the ID number and any held slot. No e-mail is sent automatically.',
   unreject: 'Moves the failed registration back to In review if its ID number is not held by another live registration.',
-  'send-mail': 'Sends the delegate the payment request with the bank details and a QR code for exactly this amount and transfer content. Nothing is sent until you press the button below.',
-  'send-reminder': 'Sends the payment reminder with the bank details and QR code. Nothing is sent until you press the button below.',
   'result-mail': 'Sends the pass mail (with payment details and due date) for a passed registration, or the fail mail (without a reason) for a failed one. Nothing is sent until you confirm.',
   unapprove: 'Moves the registration back to review. The delegate can no longer pay until you pass it again.',
   confirm: 'Marks the registration paid and records your name, reference and note. No e-mail is sent: use “Send payment confirmed mail” afterwards.',
   'paid-mail': 'Sends the delegate a payment confirmation e-mail (Combo 3: paid members still waiting for it). Nothing is sent until you press the button below.',
   'mark-result': 'Use this when you already sent this mail yourself, outside the system. It records who marked it and when. Nothing is sent, and you can still send the mail from here later.',
   'mark-paid': 'Use this when you already sent this mail yourself, outside the system. It records who marked it and when. Nothing is sent, and you can still send the mail from here later.',
-  'mark-request': 'Use this when you already sent this mail yourself, outside the system. It records who marked it and when. Nothing is sent, and you can still send the mail from here later.',
   cancel: 'Moves the registration to Cancelled and frees its ID number and held slots. For a paid registration, a pending refund entry is added to Adjustments. No e-mail is sent.',
   unconfirm: UNCONFIRM_HELP,
 }
@@ -116,19 +110,13 @@ export const ATTACHMENT_KIND_LABEL: Record<string, string> = {
   other_document: 'Other document',
 }
 
-/* Payment request and payment reminder are hidden for now (the backend keeps them): set to true to bring back their tabs and send buttons. */
-export const SHOW_PAYMENT_MAILS = false
-
 export const MAIL_KEY = 'result_pass'
 
-const ALL_MAIL_TEMPLATES: [string, string][] = [
-  ['payment_request', 'Payment request'],
+export const MAIL_TEMPLATES: [string, string][] = [
   ['result_pass', 'Result: Pass'],
   ['result_fail', 'Result: Fail'],
-  ['payment_reminder', 'Payment reminder'],
   ['payment_confirmed', 'Payment confirmed'],
 ]
-export const MAIL_TEMPLATES = ALL_MAIL_TEMPLATES.filter(([k]) => SHOW_PAYMENT_MAILS || (k !== 'payment_request' && k !== 'payment_reminder'))
 
 export const MAIL_TOKENS: [string, string][] = [
   ['{name}', 'Delegate name'],
@@ -164,7 +152,7 @@ export const MAIL_TOKENS: [string, string][] = [
   ['{proof_bullet}', 'Payment proof upload bullet (Vietnam delegates only, removed when no folder link is set)'],
   ['{group_url}', 'Official Delegates Group link'],
   ['{register_url}', 'Registration page link'],
-  ['{stay_days}', 'Number of conference days: 3 for Half Delegate, 5 for every other package'],
+  ['{stay_days}', 'Number of conference days: 3 for Half Delegate, 2 for Award Night only, 5 for every other package'],
 ]
 
 export const KIND_LABEL: Record<string, string> = { late_fine: 'Late fine', cancellation: 'Cancellation', other: 'Other', package_refund: 'Package change: refund', package_topup: 'Package change: extra payment', refund: 'Refund', package_diff: 'Package change: extra payment', cancellation_fee: 'Cancellation fee', package_change: 'Package change (log only)' }

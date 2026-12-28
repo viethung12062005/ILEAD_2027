@@ -7,11 +7,11 @@ const vars = { name: "An", code: "ILD1", amount: "1 VND", memo: "M", bank: "MB",
 const mail = (templateKey, hr_letter, tpl = DEFAULTS[templateKey]) => renderMail(tpl, { ...vars, hr_letter }, { templateKey });
 
 test("a newbie is asked for the HR Approval letter only in the mails that say the form passed", () => {
-  for (const key of ["payment_request", "result_pass"]) {
+  for (const key of ["result_pass"]) {
     assert.match(mail(key, true).text, /reply to this e-mail with the letter attached/, key);
     assert.doesNotMatch(mail(key, false).html, /HR Approval Letter/, key);
   }
-  for (const key of ["result_fail", "payment_reminder", "payment_confirmed"]) assert.doesNotMatch(mail(key, true).html, /HR Approval Letter/, key);
+  for (const key of ["result_fail", "payment_confirmed"]) assert.doesNotMatch(mail(key, true).html, /HR Approval Letter/, key);
 });
 
 test("a template the OC saved without a rule or signature still gets the reminder", () => {

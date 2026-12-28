@@ -9,6 +9,15 @@
    The structure is documented by backend/private-config.example.json. */
 const PRIVATE = (typeof window !== "undefined" && window.PRIVATE) || {};
 const PV = PRIVATE.vn || {}, PI = PRIVATE.idg || {};
+/* A cutoff in Vietnam time for the page: { date: "5 January 2027", label: "22:00 on 5 January 2027" }. At the end of a day the label is the date alone. */
+function cutoffLabel(cutoff) {
+  const t = Date.parse(cutoff || "");
+  if (!Number.isFinite(t)) return null;
+  const vn = new Date(t + 7 * 3600 * 1000);
+  const date = vn.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const time = vn.toISOString().slice(11, 16);
+  return { date, label: time === "23:59" ? date : `${time} on ${date}` };
+}
 const FEE_TEXT = "Fee details are provided by the organising committee.";
 /* Placeholder package prices (VND). Replaced by PRIVATE.vn.prices. */
 const PRICES = Object.assign({
@@ -110,6 +119,10 @@ window.SITE = {
   /* Merchandise late fine per delegate (PRIVATE.vn.lateFine.merchVnd, the same value the admin suggestion uses). Shown on the public Fee Policy
      page only when the private config sets a positive whole number; 0 means "not configured" and the page omits the sentence. */
   lateFineMerchVndVn: PV.lateFine && Number.isSafeInteger(PV.lateFine.merchVnd) && PV.lateFine.merchVnd > 0 ? PV.lateFine.merchVnd : 0,
+  /* Fine per violator for the Local Committee of someone who attends without a fee (PRIVATE.vn.violatorFineVnd). Same rule: 0 means "not configured". */
+  violatorFineVndVn: Number.isSafeInteger(PV.violatorFineVnd) && PV.violatorFineVnd > 0 ? PV.violatorFineVnd : 0,
+  /* Last moment to cancel or substitute, as the Fee Policy page prints it. null unless the private config sets the cutoff, so a placeholder date is never published. */
+  cancelBy: { vn: cutoffLabel((PV.cancellation || {}).cutoff), idg: cutoffLabel((PI.cancellation || {}).cutoff) },
   /* OC contact list and OC phone number printed in the result mails (PRIVATE.vn.contactUrl, PRIVATE.vn.ocPhone). */
   contactUrlVn: PV.contactUrl || "",
   ocPhone: PV.ocPhone || "",
@@ -126,11 +139,12 @@ window.SITE = {
 
   /* Suggestions for the OC admin page (late fines and cancellations are recorded BY HAND, nothing is charged or refunded automatically).
      Values come from the private config (PRIVATE.vn.lateFine, PRIVATE.*.cancellation, PRIVATE.cancellationKeepPercent). The OC can
-     override every amount. Times are Vietnam time. Tiers: free until the end of the day after the round's last registration day
-     (round.to + 1 day, computed per order); then keepPercent of the paid amount is kept as a fee; after the cutoff 100 percent is kept. */
+     override every amount. Times are Vietnam time. Tiers: free until the end of the day that is freeDays after the round's last registration
+     day (international delegates: after the day they registered); then keepPercent of the paid amount is kept as a fee; after the cutoff 100 percent is kept. */
   adjustments: {
     lateFine: { vn: PV.lateFine || { baseVnd: 100000, merchVnd: 10000 } },
     cancellation: {
+      freeDays: 5,
       keepPercent: PRIVATE.cancellationKeepPercent != null ? PRIVATE.cancellationKeepPercent : 50,
       cutoff: {
         vn: (PV.cancellation || {}).cutoff || "2027-01-20T23:59:59+07:00",
@@ -258,7 +272,7 @@ window.SITE = {
       note: "Full delegate programme for three delegates registering together" },
     { id: "night",  name: "Award Night",    group: "night",  prices: PRICES.night, tshirt: false, standalone: true,
       rounds: ["round3", "extra"],
-      note: "The award night only. Registered on its own, no delegate pass needed" }
+      note: "The award night, accommodation for Day 4 and breakfast for Day 5. Dinner for Day 4 is not included. Registered on its own, no delegate pass needed" }
   ],
   packages: [],
 
@@ -275,6 +289,7 @@ window.SITE = {
         "New friends and unforgettable memories"
       ],
       notIncluded: [
+        "ILEAD 2027 T-shirt",
         "Other personal services at the venue",
         "Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)",
         "Other damages in your room or at the venue"
@@ -288,6 +303,7 @@ window.SITE = {
         "New friends and unforgettable memories"
       ],
       notIncluded: [
+        "ILEAD 2027 T-shirt",
         "Other personal services at the venue",
         "Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)",
         "Other damages in your room or at the venue"
@@ -295,8 +311,8 @@ window.SITE = {
   ],
 
   /* Transfer content (fee policy, "Noi dung chuyen khoan"). Placeholders: {prefix} {label} {name} {lc} {function} {nation}.
-     Missing parts are left out. Matching ignores case, accents and punctuation. The Award Night has no format in the policy:
-     it uses the order code only. Both policy documents spell the IDG label "Standard IDG"; the older "Standard IDG Package" is still accepted when matching. */
+     Missing parts are left out. Matching ignores case, accents and punctuation. The Award Night is not in the policy and
+     uses the same format with its own name. Both policy documents spell the IDG label "Standard IDG"; the older "Standard IDG Package" is still accepted when matching. */
   transfer: {
     prefix: "ILEAD 2027",
     vn: "{prefix} {label} {name} {lc} {function}",
@@ -306,7 +322,7 @@ window.SITE = {
     refundIdg: "{prefix} {label} Refund {name} {nation} {lc}",
     merch: "{prefix} Merch {type} {name} {lc}",
     merchRefund: "{prefix} Merch Refund {name} {lc}",
-    labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate", half: "Half Delegate", idg: "Standard IDG" }, PI.transferLabels || {}),
+    labels: Object.assign({ early: "Early Bird", group3: "Combo 3", ocip: "OCIP", full: "Full Delegate", half: "Half Delegate", night: "Award Night", idg: "Standard IDG" }, PI.transferLabels || {}),
     labelAliases: { idg: ["Standard IDG Package"] },
     regionNames: { north: "North", south: "South" },
     qrMaxLength: 50

@@ -1,13 +1,13 @@
 import { HR_APPROVAL_TEMPLATE_URL } from "./hr-approval.js";
-import { INLINE_ASSET_NAMES, RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_BODY, REMINDER_SUBJECT, REMINDER_BODY, resultFrame, styleResultBody } from "./mail_result.js";
+import { INLINE_ASSET_NAMES, RESULT_SUBJECT, RESULT_PASS_BODY, RESULT_FAIL_BODY, PAID_SUBJECT, PAID_BODY, resultFrame, styleResultBody } from "./mail_result.js";
 
-/* E-mail templates the OC can edit: a fixed frame (branded here for the payment request, mail_result.js for the results)
+/* E-mail templates the OC can edit: a fixed frame (mail_result.js; the plain branded one here is the fallback without a key)
    around a body the OC writes or pastes from Google Docs.
    Body HTML is cleaned to a short allow-list before it is stored and again before it is sent. Placeholders: see PLACEHOLDERS. */
 
-export const TEMPLATE_KEYS = ["payment_request", "result_pass", "result_fail", "payment_reminder", "payment_confirmed"];
+export const TEMPLATE_KEYS = ["result_pass", "result_fail", "payment_confirmed"];
 /* Keys drawn in the OC's frame (header image, thick border, signature) instead of the plain branded one. */
-const OC_FRAME_KEYS = new Set(["result_pass", "result_fail", "payment_reminder", "payment_confirmed"]);
+const OC_FRAME_KEYS = new Set(TEMPLATE_KEYS);
 export const PLACEHOLDERS = ["name", "code", "amount", "memo", "qr", "bank", "account", "holder", "due_date", "late_fine", "result_badge", "fee_card", "cta_banner", "fee_policy_here", "critical_notice", "signature", "fee_north", "fee_south", "due_date_dmy", "bank_name", "qr_image", "contact_url", "fee_policy_url", "oc_phone", "fee_lines", "bank_extra", "transfer_example", "package_name", "round_name", "lc", "included_lines", "not_included_lines", "per_person", "due_line", "late_fine_notice", "newbie_notice", "transfer_format", "oc_representative", "proof_bullet", "group_url", "register_url", "stay_days"];
 const BANK_NAMES = { TCB: "Techcombank", 970407: "Techcombank" };
 const PUBLIC_IMAGE_PATHS = new Map([
@@ -18,19 +18,8 @@ const MAX_BODY = 1_500_000; // characters, images pasted as data: URLs included
 const MAX_SUBJECT = 150;
 
 export const DEFAULTS = {
-  payment_request: {
-    subject: "ILEAD 2027: your registration {code} is approved, please pay",
-    body_html: [
-      "<p>Hi {name},</p>",
-      "<p>Thank you for registering for ILEAD 2027. Your registration <strong>{code}</strong> has been approved.</p>",
-      "<p>{qr}</p>",
-      "<p>You do not need to send us a receipt. Your registration is confirmed as soon as the payment arrives.</p>",
-      "<p>See you in Ninh Binh!</p>"
-    ].join("\n")
-  },
   result_pass: { subject: RESULT_SUBJECT, body_html: RESULT_PASS_BODY },
   result_fail: { subject: RESULT_SUBJECT, body_html: RESULT_FAIL_BODY },
-  payment_reminder: { subject: REMINDER_SUBJECT, body_html: REMINDER_BODY() },
   payment_confirmed: { subject: PAID_SUBJECT, body_html: PAID_BODY() }
 };
 
@@ -128,7 +117,6 @@ export function formatVnd(n) {
 
 /* A newbie (vars.hr_letter) is asked for the HR Approval letter in the mail that says the form passed. It is added at send time, so it
    also reaches templates the OC has already saved. It goes before the closing part (the rule or the signature) when the body has one. */
-const HR_LETTER_KEYS = new Set(["payment_request", "result_pass"]);
 function addHrLetter(body) {
   const text = [
     "<p><strong>HR Approval Letter</strong></p>",
@@ -152,13 +140,17 @@ export function hrDeadlineDmy(nowMs) {
   return `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 }
 
-/* The late fine and newbie lines of the critical notice. A registration whose round has no deadline gets no late fine line.
+/* The late fine and newbie lines of the critical notice, in the words of the delegation fee policy of each audience.
+   A registration whose round has no deadline gets no late fine line.
    The newbie line is for a newbie only (vars.hr_letter); its deadline is the send date plus 2 calendar days in Vietnam time. */
 function lateFineItem(vars, feePolicyToken) {
   if (!vars.late_fine || !vars.due_date) return "";
-  const policy = vars.idg ? "" : ` <span><em>If the deadline of the late payment fee is not met, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</em></span> <strong><a href="${feePolicyToken}">HERE</a></strong>.`;
+  const policy = vars.idg
+    ? " <span><em>Please send this fine with the transfer evidence as soon as possible, no later than 3 days after the deadline.</em></span>"
+    : ` <span><em>This fine must be transferred to the MC’s bank account within 24 hours after the deadline. If it is not, your LC/OE has to submit 100% of your late payment fine to the MC’s bank account. You may check the policy</em></span> <strong><a href="${feePolicyToken}">HERE</a></strong>.`;
+  const noReapply = vars.idg ? "" : "<li><span><em>Delegates who have passed the registration round but are late in payment are not allowed to cancel this registration and apply for another round.</em></span></li>";
   const fine = String(vars.late_fine).replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1,"); /* 500.000 VND is written 500,000 VND */
-  return `<li><span><em>For delegates who submit the fee after the deadline, the late payment fine will be </em></span><strong><em>${esc(fine)}/delegate</em></strong><span><em> for the delegation fee.</em></span>${policy}</li>`;
+  return `<li><span><em>For delegates who submit the fee ${vars.idg ? "or the evidence " : ""}after the deadline without any previous notice, the late payment fine will be </em></span><strong><em>${esc(fine)}/delegate</em></strong><span><em> for the delegation fee.</em></span>${policy}</li>${noReapply}`;
 }
 function newbieItem(vars, deadline) {
   if (!vars.hr_letter) return "";
@@ -264,7 +256,7 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   const policyHere = feePolicyUrl
     ? `<a href="${esc(feePolicyUrl)}" target="_blank" rel="noopener noreferrer" style="color:#123f65;font-weight:bold;text-decoration:underline">HERE</a>`
     : "<strong>HERE</strong>";
-  if (vars.hr_letter && HR_LETTER_KEYS.has(templateKey) && !ownsNewbieLine) body = addHrLetter(body);
+  if (vars.hr_letter && templateKey === "result_pass" && !ownsNewbieLine) body = addHrLetter(body);
   /* Layout and styling of the body first: the blocks inserted below bring their own inline styles. */
   if (result) body = styleResultBody(body);
   body = body.replace(/\{result_badge\}/g, () =>

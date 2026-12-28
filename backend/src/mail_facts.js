@@ -48,8 +48,9 @@ function stay(site, nights) {
   return m ? `${m[1]} days and ${m[2]} nights` : String(site.event?.nights || "the conference days");
 }
 
-/* Days the delegate is told to expect in the payment confirmed mail: 3 for a Half Delegate package (either half, north or south), 5 for every other package. */
+/* Days the delegate is told to expect in the payment confirmed mail: 3 for a Half Delegate package (either half, north or south), 2 for the stand-alone Award Night (Day 4 and Day 5), 5 for every other package. */
 export function stayDays(pkg) {
+  if (pkg?.standalone) return "2";
   return pkg?.base === "half" ? "3" : "5";
 }
 
@@ -68,7 +69,7 @@ export function packageContents(pkg, site, halfId) {
   const notIncluded = ["Other personal services at the venue", "Other damages in your room or at the venue"];
   const memories = "New friends and unforgettable memories";
   if (pkg?.standalone) {
-    return { included: ["Entry to the Award Night", memories], notIncluded: ["A delegate pass and the delegate programme", "Meals, accommodation and transportation", notIncluded[0]] };
+    return { included: ["Entry to the Award Night", "Accommodation for Day 4 and Breakfast for Day 5", memories], notIncluded: ["Dinner for Day 4", ...notIncluded] };
   }
   if (pkg?.halfChoice) {
     const half = (site.halves || []).find((h) => h.id === halfId);
@@ -81,6 +82,7 @@ export function packageContents(pkg, site, halfId) {
         memories
       ],
       notIncluded: [
+        "ILEAD 2027 T-shirt",
         notIncluded[0],
         "Transportation in the other direction: back from the venue to Hanoi on Day 3 (First Half Delegates) or from Hanoi to the venue on Day 3 (Second Half Delegates)",
         notIncluded[1]
@@ -123,18 +125,19 @@ export function transferFormat(site, idg, { pkg = null, person = null, name = ""
 
 /* The transfer content a mail shows (and the QR memo carries) for one order: always rebuilt from the current data, so old orders show the
    same region-free string as new ones. The stored content is never shown as is; it is only the fallback when the rebuilt string still has an
-   unfilled "[...]" part, then with its first North/South token removed and no diacritics. A stored VAT suffix or order-code suffix is kept. */
+   unfilled "[...]" part, then with its first North/South token removed and no diacritics. A stored VAT suffix is kept.
+   The order code is never printed: two orders with the same content are told apart in admin, not in the mail. */
 export function mailTransferContent(site, idg, { o = {}, pkg = null, person = null } = {}) {
   const fresh = transferFormat(site, idg, { pkg, person, name: o.name });
   const stored = String(o.transfer_content || "").trim();
   const tails = [];
   if (stored) {
     if (/\sVAT$/.test(stored) && !/\sVAT$/.test(fresh)) tails.push("VAT");
-    if (o.code && stored.endsWith(` ${o.code}`) && !fresh.endsWith(` ${o.code}`)) tails.push(o.code);
   }
   if (stored && /\[[^\]]*\]/.test(fresh)) {
     const prefix = stripDiacritics(site.transfer?.prefix || "");
-    const body = prefix && stored.startsWith(prefix) ? stored.slice(prefix.length) : stored;
+    const own = o.code && stored.endsWith(` ${o.code}`) ? stored.slice(0, -(o.code.length + 1)) : stored;
+    const body = prefix && own.startsWith(prefix) ? own.slice(prefix.length) : own;
     const noRegion = body.replace(/(^|\s)(?:North|South)(?=\s|$)/i, "$1").replace(/\s+/g, " ").trim();
     return stripDiacritics(`${prefix} ${noRegion}`);
   }

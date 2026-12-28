@@ -123,7 +123,7 @@ async function place(customer, registration, priced, memo) {
   return { order: savedRegistration, stored, data };
 }
 
-const labels = { full: "Full Delegate", half: "Half Delegate", early: "Early Bird", ocip: "OCIP" };
+const labels = { full: "Full Delegate", half: "Half Delegate", early: "Early Bird", ocip: "OCIP", night: "Award Night" };
 for (const pkg of SITE.packages.filter((p) => p.delegateType !== "idg" && !p.groupSize)) {
   for (const half of pkg.halfChoice ? SITE.halves.map((choice) => choice.id) : [undefined]) {
     test(`${pkg.id}${half ? ` (${half})` : ""} uses the Vietnam package price`, async () => {

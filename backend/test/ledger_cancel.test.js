@@ -64,15 +64,15 @@ const mkUser = async (role) => {
   return { Authorization: `Bearer ${l.json.token}` };
 };
 
-test("cancellation tier: free to the end of 23 Dec 2026 (UTC+7), a suggestion that nothing applies by itself", async () => {
+test("cancellation tier: free to the end of 27 Dec 2026, 5 days after Round 1 (UTC+7), a suggestion that nothing applies by itself", async () => {
   const dom = await pay(await place());
-  at("2026-12-23T23:59:00+07:00");
+  at("2026-12-27T23:59:00+07:00");
   let c = await suggestion(dom.code);
   assert.equal(c.tier, "free", JSON.stringify(c)); assert.equal(c.feePercent, 0); assert.equal(c.refundAmount, dom.amount); assert.equal(c.paidAmount, dom.amount);
-  assert.equal(c.freeUntil, new Date("2026-12-23T23:59:59+07:00").toISOString());
+  assert.equal(c.freeUntil, new Date("2026-12-27T23:59:59+07:00").toISOString());
   assert.equal(c.cutoff, new Date("2027-01-20T22:00:00+07:00").toISOString());
-  at("2026-12-23T23:59:58+07:00"); assert.equal((await suggestion(dom.code)).tier, "free");
-  at("2026-12-24T00:00:00+07:00"); // the boundary: 23 Dec 23:59 is free, 24 Dec 00:00 is not
+  at("2026-12-27T23:59:58+07:00"); assert.equal((await suggestion(dom.code)).tier, "free");
+  at("2026-12-28T00:00:00+07:00"); // the boundary: 27 Dec 23:59 is free, 28 Dec 00:00 is not
   c = await suggestion(dom.code);
   assert.equal(c.tier, "half"); assert.equal(c.feePercent, 40); assert.equal(c.refundAmount, Math.round(dom.amount * 0.6)); assert.equal(c.feeAmount, dom.amount - c.refundAmount);
   at("2027-01-20T21:59:00+07:00"); assert.equal((await suggestion(dom.code)).tier, "half");
@@ -84,14 +84,14 @@ test("cancellation tier: free to the end of 23 Dec 2026 (UTC+7), a suggestion th
   rules = NOW;
 });
 
-test("IDG tiers follow the IDG window and cutoff; an unpaid registration gets a fee suggestion and a zero refund", async () => {
+test("IDG tiers count 5 days from the registration day and follow the IDG cutoff; an unpaid registration gets a fee suggestion and a zero refund", async () => {
   const idg = await pay(await place("idg"));
-  at("2027-01-01T23:00:00+07:00"); assert.equal((await suggestion(idg.code)).tier, "free");
-  at("2027-01-02T10:00:00+07:00"); assert.equal((await suggestion(idg.code)).tier, "half");
+  at("2026-12-24T23:00:00+07:00"); assert.equal((await suggestion(idg.code)).tier, "free");
+  at("2026-12-25T10:00:00+07:00"); assert.equal((await suggestion(idg.code)).tier, "half");
   at("2027-01-05T23:59:00+07:00"); assert.equal((await suggestion(idg.code)).tier, "half");
   at("2027-01-06T00:00:01+07:00"); assert.equal((await suggestion(idg.code)).tier, "full_fee");
   const un = await place();
-  at("2026-12-24T00:00:00+07:00");
+  at("2026-12-28T00:00:00+07:00");
   const u = await suggestion(un.code);
   assert.equal(u.tier, "half"); assert.equal(u.refundAmount, 0); assert.equal(u.paidAmount, 0); assert.equal(u.feeAmount, Math.round(un.amount * 0.4));
   rules = NOW;
@@ -99,7 +99,7 @@ test("IDG tiers follow the IDG window and cutoff; an unpaid registration gets a 
 
 test("cancel a PAID registration: one pending refund row (suggested by default), the status log, no mail, the paid amount stays collected", async () => {
   const o = await pay(await place());
-  at("2026-12-24T09:00:00+07:00");
+  at("2026-12-28T09:00:00+07:00");
   const before = sent.length;
   const r = await admin("POST", `/api/admin/orders/${o.code}/cancel`, { reason: "Withdrew", by: "OC" });
   assert.equal(r.status, 200, r.text);

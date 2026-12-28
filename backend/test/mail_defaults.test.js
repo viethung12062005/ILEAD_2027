@@ -58,7 +58,8 @@ test("package contents come from the package definition", () => {
   const night = packageById("night") ? facts("night") : null;
   if (night) {
     assert.match(night.included.join("|"), /Award Night/);
-    assert.match(night.not_included.join("|"), /delegate pass/i);
+    assert.match(night.included.join("|"), /Accommodation for Day 4 and Breakfast for Day 5/);
+    assert.equal(night.not_included[0], "Dinner for Day 4");
     assert.ok(!night.included.join("|").includes("T-shirt"));
   }
   if (packageById("group3")) {
@@ -100,6 +101,7 @@ test("a half package prints only the half the delegate chose", () => {
     "New friends and unforgettable memories"
   ]);
   assert.deepEqual(h1.not_included, [
+    "ILEAD 2027 T-shirt",
     "Other personal services at the venue",
     "Transportation back from the venue to Hanoi on Day 3 (for First Half Delegates)",
     "Other damages in your room or at the venue"
@@ -111,6 +113,7 @@ test("a half package prints only the half the delegate chose", () => {
     "New friends and unforgettable memories"
   ]);
   assert.deepEqual(h2.not_included, [
+    "ILEAD 2027 T-shirt",
     "Other personal services at the venue",
     "Transportation from Hanoi to the venue on Day 3 (for Second Half Delegates)",
     "Other damages in your room or at the venue"
@@ -123,7 +126,7 @@ test("a half package prints only the half the delegate chose", () => {
 test("a half package with no known half prints a neutral list", () => {
   const f = facts("half", {});
   assert.match(f.included.join("|"), /2 days 2 nights/);
-  assert.ok(!f.not_included.some((x) => /t-?shirt/i.test(x)), "no T-shirt line in half not_included");
+  assert.equal(f.not_included[0], "ILEAD 2027 T-shirt");
   assert.ok(!f.included.join("|").includes("Day 3"), "no half-specific day in the neutral list");
 });
 
@@ -148,6 +151,18 @@ test("a missing deadline drops the due and late fine lines instead of printing b
   assert.ok(!/before 23h59/.test(html));
   assert.ok(!/late payment fine/.test(html));
   assert.match(html, /CRITICAL NOTICE/);
+});
+
+test("the late payment lines follow the fee policy of each audience", () => {
+  const vn = render("result_pass", { ...facts("full"), hr_letter: false }).text;
+  assert.match(vn, /submit the fee after the deadline without any previous notice, the late payment fine will be 500,000 VND\/delegate/);
+  assert.match(vn, /transferred to the MC’s bank account within 24 hours after the deadline/);
+  assert.match(vn, /not allowed to cancel this registration and apply for another round/);
+  const idg = render("result_pass", { ...facts("idg"), hr_letter: false, idg: { fee: "1 VND" } }).text;
+  assert.match(idg, /submit the fee or the evidence after the deadline without any previous notice/);
+  assert.match(idg, /no later than 3 days after the deadline/);
+  assert.doesNotMatch(idg, /24 hours|LC\/OE has to submit|apply for another round/);
+  assert.doesNotMatch(render("result_pass", { ...facts("half", { half: "half1" }), hr_letter: false }).text, /five-day/);
 });
 
 test("international delegates keep their own wording: no MC bank sentence", () => {
@@ -195,6 +210,18 @@ test("payment confirmed says 3 days for a half order and 5 days for every other 
   for (const id of ["full", "full-south", "early", "ocip", "group3", "idg"]) if (packageById(id)) assert.equal(days(id), "5", id);
   assert.equal(facts("half", { half: "half1" }).stay_days, "3");
   assert.equal(facts("full").stay_days, "5");
+  if (packageById("night")) assert.equal(days("night"), "2");
+});
+
+test("every package has a complete transfer content without the order code", () => {
+  const form = { full_name: "Sample Guest", entity: "Hanoi", function: "oGV" };
+  assert.equal(facts("night", { o: { code: "ILDSAMPLE01" } }, form).transfer_format, "ILEAD 2027 Award Night Sample Guest Hanoi oGV");
+  for (const id of ["full", "half", "night", "early", "ocip", "group3", "idg"]) {
+    if (!packageById(id)) continue;
+    const memo = facts(id, { o: { code: "ILDSAMPLE01" } }, { ...form, nation: "Japan" }).transfer_format;
+    assert.match(memo, /^ILEAD 2027 .*Sample Guest/, id);
+    assert.doesNotMatch(memo, /\[|ILDSAMPLE01/, id);
+  }
 });
 
 test("stay_days is an allowed placeholder and old saved templates keep working", () => {
@@ -212,7 +239,7 @@ test("payment confirmed keeps a blank line after the sign-off, the other mails a
   assert.match(body, /AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>\s*<\/td>/);
   const html = render("payment_confirmed", { ...facts("full") }).html;
   assert.match(html, /AIESECly yours\.<\/em><\/strong><\/p>\s*<p [^>]*><br><\/p>\s*<\/td>/);
-  for (const key of ["payment_reminder", "result_pass", "result_fail"]) assert.ok(!/AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>/.test(DEFAULTS[key].body_html), key);
+  for (const key of ["result_pass", "result_fail"]) assert.ok(!/AIESECly yours\.<\/em><\/strong><\/p>\s*<p><br><\/p>/.test(DEFAULTS[key].body_html), key);
 });
 
 test("the mail names the round stored on the registration, even when that round no longer lists the package", () => {
@@ -237,8 +264,8 @@ test("critical notice is a real numbered list in the body font with the referenc
   const html = render("result_pass", { ...facts("full"), hr_letter: true, late_fine: "500.000 VND" }).html;
   const notice = html.slice(html.indexOf("CRITICAL NOTICE"), html.indexOf("Once again"));
   assert.equal((notice.match(/<ol|<li /g) || []).length, 0, "sent as paragraphs, not a list");
-  assert.equal((notice.match(/<p style="[^"]*">\(\d\) /g) || []).length, 3);
-  assert.match(notice, /\(1\) [\s\S]*\(2\) [\s\S]*\(3\) /);
+  assert.equal((notice.match(/<p style="[^"]*">\(\d\) /g) || []).length, 4);
+  assert.match(notice, /\(1\) [\s\S]*\(2\) [\s\S]*\(3\) [\s\S]*\(4\) /);
   assert.match(notice, /500,000 VND\/delegate/);
   assert.ok(!notice.includes("500.000"));
   assert.match(notice, /<strong[^>]*><a [^>]*>HERE<\/a><\/strong>/);
@@ -255,7 +282,7 @@ test("critical notice is a real numbered list in the body font with the referenc
   const feeSection = html.slice(0, html.indexOf("CRITICAL NOTICE"));
   assert.match(feeSection, /<ul style="margin:0 0 10px;padding:0 0 0 40px">/);
   const plain = render("result_pass", { ...facts("full"), hr_letter: false }).html;
-  assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<p [^>]*>\(\d\) /g) || []).length, 2, "newbie item only for newbies");
+  assert.equal((plain.slice(plain.indexOf("CRITICAL NOTICE"), plain.indexOf("Once again")).match(/<p [^>]*>\(\d\) /g) || []).length, 3, "newbie item only for newbies");
 });
 
 test("stripDiacritics normalises Vietnamese names and keeps case, digits, space and hyphen", () => {
@@ -315,9 +342,9 @@ test("old orders show the rebuilt transfer content (no region, current name) in 
   assert.equal(noName.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV");
   // No name anywhere and nothing stored: the bracketed pattern, as before.
   assert.equal(facts("half", { half: "half1" }, { entity: "Hanoi", function: "oGV" }).transfer_format, "ILEAD 2027 Half Delegate [Full Name] Hanoi oGV");
-  // Order code suffix (collision) of the stored content is kept; a South-labelled stored content is rebuilt too.
+  // Order code suffix (collision) of the stored content is not printed; a South-labelled stored content is rebuilt too.
   const coll = facts("half", { half: "half1", o: { code: "ILDSAMPLE03", transfer_content: "ILEAD 2027 Half Delegate South Tran Viet Hung Hanoi oGV ILDSAMPLE03" } }, form);
-  assert.equal(coll.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV ILDSAMPLE03");
+  assert.equal(coll.transfer_format, "ILEAD 2027 Half Delegate Tran Viet Hung Hanoi oGV");
   // Matching keys are untouched by the mail: the stored content is not read for them here.
   assert.equal(normalizeContent("ILEAD 2027 Half Delegate North Hanoi oGV"), "ILEAD2027HALFDELEGATENORTHHANOIOGV");
 });
