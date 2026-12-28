@@ -111,7 +111,7 @@ export function createAdmin({ db, tx, one, now, env, siteUrl, mailer, mailTempla
     const cfg = idgBankConfig(env);
     if (!cfg.accountNo) throw new HttpError(409, "The bank account for international delegates is not set up.", "idg_bank_off");
     const usd = Number(SITE.idg?.feeUsd) > 0 ? ` ($${SITE.idg.feeUsd})` : "";
-    return { cfg, extra: { idg: { fee: `${Number(SITE.idg?.feeVnd).toLocaleString("en-US")} VND${usd}` }, swift: cfg.swift } };
+    return { cfg, extra: { idg: { fee: `${Number(SITE.idg?.feeVnd).toLocaleString("en-US")} VND${usd}` }, swift: cfg.swift, bank_address: cfg.address } };
   }
 
   /* Whether this mail must ask for the HR Approval letter: the addressed Combo 3 member (o.position), else anyone in the registration. */
