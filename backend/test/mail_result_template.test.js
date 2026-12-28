@@ -102,6 +102,19 @@ test("result mails of Individual and IDG name their own package, never Early Bir
   }
 });
 
+test("the fee heading of the pass mail is the same for every package, also from a saved template", () => {
+  const saved = { ...DEFAULTS.result_pass, body_html: DEFAULTS.result_pass.body_html.replace("<em>Delegation Fee:", "<em>{package_name} Delegation Fee:") };
+  assert.notEqual(saved.body_html, DEFAULTS.result_pass.body_html);
+  for (const package_name of ["Individual Package (Full Delegate)", "Combo 3", "International delegate"]) {
+    for (const tpl of [DEFAULTS.result_pass, saved]) {
+      const mail = renderMail(tpl, { ...vars, package_name }, { templateKey: "result_pass" });
+      assert.match(mail.html, /<em[^>]*>Delegation Fee:<\/em>/);
+      assert.ok(!mail.text.includes(`${package_name} Delegation Fee`));
+      assert.ok(mail.text.includes(`${package_name}: ${vars.amount}`));
+    }
+  }
+});
+
 /* Official Delegates Group button: one shared mail, a link per audience, no dead button. */
 const GROUP_VN = "https://www.facebook.com/share/g/EXAMPLE/", GROUP_IDG = "https://www.facebook.com/share/g/EXAMPLE-IDG/";
 const groupMail = (group_url, extra = {}) => renderMail(DEFAULTS.payment_confirmed, { ...vars, group_url, ...extra }, { templateKey: "payment_confirmed" });

@@ -198,8 +198,8 @@ export function renderMail({ subject, body_html }, vars, { qr = null, siteUrl = 
   const result = OC_FRAME_KEYS.has(templateKey);
   const images = [];
   let body = sanitizeHtml(body_html);
-  /* The fee heading is always plain "Delegation Fee:"; the package name is only in the fee line below it. */
-  if (result) body = body.replaceAll("Delegate fee:", "Delegation Fee:").replaceAll("Early Bird fee:", "Delegation Fee:");
+  /* The fee heading is always plain "Delegation Fee:", also in a saved template; the package name is only in the fee line below it. */
+  if (result) body = body.replaceAll("{package_name} Delegation Fee:", "Delegation Fee:").replaceAll("Delegate fee:", "Delegation Fee:").replaceAll("Early Bird fee:", "Delegation Fee:");
   if (result && vars.package_name) {
     body = body.replaceAll("EARLY BIRD SPOT HASN'T BEEN SECURED", "APPLICATION HAS NOT PASSED");
     body = body.replace("Complete the payment and submit the required payment proof", "Complete the payment");
