@@ -161,7 +161,7 @@ window.SITE = {
   rounds: [
     { id: "earlybird", name: "Early Bird",  from: "2026-12-12", to: "2026-12-12", label: "12 December 2026" },
     { id: "round1",    name: "Round 1",     from: "2026-12-18", to: "2026-12-22", label: "18 to 22 December 2026" },
-    { id: "idg",       name: "IDG window",  from: "2026-12-12", to: "2026-12-31", label: "12 to 31 December 2026" },
+    { id: "idg",       name: "IDG window",  from: "2026-12-12", to: "2027-01-10", label: "12 December 2026 to 10 January 2027" },
     { id: "round2",    name: "Round 2",     from: "2026-12-25", to: "2026-12-29", label: "25 to 29 December 2026" },
     { id: "round3",    name: "Round 3",     from: "2027-01-01", to: "2027-01-05", label: "1 to 5 January 2027" },
     { id: "extra",     name: "Extra Round", from: "2027-01-09", to: "2027-01-10", label: "9 to 10 January 2027" }
