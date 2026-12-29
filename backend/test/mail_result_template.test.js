@@ -174,22 +174,22 @@ test("group link: the IDG mail renders the button with the IDG URL", () => {
 });
 
 const REP_LINE = /My name is <b[^>]*>Sample Representative<\/b>, representative from OC Delegation of ILEAD 2027\./;
+const GREETING = /Dear Nguyen Van A,\s+Warm greetings from OC Delegation of ILEAD 2027\. It is our pleasure to be in touch with you\.\s+First and foremost/;
 const PROOF_URL = "https://example.com/payment-proof-folder";
 const PROOF_PREFIX = /Once the payment is completed, please upload your payment proof to the designated folder <\/span><b[^>]*><a href="https:\/\/example\.com\/payment-proof-folder"[^>]*>HERE<\/a><\/b><span[^>]*> for verification\. /;
 const PROOF_BULLET_FALLBACK = new RegExp(`${PROOF_PREFIX.source}Please name the uploaded file using the following format: ILEAD 2027 \\[Package\\] \\[Full Name\\] \\[LC\\] \\[Function\\]\\.`);
 const PROOF_BULLET_FILLED = (name) => new RegExp(`${PROOF_PREFIX.source}Please name the uploaded file as follows: <b[^>]*>${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}<\\/b>\\.`);
 
-test("sender line: default body prints it after Dear {name}, and drops it when the name is empty", () => {
+test("greeting: the default body greets from the OC team right after Dear {name}, with or without a representative name", () => {
   assert.equal(PLACEHOLDERS.includes("oc_representative"), true);
   assert.equal("oc_representative" in resultMailVars(), true);
   assert.equal("proof_folder_url" in resultMailVars(), true);
-  const on = renderMail(DEFAULTS.result_pass, { ...vars, oc_representative: "Sample Representative" }, { qr, templateKey: "result_pass" });
-  assert.match(on.html, REP_LINE);
-  assert.ok(on.html.indexOf("Dear Nguyen Van A") < on.html.search(REP_LINE), "line sits right after the greeting");
-  for (const empty of ["", "   ", undefined]) {
-    const off = renderMail(DEFAULTS.result_pass, { ...vars, oc_representative: empty }, { qr, templateKey: "result_pass" });
-    assert.doesNotMatch(off.html, /My name is|representative from|\{oc_representative\}/i);
-    assert.doesNotMatch(off.html, /<p[^>]*>\s*<\/p>\s*<p[^>]*>\s*First and foremost/);
+  for (const rep of ["Sample Representative", "", undefined]) {
+    const { text, html } = renderMail(DEFAULTS.result_pass, { ...vars, oc_representative: rep }, { qr, templateKey: "result_pass" });
+    assert.match(text, GREETING);
+    assert.equal(html.split("Warm greetings").length, 2, "said once");
+    assert.doesNotMatch(html, /<p[^>]*>\s*<\/p>\s*<p[^>]*>\s*First and foremost/);
+    assert.doesNotMatch(html, /My name is|Sample Representative|\{oc_representative\}/i);
   }
 });
 
@@ -246,7 +246,7 @@ test("payment proof bullet: Vietnam result_pass fills the delegate's transfer_fo
   }
   const idg = renderMail(DEFAULTS.result_pass, { ...vars, ...filledFacts, idg: { fee: vars.amount }, proof_folder_url: PROOF_URL, oc_representative: "Sample Representative" }, { templateKey: "result_pass" });
   assert.doesNotMatch(idg.html, /designated folder|Once the payment is completed|payment-proof-folder|Please name the uploaded file/i);
-  assert.match(idg.html, REP_LINE, "the sender line follows its own key, as before");
+  assert.match(idg.text, GREETING, "international delegates get the same greeting");
 });
 
 test("HR letter deadline is send date + 2 calendar days in Vietnam time (folder, fallback, rollovers, UTC midnight)", () => {
