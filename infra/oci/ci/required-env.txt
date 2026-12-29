@@ -1,8 +1,9 @@
-# Variables the backend refuses to start without (validateProductionConfig in backend/src/server.js). The deployment
+# Lines the environment file must have or the backend does not start. APP_SECRETS_JSON holds the passwords and keys
+# (REGION_SECRET and others, see backend/src/secrets-env.js), so those have no line of their own. The deployment
 # stops before it touches the running site when one is not in the vault. When a backend change needs a new variable,
 # add its NAME here and its value in ilead-infra. Names only: this repository is public.
 ALLOWED_ORIGINS
+APP_SECRETS_JSON
 DATABASE_URL
 PRIVATE_CONFIG_JSON
-REGION_SECRET
 SITE_URL

@@ -38,9 +38,9 @@ check "no temporary file is left" left_over
 deploy current >/dev/null
 check "current means the running image" grep -qx 'prod ghcr.io/x/running:1' "$work/deployed"
 
-reset; settings a | sed "s/^REGION_SECRET=.*/REGION_SECRET=''/" > "$work/vault"
+reset; settings a | sed "s/^APP_SECRETS_JSON=.*/APP_SECRETS_JSON=''/" > "$work/vault"
 if out="$(deploy ghcr.io/x/new:2)"; then echo "FAILED: a missing variable must stop"; exit 1; fi
-check "the missing name is shown" grep -q 'for prod: REGION_SECRET\.' <<<"$out"
+check "the missing name is shown" grep -q 'for prod: APP_SECRETS_JSON\.' <<<"$out"
 check "nothing changed" grep -qx 'OLD=1' "$live"
 check "nothing was deployed" test ! -e "$work/deployed"
 check "no temporary file is left after a stop" left_over
