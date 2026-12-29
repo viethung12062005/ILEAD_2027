@@ -38,8 +38,7 @@ const signature = block("m-signature",
   `<p class="m-sig"><img src="${PARTNERS}" alt="Our National Partners" width="420"></p>`
 );
 
-/* The sender line is dropped at send time when no representative name is configured (PRIVATE.vn.ocRepresentative). */
-const intro = "<p>My name is <b>{oc_representative}</b>, representative from OC Delegation of ILEAD 2027.</p>";
+const intro = "<p>Warm greetings from <strong>OC Delegation of ILEAD 2027</strong>. It is our pleasure to be in touch with you.</p>";
 const greeting = "<p>Warmest greetings from <strong>OC Delegation of ILEAD 2027</strong>!</p>";
 const contact = "please contact your LC/OE’s OCP OCIP or our OC Delegate at";
 
