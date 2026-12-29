@@ -1,0 +1,8 @@
+# Variables the backend refuses to start without (validateProductionConfig in backend/src/server.js). The deployment
+# stops before it touches the running site when one is not in the vault. When a backend change needs a new variable,
+# add its NAME here and its value in ilead-infra. Names only: this repository is public.
+ALLOWED_ORIGINS
+DATABASE_URL
+PRIVATE_CONFIG_JSON
+REGION_SECRET
+SITE_URL

@@ -41,9 +41,7 @@ Populate the secret env files under `/opt/ilead/env/` (all `chmod 600`):
 - `tunnel.env`: `TUNNEL_TOKEN=<terraform output -raw tunnel_token>`
 - `db-prod.env`: `POSTGRES_USER=ilead`, `POSTGRES_DB=ilead`, `POSTGRES_PASSWORD=<terraform output -raw prod_db_password>`
 - `db-staging.env`: `POSTGRES_USER=ilead_staging`, `POSTGRES_DB=ilead_staging`, `POSTGRES_PASSWORD=<terraform output -raw staging_db_password>`
-- `prod.env` & `staging.env`: copy env vars/secrets from Cloud Run (`HOST=0.0.0.0`, `PORT=8080`, `GOOGLE_SHEETS_SA_KEY_B64=<base64 of SA JSON>`).
-
-Fees, deadlines and fines live in `PRIVATE_CONFIG_JSON` inside `prod.env` and `staging.env`. To change them follow [PRIVATE_CONFIG_RUNBOOK.md](PRIVATE_CONFIG_RUNBOOK.md); do not edit the files by hand.
+- `prod.env` & `staging.env`: written by every deployment from OCI Vault. The values are in the private repository `ilead-infra`; see [PRIVATE_CONFIG_RUNBOOK.md](PRIVATE_CONFIG_RUNBOOK.md). Do not edit these two by hand.
 
 ## Access the VM
 
