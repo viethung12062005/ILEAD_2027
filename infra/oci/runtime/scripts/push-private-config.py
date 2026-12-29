@@ -4,7 +4,8 @@
 1. /opt/ilead/env/staging.env and prod.env on the OCI VM (what the live backend reads)
 2. infra/terraform.tfvars (old Cloud Run stack) and backend/private-config.json in the main checkout
 
-Every file is backed up first. Nothing is restarted. Runbook: infra/oci/PRIVATE_CONFIG_RUNBOOK.md
+Every file is backed up first. Nothing is restarted. Only while CONFIG_VAULT_ID is not set: with the vault, the next
+deployment replaces these files. Runbook: infra/oci/PRIVATE_CONFIG_RUNBOOK.md
 Usage: python3 push-private-config.py [--check] [new-config.json]
 """
 import json

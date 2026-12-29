@@ -80,4 +80,5 @@ jobs:
       - run: |
           bash -n github-oci-setup.sh
           for s in runtime/scripts/*.sh; do bash -n "$s"; done
+          bash ci/test/on-vm.test.sh
         working-directory: infra/oci

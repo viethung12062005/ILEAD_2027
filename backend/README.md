@@ -121,7 +121,7 @@ Every write is audited with the admin's identity.
 
 Fees, deadlines, discount tiers and the per-audience fee policy (Vietnam and IDG) are not in the repository: Vietnam delegates and IDG delegates must not learn each other's amounts or policy. `site-config.js` holds only placeholders. The real values are read at startup, in this registration:
 
-1. env `PRIVATE_CONFIG_JSON` (the whole JSON as one string; in production it is a line of `/opt/ilead/env/prod.env` on the VM; to change it follow `infra/oci/PRIVATE_CONFIG_RUNBOOK.md`),
+1. env `PRIVATE_CONFIG_JSON` (the whole JSON as one string; in production it comes from the private repository `ilead-infra` through OCI Vault; to change it follow `infra/oci/PRIVATE_CONFIG_RUNBOOK.md`),
 2. otherwise the gitignored file `backend/private-config.json` (or the path in `PRIVATE_CONFIG_FILE`).
 
 `backend/private-config.example.json` shows the shape with fake numbers. The content is never logged or put in an error message (an invalid file gives a generic error). With `NODE_ENV=production` and no private config the server refuses to start. `catalog.js` hands the parsed config to `site-config.js` as `window.PRIVATE`.
