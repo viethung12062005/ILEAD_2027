@@ -10,7 +10,22 @@ export function fixLink(value: string, platform?: string): string {
   return s
 }
 
-/* Both forms ask for a Facebook profile link only. The same rule runs on the server (backend/src/registration-validation.js). */
+/* International form: a link to any social platform. "vk.ru/name" typed without https:// is completed; the server has the same rule. */
+export function fixSocialLink(value: string): string {
+  const s = fixLink(value)
+  return /^([a-z0-9-]+\.)+[a-z]{2,}\/./i.test(s) ? `https://${s}` : s
+}
+export function socialLinkError(value: string): string {
+  try {
+    const u = new URL(value.trim())
+    if (/^https?:$/.test(u.protocol) && /[^.]\.[^.]/.test(u.hostname)) return ''
+  } catch {
+    /* not a web address: the message below */
+  }
+  return 'Please enter a full link, for example https://instagram.com/yourname'
+}
+
+/* The Vietnam form asks for a Facebook profile link only. The same rule runs on the server (backend/src/registration-validation.js). */
 const FACEBOOK_HOSTS = ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.com', 'www.fb.com', 'fb.me']
 export const FACEBOOK_HINT = 'Paste the link to your Facebook profile, not Instagram or other platforms.'
 export const FACEBOOK_MSG = 'Please enter your Facebook profile link'

@@ -16,7 +16,7 @@ import { liveSql } from "./registration-live.js";
 import { HR_APPROVAL_ROLES, HR_APPROVAL_TEMPLATE_URL } from "./hr-approval.js";
 import { buildTransferContent } from "./transfer.js";
 import {
-  CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, groupMemberErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, registrationErrors, sanitizeRegistration, sha, validateRegistrationForm, cleanDiscount,
+  CODE_RE, GROUP_SIZE, HttpError, IDG_FORM, EMAIL_RE, bad, expectedRoleList, groupMemberErrors, isProdEnv, newCode, newGroupCode, normEmail, normId, registrationErrors, sanitizeRegistration, sha, validateRegistrationForm, cleanDiscount, socialPlatform,
 } from "./registration-validation.js";
 import { sanitizeAttribution } from "./attribution.js";
 
@@ -232,7 +232,7 @@ export function createService({
       cleanReg.arrival_city = IDG_FORM.arrivalCity || "";
       cleanReg.arrive_at = `${cleanReg.arrive_date}T${cleanReg.arrive_time}`;
       cleanReg.leave_at = `${cleanReg.leave_date}T${cleanReg.leave_time}`;
-      cleanReg.social_platform = "Facebook"; delete cleanReg.social_platform_other; // Facebook profile link only (design/REGISTRATION.md)
+      cleanReg.social_platform = socialPlatform(cleanReg.social_link); delete cleanReg.social_platform_other; // read from the link, never asked (design/REGISTRATION.md)
       if (cleanReg.join_fully !== "other") delete cleanReg.join_fully_reason;
     }
     if (fullForm) {
