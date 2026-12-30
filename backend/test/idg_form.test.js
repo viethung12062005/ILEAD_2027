@@ -190,7 +190,7 @@ test("discount application: details are required with Yes, dropped with No, and 
   assert.equal((await answersOf(old.json.order.code)).discount_apply, undefined);
 });
 
-test("IDG social media: a Facebook profile link only; the platform is stored as Facebook; old payloads still work", async () => {
+test("IDG social media: a link to any platform; the platform is read from the link; old payloads still work", async () => {
   const ok = await place({}, { email: "fb-idg@example.org" });
   assert.equal(ok.status, 200, JSON.stringify(ok.json));
   const d = await answersOf(ok.json.order.code);
@@ -200,11 +200,19 @@ test("IDG social media: a Facebook profile link only; the platform is stored as 
   for (const link of ["https://facebook.com/anna", "https://m.facebook.com/anna", "https://web.facebook.com/anna", "https://fb.com/anna", "https://www.fb.com/anna", "https://fb.me/anna", "https://www.facebook.com/profile.php?id=100000"]) {
     assert.equal((await place({ social_link: link })).status, 200, link);
   }
-  // other platforms, look-alike hosts, bare hosts and non-URLs are refused with a clear message
-  for (const link of ["https://instagram.com/anna", "https://notfacebook.com/anna", "https://facebook.com.evil.example/anna", "https://facebook.com/", "facebook.com/anna", "my facebook", "javascript:alert(1)"]) {
+  // any other platform is accepted and named after its site
+  for (const [i, [link, platform]] of [["https://www.instagram.com/anna", "instagram.com"], ["https://wa.me/84900000000", "wa.me"], ["http://vk.ru/anna", "vk.ru"], ["https://notfacebook.com/anna", "notfacebook.com"]].entries()) {
+    const r = await place({ social_link: link }, { email: `social${i}-idg@example.org` });
+    assert.equal(r.status, 200, link);
+    const saved = await answersOf(r.json.order.code);
+    assert.equal(saved.social_link, link);
+    assert.equal(saved.social_platform, platform, link);
+  }
+  // anything that is not a web address is refused with a clear message
+  for (const link of ["facebook.com/anna", "my facebook", "@anna", "javascript:alert(1)", "ftp://example.org/anna", "https://localhost/anna"]) {
     const r = await place({ social_link: link });
     assert.equal(r.status, 400, link);
-    assert.equal(r.json.fields.social_link, "Please enter your Facebook profile link", link);
+    assert.equal(r.json.fields.social_link, "Please enter a full link, for example https://instagram.com/yourname", link);
   }
   assert.ok((await place({ social_link: "" })).json.fields.social_link);
   // the platform answer is no longer asked: an old page that still sends it is accepted, and the server stores Facebook

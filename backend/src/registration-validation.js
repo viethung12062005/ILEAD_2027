@@ -58,7 +58,16 @@ function dobError(v) {
 }
 /* The page shows each message after the field's own label, so no message repeats a name. */
 const REQUIRED_MSG = "This field is required.";
-/* Both forms ask for a Facebook profile link only (no other platform). */
+/* The IDG form takes a link to any social platform: a web address with a real host name, nothing else (no javascript: or plain text). */
+export const SOCIAL_LINK_MSG = "Please enter a full link, for example https://instagram.com/yourname";
+const webUrl = (v) => { try { const u = new URL(String(v ?? "").trim()); return /^https?:$/.test(u.protocol) && /[^.]\.[^.]/.test(u.hostname) ? u : null; } catch { return null; } };
+export const socialLinkError = (v) => (!String(v ?? "").trim() ? REQUIRED_MSG : webUrl(v) ? "" : SOCIAL_LINK_MSG);
+/* What the "Social media platform" column shows: "Facebook", or the site the link points to ("instagram.com"). */
+export function socialPlatform(link) {
+  const host = webUrl(link)?.hostname.toLowerCase() || "";
+  return FACEBOOK_HOSTS.has(host) ? "Facebook" : host.replace(/^www\./, "");
+}
+/* The Vietnam form asks for a Facebook profile link only (no other platform). */
 const FACEBOOK_HOSTS = new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "fb.com", "www.fb.com", "fb.me"]);
 export const FACEBOOK_MSG = "Please enter your Facebook profile link";
 export function facebookLinkError(v) {
@@ -113,8 +122,8 @@ function idgErrors(d, customer) {
   req("first_name"); req("surname");
   const dm = dobError(d.date_of_birth); if (dm) f.date_of_birth = dm;
   oneOf("gender", IDG_FORM.genders || ["Male", "Female"]);
-  /* Facebook only: the platform answer is no longer asked; the server stores "Facebook" in social_platform (createRegistration). */
-  { const m = facebookLinkError(d.social_link); if (m) f.social_link = m; }
+  /* Any platform: the platform itself is not asked; the server reads it from the link (createRegistration). */
+  { const m = socialLinkError(d.social_link); if (m) f.social_link = m; }
   if (!/^\+?[0-9 ().-]{7,20}$/.test(String(customer.phone || d.phone || ""))) f.phone = "Enter a valid phone number.";
   req("aiesec_country"); req("citizenship"); req("lc_oe_ig");
   oneOf("function", IDG_FORM.functions || []);

@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { ApiError, apiJson, apiUpload, preCheckPersonal } from './api'
 import { loadRegionConfig } from './region'
 import { SizeChart } from './SizeChart'
-import { FACEBOOK_HINT, facebookLinkError, fixLink, showFirstError } from './formHelp'
+import { fixSocialLink, showFirstError, socialLinkError } from './formHelp'
 import { Combobox } from './Combobox'
 import { PhoneInput } from './PhoneInput'
 import { COUNTRY_OPTIONS, dialFor } from './countries'
@@ -46,7 +46,7 @@ const DRAFT_KEY = 'ilead27.idg.draft3'
 const DRAFT_FIELDS = ['first_name', 'surname', 'date_of_birth', 'phone', 'medical', 'emergency_contact', 'gender', 'social_platform', 'social_platform_other', 'social_link', 'email', 'aiesec_country', 'citizenship', 'lc_oe_ig', 'function', 'role', 'commission', 'tshirt_size', 'join_fully', 'join_fully_reason', 'transport_support', 'why_attend', 'contribution', 'agenda_expectation', 'needs_visa', 'needs_invitation_letter', 'visa_apply_place', 'organizing_expectation', 'food_preference', 'room_arrangement', 'tribe_expectation', 'accompany_preference', 'night_expectation', 'night_suggestion', 'logistics_needs', 'arrival_departure', 'message', 'arrive_date', 'arrive_time', 'leave_date', 'leave_time', 'discount_apply', 'discount_reason', 'discount_support', 'discount_learning', 'discount_contribution', 'discount_regular_fee']
 
 const LABELS: Record<string, string> = {
-  first_name: 'First name', surname: 'Surname', date_of_birth: 'Date of birth', gender: 'Gender', social_link: 'Facebook profile link',
+  first_name: 'First name', surname: 'Surname', date_of_birth: 'Date of birth', gender: 'Gender', social_link: 'Social media profile link',
   phone: 'Phone number', email: 'Email', aiesec_country: 'AIESEC Home Entity', citizenship: 'Country of citizenship', lc_oe_ig: 'LC / OE / IG', function: 'Function', role: 'Role', commission: 'Commission',
   tshirt_size: 'T-shirt size', newbie_letter: 'HR Approval letter', file_id_front: 'Identity card photo', file_passport: 'Passport 1', file_passport2: 'Passport 2', file_passport3: 'Passport 3', file_hr_approval: 'HR Approval letter', file_portrait: 'Portrait photo', file_newbie_letter: 'HR Approval letter',
   join_fully: 'Joining the whole conference', join_fully_reason: 'Reason', transport_support: 'Transport support', why_attend: 'Why you attend', contribution: 'Contribution', agenda_expectation: 'Agenda expectations',
@@ -209,7 +209,7 @@ export function RegisterIdg() {
       if (val('email') && !isEmail(val('email').trim())) e.email = 'Enter a valid email address.'
       if (val('phone') && !/^\+?[0-9 ().-]{7,20}$/.test(val('phone'))) e.phone = 'Enter a valid phone number, for example 777 573 024.'
       else if (val('phone') && !val('phone').startsWith('+')) e.phone = 'Choose your country code.'
-      if (val('social_link').trim()) { const m = facebookLinkError(fixLink(val('social_link'))); if (m) e.social_link = m }
+      if (val('social_link').trim()) { const m = socialLinkError(fixSocialLink(val('social_link'))); if (m) e.social_link = m }
       if (val('date_of_birth')) {
         const age = (Date.now() - new Date(val('date_of_birth')).getTime()) / 31557600000
         if (!(age >= 14 && age <= 100)) e.date_of_birth = 'Enter your real date of birth.'
@@ -262,9 +262,8 @@ export function RegisterIdg() {
     for (const k of ['night_suggestion', 'message']) if (val(k).trim()) registration[k] = val(k).trim()
     registration.discount_apply = val('discount_apply') === 'Yes' ? 'Yes' : 'No'
     if (registration.discount_apply === 'Yes') for (const k of DISCOUNT_DETAILS) registration[k] = val(k).trim()
-    /* Facebook only. The platform is still sent as "Facebook" so a server that has not been updated yet keeps accepting the form. */
-    registration.social_link = fixLink(val('social_link'))
-    registration.social_platform = 'Facebook'
+    /* Any platform; the server reads which one from the link. */
+    registration.social_link = fixSocialLink(val('social_link'))
     if (val('join_fully') === 'other') registration.join_fully_reason = val('join_fully_reason').trim()
     if (needsHr && picked.hr_approval) registration.newbie_letter = 'yes'
     return { customer: { name: `${val('first_name').trim()} ${val('surname').trim()}`, email: val('email').trim(), phone: val('phone').trim() }, registration }
@@ -427,7 +426,8 @@ export function RegisterIdg() {
       {o.hint && <span className="hint">{o.hint}</span>}
       <select {...ctl(k)} required value={val(k)} onChange={(e) => set(k, e.target.value)}>
         <option value="" disabled>Choose</option>
-        {options.map((x) => <option key={x}>{x}</option>)}
+        {/* Shown under its full name; the stored answer stays "ER", as on the Vietnam form. */}
+        {options.map((x) => <option key={x} value={x}>{x === 'ER' ? 'ER/BD/Brand/Marketing' : x}</option>)}
       </select>
       {errMsg(k)}
     </label>
@@ -513,7 +513,7 @@ export function RegisterIdg() {
         {text('surname', { auto: 'family-name', hint: 'For example: Nguyen' })}
         {text('date_of_birth', { type: 'date', auto: 'bday', min: '1920-01-01', max: todayIso() })}
         {pick('gender', f.genders, { hint: 'Used for room allocation.' })}
-        {text('social_link', { full: true, hint: FACEBOOK_HINT, onBlur: () => { if (val('social_link')) set('social_link', fixLink(val('social_link'))) } })}
+        {text('social_link', { full: true, onBlur: () => { if (val('social_link')) set('social_link', fixSocialLink(val('social_link'))) } })}
         {file('id_front', FILE_KINDS[0].label, FILE_KINDS[0].hint)}
         {file('passport', 'Passport 1', FILE_KINDS[1].hint)}
         {file('passport2', 'Passport 2', 'Additional passport page.', true)}
