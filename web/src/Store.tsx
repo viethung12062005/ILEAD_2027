@@ -194,7 +194,7 @@ function ComboCard({ c, products, sizes, taken }: { c: Combo; products: Product[
       </div>
       <h3>{c.name}</h3>
       {c.blurb && <p className="ware-blurb">{c.blurb}</p>}
-      <ul className="combo-list">{c.items.map((i) => <li key={i.id}>{i.qty > 1 ? `${i.qty} × ` : ''}{i.name}</li>)}</ul>
+      <ul className="combo-items">{c.items.map((i) => <li key={i.id}><span><b>{i.qty} ×</b> {i.name}</span></li>)}</ul>
       {shirts.map((s, n) => (
         <div className="sizes" key={n}>
           <div className="sizes-head"><span id={`cs-${c.id}-${n}`}>{shirts.length > 1 ? `${s.name} ${n + 1}, size` : `${s.name}, size`}{picked[n] && <>: <b>{picked[n]}</b></>}</span></div>
