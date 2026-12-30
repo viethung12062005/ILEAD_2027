@@ -427,7 +427,8 @@ export function RegisterIdg() {
       {o.hint && <span className="hint">{o.hint}</span>}
       <select {...ctl(k)} required value={val(k)} onChange={(e) => set(k, e.target.value)}>
         <option value="" disabled>Choose</option>
-        {options.map((x) => <option key={x}>{x}</option>)}
+        {/* Shown under its full name; the stored answer stays "ER", as on the Vietnam form. */}
+        {options.map((x) => <option key={x} value={x}>{x === 'ER' ? 'ER/BD/Brand/Marketing' : x}</option>)}
       </select>
       {errMsg(k)}
     </label>

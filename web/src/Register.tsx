@@ -641,7 +641,8 @@ function RegisterVn() {
       <span>{label}{optional ? ' (optional)' : <Req />}</span>
       <select {...ctl(k)} required={!optional} value={value(k)} onChange={(e) => setValue(k, e.target.value)}>
         <option value="" disabled>Choose</option>
-        {options.map((o) => <option key={o}>{o}</option>)}
+        {/* Shown under its full name; the stored answer stays "ER" (transfer content, sheets, older registrations). */}
+        {options.map((o) => <option key={o} value={o}>{o === 'ER' ? 'ER/BD/Brand/Marketing' : o}</option>)}
       </select>
       {errMsg(k)}
     </label>

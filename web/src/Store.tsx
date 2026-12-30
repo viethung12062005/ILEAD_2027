@@ -488,7 +488,7 @@ function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }
           : <label>E-mail<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>}
         <label>Phone number<input type="tel" required maxLength={30} autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
         <label>Facebook profile link<input type="url" required maxLength={200} placeholder="https://facebook.com/…" value={facebook} onChange={(e) => setFacebook(e.target.value)} /></label>
-        <label>Your function in AIESEC<select required value={fn} onChange={(e) => setFn(e.target.value)}><option value="">Choose one</option>{FUNCTIONS.map((f) => <option key={f}>{f}</option>)}</select><small>Alumni: choose your last function.</small></label>
+        <label>Your function in AIESEC<select required value={fn} onChange={(e) => setFn(e.target.value)}><option value="">Choose one</option>{FUNCTIONS.map((f) => <option key={f} value={f}>{f.startsWith('ER/') ? 'ER/BD/Brand/Marketing' : f}</option>)}</select><small>Alumni: choose your last function.</small></label>
         <fieldset className="choice"><legend>Have you registered for ILEAD 2027?</legend>
           <label><input type="radio" name="registered" required checked={registered === 'yes'} onChange={() => setRegistered('yes')} />Yes</label>
           <label><input type="radio" name="registered" required checked={registered === 'no'} onChange={() => setRegistered('no')} />No</label>
