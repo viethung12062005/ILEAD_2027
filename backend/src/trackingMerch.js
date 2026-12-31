@@ -1,5 +1,5 @@
 /* Delegate Tracking Tool: the two merch tabs (README "Delegate Tracking Tool").
-   "Merch Tracking" has three blocks that share their columns: pieces to prepare per product and size (sold alone + inside combos), sets sold per
+   "Merch Tracking" has four blocks that share their columns: revenue by payment state, pieces to prepare per product and size (sold alone + inside combos), sets sold per
    combo, then every order, oldest first. Cancelled and expired orders stay in the list but are not counted.
    "Merch No Proof" lists the open orders whose buyer has not uploaded a payment proof. Amounts are the stored ones; nothing is priced here. */
 import { SITE, productById } from "./catalog.js";
@@ -12,7 +12,7 @@ export const MERCH_NO_PROOF = "Merch No Proof";
 const NO_PROOF = "No proof yet", PROOF = "Proof to check";
 
 export async function loadMerch(db) {
-  const orders = (await db.query(`SELECT code, name, email, phone, facebook, lc, aiesec_function, registered, vat_invoice, remark, items_json, amount, status, cancelled_at,
+  const orders = (await db.query(`SELECT code, name, email, phone, facebook, lc, aiesec_function, registered, vat_invoice, remark, items_json, amount, discount, status, cancelled_at,
     proof_key IS NOT NULL AS has_proof, completed_at, ${ms("created_at")} AS created_ms, ${ms("paid_at")} AS paid_ms FROM merch_orders ORDER BY created_at, code`)).rows;
   const combos = (await db.query("SELECT id, name, price, slots, sold, items_json, active FROM merch_combos ORDER BY sort, created_at, id")).rows;
   return { orders: orders.map((o) => ({ ...o, lines: JSON.parse(o.items_json) })), combos: combos.map((c) => ({ ...c, items: JSON.parse(c.items_json) })) };
@@ -45,7 +45,7 @@ function countOrders({ orders, combos }) {
     for (const l of o.lines) {
       if (!l.combo && !l.deal) { pieces(l.id, l.name, l.size, "alone", state, l.qty); continue; }
       /* A deal, or a combo that is no longer in the table. */
-      if (!sets.has(l.id)) sets.set(l.id, { name: l.name, price: l.price, slots: "", left: "", inside: l.deal ? "Promotion deal: its pieces are not counted in block 1" : l.detail, paid: 0, waiting: 0 });
+      if (!sets.has(l.id)) sets.set(l.id, { name: l.name, price: l.price, slots: "", left: "", inside: l.deal ? "Promotion deal: its pieces are not counted in block 2" : l.detail, paid: 0, waiting: 0 });
       sets.get(l.id)[state] += l.qty;
       for (const x of l.picks || []) pieces(x.id, x.name, x.size, "combo", state, l.qty);
     }
@@ -53,23 +53,43 @@ function countOrders({ orders, combos }) {
   return { items, sets: [...sets.values()] };
 }
 
+/* Money of the open and paid orders by payment state. Sold alone + in combos (deals included) - discount = the stored amount. */
+function revenueRows(orders) {
+  const zero = () => ({ orders: 0, alone: 0, combo: 0, discount: 0, amount: 0 }), by = { Paid: zero(), [PROOF]: zero(), [NO_PROOF]: zero() }, all = zero();
+  for (const o of orders) {
+    if (o.status === "EXPIRED") continue;
+    for (const t of [by[o.status === "PAID" ? "Paid" : statusOf(o)], all]) {
+      t.orders += 1; t.discount += Number(o.discount); t.amount += Number(o.amount);
+      for (const l of o.lines) t[l.combo || l.deal ? "combo" : "alone"] += Number(l.price) * l.qty;
+    }
+  }
+  return [["Paid (money received)", by.Paid], [PROOF, by[PROOF]], [NO_PROOF, by[NO_PROOF]], ["Total if everyone pays", all]].map(([name, t]) => [name, t.orders, t.alone, t.combo, t.discount, t.amount]);
+}
+
 export function merchTracking(data, now) {
   const { items, sets } = countOrders(data);
   const rows = [], push = (cells) => rows.push(cells.map(plain)) - 1;
   const title = push([`Merch pre-orders, updated ${vnTime(now)} (Vietnam time)`]);
 
-  const bands = [push(["1. Pieces to prepare (cancelled and expired orders are not counted)"])];
-  const heads = [push(["Item", "Size", "Sold alone", "In combos", "Total", "Paid", "Not paid yet"])];
+  const bands = [push(["1. Revenue in VND (cancelled and expired orders are not counted)"])];
+  const heads = [push(["Payment", "Orders", "Sold alone", "In combos", "Discount", "Revenue"])];
+  const moneyFrom = rows.length;
+  for (const r of revenueRows(data.orders)) push(r);
+  const moneyTo = rows.length, totals = [moneyTo - 1];
+
+  push([]);
+  bands.push(push(["2. Pieces to prepare (cancelled and expired orders are not counted)"]));
+  heads.push(push(["Item", "Size", "Sold alone", "In combos", "Total", "Paid", "Not paid yet"]));
   const products = [];
   for (const [id, it] of items) {
     const sized = [...it.sizes.keys()].some(Boolean);
     products.push(push([it.name, sized ? "All sizes" : "", ...counts(sum([...it.sizes.values()]))]));
     if (sized) for (const s of new Set([...(productById(id)?.sizes ?? SITE.sizes), ...it.sizes.keys()])) push(["", s || "No size", ...counts(it.sizes.get(s) || NONE)]);
   }
-  const totals = [push(["Total", "", ...counts(sum([...items.values()].flatMap((it) => [...it.sizes.values()])))])];
+  totals.push(push(["Total", "", ...counts(sum([...items.values()].flatMap((it) => [...it.sizes.values()])))]));
 
   push([]);
-  bands.push(push(["2. Combos sold (sets)"]));
+  bands.push(push(["3. Combos sold (sets)"]));
   heads.push(push(["Combo", "Price (VND)", "Slots", "Slots left", "Total", "Paid", "Not paid yet", "What is inside"]));
   const comboFrom = rows.length, tot = (k) => sets.reduce((t, c) => t + c[k], 0);
   for (const c of sets) push([c.name, Number(c.price), c.slots, c.left, c.paid + c.waiting, c.paid, c.waiting, c.inside]);
@@ -77,14 +97,14 @@ export function merchTracking(data, now) {
   totals.push(push(["Total", "", "", "", tot("paid") + tot("waiting"), tot("paid"), tot("waiting")]));
 
   push([]);
-  bands.push(push(["3. All orders"]));
+  bands.push(push(["4. All orders"]));
   heads.push(push(["Name", "LC", "Status", "Pieces", "Amount (VND)", "Ordered at", "Paid at", "Items sold alone", "Combos", "Phone", "Email", "Facebook", "Function", "Registered as delegate", "VAT invoice", "Note", "Order code"]));
   const orderFrom = rows.length;
   for (const o of data.orders) push([o.name, o.lc, statusOf(o), piecesOf(o), Number(o.amount), vnTime(o.created_ms), vnTime(o.paid_ms), aloneText(o), comboText(o), o.phone, o.email, o.facebook,
     o.aiesec_function, o.registered == null ? "" : o.registered ? "Yes" : "No", o.vat_invoice ? "Yes" : "No", o.remark, o.code]);
 
-  const width = rows[heads[2]].length;
-  const vnd = [{ col: 1, from: comboFrom, to: comboTo }, { col: 4, from: orderFrom, to: rows.length }].filter((c) => c.to > c.from);
+  const width = rows[heads.at(-1)].length;
+  const vnd = [...[2, 3, 4, 5].map((col) => ({ col, from: moneyFrom, to: moneyTo })), { col: 1, from: comboFrom, to: comboTo }, { col: 4, from: orderFrom, to: rows.length }].filter((c) => c.to > c.from);
   /* No frozen column: the titles are merged over the first columns, and Sheets refuses a merge across a frozen edge. */
   return { name: MERCH, rows, style: { headerRows: heads, bandRows: bands, totalRows: totals, frozenRows: 1, frozenCols: 0, noBanding: true, vnd,
     fills: [{ r0: title, r1: title + 1, c0: 0, c1: width, bg: "night", fg: "gold", size: 14 }, ...products.map((r) => ({ r0: r, r1: r + 1, c0: 0, c1: 7, bg: "band", fg: "night" }))],

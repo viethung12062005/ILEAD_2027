@@ -496,6 +496,8 @@ test("the merch tabs count pieces sold alone and in combos, list every order, an
   assert.equal(await app.syncWorker.runOnce(), "synced", "a merch change alone starts a sync");
 
   const rows = tab("Merch Tracking"), at = (a) => rows.find((r) => r[0] === a), from = rows.findIndex((r) => r[0] === "Jersey");
+  const money = (sheet) => { const i = sheet.findIndex((r) => r[0] === "Payment"); return sheet.slice(i + 1, i + 5); };
+  assert.deepEqual(money(rows), [["Paid (money received)", 1, 413000, 225000, 0, 638000], ["Proof to check", 0, 0, 0, 0, 0], ["No proof yet", 1, 204000, 0, 0, 204000], ["Total if everyone pays", 2, 617000, 225000, 0, 842000]]);
   assert.deepEqual(rows.slice(from, from + 6), [["Jersey", "All sizes", 3, 1, 4, 3, 1], ["", "S", 0, 0, 0, 0, 0], ["", "M", 0, 0, 0, 0, 0], ["", "L", 0, 0, 0, 0, 0], ["", "XL", 2, 0, 2, 2, 0], ["", "2XL", 1, 1, 2, 1, 1]]);
   assert.deepEqual(at("Badge").slice(2), [1, 2, 3, 3, 0]);
   assert.deepEqual(at("Wristband").slice(2), [0, 0, 0, 0, 0], "a product nobody ordered still has its row");
@@ -512,6 +514,9 @@ test("the merch tabs count pieces sold alone and in combos, list every order, an
   assert.equal(await app.syncWorker.runOnce(), "synced");
   assert.equal(table("Merch No Proof").length, 0, "the order leaves the tab when its proof arrives");
   assert.equal(tab("Merch Tracking").find((r) => r[0] === "Waiting Buyer")[2], "Proof to check");
+  await app.db.query("UPDATE merch_orders SET discount = 4000, amount = amount - 4000 WHERE code = $1", [waiting.code]);
+  assert.equal(await app.syncWorker.runOnce(), "synced");
+  assert.deepEqual(money(tab("Merch Tracking"))[1], ["Proof to check", 1, 204000, 0, 4000, 200000], "a voucher lowers the revenue");
 });
 
 test("a tab the OC deleted is created again", async () => {
