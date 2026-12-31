@@ -5,7 +5,7 @@ import { ApiError, apiJson } from './api'
 import { Art } from './ui'
 import { SizeTable } from './SizeChart'
 import {
-  askForLink, basket, clearBasket, clock, dayClock, finishSignIn, forgetOrder, inBasket, isCombo, keepOrder, mine, placed, preview, put, serverSaid, session, signOut, updateOrder, useSecond, vnd, worth,
+  askForLink, basket, clearBasket, clock, dayClock, extraOf, finishSignIn, forgetOrder, inBasket, isCombo, keepOrder, mine, placed, preview, put, serverSaid, session, signOut, updateOrder, useSecond, vnd, worth,
   type Campaign, type Campaigns, type Combo, type Line, type Placed, type Product,
   type Stage,
 } from './shop'
@@ -148,11 +148,12 @@ function Ware({ p, sizes: all, qty }: { p: Product; sizes: string[]; qty: number
               </label>
             ))}
           </div>
+          {Object.entries(p.sizeExtra ?? {}).map(([s, n]) => <p className="ware-extra" key={s}>Size {s}: +{vnd(n)}</p>)}
           {ask && <p className="ware-ask" id={`ask-${p.id}`} role="alert">Choose a size first.</p>}
         </div>
       )}
       <div className="ware-foot">
-        <strong>{vnd(p.price)}</strong>
+        <strong>{vnd(p.price + extraOf(p, size))}</strong>
         <button type="button" className={added ? 'shop-btn is-added' : 'shop-btn'} onClick={add} aria-label={`Add ${p.name} to your cart`}>{added || (qty ? 'Add another' : 'Add to cart')}</button>
       </div>
       <span className="sr-only" role="status">{added && `${p.name}. ${added}.`}</span>
@@ -179,6 +180,7 @@ function ComboCard({ c, products, sizes, taken }: { c: Combo; products: Product[
     const t = window.setTimeout(() => setAdded(false), 2200)
     return () => window.clearTimeout(t)
   }, [added])
+  const extra = shirts.reduce((n, s, k) => n + extraOf(products.find((p) => p.id === s.id), picked[k]), 0)
   const gone = c.left === 0, off = c.listPrice > c.price ? Math.round((1 - c.price / c.listPrice) * 100) : 0
   const add = () => {
     if (picked.some((x) => !x)) return setAsk(true)
@@ -208,7 +210,7 @@ function ComboCard({ c, products, sizes, taken }: { c: Combo; products: Product[
       ))}
       {ask && <p className="ware-ask" role="alert">Choose a size for each shirt first.</p>}
       <div className="ware-foot">
-        <span className="combo-price"><strong>{vnd(c.price)}</strong>{off > 0 && <s>{vnd(c.listPrice)}</s>}</span>
+        <span className="combo-price"><strong>{vnd(c.price + extra)}</strong>{off > 0 && <s>{vnd(c.listPrice + extra)}</s>}</span>
         <button type="button" className={added ? 'shop-btn is-added' : 'shop-btn'} disabled={gone} onClick={add} aria-label={`Add ${c.name} to your cart`}>{gone ? 'Sold out' : added ? 'Added' : taken ? 'Change' : 'Add to cart'}</button>
       </div>
       <span className="sr-only" role="status">{added && `${c.name} added.`}</span>
@@ -442,7 +444,12 @@ function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }
   const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [lc, setLc] = useState(''),
     [facebook, setFacebook] = useState(''), [fn, setFn] = useState(''), [registered, setRegistered] = useState<'' | 'yes' | 'no'>(''), [vat, setVat] = useState(false), [vatKind, setVatKind] = useState<'person' | 'company'>('person'),
     [vatCompany, setVatCompany] = useState(''), [vatTaxCode, setVatTaxCode] = useState(''), [vatAddress, setVatAddress] = useState(''), [vatEmail, setVatEmail] = useState(''), [remark, setRemark] = useState(''), [checked, setChecked] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const full = lines.flatMap((l) => { const p = products.find((x) => x.id === l.id) ?? combos.find((x) => x.id === l.id); return p ? [{ ...l, name: p.name, price: p.price }] : [] })
+  const full = lines.flatMap((l) => {
+    const p = products.find((x) => x.id === l.id), c = p ? undefined : combos.find((x) => x.id === l.id)
+    if (p) return [{ ...l, name: p.name, price: p.price + extraOf(p, l.size) }]
+    const shirts = c?.items.flatMap((i) => (i.type === 'sizes' ? Array.from({ length: i.qty }, () => products.find((x) => x.id === i.id)) : [])) ?? []
+    return c ? [{ ...l, name: c.name, price: c.price + shirts.reduce((n, x, k) => n + extraOf(x, l.sizes?.[k]), 0) }] : []
+  })
   const hasCombo = full.some((l) => isCombo(l.id))
   const sum = full.reduce((n, l) => n + l.price * l.qty, 0), cut = campaign && full.length && !hasCombo ? preview(campaign.rule, full) : null
   const order = async (e: FormEvent) => {

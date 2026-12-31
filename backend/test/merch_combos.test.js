@@ -30,6 +30,13 @@ test("no combo is listed until one is turned on", async () => {
   assert.deepEqual((await catalog()).combos, []);
 });
 
+test("a 2XL jersey in a combo adds its extra to the combo price", async () => {
+  const c = (await make({ name: "Jersey set", price: 220000, items: [{ id: "jersey", qty: 1 }, { id: "keychain", qty: 1 }] })).json.combo; await on(c.id);
+  const big = await order([{ id: c.id, qty: 1, sizes: ["2XL"] }], "cx1@example.org"), usual = await order([{ id: c.id, qty: 1, sizes: ["L"] }], "cx2@example.org");
+  assert.deepEqual([big.json.order.amount, usual.json.order.amount], [225000, 220000]);
+  assert.equal((await api("POST", `/api/admin/merch-combos/${c.id}/off`, {}, auth)).status, 200);
+});
+
 test("an order takes the combo price, the sizes and a readable detail", async () => {
   const c = (await make()).json.combo; await on(c.id);
   const r = await order([{ id: c.id, qty: 1, sizes: ["XL"] }], "c1@example.org");
