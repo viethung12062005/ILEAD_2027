@@ -479,6 +479,41 @@ test("a package tab whose rows all disappear is rewritten empty; an unconfigured
   }
 });
 
+test("the merch tabs count pieces sold alone and in combos, list every order, and show who has not sent a proof", async () => {
+  const buy = async (name, items) => {
+    const r = await call("POST", "/api/merch/orders", { customer: { name, email: `shop${++n}@example.org`, phone: "0900000000", lc: "Hanoi" }, items });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return { code: r.json.order.code, token: r.json.pollToken };
+  };
+  assert.equal(await app.syncWorker.resync(), "synced");
+  const made = await call("POST", "/api/admin/merch-combos", { name: "Jersey set", price: 220000, items: [{ id: "jersey", qty: 1 }, { id: "badge", qty: 2 }], slots: 10 }, AUTH), id = made.json.combo.id;
+  assert.equal((await call("POST", `/api/admin/merch-combos/${id}/on`, {}, AUTH)).status, 200);
+  const paid = await buy("=Paid Buyer", [{ id: "jersey", size: "XL", qty: 2 }, { id: "badge", qty: 1 }, { id, qty: 1, sizes: ["2XL"] }]);
+  const waiting = await buy("Waiting Buyer", [{ id: "jersey", size: "2XL", qty: 1 }]);
+  const gone = await buy("Cancelled Buyer", [{ id: "badge", qty: 5 }, { id, qty: 1, sizes: ["S"] }]);
+  assert.equal((await call("POST", `/api/admin/merch-orders/${paid.code}/confirm`, {}, AUTH)).status, 200);
+  assert.equal((await call("POST", `/api/admin/merch-orders/${gone.code}/cancel`, {}, AUTH)).status, 200);
+  assert.equal(await app.syncWorker.runOnce(), "synced", "a merch change alone starts a sync");
+
+  const rows = tab("Merch Tracking"), at = (a) => rows.find((r) => r[0] === a), from = rows.findIndex((r) => r[0] === "Jersey");
+  assert.deepEqual(rows.slice(from, from + 6), [["Jersey", "All sizes", 3, 1, 4, 3, 1], ["", "S", 0, 0, 0, 0, 0], ["", "M", 0, 0, 0, 0, 0], ["", "L", 0, 0, 0, 0, 0], ["", "XL", 2, 0, 2, 2, 0], ["", "2XL", 1, 1, 2, 1, 1]]);
+  assert.deepEqual(at("Badge").slice(2), [1, 2, 3, 3, 0]);
+  assert.deepEqual(at("Wristband").slice(2), [0, 0, 0, 0, 0], "a product nobody ordered still has its row");
+  assert.deepEqual(at("Total").slice(2), [4, 3, 7, 6, 1]);
+  assert.deepEqual(at("Jersey set"), ["Jersey set", 220000, 10, 9, 1, 1, 0, "1 × Jersey, 2 × Badge"]);
+  const list = rows.slice(rows.findIndex((r) => r[0] === "Name") + 1);
+  assert.deepEqual(list.map((r) => [r[0], r[2], r[3], r[4]]).sort(), [["'=Paid Buyer", "Paid", 6, 638000], ["Cancelled Buyer", "Cancelled", 8, 295000], ["Waiting Buyer", "No proof yet", 1, 204000]]);
+  const mine = list.find((r) => r[0] === "'=Paid Buyer");
+  assert.deepEqual([mine[7], mine[8]], ["2 × Jersey XL\n1 × Badge", "1 × Jersey set (Jersey 2XL, Badge, Badge)"]);
+
+  assert.deepEqual(table("Merch No Proof").map((r) => [r.Name, r["Items sold alone"], r["Amount (VND)"], r["Order code"]]), [["Waiting Buyer", "1 × Jersey 2XL", 204000, waiting.code]]);
+  const sent = await fetch(`${base}/api/merch/orders/${waiting.code}/proof`, { method: "POST", headers: { "Content-Type": "image/jpeg", "X-Order-Token": waiting.token }, body: JPEG });
+  assert.equal(sent.status, 200);
+  assert.equal(await app.syncWorker.runOnce(), "synced");
+  assert.equal(table("Merch No Proof").length, 0, "the order leaves the tab when its proof arrives");
+  assert.equal(tab("Merch Tracking").find((r) => r[0] === "Waiting Buyer")[2], "Proof to check");
+});
+
 test("a tab the OC deleted is created again", async () => {
   fake.tabs.delete("Special Meals");
   fake.ids.delete("Special Meals");

@@ -352,6 +352,8 @@ On every sync, after the two registration tabs, the worker creates (if missing) 
 | `Official Delegates` | Everyone passed and paid. A paid Combo 3 member counts alone, before the other two have paid. The last columns say who joined the OD group and who ticked it. |
 | `Fee Submission` | One row per paying person: code, member, name, LC, amount (VND), transfer content, VAT requested, status (Paid / Unpaid / Overdue / Cancelled), confirmed at, confirmed by. |
 | `Special Meals` | Passed and official delegates with a food preference or medical condition other than none / N/A. |
+| `Merch Tracking` | Merch pre-orders in three blocks: pieces to prepare per product and size (sold alone, in combos, total, paid, not paid yet), sets sold per combo, then every order, oldest first. Cancelled and expired orders are listed but not counted. A new or changed order or combo starts a sync (migration 048). |
+| `Merch No Proof` | Open merch orders without an uploaded payment proof, oldest first, with the contact details of the buyer. An order leaves the tab when its proof arrives, or when an admin confirms or cancels it. |
 
 Rules the worker follows:
 
