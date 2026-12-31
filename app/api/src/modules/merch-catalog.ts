@@ -2,7 +2,7 @@
    so that an unreachable website never stops the desk. */
 import type { Db, Q } from "../platform/db.ts";
 
-export interface Product { id: string; name: string; price: number; type: "sizes" | "simple"; image: string | null }
+export interface Product { id: string; name: string; price: number; type: "sizes" | "simple"; image: string | null; sizes?: string[]; sizeExtra?: Record<string, number> }
 export interface Catalogue { sizes: string[]; products: Product[] }
 export interface Sku { sku: string; productId: string; name: string; size: string | null; price: number; image: string | null }
 
@@ -20,20 +20,26 @@ export const DEMO_CATALOG: Catalogue = {
   ]
 };
 
+/* What is left after the filter in parseCatalog: the fields that are not checked there stay unknown. */
+interface RawProduct { id: string; name: string; price: number; type?: unknown; image?: unknown; sizes?: unknown; sizeExtra?: unknown }
+
 export function parseCatalog(v: any): Catalogue {
   if (!v || !Array.isArray(v.products)) throw new Error("Not a catalogue.");
-  const sizes: string[] = (Array.isArray(v.sizes) ? v.sizes : []).filter((s: unknown) => typeof s === "string" && ID.test(s));
+  const sizesOf = (x: unknown): string[] => (Array.isArray(x) ? x : []).filter((s: unknown) => typeof s === "string" && ID.test(s));
+  /* Some sizes cost more: size -> VND added to the price of the product. */
+  const extraOf = (x: unknown): Record<string, number> => Object.fromEntries(Object.entries(x && typeof x === "object" ? x : {}).filter(([s, n]) => ID.test(s) && Number.isSafeInteger(n) && n > 0));
   const products: Product[] = v.products
     .filter((p: any) => p && typeof p.id === "string" && ID.test(p.id) && typeof p.name === "string" && Number.isSafeInteger(p.price) && p.price > 0)
-    .map((p: any) => ({ id: p.id, name: p.name.slice(0, 120), price: p.price, type: p.type === "sizes" ? "sizes" : "simple", image: typeof p.image === "string" ? p.image : null }));
-  return { sizes, products };
+    .map((p: RawProduct) => ({ id: p.id, name: p.name.slice(0, 120), price: p.price, type: p.type === "sizes" ? "sizes" : "simple", image: typeof p.image === "string" ? p.image : null,
+      ...(p.type === "sizes" ? { ...(Array.isArray(p.sizes) ? { sizes: sizesOf(p.sizes) } : {}), sizeExtra: extraOf(p.sizeExtra) } : {}) }));
+  return { sizes: sizesOf(v.sizes), products };
 }
 
 export function skusOf(c: Catalogue): Map<string, Sku> {
   const out = new Map<string, Sku>();
-  for (const p of c.products) for (const size of p.type === "sizes" ? c.sizes : [null]) {
+  for (const p of c.products) for (const size of p.type === "sizes" ? p.sizes ?? c.sizes : [null]) {
     const sku = size ? `${p.id}-${size}` : p.id;
-    out.set(sku, { sku, productId: p.id, name: p.name, size, price: p.price, image: p.image });
+    out.set(sku, { sku, productId: p.id, name: p.name, size, price: p.price + (size ? p.sizeExtra?.[size] ?? 0 : 0), image: p.image });
   }
   return out;
 }

@@ -9,7 +9,7 @@ import pg from "pg";
 import { createApp } from "../src/app.ts";
 import { createDb, migrate, type Db } from "../src/platform/db.ts";
 import { sha } from "../src/platform/auth.ts";
-import { createCatalog } from "../src/modules/merch-catalog.ts";
+import { createCatalog, parseCatalog, skusOf } from "../src/modules/merch-catalog.ts";
 import { merchExport } from "../src/modules/merch.ts";
 import { seedMerch } from "../scripts/seed-merch.ts";
 import { at } from "../../shared/conference.ts";
@@ -149,6 +149,13 @@ test("the catalogue is read from the website, kept 5 minutes, and survives an ou
   second.close();
   down = false;
   T += 6 * 60_000;
+});
+
+test("a product can have its own sizes and a size that costs more; an older catalogue without them still works", () => {
+  const list = (products: unknown[]) => [...skusOf(parseCatalog({ sizes: ["S", "2XL", "3XL"], products })).values()].map((s) => [s.sku, s.price]);
+  const jersey = { id: "jersey", name: "Jersey", price: 199000, type: "sizes" }, tee = { id: "tee", name: "Tee", price: 100000, type: "sizes" };
+  assert.deepEqual(list([{ ...jersey, sizes: ["S", "2XL"], sizeExtra: { "2XL": 5000 } }, tee]), [["jersey-S", 199000], ["jersey-2XL", 204000], ["tee-S", 100000], ["tee-2XL", 100000], ["tee-3XL", 100000]]);
+  assert.deepEqual(list([{ ...jersey, sizeExtra: { S: -1, "2XL": "5000" } }]), [["jersey-S", 199000], ["jersey-2XL", 199000], ["jersey-3XL", 199000]], "a bad extra is ignored");
 });
 
 test("without a catalogue the lists are empty; development falls back to the demo one", async () => {

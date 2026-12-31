@@ -20,6 +20,26 @@ test("price comes from the server, not from the browser", async () => {
   assert.equal(r.json.order.provider, "manual");
 });
 
+test("the jersey has no 3XL while the T-shirts keep it", async () => {
+  const cat = await api("GET", "/api/merch/catalog");
+  assert.deepEqual(cat.json.products.find((p) => p.id === "jersey").sizes, ["S", "M", "L", "XL", "2XL"]);
+  assert.deepEqual(cat.json.products.find((p) => p.id === "tshirt").sizes, cat.json.sizes);
+  const bad = await api("POST", "/api/merch/orders", merch([{ id: "jersey", size: "3XL", qty: 1 }], "jersey3xl@example.org"));
+  assert.equal(bad.status, 400);
+  assert.equal((await api("POST", "/api/merch/orders", merch([{ id: "jersey", size: "2XL", qty: 1 }], "jersey2xl@example.org"))).status, 200);
+  assert.equal((await api("POST", "/api/merch/orders", merch([{ id: "tshirt", size: "3XL", qty: 1 }], "tee3xl@example.org"))).status, 200);
+});
+
+test("a 2XL jersey costs 5,000 more per piece, other sizes and shirts do not", async () => {
+  const cat = await api("GET", "/api/merch/catalog"), jersey = cat.json.products.find((p) => p.id === "jersey");
+  assert.deepEqual(jersey.sizeExtra, { "2XL": 5000 });
+  assert.equal(cat.json.products.find((p) => p.id === "tshirt").sizeExtra, undefined);
+  const r = await api("POST", "/api/merch/orders", merch([{ id: "jersey", size: "2XL", qty: 2 }, { id: "jersey", size: "XL", qty: 1 }, { id: "tshirt", size: "2XL", qty: 1 }], "jerseyextra@example.org"));
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.order.items.map((l) => l.price), [204000, 199000, 150000]);
+  assert.equal(r.json.order.amount, 757000);
+});
+
 test("manual merch orders have no checkout and gateway endpoints are absent", async () => {
   const created = await api("POST", "/api/merch/orders", merch([{ id: "sticker", qty: 1 }], "transfer-merch@example.org", { paymentMethod: "bank" }));
   assert.equal(created.status, 200);

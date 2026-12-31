@@ -5,9 +5,10 @@ import { SITE } from "./catalog.js";
 import { loadModel } from "./trackingModel.js";
 import { officialDelegates, feeSubmission, groupPass, formGrading, specialMeals, roundTab, roundTabName, packageTabList, packagePass } from "./trackingTabs.js";
 import { LIVE, GOALS, goalsTab, parseGoals, liveUpdate } from "./trackingLive.js";
+import { MERCH, MERCH_NO_PROOF, loadMerch, merchTracking, merchNoProof } from "./trackingMerch.js";
 import { styleRequests, tabWidth } from "./trackingStyle.js";
 
-const FIXED = ["Official Delegates", "Fee Submission", "Group Pass", "Form Grading", "Form Grading IDG", "Special Meals"];
+const FIXED = ["Official Delegates", "Fee Submission", "Group Pass", "Form Grading", "Form Grading IDG", "Special Meals", MERCH, MERCH_NO_PROOF];
 const baseNames = () => [LIVE, GOALS, ...SITE.rounds.map(roundTabName), ...FIXED];
 /* `taken` are the tab names the worker uses outside this module (the two registration tabs). */
 const packageTabs = (packageIds, taken = []) => packageTabList(packageIds, [...baseNames(), ...taken]);
@@ -33,6 +34,10 @@ export async function buildTracking({ db, reg, table, answers, now, siteUrl, goa
   add("Form Grading", () => formGrading(model, false));
   add("Form Grading IDG", () => formGrading(model, true));
   add("Special Meals", () => specialMeals(model));
+  const merch = await loadMerch(db).catch((error) => ({ error }));
+  const withMerch = (build) => () => { if (merch.error) throw merch.error; return build(merch, now); };
+  add(MERCH, withMerch(merchTracking));
+  add(MERCH_NO_PROOF, withMerch(merchNoProof));
   for (const t of packageTabs(packageIds, taken)) add(t.name, () => packagePass(model, t));
   return { tabs, failed };
 }

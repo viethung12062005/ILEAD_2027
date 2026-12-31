@@ -15,12 +15,16 @@ const cols = `*, ${ms("created_at")} AS created_ms, ${ms("expires_at")} AS expir
 const MAX_PROOF_BYTES = 5 * 1024 * 1024, PROOF_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 const one = async (q, sql, params) => (await q.query(sql, params)).rows[0];
 export const MERCH_FUNCTIONS = ["YE (Youth Engagement)", "iGV (incoming Global Volunteer)", "iGT (incoming Global Talent/Teacher)", "oGV (outgoing Global Volunteer)", "oGTa (outgoing Global Talent)", "F&L (Finance & Legality)", "TM (Talent Management)", "ER/BD/BrD/PD (External Relations)", "EwA (Engagement with AIESEC)", "LC/OE President", "Conference Team / MC Vietnam"];
+/* A product may carry its own size list (the jersey has no 3XL); the rest share the site list. */
+const sizesOf = (p) => p.sizes ?? SITE.sizes;
+/* VND added to the price of one piece in this size. */
+const extraOf = (p, size) => p?.sizeExtra?.[size] ?? 0;
 const COMBO_ID = /^combo_[a-z0-9]{6,20}$/;
 const comboItems = (c) => JSON.parse(c.items_json).map((i) => ({ ...i, p: productById(i.id) })).filter((i) => i.p);
 /* One entry per piece in the combo, in order; the shirt-like pieces take the sizes the customer chose. */
 function comboPicks(c, sizes) {
-  const units = comboItems(c).flatMap((i) => Array.from({ length: i.qty }, () => i.p)), need = units.filter((p) => p.type === "sizes").length;
-  if (need && (!Array.isArray(sizes) || sizes.length !== need || !sizes.every((x) => SITE.sizes.includes(x)))) throw bad(`Choose a size for each shirt in ${c.name}.`);
+  const units = comboItems(c).flatMap((i) => Array.from({ length: i.qty }, () => i.p)), shirts = units.filter((p) => p.type === "sizes"), need = shirts.length;
+  if (need && (!Array.isArray(sizes) || sizes.length !== need || !sizes.every((x, k) => sizesOf(shirts[k]).includes(x)))) throw bad(`Choose a size for each shirt in ${c.name}.`);
   let n = 0;
   return units.map((p) => ({ id: p.id, name: p.name, ...(p.type === "sizes" ? { size: sizes[n++] } : {}) }));
 }
@@ -69,8 +73,8 @@ export function createMerch({ db, storage = null, env = {}, now = () => Date.now
         if (!c || !c.active) throw new HttpError(409, "This combo is not on sale.", "combo_closed");
         if (qty !== 1 || seen.has(c.id)) throw bad("Each combo can be ordered once per order.");
         seen.add(c.id);
-        const picks = comboPicks(c, it.sizes);
-        lines.push({ id: c.id, combo: true, limited: c.slots != null, name: c.name, price: c.price, qty, picks, detail: picks.map((x) => x.size ? `${x.name} ${x.size}` : x.name).join(", ") }); amount += c.price; continue;
+        const picks = comboPicks(c, it.sizes), price = c.price + picks.reduce((n, x) => n + extraOf(productById(x.id), x.size), 0);
+        lines.push({ id: c.id, combo: true, limited: c.slots != null, name: c.name, price, qty, picks, detail: picks.map((x) => x.size ? `${x.name} ${x.size}` : x.name).join(", ") }); amount += price; continue;
       }
       const deal = dealById(it.id);
       if (deal) {
@@ -80,8 +84,9 @@ export function createMerch({ db, storage = null, env = {}, now = () => Date.now
       }
       const p = productById(it.id);
       if (!p) throw bad(`Unknown product "${String(it.id).slice(0, 40)}".`);
-      if (p.type === "sizes" && !SITE.sizes.includes(it.size)) throw bad(`Choose a valid size for ${p.name}.`);
-      lines.push({ id: p.id, name: p.name, size: p.type === "sizes" ? it.size : undefined, price: p.price, qty }); amount += p.price * qty;
+      if (p.type === "sizes" && !sizesOf(p).includes(it.size)) throw bad(`Choose a valid size for ${p.name}.`);
+      const size = p.type === "sizes" ? it.size : undefined, price = p.price + extraOf(p, size);
+      lines.push({ id: p.id, name: p.name, size, price, qty }); amount += price * qty;
     }
     return { amount, lines };
   };
