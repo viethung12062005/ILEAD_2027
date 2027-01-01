@@ -252,6 +252,7 @@ window.SITE = {
      (by its dates, or switched on by the OC) and lists the package. The default list of each round is packageDefs[].rounds below.
      Do NOT edit a round by hand to open or close it: use the admin app (Rounds). Registrations already made are never affected.
      Combo 3 (group3) is listed only in Round 1, so it stays closed unless an admin adds it to a round in the admin app.
+     OCIP (ocip) ended with Round 2: Round 3 and the Extra Round do not sell it.
      Award Night (night) is sold on its own from Round 3 on, not in Round 2. */
   openPackages: ["idg"],
   packageDefs: [
@@ -265,7 +266,7 @@ window.SITE = {
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
     { id: "ocip",   name: "OCIP Discount Package", group: "ocip",   prices: PRICES.ocip, tshirt: true,
-      rounds: ["earlybird", "round1", "round2", "round3", "extra"],
+      rounds: ["earlybird", "round1", "round2"],
       note: "Full delegate programme for OCIP members" },
     { id: "group3", name: "Combo 3",        group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
       rounds: ["round1"],

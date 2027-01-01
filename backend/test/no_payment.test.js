@@ -49,11 +49,11 @@ test("the shipped open list is exactly IDG (edit openPackages in backend/site-co
   for (const id of ["full", "ocip", "half"]) assert.ok(SITE.packageDefs.find((d) => d.id === id).rounds.includes("round2"));
   const round = (id) => SITE.effectiveRounds(null, 0).find((r) => r.id === id);
   assert.deepEqual([...round("round2").packages], ["full", "half", "ocip"]);
-  assert.deepEqual([...round("round3").packages], ["full", "half", "ocip", "night"]);
-  assert.deepEqual([...round("extra").packages], ["full", "half", "ocip", "night"]);
+  assert.deepEqual([...round("round3").packages], ["full", "half", "night"]);
+  assert.deepEqual([...round("extra").packages], ["full", "half", "night"]);
 });
 
-test("by server time, Vietnam time: Round 2 opens Full Delegate, OCIP and Half Delegate; Round 3 and Extra add Award Night; Combo 3 and Early Bird stay closed", async () => {
+test("by server time, Vietnam time: Round 2 opens Full Delegate, OCIP and Half Delegate; Round 3 and Extra drop OCIP and add Award Night; Combo 3 and Early Bird stay closed", async () => {
   const timed = ["full", "full-south", "half", "half-south", "night", "ocip", "ocip-south"];
   const closed = { full: "round_closed", half: "round_closed", group3: "round_closed", night: "round_closed", early: "round_closed", ocip: "round_closed" };
   const state = async (iso) => {
@@ -67,6 +67,7 @@ test("by server time, Vietnam time: Round 2 opens Full Delegate, OCIP and Half D
     const night = await call("POST", "/api/orders", vnReg("night"), { "x-region": "vn" });
     const locked = await call("POST", "/api/orders", vnReg("early"), { "x-region": "vn" });
     assert.equal(locked.json.code, "round_closed", iso);
+    if (iso >= "2027") for (const pkg of ["ocip", "ocip-south"]) assert.equal((await call("POST", "/api/orders", vnReg(pkg), { "x-region": "vn" })).json.code, "round_closed", `${pkg} ${iso}`);
     assert.equal((await call("POST", "/api/orders", idgReg(), { "x-region": "intl" })).status, 200, `idg ${iso}`);
     return { open: [...open].sort(), quoted, night: night.status };
   };
@@ -76,7 +77,7 @@ test("by server time, Vietnam time: Round 2 opens Full Delegate, OCIP and Half D
       assert.deepEqual(await state(iso), { open: timed.filter((id) => id !== "night"), quoted: { ...closed, full: "open", ocip: "open", half: "open" }, night: 409 }, iso);
     }
     for (const iso of ["2027-01-01T00:00:00+07:00", "2027-01-05T23:59:59+07:00", "2027-01-09T00:00:00+07:00", "2027-01-10T23:59:59+07:00"]) {
-      assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", ocip: "open", half: "open", night: "open" }, night: 200 }, iso);
+      assert.deepEqual(await state(iso), { open: timed.filter((id) => !id.startsWith("ocip")), quoted: { ...closed, full: "open", half: "open", night: "open" }, night: 200 }, iso);
     }
   } finally { rulesClock = QUIET; }
 });
