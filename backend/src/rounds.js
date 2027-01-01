@@ -21,10 +21,10 @@ const iso = (v) => (v == null ? null : new Date(v).toISOString());
 
 export function createRoundSettings({ db, site = SITE, ttlMs = 5000, failTtlMs = 1000, clock = () => Date.now(), logError = (m) => console.error(m) }) {
   let cache = null; // { at, ttl, map }
-  const baseIds = site.packageDefs.map((d) => d.id); // the package bases an admin may put in a round (IDG is always open and not listed)
+  const baseIds = site.packageDefs.map((d) => d.id); // the package bases an admin may put in a round for Vietnam (IDG has its own round)
   const byId = new Map(site.rounds.map((r) => [r.id, r]));
-  /* The IDG round only ever carries the always-open IDG package: nothing to switch. */
-  const editable = (id) => id !== "idg";
+  /* The IDG round always sells exactly the IDG package: its status and dates can change, its package list cannot. */
+  const fixedList = (id) => id === "idg";
 
   const parsePackages = (text) => {
     if (text == null) return null;
@@ -39,7 +39,7 @@ export function createRoundSettings({ db, site = SITE, ttlMs = 5000, failTtlMs =
     try {
       const rows = (await db.query(`SELECT round_id, mode, date_from, date_to, packages, updated_at, updated_by FROM registration_rounds`)).rows;
       const map = new Map();
-      for (const r of rows) if (byId.has(r.round_id) && editable(r.round_id)) map.set(r.round_id, rowOverride(r));
+      for (const r of rows) if (byId.has(r.round_id)) map.set(r.round_id, rowOverride(r));
       cache = { at: t, ttl: ttlMs, map };
     } catch (e) {
       logError(`[round_settings_read_failed] ${e?.message || e}`);
@@ -68,7 +68,7 @@ export function createRoundSettings({ db, site = SITE, ttlMs = 5000, failTtlMs =
   const packageNames = () => baseIds.map((id) => ({ id, name: site.packageDefs.find((d) => d.id === id).name }));
 
   const view = (r, c, registrationOpen) => ({
-    id: r.id, name: r.name, editable: editable(r.id), mode: r.mode, from: r.from, to: r.to, label: r.label, packages: r.packages, state: r.state,
+    id: r.id, name: r.name, editable: true, packagesEditable: !fixedList(r.id), mode: r.mode, from: r.from, to: r.to, label: r.label, packages: r.packages, state: r.state,
     onSale: registrationOpen && r.open ? r.packages : [], source: r.source, updatedAt: r.updatedAt, updatedBy: r.updatedBy, defaults: r.defaults,
     counts: c || { total: 0, byPackage: {} }
   });
@@ -89,7 +89,9 @@ export function createRoundSettings({ db, site = SITE, ttlMs = 5000, failTtlMs =
     if (!MODES.includes(body.mode)) fields.mode = "Choose auto, open or closed.";
     for (const k of ["from", "to"]) if (body[k] != null && !isDay(body[k])) fields[k] = "Use a real date as YYYY-MM-DD.";
     let packages = null;
-    if (body.packages != null) {
+    if (body.packages != null && fixedList(round.id)) {
+      if (!Array.isArray(body.packages) || body.packages.join() !== round.bases.join()) fields.packages = "This round sells only the international delegate package. To stop sales, close the round.";
+    } else if (body.packages != null) {
       if (!Array.isArray(body.packages) || body.packages.length > baseIds.length) fields.packages = "Send a list of package ids.";
       else if (body.packages.some((p) => typeof p !== "string" || !baseIds.includes(p))) fields.packages = `Unknown package. Use: ${baseIds.join(", ")}.`;
       else if (new Set(body.packages).size !== body.packages.length) fields.packages = "A package is listed twice.";
@@ -108,7 +110,6 @@ export function createRoundSettings({ db, site = SITE, ttlMs = 5000, failTtlMs =
   async function save(id, body, by, nowMs) {
     const round = byId.get(id);
     if (!round) throw notFound();
-    if (!editable(id)) throw new HttpError(400, "The IDG round is always open and cannot be changed.", "round_fixed");
     const v = clean(round, body);
     await db.tx(async (q) => {
       const before = (await q.query("SELECT round_id, mode, date_from, date_to, packages, updated_at, updated_by FROM registration_rounds WHERE round_id=$1 FOR UPDATE", [id])).rows[0];
@@ -130,7 +131,6 @@ export function createRoundSettings({ db, site = SITE, ttlMs = 5000, failTtlMs =
   async function reset(id, by, nowMs) {
     const round = byId.get(id);
     if (!round) throw notFound();
-    if (!editable(id)) throw new HttpError(400, "The IDG round is always open and cannot be changed.", "round_fixed");
     await db.tx(async (q) => {
       const before = (await q.query("SELECT round_id, mode, date_from, date_to, packages, updated_at, updated_by FROM registration_rounds WHERE round_id=$1 FOR UPDATE", [id])).rows[0];
       if (!before) return; // already on the defaults: nothing to log

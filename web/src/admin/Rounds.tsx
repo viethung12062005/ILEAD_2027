@@ -39,6 +39,7 @@ export function RoundsTab({ canEdit }: { canEdit: boolean }) {
   const load = useCallback(async () => {
     try {
       const [r, l] = await Promise.all([api<RoundsReply>('GET', '/api/admin/rounds'), api<{ log: RoundLogRow[] }>('GET', '/api/admin/rounds/log?limit=30')])
+      PKG_NAMES.idg = 'International Delegate'
       for (const p of r.packages) PKG_NAMES[p.id] = p.name
       setData(r)
       setLog(l.log)
@@ -149,7 +150,7 @@ function RoundCard({ round, packages, canEdit, onSaved }: { round: RoundRow; pac
       {round.state === 'open' && round.onSale.length > 0 && <p className="adm-help">On sale now: {list(names(round.onSale))}.</p>}
       {err && <Status kind="error">{err}</Status>}
       {!round.editable ? (
-        <p className="adm-help">This round is always open for international delegates and cannot be changed here.</p>
+        <p className="adm-help">This round cannot be changed here.</p>
       ) : (
         <>
           <fieldset className="adm-fieldset" disabled={!canEdit || busy}>
@@ -169,7 +170,9 @@ function RoundCard({ round, packages, canEdit, onSaved }: { round: RoundRow; pac
               <input id={`${idp}-to`} type="date" value={d.to} disabled={!canEdit || busy} onChange={(e) => setD({ ...d, to: e.target.value })} aria-describedby={`${idp}-to-d`} aria-invalid={fieldErr.to ? true : undefined} />
             </Field>
           </div>
-          <fieldset className="adm-fieldset" disabled={!canEdit || busy}>
+          {round.packagesEditable === false ? (
+            <p className="adm-help">This round is for international delegates and sells only the {list(names(round.packages))} package. While this round is not open, the IDG form shows that registration is closed.</p>
+          ) : <fieldset className="adm-fieldset" disabled={!canEdit || busy}>
             <legend>Packages sold in this round</legend>
             {packages.map((p) => (
               <label key={p.id} className="adm-check">
@@ -177,7 +180,7 @@ function RoundCard({ round, packages, canEdit, onSaved }: { round: RoundRow; pac
               </label>
             ))}
             {fieldErr.packages && <p className="adm-msg adm-error">{fieldErr.packages}</p>}
-          </fieldset>
+          </fieldset>}
           <Field id={`${idp}-note`} label="Note for the change log (optional)" error={fieldErr.note}>
             <input id={`${idp}-note`} type="text" maxLength={200} value={d.note} disabled={!canEdit || busy} onChange={(e) => setD({ ...d, note: e.target.value })} aria-describedby={`${idp}-note-d`} />
           </Field>
