@@ -11,7 +11,7 @@ import { openDbForTest, closeTestDbs } from "./helpers.js";
 const SHIPPED = /openPackages:\s*(\[[^\]]*\])/.exec(fs.readFileSync(new URL("../site-config.js", import.meta.url), "utf8"));
 const NOW = Date.parse("2026-12-12T10:00:00+07:00");
 SITE.roundsNowOverride = "2026-12-12T10:00:00+07:00";
-/* The rules clock sits between Round 1 and Round 2, where no round is open, so only the always-open list (IDG) is on sale. */
+/* The rules clock sits between Round 1 and Round 2, where only the IDG round is open. */
 const QUIET = Date.parse("2026-12-23T10:00:00+07:00");
 let rulesClock = QUIET;
 const ACCOUNT_NO = "7777000011112222", ACCOUNT_NAME = "SECRET HOLDER NAME";
@@ -44,16 +44,16 @@ const idgReg = (extra = {}) => ({
   kind: "registration", customer: { name: `Intl ${++n}`, email: `npi${n}@example.org` }, registration: { package: "idg", nation: "Laos", ...extra }
 });
 
-test("the shipped open list is exactly IDG (edit openPackages in backend/site-config.js to change it)", () => {
-  assert.deepEqual([...SITE.openPackages].sort(), ["idg"]);
+test("the shipped always-open list is empty: every package, IDG included, follows its round", () => {
+  assert.deepEqual([...SITE.openPackages], []);
   for (const id of ["full", "ocip", "half"]) assert.ok(SITE.packageDefs.find((d) => d.id === id).rounds.includes("round2"));
   const round = (id) => SITE.effectiveRounds(null, 0).find((r) => r.id === id);
   assert.deepEqual([...round("round2").packages], ["full", "half", "ocip"]);
-  assert.deepEqual([...round("round3").packages], ["full", "half", "night"]);
+  assert.deepEqual([...round("round3").packages], ["full", "half", "ocip", "night"]);
   assert.deepEqual([...round("extra").packages], ["full", "half", "night"]);
 });
 
-test("by server time, Vietnam time: Round 2 opens Full Delegate, OCIP and Half Delegate; Round 3 and Extra drop OCIP and add Award Night; Combo 3 and Early Bird stay closed", async () => {
+test("by server time, Vietnam time: Round 2 opens Full Delegate, OCIP and Half Delegate; Round 3 adds Award Night; Extra drops OCIP; Combo 3 and Early Bird stay closed", async () => {
   const timed = ["full", "full-south", "half", "half-south", "night", "ocip", "ocip-south"];
   const closed = { full: "round_closed", half: "round_closed", group3: "round_closed", night: "round_closed", early: "round_closed", ocip: "round_closed" };
   const state = async (iso) => {
@@ -67,7 +67,11 @@ test("by server time, Vietnam time: Round 2 opens Full Delegate, OCIP and Half D
     const night = await call("POST", "/api/orders", vnReg("night"), { "x-region": "vn" });
     const locked = await call("POST", "/api/orders", vnReg("early"), { "x-region": "vn" });
     assert.equal(locked.json.code, "round_closed", iso);
-    if (iso >= "2027") for (const pkg of ["ocip", "ocip-south"]) assert.equal((await call("POST", "/api/orders", vnReg(pkg), { "x-region": "vn" })).json.code, "round_closed", `${pkg} ${iso}`);
+    if (iso >= "2027") for (const pkg of ["ocip", "ocip-south"]) {
+      const r = await call("POST", "/api/orders", vnReg(pkg), { "x-region": "vn" });
+      if (iso < "2027-01-06") assert.equal(r.status, 200, `${pkg} ${iso} ${r.text}`);
+      else assert.equal(r.json.code, "round_closed", `${pkg} ${iso}`);
+    }
     assert.equal((await call("POST", "/api/orders", idgReg(), { "x-region": "intl" })).status, 200, `idg ${iso}`);
     return { open: [...open].sort(), quoted, night: night.status };
   };
@@ -76,7 +80,10 @@ test("by server time, Vietnam time: Round 2 opens Full Delegate, OCIP and Half D
     for (const iso of ["2026-12-25T00:00:00+07:00", "2026-12-29T23:59:59+07:00"]) {
       assert.deepEqual(await state(iso), { open: timed.filter((id) => id !== "night"), quoted: { ...closed, full: "open", ocip: "open", half: "open" }, night: 409 }, iso);
     }
-    for (const iso of ["2027-01-01T00:00:00+07:00", "2027-01-05T23:59:59+07:00", "2027-01-09T00:00:00+07:00", "2027-01-10T23:59:59+07:00"]) {
+    for (const iso of ["2027-01-01T00:00:00+07:00", "2027-01-05T23:59:59+07:00"]) {
+      assert.deepEqual(await state(iso), { open: timed, quoted: { ...closed, full: "open", ocip: "open", half: "open", night: "open" }, night: 200 }, iso);
+    }
+    for (const iso of ["2027-01-09T00:00:00+07:00", "2027-01-10T23:59:59+07:00"]) {
       assert.deepEqual(await state(iso), { open: timed.filter((id) => !id.startsWith("ocip")), quoted: { ...closed, full: "open", half: "open", night: "open" }, night: 200 }, iso);
     }
   } finally { rulesClock = QUIET; }

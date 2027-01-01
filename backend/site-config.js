@@ -161,7 +161,7 @@ window.SITE = {
   rounds: [
     { id: "earlybird", name: "Early Bird",  from: "2026-12-12", to: "2026-12-12", label: "12 December 2026" },
     { id: "round1",    name: "Round 1",     from: "2026-12-18", to: "2026-12-22", label: "18 to 22 December 2026" },
-    { id: "idg",       name: "IDG window",  from: "2026-12-12", to: "2027-01-10", label: "12 December 2026 to 10 January 2027" },
+    { id: "idg",       name: "IDG window",  from: "2026-12-12", to: "2027-01-13", label: "12 December 2026 to 13 January 2027" },
     { id: "round2",    name: "Round 2",     from: "2026-12-25", to: "2026-12-29", label: "25 to 29 December 2026" },
     { id: "round3",    name: "Round 3",     from: "2027-01-01", to: "2027-01-05", label: "1 to 5 January 2027" },
     { id: "extra",     name: "Extra Round", from: "2027-01-09", to: "2027-01-10", label: "9 to 10 January 2027" }
@@ -248,13 +248,13 @@ window.SITE = {
      The international delegate package ("idg") is priced in VND from idg.feeVnd and is kept separate from this list. */
   /* WHICH PACKAGES CAN BE REGISTERED RIGHT NOW. Ids: full, half, early, ocip, group3, night, idg. A package that is not on sale is shown as
      "closed in this round" and the server refuses its registrations and quotes (error round_closed).
-     openPackages: on sale all the time, whatever the rounds say (only IDG). Every other package is on sale when some round is open
+     openPackages: on sale all the time, whatever the rounds say (none today). Every package, IDG included, is on sale when some round is open
      (by its dates, or switched on by the OC) and lists the package. The default list of each round is packageDefs[].rounds below.
      Do NOT edit a round by hand to open or close it: use the admin app (Rounds). Registrations already made are never affected.
      Combo 3 (group3) is listed only in Round 1, so it stays closed unless an admin adds it to a round in the admin app.
-     OCIP (ocip) ended with Round 2: Round 3 and the Extra Round do not sell it.
+     OCIP (ocip) ends with Round 3: the Extra Round does not sell it.
      Award Night (night) is sold on its own from Round 3 on, not in Round 2. */
-  openPackages: ["idg"],
+  openPackages: [],
   packageDefs: [
     { id: "full",   name: "Individual Package (Full Delegate)",  group: "full",   prices: PRICES.full, tshirt: true,
       rounds: ["round1", "round2", "round3", "extra"],
@@ -266,7 +266,7 @@ window.SITE = {
       rounds: ["earlybird"],
       note: "Full delegate programme at the early bird price" },
     { id: "ocip",   name: "OCIP Discount Package", group: "ocip",   prices: PRICES.ocip, tshirt: true,
-      rounds: ["earlybird", "round1", "round2"],
+      rounds: ["earlybird", "round1", "round2", "round3"],
       note: "Full delegate programme for OCIP members" },
     { id: "group3", name: "Combo 3",        group: "group3", prices: PRICES.group3, tshirt: true, groupSize: 3,
       rounds: ["round1"],
@@ -463,7 +463,7 @@ window.SITE = {
     if ((S.openPackages || []).indexOf(pkg.base) >= 0) return true;
     return S.saleRound(pkg.base, now, overrides) != null;
   };
-  /* The round to store on a new registration of this package: the round that made it on sale; for an always-open package (IDG) its own round. */
+  /* The round to store on a new registration of this package: the round that made it on sale; for IDG always its own round. */
   S.roundFor = function (pkg, now, overrides) {
     const id = S.saleRound(pkg.base, now, overrides);
     if (pkg.delegateType === "idg") return (pkg.rounds || [])[0] || id;

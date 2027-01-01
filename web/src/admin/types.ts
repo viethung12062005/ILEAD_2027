@@ -277,6 +277,7 @@ export type RoundRow = {
   id: string
   name: string
   editable: boolean
+  packagesEditable?: boolean
   mode: RoundMode
   from: string
   to: string

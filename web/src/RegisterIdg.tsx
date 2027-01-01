@@ -31,6 +31,7 @@ type Config = {
   payment?: IntlPayment
   uploads: { idg: { kinds: string[]; maxBytes: number } }
   registrationOpen: boolean
+  openPackages?: string[]
 }
 type F = Record<string, string>
 type Quote = { state: 'idle' | 'loading' | 'ok' | 'error'; message: string; amount?: number; base?: number }
@@ -175,6 +176,8 @@ export function RegisterIdg() {
 
   const f = cfg?.idgForm
   const pkg = cfg?.packages.find((p) => p.id === 'idg')
+  /* The IDG round (Admin > Rounds) decides when this form is open. */
+  const open = !!cfg?.registrationOpen && (cfg.openPackages?.includes('idg') ?? true)
   /* The HR Approval letter rule comes from the server (src/hr-approval.js): newbies only (replaces newbie_letter). */
   const val = (k: string) => v[k] ?? ''
   const needsHr = !!f?.hrApproval?.roles.includes(val('role'))
@@ -634,8 +637,8 @@ export function RegisterIdg() {
         </ol>
         {cfgErr && !session && <p className="field-err" role="alert">We could not load the registration options. Reload the page or try again later.</p>}
         {!cfg && !cfgErr && !session && <p role="status">Loading</p>}
-        {cfg && !cfg.registrationOpen && !session && <p className="notice" role="status">Registration is closed right now.</p>}
-        {(cfg && cfg.registrationOpen) || session ? (
+        {cfg && !open && !session && <p className="notice" role="status">Registration is closed right now.</p>}
+        {open || session ? (
           <form className="card" onSubmit={onContinue} noValidate>
             <h2 tabIndex={-1} ref={heading} className="step-title">{phase === 'submitting' ? 'Submitting' : step === DONE ? 'Registration received' : TITLES[step]}</h2>
             {step >= 1 && step <= 5 && phase === 'form' && <p className="hint">* marks a required question.</p>}

@@ -52,7 +52,7 @@ const GROUP_SHARED = ['why_attend', 'contribution', 'agenda_expectation', 'tribe
 const DRAFT_KEY = 'ilead27.draft'
 const GROUP = 3
 /* The packages offered on the Introduction step (package ids full / ocip / half, each with a -south price variant, and night).
-   onlyWhenOpen: the choice is listed only while a round that sells it is open (OCIP: up to Round 2, Award Night: from Round 3 on). */
+   onlyWhenOpen: the choice is listed only while a round that sells it is open (OCIP: up to Round 3, Award Night: from Round 3 on). */
 const PACKAGE_CHOICES: { base: string; name: string; onlyWhenOpen?: boolean }[] = [
   { base: 'full', name: 'Individual Package (Full Delegate)' },
   { base: 'ocip', name: 'OCIP Discount Package', onlyWhenOpen: true },

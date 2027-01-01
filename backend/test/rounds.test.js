@@ -21,7 +21,7 @@ const ALL_OPEN = SITE.openPackages;
 let app, base, rules = QUIET, n = 0;
 
 before(async () => {
-  SITE.openPackages = ["idg"]; // the shipped list: helpers.js opens everything for the other test files
+  SITE.openPackages = []; // the shipped list: helpers.js opens everything for the other test files
   app = createApp({
     env: { NODE_ENV: "test", ADMIN_TOKEN: LEGACY, ORDER_RATE_LIMIT: "1000", LOOKUP_RATE_LIMIT: "1000", ADMIN_RATE_LIMIT: "1000", ADMIN_LOGIN_RATE_LIMIT: "1000", ADMIN_LOGIN_EMAIL_RATE_LIMIT: "1000" },
     db: await openDbForTest(), mailer: createMailer(), now: () => at("2026-12-12T10:00:00+07:00"), roundsNow: () => rules
@@ -50,7 +50,7 @@ const staff = async (role) => {
 };
 
 /* ---------- the resolution rule (pure) ---------- */
-test("resolution: defaults follow the round dates; Combo 3 and Early Bird stay closed in Round 2; IDG is always open", () => {
+test("resolution: defaults follow the round dates; Combo 3 and Early Bird stay closed in Round 2; IDG follows its own window", () => {
   const on = (base, t, ov) => SITE.packageOnSale(SITE.packages.find((p) => p.base === base), t, ov);
   for (const t of [QUIET, R2, at("2026-12-30T00:00:00+07:00"), at("2027-01-07T10:00:00+07:00")]) assert.equal(on("night", t), false);
   for (const t of [R3, EXTRA]) assert.equal(on("night", t), true);
@@ -60,13 +60,15 @@ test("resolution: defaults follow the round dates; Combo 3 and Early Bird stay c
     assert.equal(on(b, at("2026-12-25T00:00:00+07:00")), true, b);
     assert.equal(on(b, at("2026-12-29T23:59:59+07:00")), true, b);
     assert.equal(on(b, at("2026-12-30T00:00:00+07:00")), false, b);
-    assert.equal(on(b, R3), b !== "ocip", `round3 ${b}`);
+    assert.equal(on(b, R3), true, `round3 ${b}`);
     assert.equal(on(b, at("2027-01-06T00:00:00+07:00")), false, b);
     assert.equal(on(b, EXTRA), b !== "ocip", `extra ${b}`);
   }
   for (const b of ["group3", "early"]) assert.equal(on(b, R2), false, b);
   assert.equal(on("idg", QUIET), true);
-  assert.equal(on("idg", at("2030-01-01T00:00:00+07:00")), true);
+  assert.equal(on("idg", at("2026-12-11T23:59:59+07:00")), false);
+  assert.equal(on("idg", at("2027-01-13T23:59:59+07:00")), true);
+  assert.equal(on("idg", at("2027-01-14T00:00:00+07:00")), false);
 });
 
 test("resolution: open and closed modes, date overrides, package lists, states and labels", () => {
@@ -94,7 +96,7 @@ test("resolution: open and closed modes, date overrides, package lists, states a
   assert.equal(on("night", R2, list), true); assert.equal(on("group3", R2, list), true); assert.equal(on("full", R2, list), false);
   // a plain object works as well, and a package open in two rounds is on sale while either is open
   assert.equal(on("full", R2, { round2: { mode: "closed" }, extra: { mode: "open" } }), true);
-  // always-open list
+  // the IDG round does not depend on the Vietnam rounds
   assert.equal(on("idg", R2, { round2: { mode: "closed" } }), true);
 });
 
@@ -195,7 +197,7 @@ test("Combo 3 stays closed until an admin adds it to a round", async () => {
   await reset(); rules = QUIET;
 });
 
-test("IDG registrations are always accepted and carry the idg round", async () => {
+test("IDG registrations follow only the IDG round and carry it", async () => {
   rules = QUIET;
   const r = await call("POST", "/api/orders", { kind: "registration", customer: { name: "Intl One", email: "intl-one@example.org" }, registration: { package: "idg", nation: "Laos" } }, {}, "intl");
   assert.equal(r.status, 200, r.text);
@@ -203,6 +205,29 @@ test("IDG registrations are always accepted and carry the idg round", async () =
   assert.equal((await put("round2", { mode: "closed" })).status, 200);
   assert.equal((await call("POST", "/api/orders", { kind: "registration", customer: { name: "Intl Two", email: "intl-two@example.org" }, registration: { package: "idg", nation: "Laos" } }, {}, "intl")).status, 200);
   await reset();
+});
+
+test("the IDG round closes after 13 January 2027 and is moved, closed and reopened by an admin", async () => {
+  const order = () => call("POST", "/api/orders", { kind: "registration", customer: { name: `Intl ${++n}`, email: `intl-w${n}@example.org` }, registration: { package: "idg", nation: "Laos" } }, {}, "intl");
+  const cfg = async () => (await call("GET", "/api/registration/config", null, {}, "intl")).json;
+  const refused = async () => { const r = await order(); assert.equal(r.status, 409); assert.equal(r.json.code, "round_closed"); assert.deepEqual((await cfg()).openPackages, []); };
+  rules = at("2027-01-13T23:59:59+07:00");
+  assert.equal((await order()).status, 200);
+  assert.deepEqual((await cfg()).openPackages, ["idg"]);
+  assert.equal((await cfg()).rounds[0].label, "12 December 2026 to 13 January 2027");
+  rules = at("2027-01-14T00:00:00+07:00");
+  await refused();
+  assert.equal((await put("idg", { mode: "auto", to: "2027-01-15" })).status, 200);
+  assert.equal((await order()).status, 200);
+  assert.equal((await cfg()).rounds[0].label, "12 December 2026 to 15 January 2027");
+  assert.equal((await put("idg", { mode: "closed", packages: ["idg"] })).status, 200);
+  await refused();
+  assert.equal((await put("idg", { mode: "open" })).status, 200);
+  assert.equal((await order()).status, 200);
+  for (const packages of [[], ["full"], ["idg", "full"]]) assert.ok((await put("idg", { mode: "auto", packages })).json.fields.packages);
+  const r = (await call("POST", "/api/admin/rounds/idg/reset", {}, owner)).json.round;
+  assert.equal(r.source, "default"); assert.equal(r.to, "2027-01-13");
+  rules = QUIET;
 });
 
 test("the registrationOpen master switch keeps its meaning", async () => {
@@ -243,7 +268,8 @@ test("admin API: GET shows effective settings, source, state and counts; PUT val
   const r2 = g.json.rounds.find((r) => r.id === "round2");
   assert.equal(r2.source, "default"); assert.equal(r2.state, "open"); assert.equal(r2.mode, "auto"); assert.ok(r2.counts && typeof r2.counts.total === "number");
   assert.deepEqual(g.json.packages.map((p) => p.id), ["full", "half", "early", "ocip", "group3", "night"]);
-  assert.equal(g.json.rounds.find((r) => r.id === "idg").editable, false);
+  const intl = g.json.rounds.find((r) => r.id === "idg");
+  assert.deepEqual([intl.editable, intl.packagesEditable, r2.packagesEditable], [true, false, true]);
   const bad = async (body, field, id = "round2") => {
     const r = await put(id, body);
     assert.equal(r.status, 400, JSON.stringify(body)); assert.equal(r.json.code, "validation_failed");
@@ -261,8 +287,6 @@ test("admin API: GET shows effective settings, source, state and counts; PUT val
   await bad({ mode: "auto", packages: ["full", "full"] }, "packages");
   await bad({ mode: "auto", packages: "full" }, "packages");
   assert.equal((await put("nope", { mode: "auto" })).status, 404);
-  const fixed = await put("idg", { mode: "closed" });
-  assert.equal(fixed.status, 400); assert.equal(fixed.json.code, "round_fixed");
   assert.equal((await call("POST", "/api/admin/rounds/nope/reset", {}, owner)).status, 404);
   assert.equal((await app.db.query("SELECT COUNT(*)::int AS n FROM registration_rounds")).rows[0].n, 0); // nothing invalid was stored
   const ok = await put("round2", { mode: "auto", packages: ["night"], note: "Only the award night" });
