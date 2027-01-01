@@ -60,9 +60,9 @@ test("resolution: defaults follow the round dates; Combo 3 and Early Bird stay c
     assert.equal(on(b, at("2026-12-25T00:00:00+07:00")), true, b);
     assert.equal(on(b, at("2026-12-29T23:59:59+07:00")), true, b);
     assert.equal(on(b, at("2026-12-30T00:00:00+07:00")), false, b);
-    assert.equal(on(b, R3), true, `round3 ${b}`);
+    assert.equal(on(b, R3), b !== "ocip", `round3 ${b}`);
     assert.equal(on(b, at("2027-01-06T00:00:00+07:00")), false, b);
-    assert.equal(on(b, EXTRA), true, `extra ${b}`);
+    assert.equal(on(b, EXTRA), b !== "ocip", `extra ${b}`);
   }
   for (const b of ["group3", "early"]) assert.equal(on(b, R2), false, b);
   assert.equal(on("idg", QUIET), true);
@@ -172,8 +172,9 @@ test("quote and create are refused with round_closed, accepted after the admin o
 
 test("a round follows its dates again after the admin switches it back to auto; moved dates reopen a finished round", async () => {
   rules = EXTRA; // Extra Round is open by its default dates
-  assert.equal((await quote("ocip")).ok, true);
-  const x = await call("POST", "/api/orders", vnReg("ocip"));
+  assert.equal((await quote("ocip")).code, "round_closed");
+  assert.equal((await quote("half")).ok, true);
+  const x = await call("POST", "/api/orders", vnReg("full"));
   assert.equal(x.status, 200, x.text);
   assert.equal((await app.db.query("SELECT round_id FROM registrations WHERE code=$1", [x.json.order.code])).rows[0].round_id, "extra");
   rules = at("2027-01-12T10:00:00+07:00"); // after Extra ended

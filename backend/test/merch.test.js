@@ -123,6 +123,10 @@ test("buyer details are checked, and a VAT invoice needs every detail", async ()
   assert.equal((await place({ ...base, email: "bd6@example.org", vatInvoice: true, vatIndividual: true, vatCompany: "Nguyen Van A", vatTaxCode: "", vatAddress: "15 D5, HCMC" })).status, 200);
   const plain = await place({ ...base, email: "bd5@example.org" });
   assert.equal(plain.status, 200);
+  /* The link may be of any social platform; the admin sees it on the order. */
+  const insta = await place({ ...base, email: "bd7@example.org", facebook: "https://instagram.com/dung" });
+  const seen = (await api("GET", "/api/admin/merch-orders", null, { "X-Admin-Token": "test-admin" })).json.orders.find((o) => o.code === insta.json.order.code);
+  assert.deepEqual([seen.facebook, seen.lc], ["https://instagram.com/dung", "Hue"]);
 });
 
 test("an order does not expire; the buyer uploads a proof, an admin confirms paid, then completes", async () => {

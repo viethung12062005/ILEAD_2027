@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
 import qrcode from 'qrcode-generator'
 import { ApiError, apiJson } from './api'
+import { fixSocialLink, socialLinkError } from './formHelp'
 import { Art } from './ui'
 import { SizeTable } from './SizeChart'
 import {
@@ -454,11 +455,13 @@ function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }
   const sum = full.reduce((n, l) => n + l.price * l.qty, 0), cut = campaign && full.length && !hasCombo ? preview(campaign.rule, full) : null
   const order = async (e: FormEvent) => {
     e.preventDefault()
+    const link = fixSocialLink(facebook), badLink = socialLinkError(link)
+    if (badLink) return setError(`Social media profile: ${badLink}`)
     setBusy(true)
     setError('')
     try {
       const r = await apiJson<{ order: Omit<Placed, 'token' | 'bank'>; pollToken: string; paymentInstructions: Placed['bank'] }>('POST', '/api/merch/orders', {
-        customer: { name: name.trim(), email: me?.email ?? email.trim(), phone: phone.trim(), lc: lc.trim(), facebook: facebook.trim(), function: fn, registered: registered === 'yes', remark: remark.trim(), vatInvoice: vat,
+        customer: { name: name.trim(), email: me?.email ?? email.trim(), phone: phone.trim(), lc: lc.trim(), facebook: link, function: fn, registered: registered === 'yes', remark: remark.trim(), vatInvoice: vat,
           ...(vat ? { vatIndividual: vatKind === 'person', vatCompany: vatCompany.trim(), vatTaxCode: vatKind === 'company' ? vatTaxCode.trim() : '', vatAddress: vatAddress.trim(), vatEmail: (vatEmail || me?.email || email).trim() } : {}) },
         items: full.map(({ id, size, sizes, qty }) => ({ id, size, sizes, qty })),
         ...(cut?.off ? { voucherCode: campaign!.code } : {}),
@@ -495,7 +498,7 @@ function Order({ lines, products, combos, campaign: owned, onChanged, onPlaced }
         {me ? <p className="slip-me"><span>{me.email}</span><button type="button" className="shop-link" onClick={signOut}>Sign out</button></p>
           : <label>E-mail<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>}
         <label>Phone number<input type="tel" required maxLength={30} autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
-        <label>Facebook profile link<input type="url" required maxLength={200} placeholder="https://facebook.com/…" value={facebook} onChange={(e) => setFacebook(e.target.value)} /></label>
+        <label>Social media profile link<input inputMode="url" required maxLength={200} placeholder="https://facebook.com/yourname" value={facebook} onChange={(e) => setFacebook(e.target.value)} onBlur={() => setFacebook(fixSocialLink(facebook))} /><small>Facebook, Instagram or any other platform.</small></label>
         <label>Your function in AIESEC<select required value={fn} onChange={(e) => setFn(e.target.value)}><option value="">Choose one</option>{FUNCTIONS.map((f) => <option key={f} value={f}>{f.startsWith('ER/') ? 'ER/BD/Brand/Marketing' : f}</option>)}</select><small>Alumni: choose your last function.</small></label>
         <fieldset className="choice"><legend>Have you registered for ILEAD 2027?</legend>
           <label><input type="radio" name="registered" required checked={registered === 'yes'} onChange={() => setRegistered('yes')} />Yes</label>

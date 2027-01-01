@@ -6,7 +6,7 @@ import { CopyButton, Field, Modal, Status } from './ui'
 /* Merchandise: orders from the shop (each transfer is confirmed by hand) and the voucher rounds of a megalive. */
 
 type MerchOrder = {
-  code: string; name: string; email: string; phone: string; items: { id: string; name: string; size?: string; detail?: string; qty: number; price: number }[]
+  code: string; name: string; email: string; phone: string; lc: string | null; facebook: string | null; items: { id: string; name: string; size?: string; detail?: string; qty: number; price: number }[]
   subtotal: number; discount: number; amount: number; voucherCode: string | null; status: 'PENDING' | 'PAID' | 'EXPIRED'; cancelled: boolean; stage: 'awaiting' | 'proof' | 'paid' | 'completed' | 'cancelled'; hasProof: boolean; proofAt: number | null; completedAt: number | null
   transferContent: string; createdAt: number; paidAt: number | null; confirmedBy: string | null; paidReference: string | null; paidNote: string | null
 }
@@ -137,6 +137,8 @@ function OrderDialog({ o, pay, onClose, onDone }: { o: MerchOrder; pay: boolean;
       <p className="adm-sub"><span className={`adm-chip ${stateOf(o)[1]}`}>{stateOf(o)[0]}</span>{o.completedAt ? ` ${when(o.completedAt)}` : ''}{o.paidAt ? ` ${when(o.paidAt)}, confirmed by ${o.confirmedBy ?? 'unknown'}` : ''}</p>
       <dl className="adm-dl">
         <dt>Buyer</dt><dd>{o.name}, {o.email}{o.phone && `, ${o.phone}`}</dd>
+        {o.lc && <><dt>LC</dt><dd>{o.lc}</dd></>}
+        {o.facebook && <><dt>Social profile</dt><dd>{/^https?:\/\//i.test(o.facebook) ? <a href={o.facebook} target="_blank" rel="noopener noreferrer">{o.facebook}</a> : o.facebook}</dd></>}
         <dt>Transfer content</dt><dd><strong>{o.transferContent}</strong> <CopyButton text={o.transferContent} label="transfer content" /></dd>
         <dt>Items</dt><dd>{o.items.map((l, i) => <div key={i}>{l.qty} × {l.name}{l.size && `, ${l.size}`}{l.detail && ` (${l.detail})`} = {vnd(l.qty * l.price)}</div>)}</dd>
         {o.discount > 0 && <><dt>Voucher {o.voucherCode}</dt><dd>−{vnd(o.discount)}</dd></>}
